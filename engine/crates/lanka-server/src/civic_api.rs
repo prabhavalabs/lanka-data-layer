@@ -9,6 +9,10 @@
 //! | `GET /v2/civic/diff?from=&to=` | institutions that moved, were added or removed between two dates |
 //! | `GET /v2/civic/entities?q=&limit=` | institutions by name |
 //! | `GET /v2/civic/entities/{key}` | one institution and the ministries it sat under |
+//! | `GET /v2/civic/presidents` | the presidents since 1978, with term, evidence and portrait (13 §2.3) |
+//! | `GET /v2/civic/eras?from=&to=` | the spine: intervals of constant president, prime minister and structure |
+//! | `GET /v2/civic/persons/{key}` | one person: portrait and every tenure |
+//! | `GET /v2/civic/persons/{key}/portrait/{96\|256}.webp` | the portrait, `Link: <Commons page>; rel="via"`; 404 = show initials |
 //! | `GET /v2/documents/{doc_id}` | an archived gazette: files, pages, hashes, the publisher's URL |
 //! | `GET /v2/documents/{doc_id}/{lang}.pdf` | the archived PDF, with `Link: <source>; rel="via"` |
 //!
@@ -31,6 +35,7 @@ use futures::stream;
 use lanka_core::civic::{
     self, AmendmentChanges, Diff, Document, EntityDetail, EntityRow, InstrumentRow, Structure,
 };
+use lanka_core::civic_offices::{self, EraRow, PersonDetail, Portrait, PresidentRow};
 use lanka_core::envelope::Link;
 use lanka_core::{CoreError, Envelope, Meta};
 use serde::{Deserialize, Serialize};
@@ -41,7 +46,7 @@ use crate::{ApiError, ApiResult, AppState, CACHE_FLOATING, ErrorBody};
 
 #[derive(OpenApi)]
 #[openapi(
-    paths(instruments, amendment_changes, structure, diff, entities, entity, document, document_pdf),
+    paths(instruments, amendment_changes, structure, diff, entities, entity, presidents, eras, person, portrait, document, document_pdf),
     tags(
         (name = "civic", description = "Ministries and the institutions in their charge, over time (Article 44 gazettes)"),
         (name = "documents", description = "The archived gazettes: record, files, PDF"),
@@ -60,6 +65,10 @@ pub fn routes() -> Router<AppState> {
         .route("/v2/civic/diff", get(diff))
         .route("/v2/civic/entities", get(entities))
         .route("/v2/civic/entities/{key}", get(entity))
+        .route("/v2/civic/presidents", get(presidents))
+        .route("/v2/civic/eras", get(eras))
+        .route("/v2/civic/persons/{key}", get(person))
+        .route("/v2/civic/persons/{key}/portrait/{file}", get(portrait))
         .route("/v2/documents/{doc_id}", get(document))
         .route("/v2/documents/{doc_id}/{file}", get(document_pdf))
 }
@@ -287,6 +296,143 @@ async fn entity(
     respond_payload(&headers, e, meta(&st, next))
 }
 
+/// The presidents since 1978, oldest first: term, how it began and ended, the
+/// gazette that prints it (or `verified: false` for the hand-reviewed seed),
+/// and a portrait with its artist and licence (or `null`: show the initials).
+#[utoipa::path(get, path = "/v2/civic/presidents", tag = "civic",
+    responses((status = 200, body = Envelope<Vec<PresidentRow>>), (status = 500, body = ErrorBody)))]
+async fn presidents(State(st): State<AppState>, headers: HeaderMap) -> ApiResult {
+    let rows = civic_offices::presidents(&st.pool)
+        .await
+        .map_err(|e| fail(&st, e))?;
+    let mut m = meta(&st, vec![Link::new("eras", "/v2/civic/eras")]);
+    let portraits: Vec<&Portrait> = rows.iter().filter_map(|r| r.portrait.as_ref()).collect();
+    civic_offices::offices_meta(&mut m, rows.iter().any(|r| !r.verified), &portraits);
+    respond_payload(&headers, rows, m)
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+pub struct ErasParams {
+    /// `YYYY-MM-DD`: eras that end after this date.
+    pub from: Option<String>,
+    /// `YYYY-MM-DD`: eras that start on or before this date.
+    pub to: Option<String>,
+}
+
+/// The spine of the Government page: one era per interval in which the
+/// president, the prime minister and the Article 44 structure are all constant.
+#[utoipa::path(get, path = "/v2/civic/eras", tag = "civic", params(ErasParams),
+    responses((status = 200, body = Envelope<Vec<EraRow>>), (status = 400, body = ErrorBody)))]
+async fn eras(
+    State(st): State<AppState>,
+    Query(p): Query<ErasParams>,
+    headers: HeaderMap,
+) -> ApiResult {
+    let date = |name: &str, v: &Option<String>| -> Result<Option<NaiveDate>, ApiError> {
+        v.as_deref()
+            .filter(|s| !s.is_empty())
+            .map(|s| parse_date(&st, name, s))
+            .transpose()
+    };
+    let (from, to) = (date("from", &p.from)?, date("to", &p.to)?);
+    let rows = civic_offices::eras(&st.pool, from, to)
+        .await
+        .map_err(|e| fail(&st, e))?;
+    let mut m = meta(&st, vec![Link::new("presidents", "/v2/civic/presidents")]);
+    civic_offices::offices_meta(&mut m, true, &[]);
+    respond_payload(&headers, rows, m)
+}
+
+/// One person: the portrait, aliases and every tenure with its evidence.
+#[utoipa::path(get, path = "/v2/civic/persons/{key}", tag = "civic",
+    params(("key" = String, Path, description = "person key, e.g. ranil-wickremesinghe")),
+    responses((status = 200, body = Envelope<PersonDetail>), (status = 404, body = ErrorBody)))]
+async fn person(
+    State(st): State<AppState>,
+    Path(key): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult {
+    let p = civic_offices::person(&st.pool, &key)
+        .await
+        .map_err(|e| fail(&st, e))?;
+    let mut m = meta(&st, Vec::new());
+    let portraits: Vec<&Portrait> = p.portrait.iter().collect();
+    civic_offices::offices_meta(&mut m, p.tenures.iter().any(|t| !t.verified), &portraits);
+    respond_payload(&headers, p, m)
+}
+
+/// A person's portrait as a square WebP of 96 or 256 px. The licence travels
+/// with it: `Link: <Commons file page>; rel="via"`, `X-Licence`,
+/// `X-Licence-Url` and `X-Artist` (percent-encoded). 404 when there is no
+/// portrait with an allowed licence: the web shows the person's initials.
+#[utoipa::path(get, path = "/v2/civic/persons/{key}/portrait/{size}.webp", tag = "civic",
+    params(("key" = String, Path, description = "person key"),
+           ("size" = String, Path, description = "`96` or `256`, as `96.webp`")),
+    responses((status = 200, description = "square WebP; immutable (the payload's URL carries `?v=` of the content)", content_type = "image/webp"),
+              (status = 404, body = ErrorBody), (status = 503, body = ErrorBody)))]
+async fn portrait(
+    State(st): State<AppState>,
+    Path((key, file)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> ApiResult {
+    let size: u16 = match file.as_str() {
+        "96.webp" => 96,
+        "256.webp" => 256,
+        _ => {
+            return Err(ApiError::new(
+                StatusCode::NOT_FOUND,
+                "not_found: expected /v2/civic/persons/{key}/portrait/{96|256}.webp",
+            )
+            .with_version(st.catalog().data_version.clone()));
+        }
+    };
+    let f = civic_offices::portrait_file(&st.pool, &key, size)
+        .await
+        .map_err(|e| fail(&st, e))?;
+    let Some(root) = st.store_dir.as_deref() else {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the document store is not configured",
+        )
+        .with_version(st.catalog().data_version.clone()));
+    };
+    let etag = format!("\"{}\"", f.sha256);
+    const IMMUTABLE: &str = "public, max-age=31536000, immutable";
+    if let Some(r) = crate::not_modified(&headers, &etag, IMMUTABLE) {
+        return Ok(r);
+    }
+    let path = blob_path(root, &f.sha256);
+    let bytes = tokio::fs::read(&path).await.map_err(|e| {
+        tracing::error!(path = %path.display(), error = %e, "portrait not readable");
+        ApiError::new(
+            StatusCode::NOT_FOUND,
+            "not_found: the portrait is not in the store",
+        )
+        .with_version(st.catalog().data_version.clone())
+    })?;
+    let mut res = Response::new(Body::from(bytes));
+    let h = res.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/webp"));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static(IMMUTABLE));
+    let mut put = |name: header::HeaderName, v: String| {
+        if let Ok(v) = HeaderValue::from_str(&v) {
+            h.insert(name, v);
+        }
+    };
+    put(header::ETAG, etag);
+    put(header::LINK, format!("<{}>; rel=\"via\"", f.source_url));
+    put(header::HeaderName::from_static("x-licence"), f.licence);
+    put(
+        header::HeaderName::from_static("x-licence-url"),
+        f.licence_url,
+    );
+    put(
+        header::HeaderName::from_static("x-artist"),
+        civic::percent_encode(&f.artist),
+    );
+    Ok(res)
+}
+
 /// An archived gazette: its title, files (status, pages, size, hash) and the publisher's URL.
 #[utoipa::path(get, path = "/v2/documents/{doc_id}", tag = "documents",
     params(("doc_id" = String, Path, description = "document id, e.g. gze-2412-08")),
@@ -488,6 +634,12 @@ mod tests {
                 "/v2/civic/diff?from=2024-10-01&to=soon",
                 StatusCode::BAD_REQUEST,
             ),
+            ("/v2/civic/eras?from=yesterday", StatusCode::BAD_REQUEST),
+            (
+                "/v2/civic/persons/x/portrait/512.webp",
+                StatusCode::NOT_FOUND,
+            ),
+            ("/v2/civic/persons/x/portrait/96.png", StatusCode::NOT_FOUND),
             ("/v2/documents/gze-2412-08/en.txt", StatusCode::NOT_FOUND),
             ("/v2/documents/gze-2412-08/fr.pdf", StatusCode::NOT_FOUND),
             ("/v2/documents/gze-2412-08/en", StatusCode::NOT_FOUND),
@@ -514,6 +666,10 @@ mod tests {
             "/v2/civic/diff",
             "/v2/civic/entities",
             "/v2/civic/entities/{key}",
+            "/v2/civic/presidents",
+            "/v2/civic/eras",
+            "/v2/civic/persons/{key}",
+            "/v2/civic/persons/{key}/portrait/{size}.webp",
             "/v2/documents/{doc_id}",
             "/v2/documents/{doc_id}/{lang}.pdf",
         ] {
@@ -774,6 +930,199 @@ mod tests {
             get(&app, "/v2/documents/gze-0000-00/en.pdf").await.0,
             StatusCode::NOT_FOUND
         );
+        // ── persons, presidents, eras, portraits (13 §2.3) ──
+        let pic = "cd34".to_owned() + &"1".repeat(60);
+        let pic96 = "ef56".to_owned() + &"2".repeat(60);
+        for (sha, body) in [
+            (&pic, &b"RIFF....WEBPsmall"[..]),
+            (&pic96, &b"RIFF....WEBPtiny"[..]),
+        ] {
+            let blob = blob_path(&store, sha);
+            std::fs::create_dir_all(blob.parent().expect("parent")).expect("mkdir");
+            std::fs::write(&blob, body).expect("write portrait");
+        }
+        sql(
+            "INSERT INTO civic.persons (person_key, name, short_name, aliases, wikidata_qid) VALUES
+              ('old-president', 'Old President', 'Old', '{}', 'Q1'),
+              ('new-president', 'New President', 'New', '{O. P.}', NULL),
+              ('plain-person', 'Plain Person', 'Plain', '{}', NULL)",
+        )
+        .execute(&app_pool(&url).await)
+        .await
+        .expect("persons");
+        sql("INSERT INTO civic.offices (office_key, kind, title, rank) VALUES
+              ('president', 'head_of_state', 'President', 1), ('prime-minister', 'head_of_government', 'Prime Minister', 2)")
+            .execute(&app_pool(&url).await).await.expect("offices");
+        sql("INSERT INTO civic.tenures (office_key, person_key, valid_from, valid_to, basis, ended_by, party, election,
+                evidence_doc, evidence_page, evidence_quote, end_evidence_doc, end_evidence_page, contested, note, source, status) VALUES
+              ('president', 'old-president', '1980-01-01', '2020-06-01', 'elected', 'term_end', 'UNP', 'pres-1980',
+                NULL, NULL, NULL, NULL, NULL, false, NULL, 'seed', 'needs_review'),
+              ('president', 'new-president', '2020-06-01', NULL, 'elected', NULL, NULL, 'pres-2020',
+                'gze-1000-01', 1, 'declared elected', 'gze-2000-01', 1, true, 'contested once', 'gazette', 'validated')")
+            .execute(&app_pool(&url).await).await.expect("tenures");
+        sql("INSERT INTO civic.eras (era_id, valid_from, valid_to, president, prime_minister, structure_doc) VALUES
+              ('era-1980-01-01', '1980-01-01', '2020-06-01', 'old-president', NULL, NULL),
+              ('era-2020-06-01', '2020-06-01', NULL, 'new-president', NULL, 'gze-1000-01')")
+            .execute(&app_pool(&url).await).await.expect("eras");
+        sql("INSERT INTO civic.person_media (person_key, role, sha256, derivatives, width, height, source_url, licence,
+                licence_url, artist, credit, taken_on, verified_at) VALUES
+              ('new-president', 'portrait', $1, $2, 700, 900, 'https://commons.wikimedia.org/wiki/File:New.jpg', 'CC-BY-SA-4.0',
+               'https://creativecommons.org/licenses/by-sa/4.0/', 'Zo\u{eb} Artist', NULL, '2019-05-01', now())")
+            .bind(&pic)
+            .bind(serde_json::json!({"96": pic96, "256": pic}))
+            .execute(&app_pool(&url).await).await.expect("media");
+
+        let (status, h, body) = get(&app, "/v2/civic/presidents").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(h.get(header::ETAG).is_some());
+        let v = json(&body);
+        let rows = v["payload"].as_array().expect("rows");
+        assert_eq!(rows.len(), 2);
+        // a pre-2010-style seed term: no gazette, not verified, initials only
+        assert_eq!(rows[0]["person_key"], "old-president");
+        assert_eq!(rows[0]["verified"], false);
+        assert!(rows[0]["evidence"].is_null());
+        assert!(rows[0]["portrait"].is_null());
+        assert_eq!(rows[0]["initials"], "OP");
+        assert_eq!(rows[0]["short_name"], "Old");
+        assert_eq!(rows[0]["election"], "pres-1980");
+        // a gazette term: evidence with the number, a licensed portrait
+        assert_eq!(rows[1]["verified"], true);
+        assert_eq!(rows[1]["contested"], true);
+        assert_eq!(rows[1]["to"], serde_json::Value::Null);
+        assert_eq!(rows[1]["evidence"]["doc_id"], "gze-1000-01");
+        assert_eq!(rows[1]["evidence"]["number"], "1000/01");
+        assert_eq!(rows[1]["evidence"]["quote"], "declared elected");
+        assert_eq!(rows[1]["end_evidence"]["number"], "2000/01");
+        let por = &rows[1]["portrait"];
+        assert_eq!(por["licence"], "CC-BY-SA-4.0");
+        assert_eq!(por["artist"], "Zo\u{eb} Artist");
+        assert_eq!(
+            por["source_url"],
+            "https://commons.wikimedia.org/wiki/File:New.jpg"
+        );
+        assert_eq!(
+            por["src_96"],
+            "/v2/civic/persons/new-president/portrait/96.webp?v=ef562222"
+        );
+        assert_eq!(
+            por["src_256"],
+            "/v2/civic/persons/new-president/portrait/256.webp?v=cd341111"
+        );
+        assert_eq!(por["alt"], "Portrait of New President");
+        // attribution: the gazettes, the seed (a seed term is in the list), the portrait
+        let ids: Vec<&str> = v["meta"]["source"]
+            .as_array()
+            .expect("sources")
+            .iter()
+            .map(|s| s["id"].as_str().expect("id"))
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "lk-gazette-extraordinary",
+                "civic-seed",
+                "commons:File:New.jpg"
+            ]
+        );
+        let lic = v["meta"]["licences"].as_array().expect("licences");
+        assert!(lic.iter().any(|l| {
+            l["id"] == "CC-BY-SA-4.0"
+                && l["attribution"]
+                    .as_str()
+                    .is_some_and(|a| a.contains("Artist"))
+        }));
+
+        // eras: the spine, with the structure's number; a window narrows it
+        let (status, _, body) = get(&app, "/v2/civic/eras").await;
+        assert_eq!(status, StatusCode::OK);
+        let rows = json(&body)["payload"].clone();
+        assert_eq!(rows.as_array().expect("eras").len(), 2);
+        assert_eq!(rows[1]["president"]["short_name"], "New");
+        assert!(rows[1]["prime_minister"].is_null());
+        assert_eq!(rows[1]["structure"]["number"], "1000/01");
+        let (_, _, body) = get(&app, "/v2/civic/eras?from=2021-01-01").await;
+        assert_eq!(json(&body)["payload"].as_array().expect("eras").len(), 1);
+        let (_, _, body) = get(&app, "/v2/civic/eras?to=1990-01-01").await;
+        assert_eq!(json(&body)["payload"][0]["era_id"], "era-1980-01-01");
+        assert_eq!(
+            get(&app, "/v2/civic/eras?from=2021-01-01&to=2020-01-01")
+                .await
+                .0,
+            StatusCode::BAD_REQUEST
+        );
+
+        // a person
+        let (status, _, body) = get(&app, "/v2/civic/persons/new-president").await;
+        assert_eq!(status, StatusCode::OK);
+        let p = &json(&body)["payload"];
+        assert_eq!(p["aliases"][0], "O. P.");
+        assert_eq!(p["tenures"][0]["office_key"], "president");
+        assert_eq!(p["tenures"][0]["title"], "President");
+        assert_eq!(p["tenures"][0]["verified"], true);
+        assert_eq!(p["portrait"]["licence"], "CC-BY-SA-4.0");
+        let (_, _, body) = get(&app, "/v2/civic/persons/old-president").await;
+        let p = &json(&body)["payload"];
+        assert_eq!(p["wikidata_url"], "https://www.wikidata.org/wiki/Q1");
+        assert_eq!(p["tenures"][0]["verified"], false);
+        assert_eq!(
+            get(&app, "/v2/civic/persons/nobody").await.0,
+            StatusCode::NOT_FOUND
+        );
+
+        // the portrait: immutable, with the Commons page and the licence
+        let (status, h, body) =
+            get(&app, "/v2/civic/persons/new-president/portrait/256.webp").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, b"RIFF....WEBPsmall");
+        assert_eq!(h.get(header::CONTENT_TYPE).expect("type"), "image/webp");
+        assert_eq!(
+            h.get(header::CACHE_CONTROL).expect("cache"),
+            "public, max-age=31536000, immutable"
+        );
+        assert_eq!(
+            h.get(header::LINK).expect("link").to_str().expect("link"),
+            "<https://commons.wikimedia.org/wiki/File:New.jpg>; rel=\"via\""
+        );
+        assert_eq!(h.get("x-licence").expect("licence"), "CC-BY-SA-4.0");
+        assert_eq!(
+            h.get("x-licence-url").expect("licence url"),
+            "https://creativecommons.org/licenses/by-sa/4.0/"
+        );
+        assert_eq!(h.get("x-artist").expect("artist"), "Zo%C3%AB%20Artist");
+        let (_, _, body) = get(&app, "/v2/civic/persons/new-president/portrait/96.webp").await;
+        assert_eq!(body, b"RIFF....WEBPtiny");
+        let etag = h
+            .get(header::ETAG)
+            .expect("etag")
+            .to_str()
+            .expect("etag")
+            .to_owned();
+        let (status, _, body) = get_with(
+            &app,
+            "/v2/civic/persons/new-president/portrait/256.webp",
+            &[("if-none-match", &etag)],
+        )
+        .await;
+        assert_eq!((status, body.len()), (StatusCode::NOT_MODIFIED, 0));
+        // no portrait (or no such person): 404, so the web shows initials
+        for uri in [
+            "/v2/civic/persons/old-president/portrait/256.webp",
+            "/v2/civic/persons/plain-person/portrait/96.webp",
+            "/v2/civic/persons/nobody/portrait/96.webp",
+        ] {
+            let (status, _, body) = get(&app, uri).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+            assert_eq!(json(&body)["success"], false, "{uri}");
+        }
+        // instruments carry the person behind the printed head of state
+        sql("UPDATE civic.instruments SET head_of_state_key = 'new-president' WHERE doc_id = 'gze-2000-01'")
+            .execute(&app_pool(&url).await).await.expect("link");
+        let (_, _, body) = get(&app, "/v2/civic/instruments").await;
+        let rows = json(&body)["payload"].clone();
+        assert_eq!(rows[0]["head_of_state_key"], "new-president");
+        assert!(rows[2]["head_of_state_key"].is_null());
+
         // no store configured: 503, not a panic
         let bare = crate::router(state(app_pool(&url).await, None));
         assert_eq!(

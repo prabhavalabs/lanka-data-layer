@@ -290,6 +290,85 @@ Status follows the checks unless a reviewer approved or rejected the amendment. 
 - The "English" file of 2303/17 is the Tamil text, so the 2289/43 chain waits at 2311/42.
 - 2458/65 (2025) applies 71 of 83 changes cleanly; its three problems are errors in the gazette itself (an act "No. 07 of 2070", an act omitted from a heading that does not list it, and an inserted item 4 that leaves the old item 4 unrenumbered). It waits for review.
 
+### 2.3 Build C3: persons, offices, tenures (binding contract)
+
+Phase 1 of the civic data plan: **presidents and prime ministers since 1978, with faces**. Ministers, parliaments, seats and elections follow in later builds under the same tables. The question it answers is "who was in charge, and when?", and it replaces the president bands that web-v2 hard-coded.
+
+**Principles.**
+- Evidence or review. A term that starts on or after 2010-01-01 carries the gazette that prints it (`evidence_doc`, `evidence_page`, `evidence_quote`) or is `needs_review`. Earlier terms come from a hand-reviewed seed, `source = 'seed'`, `status = 'needs_review'`, and are served with `verified: false`: the archive starts in 2010, so no gazette exists to check them against.
+- Contested is not fact. A tenure the courts later undid (October to December 2018) has `ended_by = 'annulled'`, `contested = true` and an `evidence_url` to the judgment; it is shown, marked.
+- Names are resolved once, at build time, through `registry/civic/persons.yaml`. Nothing joins on a name at read time, and a name that matches two people is never guessed.
+- Public-office facts only: a name, how it is printed, a Wikidata id. No date of birth, address, family or religion.
+
+**Schema** (migration `0020_civic_offices.sql`; same owner and grants as §2.1, through `civic.apply_grants()`):
+
+```sql
+civic.persons (person_key text pk,        -- 'ranil-wickremesinghe'
+  name text, short_name text,             -- 'G. Rajapaksa': tells namesakes apart
+  name_si text, name_ta text,             -- native-reviewed only, never machine-translated
+  aliases text[], wikidata_qid text, recorded_at timestamptz)
+civic.person_media (person_key, role check (role in ('portrait')),   -- pk (person_key, role)
+  sha256 text,                            -- the original, store raw/<sha>
+  derivatives jsonb,                      -- {"96": "<sha>", "256": "<sha>"}: square WebP, also store raw/<sha>
+  width int, height int,                  -- of the original
+  source_url text,                        -- the Commons file page
+  licence text check (licence ~ '^(PD|CC0|CC-BY-[0-9.]+|CC-BY-SA-[0-9.]+|GODL-India)$'),
+  licence_url text, artist text, credit text, taken_on date,
+  crop jsonb,                             -- [x, y, w, h] of the square kept, in pixels of the original
+  verified_at timestamptz)                -- the licence was read from Commons on this date
+civic.offices (office_key text pk,        -- 'president', 'prime-minister' (later 'minister:<portfolio_key>', ...)
+  kind text, title text, portfolio_key text, pcode text, rank int)
+civic.tenures (office_key, person_key, valid_from date, valid_to date,   -- null = in office; pk (office_key, person_key, valid_from)
+  basis text check (basis in ('elected','appointed','acting','elected_by_parliament','succession')),
+  ended_by text check (ended_by in ('term_end','resigned','removed','dissolved','died','replaced','restructured','annulled')),
+  title_printed text, ed_code text, party text,
+  election text,                          -- the election that began the term ('pres-2019'), when there was one
+  evidence_doc text references docs.documents, evidence_page int, evidence_quote text,
+  end_evidence_doc text references docs.documents, end_evidence_page int, end_evidence_quote text,
+  see_also text[],                        -- gazettes that bear on the term without being its evidence
+  evidence_url text,                      -- an official non-gazette source (a judgment), only when no document exists
+  contested boolean, note text,
+  source text check (source in ('gazette','seed','registry')),
+  status text check (status in ('validated','needs_review','approved','rejected')),
+  checks jsonb, recorded_at timestamptz, superseded_at timestamptz)
+civic.eras (era_id text pk,               -- 'era-2022-07-22'
+  valid_from date, valid_to date, president text, prime_minister text,   -- person keys
+  parliament_no int,                      -- null until the parliaments build
+  structure_doc text references docs.documents)
+civic.instruments.head_of_state_key text references civic.persons          -- additive
+```
+
+`civic.parliaments` and `civic.seats` of the data plan are not part of C3 Phase 1; they come with the parliaments build.
+
+**Registry** (reviewed like `aliases.yaml`; the files document their own fields):
+- `registry/civic/persons.yaml`: `{person_key, name, short_name, wikidata, aliases[]}`. A name or alias belongs to one person.
+- `registry/civic/terms-seed.yaml`: `terms: [{office, person, from, to, basis, ended_by, party, election, evidence, end_evidence, see_also, evidence_url, contested, note}]`. `evidence` is `seed`, or `{doc, page, quote}`. It is the only place pre-2010 facts come from. Wikidata is used once to draft it, then it is corrected by hand and never synced. A person re-appointed after a dissolution is two rows, so each carries its own gazette. Terms of one office never overlap.
+- `registry/civic/portraits.yaml`: `{person_key, commons_file, crop: [x,y,w,h], note}` or `{person_key, skip}`: a curator's pin per person. Never Wikidata P18 taken blindly. Every portrait is cut to the same shape, a square (default: the largest square at the top centre of a portrait-shaped photo, the centre of a landscape one), and served at 96 and 256 px.
+
+**Seed** (`lanka civic seed`, `lanka-ingest/src/civic/persons.rs`). Idempotent; one transaction replaces the `seed` and `gazette` tenures of the two offices.
+1. Read and check the registry without a database: unique keys and names, known persons, valid enums, `to` after `from`, `ended_by` iff `to`, no overlap inside an office, crops square.
+2. For each piece of gazette evidence, read the page of the archived English text and look for the quote (case and whitespace ignored). Check `start_quote_found` / `end_quote_found`: found → `validated`, `source = 'gazette'`; not found, or the gazette not archived → `needs_review` with the failure in `checks`. `seed` evidence, and a term from 2010 on without a gazette, add `verified_against_gazette` and `gazette_required` as failed checks.
+3. Derive `civic.eras`: boundaries are the tenure dates of president and prime minister and the dates the structure in force changes (the served structures of §2.1, amendments included); consecutive intervals with the same president, prime minister and structure merge, so a re-appointment on the day a tenure ends does not start an era. `lanka civic build` re-derives them, because the structure changes with it.
+4. Set `civic.instruments.head_of_state_key` by comparing the printed signature (honorifics, case and punctuation ignored) with the names and aliases of `persons.yaml`. No match or no name leaves it null; a person who was not president on the instrument's date is reported as a warning.
+
+**Portraits** (`lanka civic portraits fetch [--only KEY]`, `portraits.rs`). Per pin: the Commons API (`imageinfo` with `extmetadata`) gives the licence, artist, credit, date, size and original URL. The **allow-list** is public domain, CC0, CC BY-*, CC BY-SA-* and GODL-India, with an artist and a licence URL. NC, ND, fair use (`NonFree`), a missing licence or a missing artist reject the file: the person stays on initials, and a portrait stored earlier under a licence that no longer passes is removed. The original is stored content-addressed in `raw/`, cut to the square, scaled with Lanczos to 96 and 256 px and encoded as WebP, stored in `raw/` too; `verified_at` records the day the licence was read. The WebP is lossless: the pure-Rust encoder (`image-webp`) has no lossy mode, and lossy would need the C library libwebp. A portrait whose square is smaller than 256 px is reported as low resolution.
+
+**API** (read-only, `lanka_api`; the envelope, ETag and `meta` as in §2.1). `meta.source` lists the gazette collection, `civic-seed` when a seed term is in the response, and one `commons:<file>` source per portrait with its licence and attribution; `meta.licences` carries each licence with the artists.
+
+| Endpoint | Returns |
+|---|---|
+| `GET /v2/civic/presidents` | `[{person_key, name, short_name, from, to, basis, ended_by, party, election, contested, evidence:{doc_id, number, page, quote} or null, end_evidence, evidence_url, verified, note, portrait:{src_96, src_256, width, height, alt, artist, licence, licence_url, source_url, credit, taken_on} or null, initials}]`, oldest first, from 1978, acting periods included as `basis = "acting"`. `verified` is true when a gazette confirms the term, false for the seed. `src_*` carry `?v=<hash>`, which changes with the photo. `portrait` null: show `initials`. |
+| `GET /v2/civic/eras?from=&to=` | `[{era_id, from, to, president:{person_key, name, short_name} or null, prime_minister, parliament_no, structure:{doc_id, number} or null}]`, eras that end after `from` and start on or before `to`; 400 for a bad date or `from` after `to` |
+| `GET /v2/civic/persons/{key}` | `{person_key, name, short_name, aliases, wikidata, wikidata_url, initials, portrait, tenures:[{office_key, title, from, to, basis, ended_by, party, election, contested, evidence, end_evidence, evidence_url, see_also, verified, note}], elections: []}`; 404 for an unknown key |
+| `GET /v2/civic/persons/{key}/portrait/{96\|256}.webp` | The image, `image/webp`, `Cache-Control: public, max-age=31536000, immutable`, `ETag` of its hash, `Link: <Commons file page>; rel="via"`, `X-Licence`, `X-Licence-Url`, `X-Artist` (percent-encoded). 404 for an unknown person, a person with no portrait, or any other file name: the web shows the initials. |
+| `GET /v2/civic/instruments` | adds `head_of_state_key` to each row (additive) |
+
+**Known limits** (2026-12-03):
+- Terms before 2010 are the seed and unverified. The prime-minister tenure of 2015-01-09 to 2015-08-21 has no evidence: the archived file of gze-1896-29 (the title lists the appointment) is a copy of gze-1896-28.
+- A term's start or end date can differ from the gazette's date where the Constitution fixes it (Mahinda Rajapaksa's second term began on 2010-11-19, nine months after the gazetted election); the note says so.
+- Instruments with no printed head of state (three in 2015 to 2022) stay unlinked.
+- D. B. Wijetunga has no portrait: no suitable licensed photo was found on Commons.
+
 ## 3. Views (track D)
 
 These views make the data understandable at a glance. They are built in web-v2 with the existing chart and map stack and the same design system.

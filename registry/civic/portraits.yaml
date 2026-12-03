@@ -1,0 +1,61 @@
+# Curator-pinned portraits (13 §2.3, track C3).
+#
+# One file per person, chosen by hand: never Wikidata P18 taken blindly
+# (Mahinda Rajapaksa's P18 is a khamenei.ir photo, D. M. Jayaratne's P18
+# shows another man). Prefer a neutral, single-subject, official-setting photo
+# of similar framing for everyone.
+#
+#   person_key    a person of persons.yaml
+#   commons_file  the file name on Wikimedia Commons, without `File:`
+#   crop          [x, y, w, h] of the square to keep, in pixels of the
+#                 original; omitted = the largest square at the top centre
+#                 of a portrait-shaped photo, at the centre of a landscape one.
+#                 Every portrait is cut to the same shape (square) and served
+#                 at 96 and 256 px.
+#   skip          a reason; the person stays on initials
+#   note          why this file
+#
+# `lanka civic portraits fetch` reads the licence from the file's Commons
+# metadata and keeps only PD, CC0, CC BY-*, CC BY-SA-* and GODL-India, with an
+# artist and a licence URL. Anything else (NC, ND, fair use, no licence)
+# leaves the person on initials. The licence is read again on every fetch.
+portraits:
+  - person_key: jr-jayewardene
+    commons_file: "J. R. Jayawardene, President of the Democratic Socialist Republic of Sri Lanka on June 20, 1984.jpg"
+    note: "Official US Department of Defense portrait."
+  - person_key: ranasinghe-premadasa
+    commons_file: "Ranasinghe Premadasa.jpeg"
+    crop: [25, 15, 240, 240]
+    note: "Cut to the one face; the photo shows other people."
+  - person_key: db-wijetunga
+    skip: "The only Commons files found are a funeral photo (not a portrait) and a group photo of the 1977 cabinet; no suitable licensed portrait."
+  - person_key: chandrika-kumaratunga
+    commons_file: "Chandrika Kumaratunga with PM Modi (cropped).jpg"
+    note: "Single-subject crop from an official Indian PMO photo (2015); the Wikidata image is only 205 px wide."
+  - person_key: mahinda-rajapaksa
+    commons_file: "Mahinda Rajapaksa at Ananda College.jpg"
+    crop: [100, 40, 520, 520]
+    note: "Neutral photo at a public event (2009), replacing the khamenei.ir P18."
+  - person_key: maithripala-sirisena
+    commons_file: "Maithripala Sirisena (cropped).jpg"
+  - person_key: gotabaya-rajapaksa
+    commons_file: "State visit of President HE Gotabaya Rajapaksa to India (November 28-30, 2019).jpg"
+    crop: [700, 220, 520, 520]
+    note: "Official Government of India photo; cropped to the President alone (the P18 is only 301 px wide)."
+  - person_key: ranil-wickremesinghe
+    commons_file: "Prime Minister of the Democratic Socialist Republic of Sri Lanka, Mr. Ranil Wickremesinghe, at Hyderabad House, in New Delhi on November 23, 2017.jpg"
+  - person_key: anura-kumara-dissanayake
+    commons_file: "Dissanayake 2026.jpg"
+  - person_key: sirimavo-bandaranaike
+    commons_file: "S. Bandaranaike w Polsce (Sirimavo cropped close).jpg"
+  - person_key: ratnasiri-wickremanayake
+    commons_file: "Ratnasiri Wickremanayake1.jpg"
+  - person_key: dm-jayaratne
+    commons_file: "DM Jayarathne.jpg"
+    note: "Replaces the Wikidata P18 (Nimal Korale PM- cropped.jpg), which shows another man."
+  - person_key: dinesh-gunawardena
+    commons_file: "Dinesh Gunawardena.jpg"
+    crop: [120, 60, 700, 700]
+    note: "US Department of State photo (2020)."
+  - person_key: harini-amarasuriya
+    commons_file: "Harini Amarasuriya, PM of Sri Lanka.jpeg"

@@ -30,6 +30,9 @@ pub struct InstrumentRow {
     /// The baseline an amendment amends.
     pub amends: Option<String>,
     pub head_of_state: Option<String>,
+    /// The person behind `head_of_state` (`civic.persons`), set by `lanka civic seed`;
+    /// null when the name is missing or matches nobody in `persons.yaml`.
+    pub head_of_state_key: Option<String>,
     /// `validated` | `needs_review` | `approved` | `rejected`
     pub status: String,
     /// Ministers (headings) parsed; for an applied amendment, the headings
@@ -49,7 +52,7 @@ pub struct InstrumentRow {
 /// Every instrument, newest first, all kinds and statuses (for the timeline).
 pub async fn instruments(pool: &PgPool) -> CoreResult<Vec<InstrumentRow>> {
     Ok(sqlx::query_as::<_, InstrumentRow>(
-        "SELECT i.doc_id, i.kind, i.effective_from, i.amends, i.head_of_state, i.status,
+        "SELECT i.doc_id, i.kind, i.effective_from, i.amends, i.head_of_state, i.head_of_state_key, i.status,
                 (SELECT count(*) FROM civic.portfolios p WHERE p.doc_id = i.doc_id) AS portfolios,
                 (SELECT count(*) FROM civic.items t WHERE t.doc_id = i.doc_id AND t.col = 'institution') AS institutions,
                 (SELECT count(*) FROM civic.amendment_changes c WHERE c.doc_id = i.doc_id) AS changes,
@@ -179,6 +182,16 @@ async fn steps(pool: &PgPool) -> CoreResult<Vec<Step>> {
     Ok(crate::civic_timeline::compose(&list))
 }
 
+/// The served structures as `(effective_from, latest gazette)`, oldest first:
+/// the dates on which the structure in force changes (for `civic.eras`).
+pub async fn structure_dates(pool: &PgPool) -> CoreResult<Vec<(NaiveDate, String)>> {
+    Ok(steps(pool)
+        .await?
+        .into_iter()
+        .map(|s| (s.effective_from, s.latest))
+        .collect())
+}
+
 /// The first date a structure is served for, if any.
 pub async fn earliest(pool: &PgPool) -> CoreResult<Option<NaiveDate>> {
     Ok(steps(pool).await?.first().map(|s| s.effective_from))
@@ -194,7 +207,7 @@ fn in_force(steps: &[Step], at: NaiveDate) -> CoreResult<&Step> {
     })
 }
 
-async fn number_of(pool: &PgPool, doc_id: &str) -> CoreResult<Option<String>> {
+pub(crate) async fn number_of(pool: &PgPool, doc_id: &str) -> CoreResult<Option<String>> {
     Ok(sqlx::query_scalar(
         "SELECT CASE WHEN number IS NULL THEN NULL ELSE number || COALESCE('/' || sub_number, '') END
          FROM docs.documents WHERE doc_id = $1",
@@ -691,7 +704,7 @@ pub struct Document {
 }
 
 /// Percent-encodes everything except the RFC 3986 unreserved characters.
-fn percent_encode(s: &str) -> String {
+pub fn percent_encode(s: &str) -> String {
     use std::fmt::Write as _;
     let mut out = String::with_capacity(s.len() * 2);
     for b in s.bytes() {

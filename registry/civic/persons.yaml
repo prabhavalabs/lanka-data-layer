@@ -1,0 +1,86 @@
+# People who held the offices the civic record follows (13 §2.3, track C3).
+#
+# Public-office facts only: a name, how it is printed, a Wikidata id. No date
+# of birth, address, family or religion. A `person_key` is the only way a
+# tenure, a gazette signature or a portrait points at a person; names are
+# resolved here, at build time, never at read time (a name matching two
+# people is never guessed).
+#
+#   person_key  slug of the name as the person is best known; stable forever
+#   name        display name
+#   short_name  how a band or a chip labels the person; tells the two
+#               Rajapaksas and the two Wickremesinghes apart
+#   wikidata    QID (CC0), the only thing taken from Wikidata besides a draft
+#               of terms-seed.yaml, which was then corrected by hand
+#   aliases     every other way the name is printed in a gazette or an
+#               Article 44 signature (case and punctuation do not matter)
+- person_key: jr-jayewardene
+  name: J. R. Jayewardene
+  short_name: Jayewardene
+  wikidata: Q469661
+  aliases: [Junius Richard Jayewardene, J. R. Jayawardene, Junius Richard Jayawardene]
+- person_key: ranasinghe-premadasa
+  name: Ranasinghe Premadasa
+  short_name: Premadasa
+  wikidata: Q472323
+  aliases: [R. Premadasa]
+- person_key: db-wijetunga
+  name: D. B. Wijetunga
+  short_name: Wijetunga
+  wikidata: Q469036
+  aliases: [Dingiri Banda Wijetunga, D. B. Wijetunge]
+- person_key: chandrika-kumaratunga
+  name: Chandrika Kumaratunga
+  short_name: Kumaratunga
+  wikidata: Q207432
+  aliases: [Chandrika Bandaranaike Kumaratunga]
+- person_key: mahinda-rajapaksa
+  name: Mahinda Rajapaksa
+  short_name: M. Rajapaksa
+  wikidata: Q57338
+  aliases: [Mahinda Rajapaksha, M. Rajapaksa, Mahinda Rajapakse]
+- person_key: maithripala-sirisena
+  name: Maithripala Sirisena
+  short_name: Sirisena
+  wikidata: Q6737124
+  aliases: [Pallewatte Gamaralalage Maithripala Sirisena, M. Sirisena]
+- person_key: gotabaya-rajapaksa
+  name: Gotabaya Rajapaksa
+  short_name: G. Rajapaksa
+  wikidata: Q1538702
+  aliases: [Nandasena Gotabaya Rajapaksa, Gotabhaya Rajapaksa, G. Rajapaksa]
+- person_key: ranil-wickremesinghe
+  name: Ranil Wickremesinghe
+  short_name: Wickremesinghe
+  wikidata: Q983402
+  aliases: [Ranil Wickremasinghe, Ranil Wickramasinghe, Ranil Wickramesinghe, R. Wickremasinghe, R. Wickremesinghe]
+- person_key: anura-kumara-dissanayake
+  name: Anura Kumara Dissanayake
+  short_name: Dissanayake
+  wikidata: Q4777855
+  aliases: [Anura Kumara Dissanayaka, A. K. Dissanayake]
+- person_key: sirimavo-bandaranaike
+  name: Sirimavo Bandaranaike
+  short_name: S. Bandaranaike
+  wikidata: Q194291
+  aliases: [Sirimavo Ratwatte Dias Bandaranaike]
+- person_key: ratnasiri-wickremanayake
+  name: Ratnasiri Wickremanayake
+  short_name: Wickremanayake
+  wikidata: Q314009
+  aliases: [Ratnasiri Wickramanayake, Ratnasiri Wickremanayaka]
+- person_key: dm-jayaratne
+  name: D. M. Jayaratne
+  short_name: Jayaratne
+  wikidata: Q559898
+  aliases: [Dissanayake Mudiyanselage Jayaratne, D. M. Jayarathne, D. M. Jayaratna, Dissanayake Mudiyanselage Jayarathne]
+- person_key: dinesh-gunawardena
+  name: Dinesh Gunawardena
+  short_name: Gunawardena
+  wikidata: Q5278077
+  aliases: [Dinesh Chandra Rupasingha Gunawardena, Dinesh Gunawardene]
+- person_key: harini-amarasuriya
+  name: Harini Amarasuriya
+  short_name: Amarasuriya
+  wikidata: Q98298397
+  aliases: [Harini Nivanthi Amarasuriya]
