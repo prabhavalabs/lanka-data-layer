@@ -1,5 +1,6 @@
 // What one amending gazette changed, change by change, in plain words: grouped by ministry, each with the page it is
 // printed on and whether it was applied. Amendments that are not applied yet say why.
+import { Skeleton } from '@/components/ui/skeleton'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowLeftRight, CircleAlert, CircleCheck, CircleDashed, GitCompareArrows, Languages } from 'lucide-react'
 import { amendmentChangesQuery, gazetteNumber, plain, type AmendmentChange } from '@/api/civic'
@@ -83,9 +84,9 @@ export function AmendmentDrawer({ docId, onClose, onCompare }: { docId: string |
         <div className="px-5 pt-4 pb-8">
           {q.isPending && docId && (
             <div className="flex flex-col gap-3" aria-busy>
-              <div className="skeleton h-14 w-full rounded-xl" />
-              <div className="skeleton h-4 w-2/3" />
-              <div className="skeleton h-4 w-full" />
+              <Skeleton className="h-14 w-full rounded-xl" />
+              <Skeleton className="h-4 w-2/3" />
+              <Skeleton className="h-4 w-full" />
             </div>
           )}
           {q.isError && <StateBox title="No changes to show" tone="bad">The record has not read this gazette as an amendment.</StateBox>}

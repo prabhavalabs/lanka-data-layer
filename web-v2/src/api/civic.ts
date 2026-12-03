@@ -2,7 +2,7 @@
 // gazette (docs/architecture-v2/13-civic-record.md §2.1). Reads the live `/v2/civic` and `/v2/documents` endpoints;
 // when the engine is unreachable or does not have them yet, each read falls back to the bundled sample in
 // `src/mocks/civic.ts`, and the result says so through `sample` so the page can mark it.
-import { queryOptions } from '@tanstack/react-query'
+import { keepPreviousData, queryOptions } from '@tanstack/react-query'
 import { mockCivic } from '@/mocks/civic'
 import { apiAvailable, apiUrl, ApiError, getJson } from './http'
 
@@ -141,7 +141,7 @@ export const instrumentsQuery = () =>
   queryOptions({ queryKey: ['civic', 'instruments'], queryFn: () => read<Instrument[]>('/v2/civic/instruments', {}, () => mockCivic.instruments()), staleTime: HOUR })
 
 export const structureQuery = (at: string) =>
-  queryOptions({ queryKey: ['civic', 'structure', at], queryFn: () => read<Structure>('/v2/civic/structure', { at }, () => mockCivic.structure(at)), staleTime: HOUR, retry: (n, e) => !(e instanceof ApiError && e.status < 500) && n < 1 })
+  queryOptions({ queryKey: ['civic', 'structure', at], queryFn: () => read<Structure>('/v2/civic/structure', { at }, () => mockCivic.structure(at)), staleTime: HOUR, placeholderData: keepPreviousData, retry: (n, e) => !(e instanceof ApiError && e.status < 500) && n < 1 })
 
 /** The name to show for a ministry: the engine's `short_title`, else the printed title without its prefix. */
 export const plain = (t: string) => t.replace(/^Minister (of|for) /, '')
@@ -166,7 +166,7 @@ function cleanDiff(c: Civic<Diff>): Civic<Diff> {
 export const earliestOf = (e: unknown): string | null => (e instanceof ApiError && e.status === 404 ? ((e.problem?.problem as { earliest?: string } | undefined)?.earliest ?? null) : null)
 
 export const diffQuery = (from: string, to: string) =>
-  queryOptions({ queryKey: ['civic', 'diff', from, to], queryFn: async () => cleanDiff(await read<Diff>('/v2/civic/diff', { from, to }, () => mockCivic.diff(from, to))), staleTime: HOUR, enabled: !!from && !!to, retry: false })
+  queryOptions({ queryKey: ['civic', 'diff', from, to], queryFn: async () => cleanDiff(await read<Diff>('/v2/civic/diff', { from, to }, () => mockCivic.diff(from, to))), staleTime: HOUR, enabled: !!from && !!to, placeholderData: keepPreviousData, retry: false })
 
 export const entitySearchQuery = (q: string) =>
   queryOptions({ queryKey: ['civic', 'entities', q], queryFn: () => read<EntityHit[]>('/v2/civic/entities', { q, limit: 8 }, () => mockCivic.entities(q)), staleTime: HOUR, enabled: q.trim().length >= 2 })

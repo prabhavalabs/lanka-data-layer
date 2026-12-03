@@ -1,11 +1,12 @@
 // One institution's history: a bar for each assignment to a ministry, on a shared time axis, coloured by ministry.
 import { useQuery } from '@tanstack/react-query'
 import { scaleTime } from 'd3-scale'
-import { entityQuery, gazetteNumber, KIND_LABEL, plain } from '@/api/civic'
+import { entityQuery, gazetteNumber, plain } from '@/api/civic'
 import { SampleMark } from '@/components/common/bits'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { useTheme } from '@/lib/hooks'
-import { Evidence, fmtDay, KindDot, ministryColor, parseDay, StateBox } from './shared'
+import { Skeleton } from '@/components/ui/skeleton'
+import { Evidence, fmtDay, KIND_PLAIN, KindDot, ministryColor, parseDay, StateBox } from './shared'
 
 export function HistoryDrawer({ entityKey, onClose, today }: { entityKey: string | null; onClose: () => void; today: string }) {
   const [theme] = useTheme()
@@ -28,7 +29,7 @@ export function HistoryDrawer({ entityKey, onClose, today }: { entityKey: string
           <SheetDescription id="hist-desc" className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-ink2">
             {e && (
               <>
-                <KindDot kind={e.kind} theme={theme} /> {KIND_LABEL[e.kind]}
+                <KindDot kind={e.kind} theme={theme} /> {KIND_PLAIN[e.kind]}
                 {q.data?.sample && <SampleMark />}
               </>
             )}
@@ -38,10 +39,10 @@ export function HistoryDrawer({ entityKey, onClose, today }: { entityKey: string
         <div className="px-5 pt-5 pb-8">
           {q.isPending && entityKey && (
             <div className="flex flex-col gap-4" aria-busy>
-              <div className="skeleton h-4 w-2/3" />
-              <div className="skeleton h-3 w-full" />
-              <div className="skeleton h-4 w-1/2" />
-              <div className="skeleton h-3 w-full" />
+              <Skeleton className="h-4 w-2/3" />
+              <Skeleton className="h-3 w-full" />
+              <Skeleton className="h-4 w-1/2" />
+              <Skeleton className="h-3 w-full" />
             </div>
           )}
           {q.isError && <StateBox title="No history for this institution" tone="bad">It is not in any gazette the record has read.</StateBox>}
