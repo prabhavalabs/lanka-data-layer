@@ -37,6 +37,7 @@ const common: Namespace<'common'> = {
     untranslatedNote: 'නම් ඉංග්‍රීසි ගැසට් පත්‍රයේ මුද්‍රිත ආකාරයට දැක්වේ.',
   },
   theme: { toLight: 'ලා තේමාවට මාරු වන්න', toDark: 'අඳුරු තේමාවට මාරු වන්න' },
+  pagination: { label: 'ප්‍රතිඵල පිටු', page: 'පිටුව {{n}}', current: 'පිටුව {{n}}, වත්මන් පිටුව', status: 'පිටු {{pages}}න් {{page}} වන පිටුව' },
   error: { generic: 'යම් දෙයක් වැරදී ගියා.', notFound: 'සොයාගත නොහැකිය.' },
 }
 

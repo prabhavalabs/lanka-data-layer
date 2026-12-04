@@ -1,10 +1,11 @@
-import type { UseInfiniteQueryResult, InfiniteData } from '@tanstack/react-query'
-import { Loader2, Rss } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import type { UseQueryResult } from '@tanstack/react-query'
+import { Rss } from 'lucide-react'
+import { useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ApiError } from '@/api/http'
-import type { GazetteMeta, SearchPage, Sampled } from '@/api/gazettes'
+import { isNoSuchPage, type GazetteMeta, type SearchPage, type Sampled } from '@/api/gazettes'
 import { SampleMark } from '@/components/common/bits'
+import { Pager } from '@/components/common/Pager'
 import { Button } from '@/components/ui/button'
 import { fmtDate, fmtInt } from '@/lib/format'
 import { ARCHIVE_URL } from '@/lib/legal'
@@ -16,7 +17,7 @@ import type { useGazetteSearch } from './state'
 import { NUMBER_RE } from './state'
 
 type S = ReturnType<typeof useGazetteSearch>
-type Query = UseInfiniteQueryResult<InfiniteData<Sampled<SearchPage>>, unknown>
+type Query = UseQueryResult<Sampled<SearchPage>, unknown>
 
 export type ResultsProps = {
   s: S
@@ -36,26 +37,23 @@ const SCRIPT_LANG = { sinh: 'si', taml: 'ta' } as const
 export function Results({ s, query, meta, isNew, seen, chips, onOpen, onFollow }: ResultsProps) {
   const { t } = useTranslation('gazettes')
   const { t: tc } = useTranslation()
-  const pages = query.data?.pages
-  const first = pages?.[0]
+  // the page on screen: while another page loads this is still the one before it (dimmed), so its own numbers are used
+  const first = query.data
   const items = useMemo(() => {
     const exactId = first?.exact?.doc_id
-    return (pages?.flatMap((p) => p.items) ?? []).filter((g) => g.doc_id !== exactId)
-  }, [pages, first])
+    return (first?.items ?? []).filter((g) => g.doc_id !== exactId)
+  }, [first])
   const words = !!s.search.q.trim()
-  const loadedCount = items.length + (first?.exact ? 1 : 0)
-  const busy = query.isFetching && !query.isFetchingNextPage
+  const busy = query.isFetching
 
-  // focus the first new row's title once "Show more" has brought rows in
-  const before = useRef<number | null>(null)
-  const [announce, setAnnounce] = useState('')
-  useEffect(() => {
-    if (before.current === null || query.isFetchingNextPage || loadedCount <= before.current) return
-    const target = items[before.current - (first?.exact ? 1 : 0)]
-    document.querySelector<HTMLElement>(`#gz-${CSS.escape(target?.doc_id ?? '')} [data-row-title]`)?.focus()
-    setAnnounce(t('results.loaded', { count: loadedCount - before.current, n: fmtInt(loadedCount - before.current) }))
-    before.current = null
-  }, [loadedCount, query.isFetchingNextPage, items, first, t])
+  // a page change is a new page: go to the top of the results and put the focus on their heading, which says how
+  // many there are and (through `gz-range`, a live region) which of them are on screen once they arrive
+  const heading$ = useRef<HTMLHeadingElement>(null)
+  const goToPage = (page: number) => {
+    if (page !== s.page) s.set({ page }, { push: true })
+    heading$.current?.focus({ preventScroll: true })
+    heading$.current?.scrollIntoView({ block: 'start' })
+  }
 
   const heading = useMemo(() => {
     if (!first) return ''
@@ -72,6 +70,24 @@ export function Results({ s, query, meta, isNew, seen, chips, onOpen, onFollow }
   if (s.tooLong) return <StateBox title={t('error.tooLong.title')}>{t('error.tooLong.body')}</StateBox>
   if (query.isError) {
     const e = query.error
+    if (s.page > 1 && isNoSuchPage(e))
+      return (
+        <StateBox title={t('results.noPage.title', { page: fmtInt(s.page) })}>
+          <p>{t('results.noPage.body')}</p>
+          <Button asChild variant="outline" className="mt-4">
+            <a
+              href={s.pageHref(1)}
+              onClick={(ev) => {
+                if (ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return
+                ev.preventDefault()
+                s.set({ page: 1 })
+              }}
+            >
+              {t('results.noPage.first')}
+            </a>
+          </Button>
+        </StateBox>
+      )
     if (e instanceof ApiError && e.status === 404)
       return (
         <StateBox title={t('error.off.title')}>
@@ -115,15 +131,32 @@ export function Results({ s, query, meta, isNew, seen, chips, onOpen, onFollow }
   const cov = script ? meta?.text_coverage[script] : undefined
   const thin = script && cov && cov.files > 0 && cov.searchable / cov.files < 0.9
   const numberMissing = first.detected.number && first.total === 0 && !first.exact
+  // which results these are: 101–120 on page 6 of pages of 20
+  const offset = (first.page - 1) * first.page_size
+  const range = first.items.length > 0 ? t('results.range', { from: fmtInt(offset + 1), to: fmtInt(offset + first.items.length), total: fmtInt(first.total) }) : ''
+  const several = first.pages > 1
 
   return (
     <section aria-labelledby="gz-count" className={busy ? 'opacity-60 transition-opacity' : 'transition-opacity'} aria-busy={busy}>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-t border-line pt-5">
         <div className="min-w-0">
-          <h2 id="gz-count" aria-live="polite" aria-atomic="true" className="text-[17px] font-semibold tracking-tight text-ink">
+          <h2
+            id="gz-count"
+            ref={heading$}
+            tabIndex={-1}
+            aria-live="polite"
+            aria-atomic="true"
+            aria-describedby={several ? 'gz-range' : undefined}
+            className="scroll-mt-[calc(var(--nav-h)+96px)] text-[17px] font-semibold tracking-tight text-ink outline-none sm:scroll-mt-[calc(var(--nav-h)+24px)]"
+          >
             {heading}
             {first.sample && <SampleMark className="ml-2" title={t('sample.note')} />}
           </h2>
+          {several && (
+            <p id="gz-range" aria-live="polite" aria-atomic="true" className="mt-1 text-[13px] text-ink2 tabular-nums">
+              {range}
+            </p>
+          )}
           {newCount > 0 && seen && <p className="mt-1 text-[13px] text-brand-ink">{t('results.newSince', { count: newCount, n: fmtInt(newCount), date: fmtDate(seen, 'medium') })}</p>}
         </div>
         <Button variant="outline" onClick={onFollow} className="h-11 w-full sm:h-9 sm:w-auto">
@@ -139,10 +172,6 @@ export function Results({ s, query, meta, isNew, seen, chips, onOpen, onFollow }
           </p>
         )}
       </div>
-      <p className="sr-only" aria-live="polite">
-        {announce}
-      </p>
-
       {first.total === 0 ? (
         <div className="mt-5 rounded-2xl border border-dashed border-line2 bg-bg2 p-6 sm:p-8">
           <p className="text-[16px] font-semibold text-ink">{numberMissing ? t('empty.noNumber', { no: first.detected.number }) : t('empty.title')}</p>
@@ -186,22 +215,14 @@ export function Results({ s, query, meta, isNew, seen, chips, onOpen, onFollow }
       )}
 
       {first.total > 0 && (
-        <div className="flex flex-col items-center gap-2 border-t border-line pt-6">
-          {query.hasNextPage && (
-            <Button
-              variant="outline"
-              size="lg"
-              disabled={query.isFetchingNextPage}
-              onClick={() => {
-                before.current = loadedCount
-                void query.fetchNextPage()
-              }}
-            >
-              {query.isFetchingNextPage ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden /> : null}
-              {query.isFetchingNextPage ? tc('loading') : t('results.more', { count: 20 })}
-            </Button>
+        <div className="flex flex-col items-center gap-3 border-t border-line pt-6">
+          <Pager page={first.page} pages={first.pages} hrefFor={s.pageHref} onPageChange={goToPage} />
+          <p className="text-center text-[13px] text-ink3 tabular-nums">{range}</p>
+          {first.pages_capped && (
+            <p className="max-w-[60ch] text-center text-[13px] leading-relaxed text-ink2">
+              {t('results.capped', { shown: fmtInt(first.pages * first.page_size), total: fmtInt(first.total) })}
+            </p>
           )}
-          <p className="text-[13px] text-ink3">{t('results.showing', { shown: fmtInt(loadedCount), total: fmtInt(first.total) })}</p>
         </div>
       )}
     </section>

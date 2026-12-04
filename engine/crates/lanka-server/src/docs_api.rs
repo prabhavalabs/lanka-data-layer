@@ -147,6 +147,12 @@ fn json_body<T: serde::Serialize>(
 /// `land_title_settlement`, `designation_lists`) match on title, number, date
 /// and place only: `restricted` is true and `snippet` is null. Sinhala and
 /// Tamil gazette text is mostly not Unicode yet: see `/v2/gazettes/meta`.
+///
+/// Paging: `page` (from 1) with `limit`; the response says which `page` it
+/// is, how many `pages` there are and `pages_capped` when there are more
+/// results than the first 5,000 that can be paged. A page past the last is a
+/// 400 that names the last page. `cursor` (from `next_cursor`) still works,
+/// but not together with `page`.
 #[utoipa::path(get, path = "/v2/gazettes", tag = "gazettes", params(SearchParams),
     responses((status = 200, body = Envelope<SearchPage>), (status = 400, body = ErrorBody), (status = 404, description = "unknown p-code", body = ErrorBody)))]
 async fn search(
@@ -551,6 +557,7 @@ async fn feed(
         place: p.place.clone(),
         lang: p.lang.clone(),
         sort: None,
+        page: None,
         cursor: None,
         limit: None,
     })
@@ -1066,11 +1073,52 @@ mod tests {
         let (_, p) = search("/v2/gazettes?sort=old&limit=2").await;
         assert_eq!(ids(&p), ["gze-2300-05", "gze-2400-02"]);
         assert_eq!(p["next_cursor"], "c2");
+        assert_eq!(p["page"].as_i64().zip(p["pages"].as_i64()), Some((1, 3)));
+        assert_eq!(p["pages_capped"], false);
+        assert_eq!(p["page_size"], 2);
         let (_, p2) = search("/v2/gazettes?sort=old&limit=2&cursor=c2").await;
         assert_eq!(ids(&p2), ["gze-2412-08", "gze-2500-01"]);
         let (_, p3) = search("/v2/gazettes?sort=old&limit=2&cursor=c4").await;
         assert_eq!(ids(&p3), ["gze-2510-09"]);
         assert!(p3["next_cursor"].is_null());
+        assert_eq!(p3["page"].as_i64().zip(p3["pages"].as_i64()), Some((3, 3)));
+
+        // paging by number: the same rows as the cursor, the last page, and no page after it
+        let (_, n2) = search("/v2/gazettes?sort=old&limit=2&page=2").await;
+        assert_eq!(ids(&n2), ids(&p2));
+        assert_eq!(n2["page"].as_i64().zip(n2["pages"].as_i64()), Some((2, 3)));
+        assert_eq!(n2["total"], 5);
+        assert_eq!(n2["next_cursor"], "c4");
+        let (_, n3) = search("/v2/gazettes?sort=old&limit=2&page=3").await;
+        assert_eq!(ids(&n3), ["gze-2510-09"]);
+        assert!(n3["next_cursor"].is_null());
+        let (_, n1) = search("/v2/gazettes?page=1").await;
+        assert_eq!(n1["page"].as_i64().zip(n1["pages"].as_i64()), Some((1, 1)));
+        assert_eq!(n1["page_size"], 20);
+        // no results is still one (empty) page
+        let (_, none) = search("/v2/gazettes?in=si&page=1").await;
+        assert_eq!(
+            none["total"].as_i64().zip(none["pages"].as_i64()),
+            Some((0, 1))
+        );
+        for (uri, says) in [
+            (
+                "/v2/gazettes?sort=old&limit=2&page=4",
+                "this search has 3 pages of 2",
+            ),
+            ("/v2/gazettes?in=si&page=2", "this search has 1 page of 20"),
+            ("/v2/gazettes?page=0", "numbered from 1"),
+            ("/v2/gazettes?page=251", "only the first 5000 results"),
+            ("/v2/gazettes?page=2&cursor=c20", "not both"),
+        ] {
+            let (status, _, body) = get(&app, uri, &[]).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}");
+            assert!(
+                String::from_utf8_lossy(&body).contains(says),
+                "{uri}: {}",
+                String::from_utf8_lossy(&body)
+            );
+        }
         let (_, p) = search("/v2/gazettes?in=si").await;
         assert_eq!(p["total"], 0);
         let (_, p) = search("/v2/gazettes?q=").await;

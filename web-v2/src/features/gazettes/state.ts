@@ -1,11 +1,15 @@
 // The gazette search's URL state, in one hook. Nothing else reads `useSearchParams` for this page.
-// ?q= words, ?no= gazette number, ?from= ?to= dates, ?kind= comma list, ?place= p-code, ?in= text language, ?sort=, ?doc= the open gazette.
+// ?q= words, ?no= gazette number, ?from= ?to= dates, ?kind= comma list, ?place= p-code, ?in= text language, ?sort=,
+// ?page= the page of results (absent on the first), ?doc= the open gazette.
 import { useCallback, useMemo } from 'react'
-import { useSearchParams } from 'react-router'
+import { useLocation, useSearchParams } from 'react-router'
 import type { FileLang, GazetteParams, SortId } from '@/api/gazettes'
 import { isKind } from './kinds'
 
-export type GazettePatch = Partial<{ q: string; no: string; from: string; to: string; kind: string[]; place: string; in: '' | FileLang; sort: '' | SortId; doc: string }>
+export type GazettePatch = Partial<{ q: string; no: string; from: string; to: string; kind: string[]; place: string; in: '' | FileLang; sort: '' | SortId; page: number; doc: string }>
+
+/** A change to any of these is another search, which starts on its first page. */
+const SEARCH_KEYS = ['q', 'no', 'from', 'to', 'kind', 'place', 'in', 'sort'] as const
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/
 /** "2412/08", "2412-08" and "2412 / 08" are numbers (a bare "2412" is a word). */
@@ -20,6 +24,7 @@ const wordsOf = (q: string) => q.trim().split(/\s+/).filter(Boolean).length
 
 export function useGazetteSearch() {
   const [params, setParams] = useSearchParams()
+  const { pathname } = useLocation()
   const raw = params.toString()
   const state = useMemo(() => {
     const p = new URLSearchParams(raw)
@@ -41,8 +46,11 @@ export function useGazetteSearch() {
     const invertedDates = !!search.from && !!search.to && search.from > search.to
     const tooLong = wordsOf(q) > MAX_WORDS || q.length > MAX_CHARS
     const searching = !!(search.q.trim() || search.no || filters)
+    const page = /^[1-9]\d{0,5}$/.test(p.get('page') ?? '') ? Number(p.get('page')) : 1
     return {
       search,
+      /** the page of results, from 1 */
+      page,
       doc: p.get('doc') ?? '',
       /** how many of the filters (kind, dates, place, language) are on */
       filters,
@@ -63,10 +71,12 @@ export function useGazetteSearch() {
         (prev) => {
           const next = new URLSearchParams(prev)
           for (const [k, v] of Object.entries(patch)) {
-            const s = Array.isArray(v) ? v.join(',') : (v ?? '')
+            const s = Array.isArray(v) ? v.join(',') : k === 'page' ? (Number(v) > 1 ? String(v) : '') : String(v ?? '')
             if (s) next.set(k, s)
             else next.delete(k)
           }
+          // another search starts on its first page
+          if (patch.page === undefined && SEARCH_KEYS.some((k) => k in patch)) next.delete('page')
           return next
         },
         { replace: !opts.push },
@@ -75,5 +85,17 @@ export function useGazetteSearch() {
   )
   /** Every search field cleared (the page language and `doc` stay). */
   const clear = useCallback(() => set({ q: '', no: '', from: '', to: '', kind: [], place: '', in: '', sort: '' }, { push: true }), [set])
-  return { ...state, set, clear }
+  /** The address of a page of this search (without the open gazette): what the pager's links point at. */
+  const pageHref = useCallback(
+    (page: number) => {
+      const next = new URLSearchParams(raw)
+      next.delete('doc')
+      if (page > 1) next.set('page', String(page))
+      else next.delete('page')
+      const qs = next.toString()
+      return qs ? `${pathname}?${qs}` : pathname
+    },
+    [raw, pathname],
+  )
+  return { ...state, set, clear, pageHref }
 }
