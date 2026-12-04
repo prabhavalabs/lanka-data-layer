@@ -1,5 +1,5 @@
 // The chart's lines: one aria-hidden SVG drawn from where the nodes really are, so it stays attached on resize and when a ministry opens.
-import { useCallback, useLayoutEffect, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useState, type RefObject } from 'react'
 
 type Path = { d: string; open: boolean }
 type Drawn = { w: number; h: number; paths: Path[] }
@@ -54,17 +54,30 @@ export function Connectors({ box }: { box: RefObject<HTMLDivElement | null> }) {
     setDrawn((prev) => (prev.w === next.w && prev.h === next.h && prev.paths.length === paths.length && prev.paths.every((p, i) => p.d === paths[i].d && p.open === paths[i].open) ? prev : next))
   }, [box])
 
-  // after every render (a node count or an open ministry changed) and whenever the box changes size (resize, panel growing)
+  // The parent's ref is attached after this child's layout effects run, so on the first commit `box.current` is still
+  // null here. Measure in the layout phase when it is there (no flash on later renders), and set up the observers in a
+  // passive effect, which runs once every ref is attached.
   useLayoutEffect(() => {
+    measure()
+  })
+  // whenever the box, a row or the open panel changes size, when a transition ends and when web fonts finish loading:
+  // rows can move without the box itself changing size
+  useEffect(() => {
     measure()
     const root = box.current
     if (!root) return
-    const ro = new ResizeObserver(measure)
+    const ro = new ResizeObserver(() => measure())
     ro.observe(root)
-    return () => ro.disconnect()
-  }, [box, measure])
-  useLayoutEffect(() => {
-    measure()
+    root.querySelectorAll('[data-conn="row"], [data-conn="panel"]').forEach((el) => ro.observe(el))
+    const onEnd = () => measure()
+    root.addEventListener('transitionend', onEnd)
+    let live = true
+    document.fonts?.ready.then(() => live && measure())
+    return () => {
+      live = false
+      ro.disconnect()
+      root.removeEventListener('transitionend', onEnd)
+    }
   })
 
   return (
