@@ -39,12 +39,12 @@ const shell: Namespace<'shell'> = {
     credits: 'நன்றியும் மூலங்களும்',
     archive: 'வர்த்தமானிக் காப்பகம் (GitHub)',
     status: 'நிலை',
+    glossary: 'சொற்களஞ்சியம்',
     legal: 'சட்டம்',
     terms: 'பயன்பாட்டு விதிமுறைகள்',
     privacy: 'தனியுரிமை',
     licensing: 'தரவு உரிமம்',
     takedown: 'நீக்கக் கோரிக்கைகள்',
-    allFresh: 'அனைத்து மூலங்களும் புதியவை',
     licenceLine: 'குறியீடு MIT · தரவு அந்தந்த மூலத்தின் உரிமத்தின் கீழ்',
   },
   palette: {

@@ -1,10 +1,11 @@
-import { CircleAlert, CircleCheck, CircleHelp, Languages, Mail } from 'lucide-react'
+import { CircleAlert, CircleCheck, CircleHelp, Mail } from 'lucide-react'
 import { useEffect, type ReactNode } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import { Link, useLocation } from 'react-router'
 import { Eyebrow } from '@/components/common/bits'
 import { Button } from '@/components/ui/button'
 import { ACKNOWLEDGE_BUSINESS_DAYS, ARCHIVE_URL, CONTACT_EMAIL, CONTACT_URL, CORRECTION_URL, GOVERNMENT_PRINTER_URL, LEGAL_UPDATED, LOG_RETENTION_DAYS, OPERATOR, PRIVACY_REQUEST_URL, REPLY_WORKING_DAYS } from '@/lib/legal'
+import { LegalLanguageNotice } from '@/features/i18n/LegalLanguageNotice'
 import { i18n, useLang } from '@/i18n'
 import { fmtDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -644,16 +645,8 @@ export default function Terms() {
         <div>
           <Eyebrow>{t('header.eyebrow')}</Eyebrow>
           <h1 className="t-h1 mt-5">{t('header.title')}</h1>
+          <LegalLanguageNotice className="mt-6 max-w-[56ch]" title={t('notice.title')} body={t('notice.body')} />
           <p className="t-lead mt-5 max-w-[56ch]">{t('header.lead')}</p>
-          {translated && (
-            <div role="note" className="mt-6 flex max-w-[56ch] gap-3 rounded-xl border border-[color-mix(in_oklab,var(--warn)_35%,var(--line))] bg-warn-soft p-4 text-[14px] leading-relaxed text-ink">
-              <Languages className="mt-0.5 size-4 shrink-0 text-warn" aria-hidden />
-              <div>
-                <div className="font-medium">{t('notice.title')}</div>
-                <p className="mt-1 text-ink2">{t('notice.body')}</p>
-              </div>
-            </div>
-          )}
         </div>
         <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-line bg-line lg:h-full lg:grid-rows-2">
           {[

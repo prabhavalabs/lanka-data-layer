@@ -5,6 +5,7 @@ import { CommandPaletteProvider } from '@/components/shell/CommandPalette'
 import { Footer } from '@/components/shell/Footer'
 import { TopNav } from '@/components/shell/TopNav'
 import { TooltipProvider } from '@/components/ui/tooltip'
+import { LanguageHint } from '@/features/i18n/LanguageHint'
 import { LangSync } from '@/i18n/LangSync'
 import { TranslationNote } from '@/i18n/notes'
 import { applyRouteDefaultTheme } from '@/lib/hooks'
@@ -20,6 +21,8 @@ const Developers = lazy(() => import('@/pages/Developers'))
 const SharedMap = lazy(() => import('@/pages/SharedMap'))
 const Credits = lazy(() => import('@/pages/Credits'))
 const Terms = lazy(() => import('@/pages/Terms'))
+const Status = lazy(() => import('@/pages/Status'))
+const Glossary = lazy(() => import('@/pages/Glossary'))
 const EmbedMap = lazy(() => import('@/pages/SharedMap').then((m) => ({ default: m.EmbedMap })))
 
 function PageFallback() {
@@ -47,6 +50,7 @@ function Shell() {
         {t('skipToContent')}
       </a>
       <TopNav overlay={pathname === '/' || immersive} />
+      <LanguageHint />
       <main id="main">
         <Suspense fallback={<PageFallback />}>
           <Outlet />
@@ -84,6 +88,8 @@ export function App() {
             <Route path="developers" element={<Developers />} />
             <Route path="credits" element={<Credits />} />
             <Route path="terms" element={<Terms />} />
+            <Route path="status" element={<Status />} />
+            <Route path="glossary" element={<Glossary />} />
             <Route path="takedown" element={<Navigate to="/terms#takedown" replace />} />
             <Route path="*" element={<Landing />} />
           </Route>

@@ -14,5 +14,7 @@ import terms from './terms'
 import developers from './developers'
 import shared from './shared'
 import inspector from './inspector'
+import status from './status'
+import i18n from './i18n'
 
-export default { common, shell, landing, explore, workspace, catalogue, dataset, area, government, govdetail, gazettes, credits, terms, developers, shared, inspector }
+export default { common, shell, landing, explore, workspace, catalogue, dataset, area, government, govdetail, gazettes, credits, terms, developers, shared, inspector, status, i18n }

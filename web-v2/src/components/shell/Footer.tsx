@@ -4,12 +4,13 @@ import { Logo } from '@/components/common/bits'
 import { ARCHIVE_URL } from '@/lib/legal'
 import { FooterSkyline } from './FooterSkyline'
 import { LanguageLinks } from './LanguageSwitcher'
+import { StatusPill } from './StatusPill'
 
 // heading key, then [label key, href]: keys are under `footer.` in the shell namespace
 const COLS = [
   { h: 'product', links: [['exploreMap', '/explore'], ['areaProfiles', '/area/LK11'], ['dataCatalogue', '/data'], ['indicators', '/explore']] },
   { h: 'developers', links: [['restApi', '/developers#rest'], ['mcpServer', '/developers#mcp'], ['cli', '/developers#cli'], ['bulkDownloads', '/data']] },
-  { h: 'project', links: [['method', '/developers'], ['credits', '/credits'], ['archive', ARCHIVE_URL], ['status', '/data']] },
+  { h: 'project', links: [['method', '/developers'], ['credits', '/credits'], ['archive', ARCHIVE_URL], ['status', '/status'], ['glossary', '/glossary']] },
   { h: 'legal', links: [['terms', '/terms'], ['privacy', '/terms#privacy'], ['licensing', '/terms#licensing'], ['takedown', '/terms#takedown']] },
 ] as const
 
@@ -57,10 +58,7 @@ export function Footer() {
         </div>
         <div className="mt-12 flex flex-col gap-3 border-t border-line pt-5 font-mono text-[11px] text-ink3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="size-1.5 rounded-full bg-ok" /> {t('footer.allFresh')}
-            </span>
-            <span>data_version 20261118.1</span>
+            <StatusPill />
             <span>7.8731°N 80.7718°E</span>
           </div>
           <LanguageLinks className="font-sans" />
