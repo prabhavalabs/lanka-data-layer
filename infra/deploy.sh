@@ -122,8 +122,12 @@ build_image() {
 # been changed yet) when one is missing, with the way out spelled out.
 pull_images() (
   local sha=$1 name
+  # A plain assignment, not a `VAR=x source` prefix: bash discards a prefix
+  # assignment when `source` returns, and compose.sh's functions read it later.
+  # shellcheck disable=SC2034  # read by the sourced compose.sh
+  ENV_FILE=$V2_ENV
   # shellcheck source=v2/compose.sh
-  ENV_FILE=$V2_ENV source "$REPO_DIR/infra/v2/compose.sh"
+  source "$REPO_DIR/infra/v2/compose.sh"
   registry_auth
   for name in lanka lanka-worker lanka-tools; do
     log "pulling $GHCR/$name:$sha"
