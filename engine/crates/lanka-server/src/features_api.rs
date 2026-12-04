@@ -537,11 +537,10 @@ async fn pmtiles_file(
 ) -> ApiResult {
     let not_found = || ApiError::new(StatusCode::NOT_FOUND, "not_found: no such tileset file");
     let sha16 = file.strip_suffix(".pmtiles").ok_or_else(not_found)?;
-    if !(sha16.len() == 16 && sha16.bytes().all(|b| b.is_ascii_hexdigit()))
-        || !tileset
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    {
+    let safe_name = tileset
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if !(sha16.len() == 16 && sha16.bytes().all(|b| b.is_ascii_hexdigit()) && safe_name) {
         return Err(not_found());
     }
     let path = store_root(&st).join("tiles").join(&tileset).join(&file);

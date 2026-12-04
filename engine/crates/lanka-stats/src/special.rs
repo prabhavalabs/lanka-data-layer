@@ -309,7 +309,7 @@ pub fn t_ppf(p: f64, df: f64) -> f64 {
         }
         let step = f / pdf(t);
         let mut next = t + step;
-        if !(next > lo && next < hi) || !next.is_finite() {
+        if !(next > lo && next < hi && next.is_finite()) {
             next = 0.5 * (lo + hi);
         }
         if fabs(next - t) <= 4.0 * f64::EPSILON * fabs(t) {

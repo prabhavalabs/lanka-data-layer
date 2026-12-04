@@ -324,7 +324,7 @@ fn official_publisher(publisher: &str, country: &str) -> bool {
     let names_intl = international.iter().any(|k| p.contains(k));
     // "UN OCHA (data from Survey Department …)" and nuuuwan mirrors of
     // government tables carry official figures.
-    (mirrored && names_public) || (names_public && !names_intl)
+    names_public && (mirrored || !names_intl)
 }
 
 #[derive(Debug, Clone)]
