@@ -1,0 +1,105 @@
+// The row under the strip: previous and next gazette, the date, Today; and the zoom controls.
+import { ChevronDown, ChevronLeft, ChevronRight, Minus, Plus } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { cn } from '@/lib/utils'
+import { fmtDay, type MergedTerm } from '../shared'
+import type { View, Zoom } from '../state'
+import { ZOOM_LABEL, ZOOMS } from './scale'
+
+export type ToolbarProps = {
+  mode: View
+  /** the date shown in date mode */
+  shown: string
+  from?: string
+  to?: string
+  today: string
+  /** the zoom level in the URL */
+  zoom: Zoom
+  /** true while a compare span is being shown zoomed in to fit */
+  fitted: boolean
+  terms: MergedTerm[]
+  /** the phone folds [-] and [+] into the menu */
+  compact: boolean
+  onStep(dir: 1 | -1): void
+  onToday(): void
+  onZoomBy(dir: 1 | -1): void
+  onZoomTo(zoom: Zoom): void
+  onTerm(term: MergedTerm): void
+}
+
+const termYears = (t: MergedTerm) => `${t.from.slice(0, 4)} to ${t.to ? t.to.slice(0, 4) : 'today'}`
+
+export function Toolbar({ mode, shown, from, to, today, zoom, fitted, terms, compact, onStep, onToday, onZoomBy, onZoomTo, onTerm }: ToolbarProps) {
+  const at = ZOOMS.indexOf(zoom)
+  const touch = 'max-sm:h-11 max-sm:min-w-11'
+  return (
+    <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      {mode === 'date' ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <div className="inline-flex items-center overflow-hidden rounded-lg border border-line2 bg-bg2 text-sm">
+            <Button type="button" variant="ghost" size="icon" onClick={() => onStep(-1)} aria-label="Previous gazette" className={cn('rounded-none', 'max-sm:size-11')}>
+              <ChevronLeft className="size-4" />
+            </Button>
+            <span className="t-num min-w-28 border-x border-line2 px-3 py-2 text-center font-semibold text-brand-ink" aria-live="polite">
+              {fmtDay(shown)}
+            </span>
+            <Button type="button" variant="ghost" size="icon" onClick={() => onStep(1)} aria-label="Next gazette" className={cn('rounded-none', 'max-sm:size-11')}>
+              <ChevronRight className="size-4" />
+            </Button>
+          </div>
+          <Button type="button" variant="ghost" size="sm" className={touch} onClick={onToday} disabled={shown === today}>
+            Today
+          </Button>
+        </div>
+      ) : mode === 'compare' && from && to ? (
+        <p className="t-num text-sm text-ink2" aria-live="polite">
+          <span className="font-semibold text-brand-ink">A</span> {fmtDay(from)} <span aria-hidden>→</span>
+          <span className="sr-only">to</span> <span className="font-semibold text-brand-ink">B</span> {fmtDay(to)}
+        </p>
+      ) : (
+        <span />
+      )}
+      <div className="flex items-center gap-1.5">
+        {!compact && (
+          <Button type="button" variant="outline" size="icon-sm" aria-label="Zoom out" disabled={at <= 0 && !fitted} onClick={() => onZoomBy(-1)}>
+            <Minus className="size-4" />
+          </Button>
+        )}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="outline" size="sm" className={cn('gap-1.5', touch)} aria-label={`Zoom: ${ZOOM_LABEL[zoom]}${fitted ? ', fitted to the span' : ''}`}>
+              {fitted ? 'Fitted to span' : ZOOM_LABEL[zoom]}
+              <ChevronDown className="size-3.5 text-ink3" aria-hidden />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="max-h-[min(70vh,420px)] overflow-y-auto">
+            <DropdownMenuRadioGroup value={zoom} onValueChange={(v) => onZoomTo(v as Zoom)}>
+              {ZOOMS.map((z) => (
+                <DropdownMenuRadioItem key={z} value={z}>
+                  {ZOOM_LABEL[z]}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+            {terms.length > 0 && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuLabel>Go to a term</DropdownMenuLabel>
+                {[...terms].reverse().map((t) => (
+                  <DropdownMenuItem key={`${t.person_key}-${t.from}`} onSelect={() => onTerm(t)}>
+                    {t.short_name}, {termYears(t)}
+                  </DropdownMenuItem>
+                ))}
+              </>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+        {!compact && (
+          <Button type="button" variant="outline" size="icon-sm" aria-label="Zoom in" disabled={at >= ZOOMS.length - 1 && !fitted} onClick={() => onZoomBy(1)}>
+            <Plus className="size-4" />
+          </Button>
+        )}
+      </div>
+    </div>
+  )
+}
