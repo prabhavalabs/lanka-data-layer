@@ -1,7 +1,7 @@
 // Gazette search: `/v2/gazettes`, `/v2/gazettes/meta`, the Atom feed and the QR code of a feed link.
 // Shapes were read from the production API on 2026-12-04. When the engine is unreachable every read falls back to the
 // bundled sample in `src/mocks/gazettes.ts` and says so through `sample`, so the page can mark it.
-import { infiniteQueryOptions, keepPreviousData, queryOptions, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, queryOptions, useQuery } from '@tanstack/react-query'
 import type { Trilingual } from '@/i18n/localized'
 import { mockGazettes } from '@/mocks/gazettes'
 import { absoluteApiUrl, apiAvailable, apiUrl, ApiError, getJson } from './http'
@@ -57,6 +57,13 @@ export type SearchPage = {
   detected: { number: string | null; place: string | null; script: 'latn' | 'sinh' | 'taml' }
   exact: Gazette | null
   items: Gazette[]
+  /** the page these items are, from 1 */
+  page: number
+  /** how many pages of `page_size` there are (at least 1); never more than the first 5,000 results hold */
+  pages: number
+  /** more results than the 5,000 that can be paged: `pages` stops there, `total` does not */
+  pages_capped: boolean
+  page_size: number
   next_cursor: string | null
   facets: { kind: { id: string; count: number }[]; year: { id: number; count: number }[]; language: { id: string; count: number }[] }
   place: { input: string; units: { pcode: string; level: number; name_en: string; name_si?: string | null; name_ta?: string | null }[]; terms: string[] } | null
@@ -92,10 +99,28 @@ const filled = (p: GazetteParams): Raw => ({
   in: p.in || undefined,
 })
 
+/** Results on a page of the search. */
+export const PAGE_SIZE = 20
+/** The engine pages the first 5,000 results of a search and no further. */
+export const MAX_WINDOW = 5000
+
+/** What an engine from before `page` leaves out, worked out from the total. */
+type Unpaged = Omit<SearchPage, 'page' | 'pages' | 'pages_capped' | 'page_size'> & Partial<Pick<SearchPage, 'page' | 'pages' | 'pages_capped' | 'page_size'>>
+function paged(r: Unpaged, page: number, limit: number): SearchPage {
+  const all = Math.ceil(r.total / limit)
+  const reach = Math.floor(MAX_WINDOW / limit)
+  return { ...r, page: r.page ?? page, pages: r.pages ?? Math.min(Math.max(all, 1), reach), pages_capped: r.pages_capped ?? all > reach, page_size: r.page_size ?? limit }
+}
+
 async function readSearch(params: Raw, signal?: AbortSignal): Promise<Sampled<SearchPage>> {
+  const page = Number(params.page) || 1
+  const limit = Number(params.limit) || PAGE_SIZE
   if (await apiAvailable()) {
     try {
-      return { ...(await getJson<SearchPage>('/v2/gazettes', params, { signal })), sample: false }
+      let r = await getJson<Unpaged>('/v2/gazettes', params, { signal })
+      // an engine from before `page` ignores it and answers with the first page: ask again by its cursor
+      if (r.page === undefined && page > 1) r = await getJson<Unpaged>('/v2/gazettes', { ...params, page: undefined, cursor: `c${(page - 1) * limit}` }, { signal })
+      return { ...paged(r, page, limit), sample: false }
     } catch (e) {
       if (e instanceof ApiError || (e instanceof DOMException && e.name === 'AbortError')) throw e
       // the network failed after the probe said yes: fall through to the sample
@@ -107,13 +132,17 @@ async function readSearch(params: Raw, signal?: AbortSignal): Promise<Sampled<Se
 const MINUTE = 60 * 1000
 const retry = (n: number, e: unknown) => !(e instanceof ApiError && e.status < 500) && n < 1
 
-/** Pages of 20, by cursor. `params` null (an invalid search) keeps the query off. */
-export const gazetteSearchQuery = (params: GazetteParams | null, limit = 20) =>
-  infiniteQueryOptions({
-    queryKey: ['gazettes', 'search', params && [filled(params), params.sort], limit],
-    queryFn: ({ pageParam, signal }) => readSearch({ ...filled(params!), sort: params!.sort || undefined, cursor: pageParam || undefined, limit }, signal),
-    initialPageParam: '',
-    getNextPageParam: (last) => last.next_cursor ?? undefined,
+/** The engine said there is no such page of this search (a 400 that names the last page). */
+export const isNoSuchPage = (e: unknown) => e instanceof ApiError && e.status === 400 && /\bpage -?\d+:/.test(`${e.message} ${e.problem?.detail ?? ''}`)
+
+/**
+ * One page of 20, by number. `params` null (an invalid search) keeps the query off. While another page (or another
+ * search) loads, the one on screen stays (`isPlaceholderData`).
+ */
+export const gazetteSearchQuery = (params: GazetteParams | null, page = 1, limit = PAGE_SIZE) =>
+  queryOptions({
+    queryKey: ['gazettes', 'search', params && [filled(params), params.sort], page, limit],
+    queryFn: ({ signal }) => readSearch({ ...filled(params!), sort: params!.sort || undefined, page: page > 1 ? page : undefined, limit }, signal),
     enabled: params !== null,
     placeholderData: keepPreviousData,
     staleTime: 5 * MINUTE,

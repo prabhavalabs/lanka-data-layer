@@ -103,7 +103,11 @@ pub struct SearchParams {
     pub lang: Option<String>,
     /// `new`, `old` or `best` (default `best` with `q`, else `new`).
     pub sort: Option<String>,
-    /// From `next_cursor` of the previous page.
+    /// Page number, from 1 (default 1), of pages of `limit` results. Not with
+    /// `cursor`. A page past the last one (`pages` of the response) is a 400.
+    pub page: Option<i64>,
+    /// From `next_cursor` of the previous page: the older way to page, kept
+    /// for clients that use it. Not with `page`.
     pub cursor: Option<String>,
     /// 1 to 50 (default 20).
     pub limit: Option<i64>,
@@ -133,6 +137,8 @@ pub struct Search {
     pub sort: Sort,
     pub offset: i64,
     pub limit: i64,
+    /// The page that was asked for by number (`page=`), which must exist.
+    pub page: Option<i64>,
 }
 
 #[derive(Debug, Clone)]
@@ -306,8 +312,23 @@ pub fn validate(p: &SearchParams) -> CoreResult<Search> {
     if !(1..=MAX_LIMIT).contains(&limit) {
         return bad(format!("limit {limit}: expected 1–{MAX_LIMIT}"));
     }
-    let offset = match clean_opt(p.cursor.as_deref()) {
-        None => 0,
+    let cursor = clean_opt(p.cursor.as_deref());
+    if p.page.is_some() && cursor.is_some() {
+        return bad("page and cursor: give one of them, not both");
+    }
+    if let Some(n) = p.page {
+        let last = MAX_WINDOW / limit;
+        if n < 1 {
+            return bad(format!("page {n}: pages are numbered from 1"));
+        }
+        if n > last {
+            return bad(format!(
+                "page {n}: only the first {MAX_WINDOW} results can be paged ({last} pages of {limit}); narrow the search"
+            ));
+        }
+    }
+    let offset = match cursor {
+        None => p.page.map_or(0, |n| (n - 1) * limit),
         Some(c) => c
             .strip_prefix('c')
             .and_then(|n| n.parse::<i64>().ok())
@@ -334,7 +355,16 @@ pub fn validate(p: &SearchParams) -> CoreResult<Search> {
         sort,
         offset,
         limit,
+        page: p.page,
     })
+}
+
+/// `(pages, pages_capped)` of `total` results in pages of `limit`: at least
+/// one page, and never more than fit in the first [`MAX_WINDOW`] results.
+pub fn page_count(total: i64, limit: i64) -> (i64, bool) {
+    let all = (total.max(0) + limit - 1) / limit;
+    let reachable = MAX_WINDOW / limit;
+    (all.clamp(1, reachable), all > reachable)
 }
 
 // ── place expansion ────────────────────────────────────────────────────────
@@ -641,6 +671,15 @@ pub struct SearchPage {
     /// The gazette when `no` names exactly one.
     pub exact: Option<Gazette>,
     pub items: Vec<Gazette>,
+    /// The page these items are, from 1.
+    pub page: i64,
+    /// How many pages of `limit` there are (at least 1): what `page` accepts.
+    pub pages: i64,
+    /// True when there are more results than the first 5,000 that can be
+    /// paged: `pages` stops there, `total` does not.
+    pub pages_capped: bool,
+    /// Results on a full page (the `limit` in use).
+    pub page_size: i64,
     pub next_cursor: Option<String>,
     /// Counts over every match, not only this page.
     pub facets: Facets,
@@ -1103,6 +1142,17 @@ pub async fn search(pool: &PgPool, scheme: &str, s: &Search, feed: bool) -> Core
         None
     };
     let next = offset + limit;
+    let (pages, pages_capped) = if feed {
+        (1, false)
+    } else {
+        page_count(row.total, limit)
+    };
+    if let Some(n) = s.page.filter(|n| !feed && *n > pages) {
+        return bad(format!(
+            "page {n}: this search has {pages} page{} of {limit}",
+            if pages == 1 { "" } else { "s" }
+        ));
+    }
     Ok(SearchPage {
         total: row.total,
         total_is_estimate: false,
@@ -1114,6 +1164,10 @@ pub async fn search(pool: &PgPool, scheme: &str, s: &Search, feed: bool) -> Core
         },
         exact,
         items,
+        page: offset / limit + 1,
+        pages,
+        pages_capped,
+        page_size: limit,
         next_cursor: (!feed && next < row.total && next < MAX_WINDOW).then(|| format!("c{next}")),
         facets: Facets {
             kind: row.kinds.0,
@@ -1269,6 +1323,7 @@ pub async fn get_gazette(pool: &PgPool, raw: &str) -> CoreResult<Option<GazetteD
         sort: Sort::New,
         offset: 0,
         limit: 1,
+        page: None,
     };
     let g = gazette(row.hit.0, &s, false);
     let restricted = g.restricted;
@@ -1548,6 +1603,17 @@ mod tests {
                 x.limit = Some(50);
                 x.cursor = Some("c4960".into());
             }),
+            p(|x| x.page = Some(0)),
+            p(|x| x.page = Some(-1)),
+            p(|x| x.page = Some(251)),
+            p(|x| {
+                x.limit = Some(50);
+                x.page = Some(101);
+            }),
+            p(|x| {
+                x.page = Some(2);
+                x.cursor = Some("c20".into());
+            }),
         ] {
             assert!(matches!(bad, Err(CoreError::BadRequest(_))));
         }
@@ -1569,6 +1635,44 @@ mod tests {
             )
         );
         assert_eq!(p(|_| {}).expect("valid").sort, Sort::New);
+    }
+
+    #[test]
+    fn a_page_number_is_an_offset_inside_the_window() {
+        let s = p(|x| x.page = Some(1)).expect("valid");
+        assert_eq!((s.offset, s.limit, s.page), (0, 20, Some(1)));
+        let s = p(|x| x.page = Some(6)).expect("valid");
+        assert_eq!(s.offset, 100);
+        // the last page the window holds: 250 pages of 20, 100 pages of 50
+        assert_eq!(p(|x| x.page = Some(250)).expect("valid").offset, 4980);
+        let s = p(|x| {
+            x.limit = Some(50);
+            x.page = Some(100);
+        })
+        .expect("valid");
+        assert_eq!(s.offset, 4950);
+        // a cursor alone still pages, and asks for no page by number
+        let s = p(|x| x.cursor = Some("c40".into())).expect("valid");
+        assert_eq!((s.offset, s.page), (40, None));
+        let Err(CoreError::BadRequest(m)) = p(|x| x.page = Some(251)) else {
+            panic!("page 251 is past the window");
+        };
+        assert!(m.contains("250 pages of 20"), "{m}");
+    }
+
+    #[test]
+    fn pages_are_counted_and_capped_at_the_window() {
+        assert_eq!(page_count(0, 20), (1, false));
+        assert_eq!(page_count(1, 20), (1, false));
+        assert_eq!(page_count(20, 20), (1, false));
+        assert_eq!(page_count(21, 20), (2, false));
+        assert_eq!(page_count(203, 20), (11, false));
+        assert_eq!(page_count(5000, 20), (250, false));
+        assert_eq!(page_count(5001, 20), (250, true));
+        assert_eq!(page_count(12_000, 50), (100, true));
+        // 5,000 results in pages of 30: the 167th page would pass the window
+        assert_eq!(page_count(5000, 30), (166, true));
+        assert_eq!(page_count(4980, 30), (166, false));
     }
 
     #[test]
