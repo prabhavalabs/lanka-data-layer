@@ -1,10 +1,10 @@
-// The answer at the top of the page, in one sentence. STUB (wave 1, agent E): the real sentence variants, stamps and president card.
+// The answer at the top of the page, in one sentence (design spec section 3): counts, the President, the gazette, and a stamp for each.
 import type { Instrument, PersonRef, Structure } from '@/api/civic'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { PresidentAvatar } from './PresidentAvatar'
 import { PresidentCard } from './PresidentCard'
-import { fmtDay, StateBox, verbFor, type MergedTerm } from './shared'
+import { fmtDay, GazetteStamp, StateBox, verbFor, type MergedTerm } from './shared'
 
 export type EraReadoutProps = {
   at: string
@@ -29,7 +29,9 @@ export type EraReadoutProps = {
   onRetry?(): void
 }
 
-export function EraReadout({ at, today, structure, term, state, earliest, onGo, instruments = [], onShowTerm, onCompareTerm, onRetry, pendingChanges }: EraReadoutProps) {
+const noop = () => {}
+
+export function EraReadout({ at, today, structure, term, primeMinister, state, earliest, onGo, instruments = [], onShowTerm, onCompareTerm, onRetry, pendingChanges, sample }: EraReadoutProps) {
   if (state === 'loading')
     return (
       <div className="mt-6 flex items-start gap-4" aria-busy aria-label="Loading">
@@ -67,27 +69,75 @@ export function EraReadout({ at, today, structure, term, state, earliest, onGo, 
         </StateBox>
       </div>
     )
+
+  // while the next day loads the previous result stays on screen: say what it is about, so the sentence is true and is announced once
+  const shown = structure.at && structure.at !== at ? structure.at : at
   const ministries = structure.portfolios.length
   const institutions = structure.portfolios.reduce((n, p) => n + p.institutions.length, 0)
+  const acting = !!term && term.basis !== 'acting' ? !!term.acting_from && shown >= term.acting_from && (term.acting_to === null || shown < term.acting_to) : term?.basis === 'acting'
+  const office = acting ? 'Acting President' : 'President'
+  const since = acting && term?.acting_from ? term.acting_from : term?.from
+  const until = acting && term?.acting_to ? term.acting_to : term?.to
+  const ongoing = !until
   const name = term && (
-    <PresidentCard term={term} instruments={instruments} onShowTerm={onShowTerm ?? (() => {})} onCompareTerm={onCompareTerm ?? (() => {})}>
-      <span className="font-semibold text-ink">{term.name}</span>
+    <PresidentCard term={term} instruments={instruments} onShowTerm={onShowTerm ?? noop} onCompareTerm={onCompareTerm ?? noop}>
+      <button type="button" className="link-draw pressable rounded-sm font-semibold text-ink">
+        {term.name}
+      </button>
     </PresidentCard>
   )
+  const gazette = <GazetteStamp docId={structure.instrument.doc_id} number={structure.instrument.number} />
+
   return (
-    <div className="mt-6 flex items-start gap-4" aria-live="polite" aria-atomic="true">
-      {term && <PresidentAvatar person={term} size={56} className="max-sm:size-10" />}
-      <div className="min-w-0">
-        <p className="t-lead max-w-[62ch] text-ink">
-          On {fmtDay(at)} the government {verbFor(at, today)} <strong className="font-semibold">{ministries} ministries</strong> in charge of <strong className="font-semibold">{institutions} institutions</strong>
-          {name && <>, as set out by President {name}</>}.
+    <div className="mt-6 grid grid-cols-[auto_1fr] items-start gap-x-3 gap-y-2 sm:gap-x-4" aria-live="polite" aria-atomic="true">
+      {term && <PresidentAvatar person={term} size={56} className="size-10! sm:size-14!" />}
+      <p className={`t-lead max-w-[62ch] text-ink ${term ? '' : 'col-span-2'}`}>
+        On <span className="t-num">{fmtDay(shown)}</span> the government {verbFor(shown, today)}{' '}
+        <strong key={`m${ministries}`} className="t-num font-semibold motion-safe:animate-in motion-safe:fade-in motion-safe:duration-200">
+          {ministries} {ministries === 1 ? 'ministry' : 'ministries'}
+        </strong>{' '}
+        in charge of{' '}
+        <strong key={`i${institutions}`} className="t-num font-semibold motion-safe:animate-in motion-safe:fade-in motion-safe:duration-200">
+          {institutions} {institutions === 1 ? 'institution' : 'institutions'}
+        </strong>
+        , as set out by {term ? <>{office} {name}</> : 'the President'} in {gazette}.
+        {sample && <span className="text-ink2"> (sample values; the live record is not reachable)</span>}
+      </p>
+      <div className="col-span-2 flex flex-wrap items-center justify-between gap-x-6 gap-y-1 sm:col-span-1 sm:col-start-2">
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-ink2">
+          {term && (
+            <>
+              <span>
+                {office} {ongoing ? 'since' : 'from'} <span className="t-num">{fmtDay(since)}</span>
+                {!ongoing && (
+                  <>
+                    {' '}
+                    to <span className="t-num">{fmtDay(until)}</span>
+                  </>
+                )}
+              </span>
+              {!acting && term.evidence && <GazetteStamp docId={term.evidence.doc_id} number={term.evidence.number} page={term.evidence.page} />}
+            </>
+          )}
+          {primeMinister && (
+            <span>
+              {term && <span aria-hidden>· </span>}
+              <span className="max-sm:hidden">Prime Minister {primeMinister.name}</span>
+              <span className="sm:hidden">PM {primeMinister.short_name}</span>
+            </span>
+          )}
+          {pendingChanges > 0 && (
+            <button
+              type="button"
+              className="link-draw rounded-sm text-warn"
+              // INTEGRATION: the later-changes Alert in Structure.tsx needs id="later-changes" for this to land on it
+              onClick={() => document.getElementById('later-changes')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+            >
+              {pendingChanges} later {pendingChanges === 1 ? 'change' : 'changes'} not included yet.
+            </button>
+          )}
         </p>
-        {pendingChanges > 0 && (
-          <p className="mt-2 text-sm text-ink2">
-            {pendingChanges} later {pendingChanges === 1 ? 'change' : 'changes'} not included yet.
-          </p>
-        )}
-        <Button variant="ghost" size="sm" className="mt-2 -ml-2.5" asChild>
+        <Button variant="ghost" size="sm" className="-ml-2.5 sm:ml-0" asChild>
           <a href="#about">About this data</a>
         </Button>
       </div>
