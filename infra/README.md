@@ -1,5 +1,10 @@
 # Deployment
 
+> The v2 platform (engine, database, web-v2 at the main domain) has its own runbook:
+> [docs/architecture-v2/07-operations.md section 9](../docs/architecture-v2/07-operations.md#9-production-runbook-the-shared-vps).
+> `deploy.sh` below now deploys both; `nginx/lanka-data-layer.conf` is the old v1-only vhost,
+> replaced by `v2/nginx/lanka-data-layer.vhost.conf`.
+
 Production runs on a single VPS behind the host nginx, at
 https://lanka-data-layer.prabhavalabs.com.
 

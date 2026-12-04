@@ -1,0 +1,39 @@
+# Production overrides for the shared Hetzner VPS (about 15 GB RAM, 8 vCPU,
+# ~20 other projects on it). Layered over docker-compose.yml by
+# infra/v2/compose.sh when LANKA_PROD=1 is set in /etc/lanka/v2.env:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml ...
+#
+# Memory ceilings (hard limits; typical use is a fraction of them):
+#   db 3 GB  +  serve 768 MB (x2 for the minute a blue/green switch overlaps)
+#   +  worker 2 GB  +  tools 1.5 GB  =  7.3 GB worst case, ~2.5 GB typical.
+# PostgreSQL inside the db limit: shared_buffers 1 GB, effective_cache_size
+# 3 GB, maintenance_work_mem 256 MB (postgres/postgresql.prod.conf).
+#
+# Ports stay on 127.0.0.1 (set in the base file); nothing here publishes more.
+services:
+  db:
+    volumes:
+      - ./postgres/postgresql.prod.conf:/etc/postgresql/override.conf:ro
+    shm_size: 512m
+    deploy:
+      resources:
+        limits: { memory: 3g, cpus: "4" }
+
+  serve:
+    deploy:
+      resources:
+        limits: { memory: 768m, cpus: "2" }
+
+  serve-green:
+    deploy:
+      resources:
+        limits: { memory: 768m, cpus: "2" }
+
+  worker:
+    environment:
+      # four concurrent jobs are too many for a shared 8-core host
+      LANKA_WORKER_SLOTS: ${LANKA_WORKER_SLOTS:-2}
+    deploy:
+      resources:
+        limits: { memory: 2g, cpus: "3" }
