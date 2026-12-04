@@ -15,6 +15,7 @@ import { L, useLocalizedText } from '@/i18n/localized'
 import { useTheme, type Theme } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 import { HolderLine } from '@/features/people/shared'
+import { MinistryPlaces } from './sheet/MinistryPlaces'
 import { peopleCount, PeopleTab } from './sheet/PeopleTab'
 import { fmtDay, GazetteStamp, KIND_PLAIN, KindDot, Mark, StateBox } from './shared'
 
@@ -243,6 +244,7 @@ export function MinistrySheet({ portfolioKey, structure, at, onClose, onEntity, 
       {p ? (
         <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} className="min-h-0 flex-1 gap-0">
           <div className="shrink-0 px-5 pb-1 sm:px-6">
+            <MinistryPlaces familyKey={p.family_key} />
             <TabsList className={cn('h-10 w-full max-sm:flex max-sm:h-11 max-sm:justify-start max-sm:overflow-x-auto max-sm:no-scrollbar', p.holder_state ? 'sm:grid sm:grid-cols-4' : 'sm:grid sm:grid-cols-3')}>
               <TabsTrigger value="institutions" className="text-[13px] max-sm:shrink-0 max-sm:px-3">
                 {t('ministry.tabs.institutions')} <span className="t-num text-ink3">{fmtInt(p.institutions.length)}</span>

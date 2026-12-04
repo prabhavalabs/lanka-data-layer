@@ -147,6 +147,10 @@ pub fn schedule_from_env() -> Option<NaiveTime> {
 /// Extracts proven per run (each proof reruns a connector's extraction).
 const PROVE_PER_RUN: usize = 5;
 
+/// How far back the daily job reads Governor and Chief Secretary notices: a
+/// gazette can be published weeks after the day it takes effect.
+const PLACE_OFFICE_DAYS: i64 = 60;
+
 /// What one collection's run reports: the JSON, how many PDFs failed to
 /// mirror, and the first error.
 struct CollectionRun {
@@ -213,6 +217,38 @@ async fn run_collection(
         None => None,
     };
 
+    // government linked to places (13 §2.5): the issuing body of the new
+    // gazettes and the Governor and Chief Secretary notices among them, read
+    // while their text is still on the server. Derived data: a failure here
+    // must not stop the archive, the next run (or the CLI) derives it again.
+    let places: Option<Result<Value>> = if collection == DEFAULT_COLLECTION {
+        Some(
+            async {
+                use crate::civic::place_run;
+                let issuers = place_run::issuers(pool, false).await?;
+                let since =
+                    chrono::Utc::now().date_naive() - chrono::Duration::days(PLACE_OFFICE_DAYS);
+                let rows = place_run::extract(
+                    pool,
+                    store,
+                    &place_run::ExtractOptions {
+                        doc: None,
+                        since: Some(since),
+                    },
+                )
+                .await?;
+                let built = place_run::build(pool).await?;
+                Ok(json!({
+                    "issuers_derived": issuers.derived, "office_rows": rows.rows,
+                    "office_rows_waiting": built.rows_waiting, "tenures": built.tenures,
+                }))
+            }
+            .await,
+        )
+    } else {
+        None
+    };
+
     let mut opts = MirrorOptions::new(dir);
     opts.github_repo = repo.to_owned();
     opts.token = Some(cfg.token.clone());
@@ -221,6 +257,14 @@ async fn run_collection(
         .context("mirror")?;
 
     let mut out = json!({ "harvest": h, "text": t, "mirror": m });
+    match places {
+        None => {}
+        Some(Ok(p)) => out["places"] = p,
+        Some(Err(e)) => {
+            tracing::warn!(error = %format!("{e:#}"), "government-to-places derivation failed");
+            out["places"] = json!({ "error": format!("{e:#}") });
+        }
+    }
     match &ex {
         Some(Ok(ex)) => {
             out["excerpts"] = json!({

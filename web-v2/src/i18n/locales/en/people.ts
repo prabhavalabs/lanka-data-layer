@@ -82,6 +82,12 @@ const people = {
     contested: 'The gazette records this appointment. A court later ruled on the events around it.',
     courtRuling: 'Court ruling',
   },
+  places: {
+    title: 'Offices of a place',
+    note: 'Provincial offices this person held, as the Presidential Secretariat gazettes print them.',
+    startUnknown: 'start not in the archive',
+    office: { governor: 'Governor', chief_secretary: 'Chief Secretary' },
+  },
   gap: {
     minister: 'No minister on record for {{duration}}',
     other: 'No {{office}} on record for {{duration}}',
