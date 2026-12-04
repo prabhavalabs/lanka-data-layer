@@ -198,6 +198,15 @@ const gazettes: Namespace<'gazettes'> = {
     official: 'නිල පිටපත, documents.gov.lk හි',
     usedOnGovernment: 'රජය පිටුවේ භාවිත කර ඇත',
     report: 'වැරැද්දක් වාර්තා කරන්න',
+    integrity: 'චෙක්සම්',
+    integrityNote: 'සෑම PDF එකකම SHA-256. ඔබ බාගත කළ ගොනුව එයම බව තහවුරු කිරීමට එය සසඳන්න.',
+    sha256: 'SHA-256',
+    shaShown: '{{head}}…{{tail}}',
+    shaCopy: '{{language}} PDF එකේ SHA-256 පිටපත් කරන්න',
+    shaCopied: 'SHA-256 පිටපත් කළා',
+    shaNone: 'තවම ගණනය කර නැත',
+    excerpt: 'පාඨයේ ආරම්භය',
+    excerptNote: 'සරල පාඨයක් ලෙස පළමු අක්ෂර 1,500 පමණ. නිල පිටපත PDF එකයි.',
   },
 }
 

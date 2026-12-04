@@ -1818,6 +1818,7 @@ mod tests {
             "/v2/units/{pcode}/geometry",
             "/v2/gazettes",
             "/v2/gazettes/meta",
+            "/v2/gazettes/{doc_id}",
             "/v2/gazettes/feed.atom",
             "/v2/qr.svg",
         ] {

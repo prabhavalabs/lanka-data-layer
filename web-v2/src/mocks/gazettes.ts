@@ -1,7 +1,7 @@
 // SAMPLE DATA for the gazette search, used while the engine is not reachable. Real gazette numbers, dates and titles
 // (a dozen rows read from the production archive on 2026-12-04); the excerpts are short passages of the printed text.
 // `src/api/gazettes.ts` flags everything this file returns as `sample`, and the page marks it.
-import type { FileLang, Gazette, GazetteFile, GazetteMeta, PlaceOption, SearchPage, Snippet } from '@/api/gazettes'
+import type { FileLang, Gazette, GazetteFile, GazetteFileFull, GazetteMeta, PlaceOption, SearchPage, Snippet } from '@/api/gazettes'
 
 const GH = 'https://github.com/lanka-data-layer/archive-gazettes/releases/download'
 const file = (id: string, lang: FileLang, pages: number, bytes: number, host: 'github' | 'local' = 'github', month = '2026-11'): GazetteFile => ({
@@ -154,4 +154,22 @@ const places = (): PlaceOption[] => [
   { pcode: 'LK1224', level: 3, name: { en: 'Gampaha', si: 'ගම්පහ', ta: 'கம்பகா' } },
 ]
 
-export const mockGazettes = { search, meta, places }
+/** A stand-in SHA-256 (64 hex digits, stable per file): the sample has no real PDFs to hash. */
+const fakeSha = (seed: string) => {
+  let h = 0x811c9dc5
+  let out = ''
+  for (let i = 0; out.length < 64; i++) {
+    h = Math.imul(h ^ (seed.charCodeAt(i % seed.length) + i), 0x01000193) >>> 0
+    out += h.toString(16).padStart(8, '0')
+  }
+  return out.slice(0, 64)
+}
+
+/** The files of a sample gazette with a stand-in hash and, unless it is title-only, the start of its text. */
+const filesOf = async (docId: string, files: GazetteFile[]): Promise<GazetteFileFull[]> => {
+  const g = DATA.find((x) => x.doc_id === docId)
+  const body = BODY[docId]
+  return files.map((f) => ({ ...f, sha256: fakeSha(`${docId}/${f.lang}`), excerpt: g && !g.restricted && body && f.lang === 'en' ? body : null }))
+}
+
+export const mockGazettes = { search, meta, places, filesOf }

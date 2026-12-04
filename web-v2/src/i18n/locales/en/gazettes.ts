@@ -197,6 +197,15 @@ const gazettes = {
     official: 'The official version, at documents.gov.lk',
     usedOnGovernment: 'Used on the Government page',
     report: 'Report a mistake',
+    integrity: 'Checksums',
+    integrityNote: 'The SHA-256 of each PDF. Compare it with the file you downloaded to check that it is the same.',
+    sha256: 'SHA-256',
+    shaShown: '{{head}}…{{tail}}',
+    shaCopy: 'Copy the SHA-256 of the {{language}} PDF',
+    shaCopied: 'SHA-256 copied',
+    shaNone: 'not computed yet',
+    excerpt: 'The start of the text',
+    excerptNote: 'About the first 1,500 characters, as plain text. The PDF is the official copy.',
   },
 }
 

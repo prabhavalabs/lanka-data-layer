@@ -1,7 +1,7 @@
 // Gazette search: `/v2/gazettes`, `/v2/gazettes/meta`, the Atom feed and the QR code of a feed link.
 // Shapes were read from the production API on 2026-12-04. When the engine is unreachable every read falls back to the
 // bundled sample in `src/mocks/gazettes.ts` and says so through `sample`, so the page can mark it.
-import { infiniteQueryOptions, keepPreviousData, queryOptions } from '@tanstack/react-query'
+import { infiniteQueryOptions, keepPreviousData, queryOptions, useQuery } from '@tanstack/react-query'
 import type { Trilingual } from '@/i18n/localized'
 import { mockGazettes } from '@/mocks/gazettes'
 import { absoluteApiUrl, apiAvailable, apiUrl, ApiError, getJson } from './http'
@@ -45,6 +45,10 @@ export type Gazette = {
   cited_by: { type: string; href: string }[]
   score?: number
 }
+/** A file of `/v2/gazettes/{doc_id}`: the SHA-256 of the PDF and, for a gazette that is not title-only, the start of its text (plain text). */
+export type GazetteFileFull = GazetteFile & { sha256?: string | null; excerpt?: string | null }
+/** `GET /v2/gazettes/{doc_id}`; read through the search instead (older engine), the files carry no hash or excerpt. */
+export type GazetteFull = Omit<Gazette, 'files' | 'matched_in' | 'snippet' | 'score'> & { files: GazetteFileFull[]; place_codes?: string[]; related?: { rel: string; type: string; href: string }[] }
 export type SearchPage = {
   total: number
   total_is_estimate: boolean
@@ -126,19 +130,59 @@ export const gazetteNewestQuery = (params: GazetteParams | null, enabled: boolea
     retry: false,
   })
 
-/** One gazette by document id (the `?doc=` of a link, and of the feed's entries). */
+/** The engine answered 404 for the gazette itself (not for a route it does not have). */
+const isNoSuchGazette = (e: ApiError) => /no such gazette/i.test(`${e.message} ${e.problem?.detail ?? ''}`)
+
+/**
+ * One gazette by document id (the `?doc=` of a link, and of the feed's entries), from `/v2/gazettes/{doc_id}`:
+ * every file with its SHA-256, and the excerpt of an open gazette. An engine without that route (404 on the route)
+ * is read through the search instead, which has the same facts minus the hash and the excerpt; with no engine at all
+ * the bundled sample answers and `sample` says so.
+ */
 export const gazetteDetailQuery = (docId: string) =>
   queryOptions({
     queryKey: ['gazettes', 'doc', docId],
-    queryFn: async ({ signal }) => {
+    queryFn: async ({ signal }): Promise<{ gazette: GazetteFull | null; sample: boolean }> => {
+      if (await apiAvailable()) {
+        try {
+          return { gazette: await getJson<GazetteFull>(`/v2/gazettes/${encodeURIComponent(docId)}`, {}, { signal }), sample: false }
+        } catch (e) {
+          if (e instanceof DOMException && e.name === 'AbortError') throw e
+          if (e instanceof ApiError) {
+            if (e.status === 404 && isNoSuchGazette(e)) return { gazette: null, sample: false }
+            if (e.status !== 404) throw e
+          }
+          // no such route on this engine, or the network failed after the probe said yes: the search below
+        }
+      }
       const page = await readSearch({ no: docId, limit: 1 }, signal)
       const hit = [page.exact, ...page.items].find((g) => g?.doc_id === docId) ?? null
-      return { gazette: hit, sample: page.sample }
+      if (!hit) return { gazette: null, sample: page.sample }
+      const gazette: GazetteFull = {
+        doc_id: hit.doc_id,
+        number: hit.number,
+        issued_on: hit.issued_on,
+        title: hit.title,
+        untitled: hit.untitled,
+        kind: hit.kind,
+        kind_label: hit.kind_label,
+        restricted: hit.restricted,
+        restricted_reason: hit.restricted_reason,
+        withdrawn: hit.withdrawn,
+        places: hit.places,
+        languages: hit.languages,
+        cited_by: hit.cited_by,
+        files: page.sample ? await mockGazettes.filesOf(hit.doc_id, hit.files) : hit.files,
+      }
+      return { gazette, sample: page.sample }
     },
     enabled: !!docId,
     staleTime: 30 * MINUTE,
     retry,
   })
+
+/** The gazette of a document id with its files in full. */
+export const useGazette = (docId: string, enabled = true) => useQuery({ ...gazetteDetailQuery(docId), enabled: !!docId && enabled })
 
 export const gazetteMetaQuery = () =>
   queryOptions({

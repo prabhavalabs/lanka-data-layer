@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils'
 export const NATIVE: Record<FileLang, string> = { en: 'English', si: 'සිංහල', ta: 'தமிழ்' }
 
 export const MB = 1_000_000
-function useSize() {
+export function useSize() {
   const { t } = useTranslation('gazettes')
   return (f: GazetteFile) => {
     const parts: string[] = []

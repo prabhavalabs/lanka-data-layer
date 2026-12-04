@@ -3,6 +3,7 @@
 //! | Route | Payload |
 //! |---|---|
 //! | `GET /v2/gazettes` | ranked gazettes with snippet segments, places, file links and facets by kind, year and language |
+//! | `GET /v2/gazettes/{doc_id}` | one gazette: every file with its SHA-256, and the start of its text unless it is title-only |
 //! | `GET /v2/gazettes/meta` | counts of the archive: kinds, and how much text of each language is searchable |
 //! | `GET /v2/gazettes/feed.atom` | the latest 50 matches as an Atom 1.0 feed (`?format=rss`: RSS 2.0), for alerts without accounts |
 //! | `GET /v2/qr.svg` | a QR code of one of our own feed links |
@@ -16,12 +17,14 @@ use std::fmt::Write as _;
 
 use axum::Router;
 use axum::body::Body;
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use axum::routing::get;
 use chrono::{DateTime, NaiveDate, Utc};
-use lanka_core::docs_search::{self, Gazette, GazetteMeta, SearchPage, SearchParams, kind_label};
+use lanka_core::docs_search::{
+    self, Gazette, GazetteDetail, GazetteMeta, SearchPage, SearchParams, kind_label,
+};
 use lanka_core::envelope::Link;
 use lanka_core::{CoreError, Envelope, Meta};
 use serde::Deserialize;
@@ -31,7 +34,7 @@ use crate::{ApiError, ApiResult, AppState, CACHE_FLOATING, ErrorBody};
 
 #[derive(OpenApi)]
 #[openapi(
-    paths(search, gazette_meta, feed, qr),
+    paths(search, gazette_meta, gazette_one, feed, qr),
     tags((name = "gazettes", description = "Search the archived gazettes, follow a search as a feed"))
 )]
 pub struct GazettesDoc;
@@ -41,6 +44,7 @@ pub fn routes() -> Router<AppState> {
         .route("/v2/gazettes", get(search))
         .route("/v2/gazettes/meta", get(gazette_meta))
         .route("/v2/gazettes/feed.atom", get(feed))
+        .route("/v2/gazettes/{doc_id}", get(gazette_one))
         .route("/v2/qr.svg", get(qr))
 }
 
@@ -181,6 +185,40 @@ async fn gazette_meta(State(st): State<AppState>, headers: HeaderMap) -> ApiResu
         "application/json",
         CACHE_FLOATING,
         json_body(&st, m, Vec::new())?,
+        None,
+    )
+}
+
+/// One gazette by id (`gze-2412-08`) or number (`2412/08`, `2412-08`; a slash
+/// must be sent as `%2F`).
+///
+/// Every file with its pages, size, SHA-256 and links, and for a gazette that
+/// is not title-only the start of its text (about 1,500 characters, plain
+/// text) per language. A title-only gazette (`restricted`) has no excerpt and
+/// no body text here, as everywhere else (13 §1.5).
+#[utoipa::path(get, path = "/v2/gazettes/{doc_id}", tag = "gazettes",
+    params(("doc_id" = String, Path, description = "`gze-2412-08`, or `2412/08` / `2412-08`")),
+    responses((status = 200, body = Envelope<GazetteDetail>), (status = 404, description = "no such gazette", body = ErrorBody)))]
+async fn gazette_one(
+    State(st): State<AppState>,
+    Path(doc_id): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult {
+    let found = docs_search::get_gazette(&st.pool, &doc_id)
+        .await
+        .map_err(|e| fail(&st, e))?;
+    let Some(g) = found else {
+        return Err(ApiError::new(
+            StatusCode::NOT_FOUND,
+            "no such gazette: use an id like gze-2412-08, or a number like 2412/08",
+        )
+        .with_version(st.catalog().data_version.clone()));
+    };
+    respond(
+        &headers,
+        "application/json",
+        CACHE_FEED,
+        json_body(&st, g, Vec::new())?,
         None,
     )
 }
@@ -1065,6 +1103,81 @@ mod tests {
         );
         assert_eq!(m["text_coverage"]["si"]["files"], 0);
         assert_eq!(m["newest"], "2026-10-01");
+
+        // one gazette: files with the SHA-256, the excerpt of an open gazette
+        let sha = "ab".repeat(32);
+        q("UPDATE docs.files SET sha256 = $1")
+            .bind(&sha)
+            .execute(&pool)
+            .await
+            .expect("sha");
+        // a leak that must not matter: a land notice somehow has an excerpt
+        q("UPDATE docs.files SET search_excerpt = 'Owner Mr Perera of Mirissa' WHERE doc_id = 'gze-2500-01'")
+            .execute(&pool)
+            .await
+            .expect("land excerpt");
+        let (status, h, body) = get(&app, "/v2/gazettes/gze-2412-08", &[]).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(h[header::CACHE_CONTROL], "public, max-age=3600");
+        assert!(h.contains_key(header::ETAG));
+        let g = json(&body)["payload"].clone();
+        assert_eq!(g["doc_id"], "gze-2412-08");
+        assert_eq!(g["number"], "2412/08");
+        assert_eq!(g["restricted"], false);
+        assert_eq!(g["languages"], serde_json::json!(["en"]));
+        assert_eq!(g["files"][0]["sha256"], sha.as_str());
+        assert_eq!(g["files"][0]["pages"], 2);
+        assert_eq!(g["files"][0]["bytes"], 1000);
+        assert_eq!(g["files"][0]["href"], "/v2/documents/gze-2412-08/en.pdf");
+        assert_eq!(
+            g["files"][0]["excerpt"],
+            "The Minister of Health appoints the Secretary. Public health services."
+        );
+        let (s304, _, _) = get(
+            &app,
+            "/v2/gazettes/gze-2412-08",
+            &[("if-none-match", h[header::ETAG].to_str().expect("etag"))],
+        )
+        .await;
+        assert_eq!(s304, StatusCode::NOT_MODIFIED);
+        // the number forms find the same gazette
+        for uri in [
+            "/v2/gazettes/2412%2F08",
+            "/v2/gazettes/2412-08",
+            "/v2/gazettes/2412%2F8",
+        ] {
+            let (status, _, body) = get(&app, uri, &[]).await;
+            assert_eq!(status, StatusCode::OK, "{uri}");
+            assert_eq!(json(&body)["payload"]["doc_id"], "gze-2412-08", "{uri}");
+        }
+        // a title-only gazette: files and hash, no excerpt and no body text anywhere
+        for id in ["gze-2500-01", "gze-2400-02", "gze-2510-09"] {
+            let (status, _, body) = get(&app, &format!("/v2/gazettes/{id}"), &[]).await;
+            assert_eq!(status, StatusCode::OK, "{id}");
+            let text = String::from_utf8_lossy(&body).into_owned();
+            assert!(!text.contains("Perera"), "{id}: {text}");
+            let g = json(&body)["payload"].clone();
+            assert_eq!(g["restricted"], true, "{id}");
+            assert_eq!(g["files"][0]["sha256"], sha.as_str(), "{id}");
+            assert!(g["files"][0]["excerpt"].is_null(), "{id}");
+        }
+        let (_, _, body) = get(&app, "/v2/gazettes/gze-2500-01", &[]).await;
+        let g = json(&body)["payload"].clone();
+        assert_eq!(g["restricted_reason"], "private_data");
+        assert_eq!(g["place_codes"], serde_json::json!(["LK3", "LK32"]));
+        // unknown ids and malformed references: 404 with a hint
+        for uri in [
+            "/v2/gazettes/gze-9999-99",
+            "/v2/gazettes/9999%2F01",
+            "/v2/gazettes/nonsense",
+        ] {
+            let (status, _, body) = get(&app, uri, &[]).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+            assert!(
+                String::from_utf8_lossy(&body).contains("gze-2412-08"),
+                "{uri}"
+            );
+        }
 
         // the feed: Atom, RSS, caching, nothing about the reader
         let host = [("host", "api.example")];

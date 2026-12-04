@@ -1,18 +1,98 @@
-import { useQuery } from '@tanstack/react-query'
-import { ArrowUpRight } from 'lucide-react'
+import { ArrowUpRight, Check, Copy } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
-import { gazetteDetailQuery, type Gazette } from '@/api/gazettes'
+import { FILE_LANGS, type Gazette, type GazetteFileFull, type GazetteFull, useGazette } from '@/api/gazettes'
 import { SampleMark } from '@/components/common/bits'
 import { Badge } from '@/components/ui/badge'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { L, useLocalizedText } from '@/i18n/localized'
 import { fmtDate } from '@/lib/format'
-import { useMediaQuery } from '@/lib/hooks'
+import { useCopy, useMediaQuery } from '@/lib/hooks'
 import { CORRECTION_URL, GOVERNMENT_PRINTER_URL } from '@/lib/legal'
-import { FileLinks } from './FileLinks'
+import { FileLinks, NATIVE, useSize } from './FileLinks'
 import { useKindLabel } from './kinds'
 import { WhyButton } from './PrivacyNote'
+
+const shortSha = (h: string) => ({ head: h.slice(0, 10), tail: h.slice(-6) })
+
+/** One file's SHA-256, shortened, with the whole value in the title and the label and a button to copy it. */
+function Sha({ f }: { f: GazetteFileFull }) {
+  const { t } = useTranslation('gazettes')
+  const { t: tc } = useTranslation()
+  const [copied, copy] = useCopy()
+  const sha = f.sha256
+  if (!sha) return <span className="text-ink3">{t('detail.shaNone')}</span>
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1.5">
+      <code title={sha} aria-label={`${t('detail.sha256')} ${sha}`} className="t-num font-mono text-[12px] text-ink">
+        {t('detail.shaShown', shortSha(sha))}
+      </code>
+      <button
+        type="button"
+        onClick={() => copy(sha)}
+        aria-label={t('detail.shaCopy', { language: NATIVE[f.lang] })}
+        title={sha}
+        className="pressable inline-flex min-h-8 items-center gap-1 rounded-md px-1.5 text-[12px] text-ink3 hover:bg-bg3 hover:text-ink"
+      >
+        {copied ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
+        {copied ? tc('copied') : tc('copy')}
+      </button>
+      <span className="sr-only" aria-live="polite">
+        {copied ? t('detail.shaCopied') : ''}
+      </span>
+    </span>
+  )
+}
+
+/** The pages, size and SHA-256 of each file, and the start of the text of a gazette that is not title-only (plain text, never markup). */
+function Facts({ g }: { g: GazetteFull }) {
+  const { t } = useTranslation('gazettes')
+  const size = useSize()
+  const files = FILE_LANGS.map((l) => g.files.find((f) => f.lang === l)).filter((f): f is GazetteFileFull => !!f && f.status === 'ok')
+  const excerpts = g.restricted ? [] : files.filter((f) => f.excerpt)
+  return (
+    <>
+      {files.length > 0 && (
+        <section aria-labelledby="gz-detail-sums">
+          <h3 id="gz-detail-sums" className="t-label mb-2">
+            {t('detail.integrity')}
+          </h3>
+          <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-1.5 text-[13px]">
+            {files.map((f) => (
+              <div key={f.lang} className="contents">
+                <dt lang={f.lang} className="font-medium text-ink">
+                  {NATIVE[f.lang]}
+                  <span className="t-num block text-[11.5px] font-normal text-ink3">{size(f)}</span>
+                </dt>
+                <dd className="min-w-0">
+                  <Sha f={f} />
+                </dd>
+              </div>
+            ))}
+          </dl>
+          <p className="mt-2 text-[12.5px] leading-relaxed text-ink3">{t('detail.integrityNote')}</p>
+        </section>
+      )}
+      {excerpts.length > 0 && (
+        <section aria-labelledby="gz-detail-text">
+          <h3 id="gz-detail-text" className="t-label mb-2">
+            {t('detail.excerpt')}
+          </h3>
+          <div className="space-y-3">
+            {excerpts.map((f) => (
+              <blockquote key={f.lang} lang={f.lang} className="rounded-md border border-line bg-bg2/50 px-3 py-2.5 text-[13px] leading-relaxed break-words text-ink2">
+                {/* plain text: React escapes it, and it is never set as HTML */}
+                {f.excerpt}
+                {f.text === 'ocr' && <span className="mt-1 block text-[11.5px] text-ink3">{t('row.ocr')}</span>}
+              </blockquote>
+            ))}
+          </div>
+          <p className="mt-2 text-[12.5px] leading-relaxed text-ink3">{t('detail.excerptNote')}</p>
+        </section>
+      )}
+    </>
+  )
+}
 
 /** The gazette opened from a result (`?doc=`): its facts and its files. No text viewer: the PDF opens elsewhere. */
 export function GazetteDetail({ docId, known, onClose }: { docId: string; known?: Gazette; onClose: () => void }) {
@@ -20,8 +100,10 @@ export function GazetteDetail({ docId, known, onClose }: { docId: string; known?
   const kindLabel = useKindLabel()
   const text = useLocalizedText()
   const phone = useMediaQuery('(max-width: 639.98px)')
-  const q = useQuery({ ...gazetteDetailQuery(docId), enabled: !!docId && !known })
-  const g = known ?? q.data?.gazette ?? null
+  // the full read has the hash and the excerpt; a result the reader opened this from shows at once while it loads
+  const q = useGazette(docId)
+  const full = q.data?.gazette ?? null
+  const g: Gazette | GazetteFull | null = full ?? known ?? null
   const missing = !known && !q.isPending && !g
   return (
     <Sheet open={!!docId} onOpenChange={(o) => !o && onClose()}>
@@ -65,6 +147,7 @@ export function GazetteDetail({ docId, known, onClose }: { docId: string; known?
                 <FileLinks g={g} stacked />
                 <p className="mt-2 text-[12.5px] leading-relaxed text-ink3">{t('detail.filesNote')}</p>
               </section>
+              {full && <Facts g={full} />}
               <ul className="space-y-2 border-t border-line pt-4 text-[13.5px]">
                 <li>
                   <a href={GOVERNMENT_PRINTER_URL} target="_blank" rel="noreferrer noopener" className="link-draw inline-flex items-center gap-1 text-ink">
