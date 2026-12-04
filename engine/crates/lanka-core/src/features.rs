@@ -323,9 +323,10 @@ pub async fn nearest(
     cat: &Catalog,
     q: &NearestQuery,
 ) -> CoreResult<Vec<NearestHit>> {
-    if !(q.lat.is_finite() && q.lon.is_finite())
-        || !(-90.0..=90.0).contains(&q.lat)
-        || !(-180.0..=180.0).contains(&q.lon)
+    if !(q.lat.is_finite()
+        && q.lon.is_finite()
+        && (-90.0..=90.0).contains(&q.lat)
+        && (-180.0..=180.0).contains(&q.lon))
     {
         return Err(CoreError::bad_request("lat/lon out of range"));
     }
