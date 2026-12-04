@@ -136,7 +136,7 @@ function CompareBody({ diff, sample, onOpen }: { diff: Diff; sample: boolean; on
   const [theme] = useTheme()
   const wide = useMediaQuery('(min-width: 640px)')
   const reduced = useReducedMotion()
-  const { set } = useGovState()
+  const { set, from: askedFrom, to: askedTo } = useGovState()
   const instruments = useQuery(instrumentsQuery())
 
   const pairs = useMemo(() => pairsOf(diff.moved), [diff.moved])
@@ -219,7 +219,7 @@ function CompareBody({ diff, sample, onOpen }: { diff: Diff; sample: boolean; on
 
   return (
     <div className="flex flex-col gap-12">
-      <Summary diff={diff} counts={counts} showStayed={showStayed} sample={sample} theme={theme} changed={changed} onReveal={reveal} />
+      <Summary diff={diff} askedFrom={askedFrom} askedTo={askedTo} counts={counts} showStayed={showStayed} sample={sample} theme={theme} changed={changed} onReveal={reveal} />
 
       {!changed && (
         <StateBox title={`Nothing changed between ${a} and ${z}`}>

@@ -8,7 +8,7 @@ import { SampleMark } from '@/components/common/bits'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { cn } from '@/lib/utils'
-import { Evidence, fmtDay, StateBox } from './shared'
+import { GazetteStamp, fmtDay, StateBox } from './shared'
 
 const OP: Record<AmendmentChange['op'], string> = {
   omit: 'Removed',
@@ -71,7 +71,7 @@ export function AmendmentDrawer({ docId, onClose, onCompare }: { docId: string |
             {a ? (
               <>
                 Amends Gazette {a.amends ? gazetteNumber(a.amends) : 'not named'} from {fmtDay(a.effective_from)}
-                {docId && <Evidence docId={docId} label="PDF" />}
+                {docId && <GazetteStamp docId={docId} label="PDF" />}
                 {q.data?.sample && <SampleMark />}
               </>
             ) : q.isError ? (
@@ -135,7 +135,7 @@ export function AmendmentDrawer({ docId, onClose, onCompare }: { docId: string |
                                   <st.Icon className="size-3.5" aria-hidden />
                                   {st.label}
                                 </span>
-                                {docId && <Evidence docId={docId} page={c.page} />}
+                                {docId && <GazetteStamp docId={docId} page={c.page} />}
                               </span>
                             </div>
                             <details className="group/t mt-1">

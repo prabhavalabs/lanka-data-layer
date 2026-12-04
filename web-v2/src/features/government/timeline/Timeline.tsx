@@ -31,9 +31,9 @@ export type TimelineProps = {
   onZoom(zoom: Zoom): void
   /** a face was chosen: scroll to that president's era card (Over time) */
   onPresident(personKey: string): void
-  /** "What changed in this term" on a president card. INTEGRATION: Government.tsx has `compareTerm`; pass it here, because `onRange` alone cannot switch the tab. */
+  /** "What changed in this term" on a president card. */
   onCompareTerm?(term: MergedTerm): void
-  /** INTEGRATION: pass `presidents.isError` so the strip can say why it has no faces; without it the note never shows. */
+  /** the presidents could not be loaded, so the strip says why it has no faces */
   presidentsFailed?: boolean
 }
 

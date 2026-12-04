@@ -58,7 +58,7 @@ export const kindColor = (kind: EntityKind, theme: Theme) => (kind === 'other' ?
 export const kindFill = (kind: EntityKind, theme: Theme): CSSProperties =>
   kind === 'other' ? { background: 'transparent', boxShadow: 'inset 0 0 0 1.5px var(--ink3)' } : { background: kindColor(kind, theme) }
 
-/** @deprecated Ministries are no longer colour coded (colour means kind of institution only). Kept so untouched files compile; wave 2 removes it. */
+/** A stable colour per ministry key; only the history drawer uses it, to tell a ministry's rows apart. Colour elsewhere means kind of institution only. */
 export function ministryColor(key: string, theme: Theme) {
   let h = 0
   for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0
@@ -138,8 +138,6 @@ export function GazetteStamp({ docId, number, page, variant = 'stamp', label, cl
     </a>
   )
 }
-/** The old name; untouched files still import it. Wave 2 removes it when nothing does. */
-export const Evidence = GazetteStamp
 
 /** A section heading that asks the question the block answers. */
 export function Question({ id, title, note, action, className }: { id?: string; title: string; note?: ReactNode; action?: ReactNode; className?: string }) {

@@ -230,6 +230,7 @@ export function GazettePicker({
       <Combobox<Choice>
         id={id}
         label={label}
+        triggerLabel={`${label}, ${fmtDay(value)}`}
         description={`Type a year, a gazette number, a president's name or a date, then choose the day to compare ${label.toLowerCase()}.`}
         value={selectedValue}
         onChange={(it) => onChange(it.data.iso)}

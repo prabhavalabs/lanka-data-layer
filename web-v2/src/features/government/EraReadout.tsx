@@ -27,11 +27,13 @@ export type EraReadoutProps = {
   onShowTerm?(term: MergedTerm): void
   onCompareTerm?(term: MergedTerm): void
   onRetry?(): void
+  /** go to the "later changes" notice (it lives on On this date); defaults to scrolling to it */
+  onLaterChanges?(): void
 }
 
 const noop = () => {}
 
-export function EraReadout({ at, today, structure, term, primeMinister, state, earliest, onGo, instruments = [], onShowTerm, onCompareTerm, onRetry, pendingChanges, sample }: EraReadoutProps) {
+export function EraReadout({ at, today, structure, term, primeMinister, state, earliest, onGo, instruments = [], onShowTerm, onCompareTerm, onRetry, onLaterChanges, pendingChanges, sample }: EraReadoutProps) {
   if (state === 'loading')
     return (
       <div className="mt-6 flex items-start gap-4" aria-busy aria-label="Loading">
@@ -130,8 +132,7 @@ export function EraReadout({ at, today, structure, term, primeMinister, state, e
             <button
               type="button"
               className="link-draw rounded-sm text-warn"
-              // INTEGRATION: the later-changes Alert in Structure.tsx needs id="later-changes" for this to land on it
-              onClick={() => document.getElementById('later-changes')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+              onClick={onLaterChanges ?? (() => document.getElementById('later-changes')?.scrollIntoView({ behavior: 'smooth', block: 'center' }))}
             >
               {pendingChanges} later {pendingChanges === 1 ? 'change' : 'changes'} not included yet.
             </button>

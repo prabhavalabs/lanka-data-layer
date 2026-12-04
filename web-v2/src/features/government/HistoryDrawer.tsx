@@ -6,7 +6,7 @@ import { SampleMark } from '@/components/common/bits'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { useTheme } from '@/lib/hooks'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Evidence, fmtDay, KIND_PLAIN, KindDot, ministryColor, parseDay, StateBox } from './shared'
+import { GazetteStamp, fmtDay, KIND_PLAIN, KindDot, ministryColor, parseDay, StateBox } from './shared'
 
 export function HistoryDrawer({ entityKey, onClose, today }: { entityKey: string | null; onClose: () => void; today: string }) {
   const [theme] = useTheme()
@@ -71,7 +71,7 @@ export function HistoryDrawer({ entityKey, onClose, today }: { entityKey: string
                             {fmtDay(r.valid_from)} to {r.valid_to ? fmtDay(r.valid_to) : 'now'}
                           </div>
                         </div>
-                        <Evidence docId={r.doc_id} page={r.page} label={`${gazetteNumber(r.doc_id)} p.${r.page ?? '?'}`} />
+                        <GazetteStamp docId={r.doc_id} page={r.page} label={`${gazetteNumber(r.doc_id)} p.${r.page ?? '?'}`} />
                       </div>
                       <div className="relative mt-2 h-3.5 rounded-full bg-bg3" role="img" aria-label={`${r.portfolio_title}, ${fmtDay(r.valid_from)} to ${r.valid_to ? fmtDay(r.valid_to) : 'now'}`}>
                         <span className="absolute top-0 h-full rounded-full" style={{ left: `${left}%`, width: `${Math.min(width, 100 - left)}%`, background: color, minWidth: 6 }} />

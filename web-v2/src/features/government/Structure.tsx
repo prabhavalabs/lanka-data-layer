@@ -98,7 +98,7 @@ export function StructureView({ s, sample, at, layout, onLayout, onMinistry, onE
       </div>
 
       {s.amendments_since.length > 0 && (
-        <Alert role="status" className="border-warn/30 bg-warn-soft text-ink2">
+        <Alert id="later-changes" role="status" className="border-warn/30 bg-warn-soft text-ink2">
           <TriangleAlert className="text-warn" aria-hidden />
           <AlertTitle className="line-clamp-none font-medium text-ink">
             {s.amendments_since.length === 1 ? '1 later change is' : `${fmtInt(s.amendments_since.length)} later changes are`} in force but not in these lists yet

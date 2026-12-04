@@ -60,6 +60,8 @@ type ComboboxProps<T> = {
   footer?: React.ReactNode
   /** accessible name of the trigger, the sheet title and the search box */
   label: string
+  /** the trigger's accessible name when it should include the value ("From, 27 Sep 2024"); defaults to `label` */
+  triggerLabel?: string
   /** the sheet's one-line description for assistive tech */
   description?: string
   className?: string
@@ -85,6 +87,7 @@ export function Combobox<T>({
   emptyText = 'Nothing matches.',
   footer,
   label,
+  triggerLabel,
   description,
   className,
   triggerClassName,
@@ -149,7 +152,7 @@ export function Combobox<T>({
       role="combobox"
       aria-expanded={open}
       aria-haspopup="listbox"
-      aria-label={label}
+      aria-label={triggerLabel ?? label}
       disabled={disabled}
       {...(phone ? { onClick: () => setOpenAndReset(!open) } : {})}
       className={cn('h-10 w-full justify-between gap-2 rounded-lg px-3 text-left font-normal', triggerClassName)}

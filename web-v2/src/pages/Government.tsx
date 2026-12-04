@@ -17,8 +17,10 @@ import { OverTime } from '@/features/government/overtime/OverTime'
 import { PresidentAvatar } from '@/features/government/PresidentAvatar'
 import { fmtDay, mergeTerms, presidentAt, StateBox, type MergedTerm } from '@/features/government/shared'
 import { useGovState } from '@/features/government/state'
+import { CardsSkeleton } from '@/features/government/structure/Cards'
 import { StructureView } from '@/features/government/Structure'
 import { Timeline } from '@/features/government/timeline/Timeline'
+import { useReducedMotion } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 
 function BodySkeleton({ h }: { h: string }) {
@@ -97,6 +99,26 @@ export default function GovernmentPage() {
   }
   const setView = (v: string) => set({ view: v === 'date' ? null : v })
 
+  // go to an element that may live on another tab: switch tab, wait for it to mount, scroll to it, and flash it for 1.2s
+  const reduced = useReducedMotion()
+  const jump = (id: string, tab: 'date' | 'time', flash: boolean) => {
+    if (view !== tab) set({ view: tab === 'date' ? null : tab })
+    let tries = 0
+    const find = () => {
+      const el = document.getElementById(id)
+      if (!el) {
+        if (++tries < 40) requestAnimationFrame(find)
+        return
+      }
+      el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' })
+      if (flash) {
+        el.dataset.flash = 'true'
+        window.setTimeout(() => delete el.dataset.flash, 1200)
+      }
+    }
+    requestAnimationFrame(find)
+  }
+
   // the sticky bar: the compact date control appears once the timeline is off screen
   const [timelineRef, timelineOn] = useOnScreen<HTMLElement>()
   const sentinel = useRef<HTMLDivElement | null>(null)
@@ -138,6 +160,7 @@ export default function GovernmentPage() {
           instruments={list}
           onShowTerm={goTerm}
           onCompareTerm={compareTerm}
+          onLaterChanges={() => jump('later-changes', 'date', false)}
           onRetry={() => void structure.refetch()}
         />
       </header>
@@ -161,7 +184,9 @@ export default function GovernmentPage() {
             onAt={(d) => set({ at: d })}
             onRange={(f, t) => set({ from: f, to: t })}
             onZoom={(z) => set({ z })}
-            onPresident={(key) => document.getElementById(`era-${key}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+            onPresident={(key) => jump(`era-${key}`, 'time', true)}
+            onCompareTerm={compareTerm}
+            presidentsFailed={presidents.isError}
           />
         ) : (
           <StateBox title="No gazettes in the record yet">Nothing has been read from the gazettes so far. Please check again later.</StateBox>
@@ -211,7 +236,7 @@ export default function GovernmentPage() {
         <div className={cn('min-h-[320px] transition-opacity', refreshing && 'opacity-60')} aria-busy={refreshing || undefined}>
           <TabsContent value="date">
             {instruments.isPending || structure.isPending ? (
-              <BodySkeleton h="h-96" />
+              layout === 'cards' ? <CardsSkeleton /> : <BodySkeleton h="h-96" />
             ) : structure.isError ? (
               noSchedule ? (
                 <StateBox title={`The record starts on ${first ? fmtDay(first) : 'the first gazette'}`}>
