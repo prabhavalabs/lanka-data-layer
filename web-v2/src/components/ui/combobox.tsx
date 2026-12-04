@@ -128,9 +128,9 @@ export function Combobox<T>({
   )
 
   const list = (
-    <Command label={label} filter={filter} shouldFilter className="bg-transparent">
+    <Command label={label} filter={filter} shouldFilter className="min-h-0 flex-col bg-transparent">
       <CommandInput value={query} onValueChange={setQuery} placeholder={placeholder} aria-label={label} className={phone ? 'text-[16px]' : undefined} />
-      <CommandList className={phone ? 'max-h-none min-h-0 flex-1' : 'max-h-[min(52vh,420px)]'}>
+      <CommandList className={phone ? 'max-h-none min-h-0 flex-1' : 'max-h-[min(52vh,420px)] min-h-0 flex-1'}>
         <CommandEmpty>{emptyText}</CommandEmpty>
         {extra.length > 0 && <CommandGroup>{extra.map((it) => item(it, true))}</CommandGroup>}
         {groups.map((g) => (
@@ -193,8 +193,10 @@ export function Combobox<T>({
         <PopoverTrigger asChild>{button}</PopoverTrigger>
         <PopoverContent
           align="start"
-          style={{ width: Math.max(triggerWidth.current, 360), maxWidth: 'calc(100vw - 24px)' }}
-          className={cn('p-0', contentClassName)}
+          side="bottom"
+          collisionPadding={{ top: 76, bottom: 12, left: 12, right: 12 }}
+          style={{ width: Math.max(triggerWidth.current, 360), maxWidth: 'calc(100vw - 24px)', maxHeight: 'var(--radix-popover-content-available-height)' }}
+          className={cn('flex flex-col overflow-hidden p-0', contentClassName)}
           onCloseAutoFocus={(e) => {
             e.preventDefault()
             trigger.current?.focus()

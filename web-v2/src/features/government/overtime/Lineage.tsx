@@ -15,7 +15,7 @@ import { COL_W, layoutLineage, NODE_W, trace, type LRibbon } from './lineageLayo
 import { MinistryPath } from './MinistryPath'
 
 const HEAD_H = 64
-const PAD_B = 20
+const PAD_B = 16
 const RELATION: Record<LineageRelation, string> = { same: 'Same ministry', renamed: 'Renamed', successor: 'Successor', moved: 'Institutions moved' }
 
 type Props = {
@@ -32,7 +32,10 @@ export function LineageBlock({ lineage, sample, loading, terms, onAt, onCompare 
   const phone = useMediaQuery('(max-width: 639.98px)')
   const [theme] = useTheme()
   const dark = theme === 'dark'
-  const layout = useMemo(() => (lineage && lineage.columns.length ? layoutLineage(lineage) : null), [lineage])
+  // a whole number of columns fits the box: measure the scroller and share its width out
+  const [viewW, setViewW] = useState(0)
+  const colW = viewW > 0 ? viewW / Math.max(2, Math.floor(viewW / COL_W)) : COL_W
+  const layout = useMemo(() => (lineage && lineage.columns.length ? layoutLineage(lineage, undefined, colW) : null), [lineage, colW])
 
   const [followed, setFollowed] = useState<string | null>(null)
   const [hover, setHover] = useState<string | null>(null)
@@ -56,8 +59,38 @@ export function LineageBlock({ lineage, sample, loading, terms, onAt, onCompare 
     }
   }, [layout, phone])
 
+  const hasLayout = !!layout
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (!el || phone) return
+    const measure = () => setViewW(Math.round(el.clientWidth))
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [hasLayout, phone])
+
   const activeId = hover ?? focus ?? followed
   const lit = useMemo(() => (layout && activeId ? trace(layout, activeId) : null), [layout, activeId])
+  const line = useMemo(() => (layout && followed ? trace(layout, followed) : null), [layout, followed])
+
+  // which bars get a name: the followed line first, then the bands beside it, then the rest; a name that would sit on top of one already drawn in its column is skipped
+  const labelled = useMemo(() => {
+    const out = new Set<string>()
+    if (!layout) return out
+    const rank = (id: string) => (lit?.nodes.has(id) ? 0 : lit?.sideNodes.has(id) ? 1 : 2)
+    const drawn = new Map<number, number[]>()
+    const order = [...layout.nodes].filter((n) => n.h >= 14 || rank(n.id) < 2).sort((a, b) => rank(a.id) - rank(b.id) || a.y - b.y)
+    for (const n of order) {
+      const top = n.y + Math.max(0, n.h / 2 - 7)
+      const tops = drawn.get(n.col) ?? []
+      if (tops.some((t) => Math.abs(t - top) < 14)) continue
+      tops.push(top)
+      drawn.set(n.col, tops)
+      out.add(n.id)
+    }
+    return out
+  }, [layout, lit])
 
   const groups: ComboGroup<{ id: string }>[] = useMemo(
     () =>
@@ -76,7 +109,7 @@ export function LineageBlock({ lineage, sample, loading, terms, onAt, onCompare 
   const title = 'Where did a ministry come from?'
   const note = (
     <>
-      One column per full list. Follow a band to see a ministry keep, lose or gain institutions.{' '}
+      {phone ? 'Pick a ministry to see what it was called, and what it gained or lost, at each full list.' : 'One column per full list. Follow a band to see a ministry keep, lose or gain institutions.'}{' '}
       {sample && <SampleMark title="The live record does not serve the family tree yet: these are bundled sample values, based on the real gazettes" />}
     </>
   )
@@ -99,6 +132,7 @@ export function LineageBlock({ lineage, sample, loading, terms, onAt, onCompare 
   const colDate = (doc: string) => layout.columns.find((c) => c.doc_id === doc)?.effective_from ?? ''
   const yearOf = (doc: string) => colDate(doc).slice(0, 4)
   const baseOpacity = dark ? 0.2 : 0.12
+  const weight = (id: string) => (lit?.ribbons.has(id) ? 2 : lit?.sideRibbons.has(id) ? 1 : 0)
 
   const picker = (
     <div className="flex w-full items-center gap-2 sm:w-auto">
@@ -154,30 +188,61 @@ export function LineageBlock({ lineage, sample, loading, terms, onAt, onCompare 
     if (next) moveFocus(next)
   }
 
+  // full lists that another full list replaced within 30 days are not columns: say so, so the missing list is not a surprise
+  const interim = lineage?.interim ?? []
+  const days = (n: number) => `${n} ${n === 1 ? 'day' : 'days'}`
+  const interimNote = interim.length ? (
+    <p className="text-xs text-ink2">
+      Leaves out{' '}
+      {interim.map((x, i) => (
+        <span key={x.doc_id}>
+          {i > 0 && (i === interim.length - 1 ? ' and ' : ', ')}
+          <GazetteStamp docId={x.doc_id} number={x.number} variant="inline" label={x.number} className="t-num font-medium" />
+          {interim.length === 1 ? `, an interim list in force ${days(x.days_in_force)}` : ` (${days(x.days_in_force)})`}
+        </span>
+      ))}
+      {interim.length === 1 ? '.' : ', interim lists that another full list replaced within 30 days.'}
+    </p>
+  ) : null
+
   const openRibbon = (r: LRibbon, x: number, y: number) => setPop({ r, x, y })
 
   return (
     <section aria-labelledby="lineage-h" className="flex flex-col gap-4">
-      <Question id="lineage-h" title={title} note={note} action={picker} />
+      <Question id="lineage-h" title={title} note={note} action={phone ? undefined : picker} />
       {phone ? (
-        lineage && <MinistryPath lineage={lineage} onAt={onAt} />
+        lineage && (
+          <>
+            <MinistryPath lineage={lineage} onAt={onAt} />
+            {interimNote}
+          </>
+        )
       ) : (
         <div className="surface min-w-0 overflow-hidden rounded-2xl">
           <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-4 py-2 text-xs text-ink2" aria-live="polite">
-            {followedNode ? (
+            {followedNode && line ? (
               <span>
-                Following <strong className="font-semibold text-ink">{followedNode.title}</strong> ({yearOf(followedNode.doc_id)}), back and forward through every list.
+                {line.firstId === followedNode.id ? (
+                  <>
+                    Following <strong className="font-semibold text-ink">{followedNode.title}</strong> ({yearOf(followedNode.doc_id)}).
+                  </>
+                ) : (
+                  <>
+                    Following <strong className="font-semibold text-ink">{followedNode.title}</strong> back to <strong className="font-semibold text-ink">{nodeOf(line.firstId)?.title}</strong> ({fmtDay(colDate(line.firstDoc))}).
+                  </>
+                )}
+                {line.firstDoc !== layout.columns[0]?.doc_id && ' The record does not link it further back yet.'}
               </span>
             ) : (
               <span className="rounded-full bg-bg3 px-2.5 py-1">Pick a ministry to follow it across the years.</span>
             )}
           </div>
-          <PanArea label="Ministry family tree, one column per full list" viewportRef={scroller}>
-            <div ref={stage} className="relative" style={{ width: layout.width + 8, height: HEAD_H + layout.height + PAD_B }}>
+          <PanArea label="Ministry family tree, one column per full list" viewportRef={scroller} step={layout.colW} fadeSize={12}>
+            <div ref={stage} className="relative" style={{ width: layout.width, height: HEAD_H + layout.height + PAD_B }}>
               {layout.columns.map((c, ci) => {
                 const t = (c.head_of_state_key && terms.find((x) => x.person_key === c.head_of_state_key)) || presidentAt(terms, c.effective_from)
                 return (
-                  <div key={c.doc_id} className="absolute top-0 flex flex-col justify-center gap-1 pl-3" style={{ left: ci * COL_W, width: COL_W, height: HEAD_H }}>
+                  <div key={c.doc_id} className="absolute top-0 flex flex-col justify-center gap-1 pl-3" style={{ left: ci * layout.colW, width: layout.colW, height: HEAD_H }}>
                     <div className="flex items-center gap-1.5">
                       {t && <PresidentAvatar person={t} size={20} />}
                       <span className="t-num text-xs font-semibold text-ink">{fmtDay(c.effective_from)}</span>
@@ -188,16 +253,17 @@ export function LineageBlock({ lineage, sample, loading, terms, onAt, onCompare 
               })}
               <svg className="absolute left-0" style={{ top: HEAD_H }} width={layout.width} height={layout.height + PAD_B} aria-hidden>
                 {[...layout.ribbons]
-                  .sort((a, b) => Number(lit?.ribbons.has(a.id) ?? 0) - Number(lit?.ribbons.has(b.id) ?? 0))
+                  .sort((a, b) => weight(a.id) - weight(b.id))
                   .map((r) => {
                     const on = !!lit?.ribbons.has(r.id)
+                    const side = !on && !!lit?.sideRibbons.has(r.id)
                     const hot = hoverRibbon === r.id || pop?.r.id === r.id
                     return (
                       <path
                         key={r.id}
                         d={r.d}
                         className="cursor-pointer outline-none transition-[fill-opacity,fill] duration-[180ms] focus-visible:stroke-brand focus-visible:stroke-2"
-                        style={{ fill: on || hot ? 'var(--brand)' : 'var(--ink)', fillOpacity: hot ? 0.55 : on ? 0.45 : lit ? baseOpacity * 0.4 : baseOpacity }}
+                        style={{ fill: on || side || hot ? 'var(--brand)' : 'var(--ink)', fillOpacity: hot ? 0.55 : on ? 0.45 : side ? 0.18 : lit ? baseOpacity * 0.4 : baseOpacity }}
                         onMouseEnter={() => setHoverRibbon(r.id)}
                         onMouseLeave={() => setHoverRibbon(null)}
                         onClick={(e) => {
@@ -223,8 +289,9 @@ export function LineageBlock({ lineage, sample, loading, terms, onAt, onCompare 
               </svg>
               {layout.nodes.map((n) => {
                 const on = !!lit?.nodes.has(n.id)
-                const dim = !!lit && !on
-                const named = n.h >= 14 || on
+                const side = !on && !!lit?.sideNodes.has(n.id)
+                const dim = !!lit && !on && !side
+                const named = labelled.has(n.id)
                 const sel = n.id === followed
                 return (
                   <div key={n.id}>
@@ -249,7 +316,7 @@ export function LineageBlock({ lineage, sample, loading, terms, onAt, onCompare 
                     {named && (
                       <span
                         className={cn('pointer-events-none absolute truncate text-[11px] leading-[14px]', on ? 'font-semibold text-ink' : 'text-ink2', dim && 'opacity-40')}
-                        style={{ left: n.x + NODE_W + 6, top: HEAD_H + n.y + Math.max(0, n.h / 2 - 7), width: COL_W - NODE_W - 32 }}
+                        style={{ left: n.x + NODE_W + 6, top: HEAD_H + n.y + Math.max(0, n.h / 2 - 7), width: layout.colW - NODE_W - 32 }}
                         aria-hidden
                       >
                         {n.title}
@@ -285,6 +352,7 @@ export function LineageBlock({ lineage, sample, loading, terms, onAt, onCompare 
               </PopoverPrimitive.Root>
             </div>
           </PanArea>
+          {interimNote && <div className="border-t border-line px-4 py-2">{interimNote}</div>}
         </div>
       )}
     </section>

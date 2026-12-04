@@ -59,10 +59,11 @@ function Body({ term, instruments, onShowTerm, onCompareTerm, close }: Omit<Pres
           </>
         )}
       </p>
-      <div className="flex flex-wrap gap-2">
+      <div className="grid grid-cols-1 gap-2">
         <Button
           variant="outline"
           size="sm"
+          className="w-full justify-center"
           disabled={outside}
           onClick={() => {
             onShowTerm(term)
@@ -74,7 +75,7 @@ function Body({ term, instruments, onShowTerm, onCompareTerm, close }: Omit<Pres
         <Button
           variant="outline"
           size="sm"
-          className="bg-bg3"
+          className="w-full justify-center bg-bg3"
           disabled={!compare}
           onClick={() => {
             onCompareTerm(term)

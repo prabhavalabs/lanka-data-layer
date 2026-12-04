@@ -29,11 +29,16 @@ export type EraReadoutProps = {
   onRetry?(): void
   /** go to the "later changes" notice (it lives on On this date); defaults to scrolling to it */
   onLaterChanges?(): void
+  /** the President who issued the gazette shown, when it is not the one in office on `at` (a new President's first days run on the old list) */
+  issuer?: MergedTerm | null
+  /** set in What changed: the header then describes the two days being compared, not one date */
+  compare?: { from: string; to: string; fromTerm: MergedTerm | null; toTerm: MergedTerm | null } | null
 }
 
 const noop = () => {}
 
-export function EraReadout({ at, today, structure, term, primeMinister, state, earliest, onGo, instruments = [], onShowTerm, onCompareTerm, onRetry, onLaterChanges, pendingChanges, sample }: EraReadoutProps) {
+export function EraReadout({ at, today, structure, term, primeMinister, state, earliest, onGo, instruments = [], onShowTerm, onCompareTerm, onRetry, onLaterChanges, pendingChanges, sample, issuer = null, compare = null }: EraReadoutProps) {
+  if (compare) return <CompareReadout {...compare} />
   if (state === 'loading')
     return (
       <div className="mt-6 flex items-start gap-4" aria-busy aria-label="Loading">
@@ -46,17 +51,15 @@ export function EraReadout({ at, today, structure, term, primeMinister, state, e
     )
   if (state === 'before')
     return (
-      <div className="mt-6">
-        <StateBox title={`The record starts on ${fmtDay(earliest)}`}>
-          Nothing in the record says who was in charge of what on {fmtDay(at)}.
-          {earliest && (
-            <div className="mt-3">
-              <Button variant="outline" size="sm" onClick={() => onGo(earliest)}>
-                Go to {fmtDay(earliest)}
-              </Button>
-            </div>
-          )}
-        </StateBox>
+      <div className="mt-6" aria-live="polite">
+        <p className="t-lead max-w-[62ch] text-ink">
+          The record has nothing for <span className="t-num">{fmtDay(at)}</span>.{earliest && <> It starts on <span className="t-num">{fmtDay(earliest)}</span>.</>}
+        </p>
+        {earliest && (
+          <Button variant="outline" size="sm" className="mt-3" onClick={() => onGo(earliest)}>
+            Go to {fmtDay(earliest)}
+          </Button>
+        )}
       </div>
     )
   if (state === 'error' || !structure)
@@ -89,12 +92,13 @@ export function EraReadout({ at, today, structure, term, primeMinister, state, e
     </PresidentCard>
   )
   const gazette = <GazetteStamp docId={structure.instrument.doc_id} number={structure.instrument.number} />
+  const other = !!issuer && !!term && issuer.person_key !== term.person_key
 
   return (
     <div className="mt-6 grid grid-cols-[auto_1fr] items-start gap-x-3 gap-y-2 sm:gap-x-4" aria-live="polite" aria-atomic="true">
       {term && <PresidentAvatar person={term} size={56} className="size-10! sm:size-14!" />}
       <p className={`t-lead max-w-[62ch] text-ink ${term ? '' : 'col-span-2'}`}>
-        On <span className="t-num">{fmtDay(shown)}</span> the government {verbFor(shown, today)}{' '}
+        On <span className="t-num">{fmtDay(shown)}</span> the government {other ? (shown >= today ? 'has' : 'had') : verbFor(shown, today)}{' '}
         <strong key={`m${ministries}`} className="t-num font-semibold motion-safe:animate-in motion-safe:fade-in motion-safe:duration-200">
           {ministries} {ministries === 1 ? 'ministry' : 'ministries'}
         </strong>{' '}
@@ -102,11 +106,19 @@ export function EraReadout({ at, today, structure, term, primeMinister, state, e
         <strong key={`i${institutions}`} className="t-num font-semibold motion-safe:animate-in motion-safe:fade-in motion-safe:duration-200">
           {institutions} {institutions === 1 ? 'institution' : 'institutions'}
         </strong>
-        , as set out by {term ? <>{office} {name}</> : 'the President'} in {gazette}.
+        {other ? (
+          <>
+            , under lists set out by President <span className="font-semibold">{issuer.name}</span> in <span className="whitespace-nowrap">{gazette}.</span>
+          </>
+        ) : (
+          <>
+            , as set out by {term ? <>{office} {name}</> : 'the President'} in <span className="whitespace-nowrap">{gazette}.</span>
+          </>
+        )}
         {sample && <span className="text-ink2"> (sample values; the live record is not reachable)</span>}
       </p>
       <div className="col-span-2 flex flex-wrap items-center justify-between gap-x-6 gap-y-1 sm:col-span-1 sm:col-start-2">
-        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-ink2">
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-ink2 max-sm:flex-col max-sm:items-start">
           {term && (
             <>
               <span>
@@ -123,7 +135,7 @@ export function EraReadout({ at, today, structure, term, primeMinister, state, e
           )}
           {primeMinister && (
             <span>
-              {term && <span aria-hidden>· </span>}
+              {term && <span aria-hidden className="max-sm:hidden">· </span>}
               <span className="max-sm:hidden">Prime Minister {primeMinister.name}</span>
               <span className="sm:hidden">PM {primeMinister.short_name}</span>
             </span>
@@ -138,6 +150,32 @@ export function EraReadout({ at, today, structure, term, primeMinister, state, e
             </button>
           )}
         </p>
+        <Button variant="ghost" size="sm" className="-ml-2.5 sm:ml-0" asChild>
+          <a href="#about">About this data</a>
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+/** What changed: the header names the two days being compared and the President on each, instead of one date. */
+function CompareReadout({ from, to, fromTerm, toTerm }: { from: string; to: string; fromTerm: MergedTerm | null; toTerm: MergedTerm | null }) {
+  const same = !!fromTerm && !!toTerm && fromTerm.person_key === toTerm.person_key
+  const under = (t: MergedTerm | null) => (t ? <> under President {t.name}</> : null)
+  return (
+    <div className="mt-6 grid grid-cols-[auto_1fr] items-start gap-x-3 gap-y-2 sm:gap-x-4" aria-live="polite" aria-atomic="true">
+      {(fromTerm || toTerm) && (
+        <div className="flex -space-x-3">
+          {fromTerm && <PresidentAvatar person={fromTerm} size={56} className="size-10! sm:size-14!" />}
+          {toTerm && !same && <PresidentAvatar person={toTerm} size={56} className="size-10! sm:size-14!" />}
+        </div>
+      )}
+      <p className={`t-lead max-w-[62ch] text-ink ${fromTerm || toTerm ? '' : 'col-span-2'}`}>
+        Comparing the government on <strong className="t-num font-semibold">{fmtDay(from)}</strong>
+        {under(fromTerm)} with <strong className="t-num font-semibold">{fmtDay(to)}</strong>
+        {under(toTerm)}.
+      </p>
+      <div className="col-span-2 sm:col-span-1 sm:col-start-2">
         <Button variant="ghost" size="sm" className="-ml-2.5 sm:ml-0" asChild>
           <a href="#about">About this data</a>
         </Button>

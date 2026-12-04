@@ -96,6 +96,7 @@ export function GroupList({
   theme,
   onOpen,
   idPrefix,
+  bars = false,
 }: {
   groups: Group[]
   open: string[]
@@ -110,8 +111,11 @@ export function GroupList({
   theme: Theme
   onOpen: (k: string) => void
   idPrefix: string
+  /** draw a bar under each row, its width the row's count over the largest (the phone's stand-in for the flow diagram) */
+  bars?: boolean
 }) {
   const [all, setAll] = useState(false)
+  const top = Math.max(1, ...groups.map((g) => g.count))
   // a row that is open or picked is always shown, even past the first twelve
   const shown = all ? groups : groups.filter((g, i) => i < GROUPS_SHOWN || open.includes(g.id) || marked.includes(g.id))
   const hidden = groups.length - shown.length
@@ -138,12 +142,19 @@ export function GroupList({
           return (
             <AccordionItem key={g.id} value={g.id} data-pair-id={`${idPrefix}${g.id}`} data-marked={on || undefined} className={cn("scroll-mt-32 border-line", on && "-mx-4 bg-brand-soft px-4")}>
               <AccordionTrigger className="items-center gap-3 py-3 hover:no-underline [&>svg]:translate-y-0">
-                <span className="flex min-w-0 flex-1 items-start gap-4">
-                  <span className="min-w-0 flex-1 text-sm leading-snug">{g.head}</span>
-                  <span className="t-num shrink-0 text-sm font-semibold text-ink">
-                    {g.count}
-                    <span className="sr-only"> institutions</span>
+                <span className="flex min-w-0 flex-1 flex-col gap-2">
+                  <span className="flex min-w-0 items-center gap-4">
+                    <span className="min-w-0 flex-1 text-sm leading-snug">{g.head}</span>
+                    <span className="t-num shrink-0 text-sm font-semibold text-ink">
+                      {g.count}
+                      <span className="sr-only"> institutions</span>
+                    </span>
                   </span>
+                  {bars && (
+                    <span aria-hidden className="block h-1.5 w-full overflow-hidden rounded-full">
+                      <span className="block h-full rounded-full bg-ink/25" style={{ width: `${Math.max(3, (g.count / top) * 100)}%` }} />
+                    </span>
+                  )}
                 </span>
               </AccordionTrigger>
               <AccordionContent className="pb-3">

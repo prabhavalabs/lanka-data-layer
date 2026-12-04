@@ -12,7 +12,6 @@ import { categorical } from '@/lib/palettes'
 import { cn } from '@/lib/utils'
 import { FlowDiagram, matchesSel, pairsOf } from './FlowDiagram'
 import { GazettePicker } from './GazettePicker'
-import { FlowList } from './compare/FlowList'
 import { GroupList, type Group, type Row } from './compare/Groups'
 import { Summary } from './compare/Summary'
 import type { ChangeCounts } from './compare/ChangeBar'
@@ -232,7 +231,7 @@ function CompareBody({ diff, sample, onOpen }: { diff: Diff; sample: boolean; on
         </StateBox>
       )}
 
-      {pairs.length > 0 && (
+      {pairs.length > 0 && wide && (
         <section aria-labelledby="flow-h">
           <Question
             id="flow-h"
@@ -240,14 +239,16 @@ function CompareBody({ diff, sample, onOpen }: { diff: Diff; sample: boolean; on
             note={wide ? 'Before on the left, after on the right. A wider band means more institutions changed hands. Select a band to list them.' : 'Each row is a ministry that gave up institutions and the one that took them. Tap a row to list them.'}
           />
           <div className="mt-4">
-            {wide ? <FlowDiagram pairs={pairs} selected={sel} onSelect={(id) => select(id)} /> : <FlowList pairs={pairs} selected={sel} onSelect={(id) => select(sel === id ? null : id, true)} />}
+            <FlowDiagram pairs={pairs} selected={sel} onSelect={(id) => select(id)} />
           </div>
         </section>
       )}
 
       {movedGroups.length > 0 && (
         <section id="moved-s" className="scroll-mt-32" aria-labelledby="moved-h">
+          {!wide && <Question title="Where did institutions move?" note="Each row is a ministry that gave up institutions and the one that took them. Tap a row to list them." className="mb-4" />}
           <GroupList
+            bars={!wide}
             {...common}
             idPrefix="m:"
             mode="moved"

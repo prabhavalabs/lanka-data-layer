@@ -25,7 +25,7 @@ export function EraCards({ instruments, terms, today, onAt, onCompare }: Props) 
     <section aria-labelledby="eras-h" className="flex flex-col gap-4">
       <Question id="eras-h" title="What did each president change?" note="Newest first. Earlier terms are listed, but their gazettes are not in the record yet." />
       <PanArea label="Presidents since 1978" viewportClassName="max-sm:snap-x max-sm:snap-proximity" className="-mx-5 sm:-mx-8" fadeSize={32}>
-        <ul className="grid grid-flow-col auto-cols-[82%] items-stretch gap-4 px-5 py-1 sm:auto-cols-[264px] sm:px-8">
+        <ul className="grid grid-flow-col auto-cols-[min(82vw,320px)] items-stretch gap-4 px-5 py-1 sm:auto-cols-[264px] sm:px-8">
           {newest.map((t) => {
             const stats = termStats(t, instruments)
             const outside = stats.gazettes === 0 || (t.to !== null && start !== null && t.to <= start)

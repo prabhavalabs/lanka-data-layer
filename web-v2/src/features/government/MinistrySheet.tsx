@@ -141,6 +141,7 @@ export function MinistrySheet({ portfolioKey, structure, at, onClose, onEntity, 
 
   // focus goes back to whatever opened the sheet (a card footer, an org chart node, a tile), or to the card's footer
   const opener = useRef<HTMLElement | null>(null)
+  const titleRef = useRef<HTMLHeadingElement | null>(null)
   useEffect(() => {
     const onFocus = (e: FocusEvent) => {
       const t = e.target as HTMLElement | null
@@ -169,6 +170,11 @@ export function MinistrySheet({ portfolioKey, structure, at, onClose, onEntity, 
       <SheetContent
         side={wide ? 'right' : 'bottom'}
         className={cn('gap-0 p-0', wide ? 'w-full sm:max-w-[560px]' : 'h-[92svh] max-h-[92svh]')}
+        onOpenAutoFocus={(e) => {
+          // the close button is not the first thing to read: land on the title, without a focus ring
+          e.preventDefault()
+          titleRef.current?.focus()
+        }}
         onCloseAutoFocus={(e) => {
           e.preventDefault()
           const el = opener.current?.isConnected ? opener.current : document.querySelector<HTMLElement>(`[data-ministry="${CSS.escape(key ?? '')}"]`)
@@ -177,7 +183,7 @@ export function MinistrySheet({ portfolioKey, structure, at, onClose, onEntity, 
       >
         <header className="shrink-0 px-5 pt-5 pr-14 pb-3">
           <p className="t-label t-num">{p ? `${String(p.seq).padStart(2, '0')} · Ministry` : 'Ministry'}</p>
-          <SheetTitle className="t-h3 mt-1">{p ? p.title : gone ? (goneTitle ?? 'Ministry') : 'Ministry'}</SheetTitle>
+          <SheetTitle ref={titleRef} tabIndex={-1} className="t-h3 mt-1 outline-none">{p ? p.title : gone ? (goneTitle ?? 'Ministry') : 'Ministry'}</SheetTitle>
           <SheetDescription className="mt-2 flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-ink2">
             {p ? (
               <>

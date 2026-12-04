@@ -81,6 +81,9 @@ export const parseDay = (iso: string) => {
 }
 export const isDay = (s: string | null): s is string => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(parseDay(s).getTime())
 
+/** a bigger tap area on touch screens, without a bigger chip */
+const TOUCH = "relative [@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:-inset-x-1 [@media(pointer:coarse)]:before:-inset-y-2.5 [@media(pointer:coarse)]:before:content-['']"
+
 export type StampProps = {
   docId: string
   /** the gazette number ("2412/08"); leave it out when the gazette is already named nearby */
@@ -112,7 +115,7 @@ export function GazetteStamp({ docId, number, page, variant = 'stamp', label, cl
             target="_blank"
             rel="noreferrer"
             aria-label={aria}
-            className={cn('pressable inline-flex size-6 shrink-0 items-center justify-center rounded-md text-ink3 hover:bg-bg4 hover:text-brand-ink', className)}
+            className={cn('pressable inline-flex size-6 shrink-0 items-center justify-center rounded-md text-ink3 hover:bg-bg4 hover:text-brand-ink', TOUCH, className)}
           >
             <FileText className="size-3.5" aria-hidden />
           </a>
@@ -130,6 +133,7 @@ export function GazetteStamp({ docId, number, page, variant = 'stamp', label, cl
       aria-label={aria}
       className={cn(
         'pressable inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-line bg-bg3 px-1.5 font-mono text-[11px] whitespace-nowrap text-ink2 hover:border-line2 hover:bg-bg4 hover:text-brand-ink',
+        TOUCH,
         className,
       )}
     >
@@ -187,6 +191,17 @@ export function mergeTerms(presidents: PresidentTerm[]): MergedTerm[] {
 /** The term in force on a day (`from` inclusive, `to` exclusive). */
 export const presidentAt = (terms: MergedTerm[], iso: string): MergedTerm | null => terms.find((t) => iso >= t.from && (t.to === null || iso < t.to)) ?? null
 
+/**
+ * The day "Show this term" moves the date to: the first full list issued in the term (not the first day of the term, when the
+ * previous President's lists are still in force). With no list in the term, the later of the term's first day and the record's first day.
+ */
+export function termLanding(term: MergedTerm, instruments: Pick<Instrument, 'kind' | 'effective_from' | 'portfolios'>[], first: string): string {
+  const hit = instruments
+    .filter((i) => i.kind !== 'amendment' && i.portfolios > 0 && i.effective_from >= term.from && (term.to === null || i.effective_from < term.to))
+    .sort((a, b) => a.effective_from.localeCompare(b.effective_from))[0]
+  return hit ? hit.effective_from : term.from > first ? term.from : first
+}
+
 /** "Artist · licence" for a portrait, built from the two reliable fields (never `credit`). The artist is cut at 60 characters. */
 export function creditLine(portrait: Portrait | null | undefined): string {
   if (!portrait) return 'No licensed photo yet.'
@@ -197,7 +212,7 @@ export function creditLine(portrait: Portrait | null | undefined): string {
 export const verbFor = (at: string, today: string): 'has' | 'had' => (at >= today ? 'has' : 'had')
 
 export function KindDot({ kind, theme }: { kind: EntityKind; theme: Theme }) {
-  return <span className="inline-block size-2 shrink-0 rounded-full" style={kindFill(kind, theme)} title={KIND_PLAIN[kind]} role="img" aria-label={KIND_PLAIN[kind]} />
+  return <span className="block size-2 shrink-0 rounded-full" style={kindFill(kind, theme)} title={KIND_PLAIN[kind]} role="img" aria-label={KIND_PLAIN[kind]} />
 }
 
 /** Text with the part matching `q` marked. */

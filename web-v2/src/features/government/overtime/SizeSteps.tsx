@@ -6,7 +6,7 @@ import { PanArea } from '@/components/ui/pan-area'
 import { useMediaQuery } from '@/lib/hooks'
 import { PresidentAvatar } from '../PresidentAvatar'
 import { PresidentCard } from '../PresidentCard'
-import { fmtDay, parseDay, Question, StateBox, type MergedTerm } from '../shared'
+import { fmtDay, parseDay, Question, StateBox, termLanding, type MergedTerm } from '../shared'
 import { sizePoints, termCompare, type SizePoint } from './stats'
 
 const DOMAIN_START = '2010-01-01'
@@ -50,21 +50,12 @@ export function SizeSteps({ instruments, terms, today, onAt, onCompare }: Props)
 
   const t0 = parseDay(DOMAIN_START).getTime()
   const t1 = parseDay(today).getTime()
-  const years = (t1 - t0) / (365.25 * 86_400_000)
-  const W = phone ? Math.max(cw, Math.round(years * 110) + ML + MR) : cw
+  // the phone draws the whole range in the width it has: no panning, so the fall from 45 ministries to 24 is on screen
+  const W = cw
   const PH = phone ? 88 : 112
   const CH = PH + 16
   const xOf = (iso: string) => ML + ((Math.min(Math.max(parseDay(iso).getTime(), t0), t1) - t0) / (t1 - t0)) * (W - ML - MR)
   const xEnd = W - MR
-
-  // open a phone chart scrolled to the newest end
-  const opened = useRef(false)
-  useLayoutEffect(() => {
-    const el = scroller.current
-    if (!el || !phone || !cw || opened.current) return
-    el.scrollLeft = el.scrollWidth
-    opened.current = true
-  }, [phone, cw, W])
 
   const metrics: Metric[] = useMemo(
     () => [
@@ -124,7 +115,7 @@ export function SizeSteps({ instruments, terms, today, onAt, onCompare }: Props)
     <section aria-labelledby="size-h" className="flex flex-col gap-4">
       <Question id="size-h" title="Has the government grown or shrunk?" note={note} />
       <div ref={holder} className="surface min-w-0 overflow-hidden rounded-2xl">
-        <PanArea label="Number of ministries and institutions over time" viewportRef={scroller} fades={phone} drag={phone}>
+        <PanArea label="Number of ministries and institutions over time" viewportRef={scroller} fades={false} drag={false}>
           <div className="relative" style={{ width: W || '100%' }}>
             {cw > 0 && (
               <>
@@ -136,16 +127,17 @@ export function SizeSteps({ instruments, terms, today, onAt, onCompare }: Props)
                 </div>
                 <div className="relative" style={{ height: CHIPS_H }}>
                   {bands.map((b) => {
-                    const chip = b.w >= 150 ? 'full' : b.w >= 90 ? 'short' : b.w >= 36 ? 'face' : 'rule'
+                    // a phone's bands are narrow: a face of 20px where it fits, no names
+                    const chip = phone ? (b.w >= 24 ? 'face' : 'rule') : b.w >= 150 ? 'full' : b.w >= 90 ? 'short' : b.w >= 36 ? 'face' : 'rule'
                     return (
                       <div key={b.t.person_key + b.t.from} className="absolute inset-y-0" style={{ left: b.l, width: b.w }}>
                         {chip === 'rule' ? (
                           <div className="h-0.5 bg-line2" />
                         ) : (
                           <div className="sticky left-1 z-10 flex h-full w-fit max-w-full items-center">
-                            <PresidentCard term={b.t} instruments={instruments} onShowTerm={(t) => onAt(t.from)} onCompareTerm={(t) => { const c = termCompare(t, instruments); if (c) onCompare(c[0], c[1]) }}>
+                            <PresidentCard term={b.t} instruments={instruments} onShowTerm={(t) => onAt(termLanding(t, instruments, DOMAIN_START))} onCompareTerm={(t) => { const c = termCompare(t, instruments); if (c) onCompare(c[0], c[1]) }}>
                               <button type="button" aria-label={b.t.name} className="pressable flex max-w-full items-center gap-1.5 rounded-full py-1 pr-2 pl-1 hover:bg-bg2/70">
-                                <PresidentAvatar person={b.t} size={28} />
+                                <PresidentAvatar person={b.t} size={phone ? 20 : 28} />
                                 {chip !== 'face' && <span className="truncate text-xs font-semibold text-ink">{chip === 'full' ? b.t.name : b.t.short_name}</span>}
                               </button>
                             </PresidentCard>
@@ -246,7 +238,7 @@ export function SizeSteps({ instruments, terms, today, onAt, onCompare }: Props)
                   })}
                   <svg width={W} height={AXIS_H} className="block" aria-hidden>
                     {yearTicks.map((y) => {
-                      const show = phone || y % 2 === 0
+                      const show = phone ? y % 4 === 0 : y % 2 === 0
                       return (
                         <g key={y}>
                           <line x1={xOf(`${y}-01-01`)} x2={xOf(`${y}-01-01`)} y1={0} y2={5} className="stroke-line2" />

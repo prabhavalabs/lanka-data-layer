@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import type { Instrument } from '@/api/civic'
 import { useMediaQuery } from '@/lib/hooks'
 import { scrollBehavior } from '@/lib/usePan'
-import { presidentAt, type MarkState, type MergedTerm } from '../shared'
+import { presidentAt, termLanding, type MarkState, type MergedTerm } from '../shared'
 import type { View, Zoom } from '../state'
 import { Legend } from './Legend'
 import { addDays, dayIndex, geoFor, START_ISO, ZOOMS, type Quarter } from './scale'
@@ -195,6 +195,8 @@ export function Timeline({ instruments, terms, at, today, mode, from, to, compar
       setAnchor(start, 12)
       userZoom('era')
     }
+    // with one date to move, it moves to the first full list the term issued; What changed and Over time only zoom and pan
+    if (mode === 'date') onAt(termLanding(term, instruments, START_ISO))
   }
   const compareTerm = (term: MergedTerm) => {
     if (onCompareTerm) return onCompareTerm(term)
@@ -287,6 +289,7 @@ export function Timeline({ instruments, terms, at, today, mode, from, to, compar
         onPresident={onPresident}
         onShowTerm={showTerm}
         onCompareTerm={compareTerm}
+        onReveal={(iso) => reveal(iso, 'center')}
         onTouch={dismissHint}
       />
       <Toolbar

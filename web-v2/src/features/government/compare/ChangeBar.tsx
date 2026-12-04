@@ -83,7 +83,7 @@ export function ChangeBar({
           return (
             <li key={k}>
               {k === 'stayed' || counts[k] === 0 ? (
-                <span className={cn('inline-flex h-8 items-center gap-1.5 px-2 text-sm', lit ? 'text-ink' : 'text-ink2')}>{body}</span>
+                <span className={cn('inline-flex h-8 items-center gap-1.5 px-2 text-[13px]', lit ? 'text-ink' : 'text-ink2')}>{body}</span>
               ) : (
                 <Button
                   type="button"

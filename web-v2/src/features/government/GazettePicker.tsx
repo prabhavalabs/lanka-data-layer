@@ -173,7 +173,7 @@ export function GazettePicker({
       .map((t) => ({
         key: t.from,
         heading: (
-          <span className="flex items-center gap-2 text-ink">
+          <span className="flex items-center gap-2 font-sans text-xs tracking-normal text-ink normal-case">
             <PresidentAvatar person={t} size={20} />
             <span className="font-semibold">{t.name}</span>
             <span className="font-normal text-ink3">{years(t)}</span>
@@ -294,20 +294,10 @@ export function GazettePicker({
                 >
                   {KIND_WORD[inst.kind]}
                 </Badge>
-                <span className="min-w-14 text-right text-xs text-ink2 t-num">
-                  {it.disabled ? (
-                    "already chosen"
-                  ) : (
-                    <>
-                      <span className="sr-only">
-                        {inst.portfolios} ministries, {inst.institutions}{" "}
-                        institutions
-                      </span>
-                      <span aria-hidden>
-                        {inst.portfolios} · {inst.institutions}
-                      </span>
-                    </>
-                  )}
+                <span className="text-right text-xs text-ink2 t-num">
+                  {it.disabled
+                    ? "already chosen"
+                    : `${inst.portfolios} ministries · ${inst.institutions} institutions`}
                 </span>
               </span>
             </span>

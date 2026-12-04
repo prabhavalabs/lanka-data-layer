@@ -46,11 +46,13 @@ export type LineageLayout = {
   height: number
   /** px per institution */
   scale: number
+  /** the width of one column */
+  colW: number
 }
 
 export const nodeId = (doc: string, key: string) => `${doc}|${key}`
 
-export function layoutLineage(lineage: Lineage, plotH = PLOT_H): LineageLayout {
+export function layoutLineage(lineage: Lineage, plotH = PLOT_H, colW = COL_W): LineageLayout {
   const columns = [...lineage.columns].sort((a, b) => a.effective_from.localeCompare(b.effective_from))
   const colOf = new Map(columns.map((c, i) => [c.doc_id, i]))
 
@@ -93,11 +95,17 @@ export function layoutLineage(lineage: Lineage, plotH = PLOT_H): LineageLayout {
     const col: LNode[] = []
     for (const { p } of order) {
       const h = Math.max(MIN_NODE_H, p.institutions * scale)
-      const n: LNode = { id: nodeId(c.doc_id, p.portfolio_key), col: ci, doc_id: c.doc_id, key: p.portfolio_key, title: p.short_title, institutions: p.institutions, x: ci * COL_W + PAD_L, y, h }
+      const n: LNode = { id: nodeId(c.doc_id, p.portfolio_key), col: ci, doc_id: c.doc_id, key: p.portfolio_key, title: p.short_title, institutions: p.institutions, x: ci * colW + PAD_L, y, h }
       col.push(n)
       byId.set(n.id, n)
       y += h + NODE_GAP
     }
+    // one scale for every column leaves the shorter ones with a blank band at the bottom: spread their bars out (at most 14px per gap) so every normal column ends level
+    const used = y - NODE_GAP
+    const extra = col.length > 1 ? Math.max(0, Math.min(14, (plotH - used) / (col.length - 1))) : 0
+    col.forEach((n, i) => {
+      n.y += i * extra
+    })
     byCol.push(col)
   })
 
@@ -139,30 +147,63 @@ export function layoutLineage(lineage: Lineage, plotH = PLOT_H): LineageLayout {
   }
 
   const height = Math.max(0, ...byCol.map((c) => (c.length ? c[c.length - 1].y + c[c.length - 1].h : 0)))
-  return { columns, nodes: [...byId.values()], ribbons, byId, width: columns.length * COL_W, height, scale }
+  return { columns, nodes: [...byId.values()], ribbons, byId, width: columns.length * colW, height, scale, colW }
 }
 
-/** Everything a ministry grew out of and turned into: walk the ribbons back and forward from one bar (bands of fewer than `min` institutions are ignored). */
-export function trace(layout: LineageLayout, startId: string, min = 2) {
+export type Trace = {
+  /** the main line: one lineage, back and forward from the start node */
+  nodes: Set<string>
+  ribbons: Set<string>
+  /** bands of 2+ institutions that touch the main line (and the node at their far end), shown lighter */
+  sideNodes: Set<string>
+  sideRibbons: Set<string>
+  /** the oldest and newest node on the main line */
+  firstId: string
+  lastId: string
+  firstDoc: string
+  lastDoc: string
+}
+
+const SAME_LINE: ReadonlySet<string> = new Set(['same', 'renamed', 'successor'])
+
+/**
+ * One lineage through a ministry: from the start bar, step back and forward one column at a time along the single biggest band
+ * (a `same`, `renamed` or `successor` band first; any other band only when it carries at least half of the bar's institutions).
+ * Bands of `min`+ institutions that touch the main line are the side set; the walk does not go further from them.
+ */
+export function trace(layout: LineageLayout, startId: string, min = 2): Trace {
   const nodes = new Set<string>([startId])
   const ribbons = new Set<string>()
-  const walk = (dir: 'fwd' | 'back') => {
-    const seen = new Set<string>([startId])
-    const queue = [startId]
-    while (queue.length) {
-      const id = queue.shift() as string
-      for (const r of layout.ribbons) {
-        if (r.n < min) continue
-        const hit = dir === 'fwd' ? r.from.id === id : r.to.id === id
-        if (!hit) continue
-        ribbons.add(r.id)
-        const next = dir === 'fwd' ? r.to.id : r.from.id
-        nodes.add(next)
-        if (!seen.has(next)) (seen.add(next), queue.push(next))
-      }
+  const step = (dir: 'fwd' | 'back') => {
+    let id = startId
+    for (;;) {
+      const node = layout.byId.get(id)
+      if (!node) return id
+      const around = layout.ribbons.filter((r) => (dir === 'fwd' ? r.from.id === id : r.to.id === id))
+      const biggest = (rs: LRibbon[]) => [...rs].sort((a, b) => b.n - a.n)[0]
+      const best = biggest(around.filter((r) => SAME_LINE.has(r.link.relation))) ?? (() => {
+        const any = biggest(around)
+        return any && any.n * 2 >= node.institutions ? any : undefined
+      })()
+      if (!best) return id
+      ribbons.add(best.id)
+      id = dir === 'fwd' ? best.to.id : best.from.id
+      nodes.add(id)
     }
   }
-  walk('fwd')
-  walk('back')
-  return { nodes, ribbons }
+  const lastId = step('fwd')
+  const firstId = step('back')
+
+  const sideNodes = new Set<string>()
+  const sideRibbons = new Set<string>()
+  for (const r of layout.ribbons) {
+    if (r.n < min || ribbons.has(r.id)) continue
+    const a = nodes.has(r.from.id)
+    const b = nodes.has(r.to.id)
+    if (!a && !b) continue
+    sideRibbons.add(r.id)
+    if (!a) sideNodes.add(r.from.id)
+    if (!b) sideNodes.add(r.to.id)
+  }
+  return { nodes, ribbons, sideNodes, sideRibbons, firstId, lastId, firstDoc: layout.byId.get(firstId)?.doc_id ?? '', lastDoc: layout.byId.get(lastId)?.doc_id ?? '' }
 }

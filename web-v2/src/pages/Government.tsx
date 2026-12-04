@@ -15,7 +15,7 @@ import { HistoryDrawer } from '@/features/government/HistoryDrawer'
 import { MinistrySheet } from '@/features/government/MinistrySheet'
 import { OverTime } from '@/features/government/overtime/OverTime'
 import { PresidentAvatar } from '@/features/government/PresidentAvatar'
-import { fmtDay, mergeTerms, presidentAt, StateBox, type MergedTerm } from '@/features/government/shared'
+import { fmtDay, mergeTerms, presidentAt, StateBox, termLanding, type MergedTerm } from '@/features/government/shared'
 import { useGovState } from '@/features/government/state'
 import { CardsSkeleton } from '@/features/government/structure/Cards'
 import { StructureView } from '@/features/government/Structure'
@@ -90,7 +90,17 @@ export default function GovernmentPage() {
   const noSchedule = structure.error instanceof ApiError && structure.error.status === 404
   const refreshing = compare ? diff.isPlaceholderData : structure.isPlaceholderData
 
-  const goTerm = (t: MergedTerm) => set({ z: 'era', at: first && t.from < first ? first : t.from })
+  // who issued the gazette on screen: its own head of state, else whoever held office on its first day
+  const issuer = useMemo(() => {
+    const ins = structure.data?.data.instrument
+    if (!ins) return null
+    const key = (list ?? []).find((i) => i.doc_id === ins.doc_id)?.head_of_state_key
+    const mine = key ? terms.filter((t) => t.person_key === key) : []
+    return mine.find((t) => ins.effective_from >= t.from && (t.to === null || ins.effective_from < t.to)) ?? mine[0] ?? presidentAt(terms, ins.effective_from)
+  }, [structure.data, list, terms])
+
+  // "Show this term": zoom to the term and, where there is one date, go to the first full list issued in it
+  const goTerm = (t: MergedTerm) => set({ z: 'era', at: termLanding(t, list ?? [], first ?? t.from), ...(view !== 'date' ? { view: null } : {}) })
   const compareTerm = (t: MergedTerm) => {
     const inTerm = baselines.filter((b) => b.effective_from >= t.from && (t.to === null || b.effective_from < t.to))
     const last = inTerm[0]
@@ -160,6 +170,8 @@ export default function GovernmentPage() {
           instruments={list}
           onShowTerm={goTerm}
           onCompareTerm={compareTerm}
+          issuer={issuer}
+          compare={compare && from && to ? { from, to, fromTerm: presidentAt(terms, from), toTerm: presidentAt(terms, to) } : null}
           onLaterChanges={() => jump('later-changes', 'date', false)}
           onRetry={() => void structure.refetch()}
         />
@@ -195,7 +207,8 @@ export default function GovernmentPage() {
 
       <Tabs value={view} onValueChange={setView} className="mt-8 gap-4">
         <div ref={sentinel} aria-hidden className="-mb-4 h-px" />
-        <div className={cn('sticky top-[calc(var(--nav-h)+16px)] z-20 -mx-2 flex items-center justify-between gap-3 rounded-xl px-2 py-2 transition-[background-color,border-color,box-shadow] duration-150', stuck ? 'glass' : 'border border-transparent')}>
+        {stuck && <div aria-hidden className="pointer-events-none fixed inset-x-0 top-0 z-[19] h-[calc(var(--nav-h)+28px)] bg-linear-to-b from-bg from-70% to-transparent" />}
+        <div className={cn('sticky top-[calc(var(--nav-h)+16px)] z-20 -mx-2 flex items-center justify-between gap-3 rounded-xl px-2 py-2 transition-[background-color,border-color,box-shadow] duration-150', stuck ? 'glass bg-[color-mix(in_oklab,var(--bg)_92%,transparent)]!' : 'border border-transparent')}>
           <TabsList className="h-11 w-full grid-cols-3 max-sm:grid sm:h-10 sm:w-fit">
             <TabsTrigger value="date" className="px-2 text-[13px] sm:px-4 sm:text-sm">
               On this date

@@ -210,7 +210,18 @@ export type LineageColumn = {
 }
 export type LineageRelation = 'same' | 'renamed' | 'successor' | 'moved'
 export type LineageLink = { from_doc: string; from_key: string; to_doc: string; to_key: string; institutions: number; relation: LineageRelation }
-export type Lineage = { columns: LineageColumn[]; links: LineageLink[] }
+/** A full list that another full list replaced within 30 days (1896/28 in January 2015). Left out of `columns`; the links bridge over it. */
+export type LineageInterim = {
+  doc_id: string
+  effective_from: string
+  number: string
+  head_of_state_key: string | null
+  days_in_force: number
+  /** how many ministries it listed */
+  portfolios: number
+}
+/** `interim` is missing on an older engine, which still lists such a list as a column. */
+export type Lineage = { columns: LineageColumn[]; links: LineageLink[]; interim?: LineageInterim[] }
 
 /** A read and whether it came from the bundled sample rather than the engine. */
 export type Civic<T> = { data: T; sample: boolean }

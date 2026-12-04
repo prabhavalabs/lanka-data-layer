@@ -1,6 +1,6 @@
 // The gazettes themselves: full lists in the upper lane; changes in the lower lane (a count per quarter at "All years", one tick each otherwise).
 // Every mark is a real button with a tooltip; together they are one tab stop (roving tabindex).
-import { useMemo, useRef, type KeyboardEvent } from 'react'
+import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { gazetteNumber, type Instrument } from '@/api/civic'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
@@ -12,7 +12,10 @@ const MIN_LABEL_GAP = 56
 const NOTCH = 2
 const UNIT = 5
 
-type Item = { id: string; x: number; lane: 'full' | 'chg'; inst?: Instrument; state?: MarkState; q?: Quarter; w: number }
+type Item = { id: string; x: number; lane: 'full' | 'chg'; inst?: Instrument; state?: MarkState; q?: Quarter; w: number; anchor?: 'l' | 'r' }
+
+/** a line drawn over the strip (the reading line, or handle A or B): a label that would sit on it moves to this side of it */
+export type Pin = { iso: string; side: 'l' | 'r' }
 
 export type MarksProps = {
   instruments: Instrument[]
@@ -22,6 +25,8 @@ export type MarksProps = {
   /** "Show only these": everything else drops to 20% */
   only: MarkState | null
   shown: string
+  /** the lines that cross the strip, so no number is printed under one */
+  pins: Pin[]
   /** the one mark that is a tab stop */
   roving: string | null
   onRoving(id: string): void
@@ -52,11 +57,13 @@ export function quartersOf(instruments: Instrument[]): Quarter[] {
 /** the order the arrow keys walk the marks in, shared with Timeline so it can focus one after a zoom */
 export const markIds = (instruments: Instrument[], zoom: Zoom) => (zoom === 'all' ? [...instruments.filter((i) => i.kind !== 'amendment').map((i) => i.doc_id), ...quartersOf(instruments).map((q) => `q:${q.key}`)] : instruments.map((i) => i.doc_id))
 
-export function Marks({ instruments, scale, geo, zoom, only, shown, roving, onRoving, onSelect, onQuarter, presidentOf, hint }: MarksProps) {
+export function Marks({ instruments, scale, geo, zoom, only, shown, roving, onRoving, onSelect, onQuarter, presidentOf, hint, pins }: MarksProps) {
   const host = useRef<HTMLDivElement | null>(null)
+  /** the mark under the pointer or focus: its neighbours' numbers step aside so two never overprint */
+  const [hot, setHot] = useState<string | null>(null)
   const wide = zoom !== 'all'
 
-  const { items, drawn } = useMemo(() => {
+  const { items, drawn, current } = useMemo(() => {
     const full: Item[] = []
     const chg: Item[] = []
     const sorted = [...instruments].sort((a, b) => a.effective_from.localeCompare(b.effective_from) || a.doc_id.localeCompare(b.doc_id))
@@ -81,17 +88,31 @@ export function Marks({ instruments, scale, geo, zoom, only, shown, roving, onRo
     }
     // gazette numbers: full lists first, then the rest, each only if it clears every number already drawn by 56px
     const drawn = new Set<string>()
-    const xs: number[] = full.filter((m) => m.inst?.effective_from === shown).map((m) => m.x)
+    // the list in force on the shown day always has its number (and wins the gap rule), as do the marks the lines sit on
+    const baselines = full.filter((m) => m.state === 'baseline' && shown && m.inst!.effective_from <= shown)
+    const current = baselines.length ? baselines[baselines.length - 1].id : null
+    const pinned = (m: Item) => pins.some((p) => p.iso === m.inst?.effective_from)
+    // a number within 4px of a line moves beside it (about 26px to that side)
+    for (const m of full) {
+      const pin = pins.find((p) => Math.abs(scale.x(p.iso) - m.x) <= 4)
+      if (pin) m.anchor = pin.side
+    }
+    const lx = (m: Item) => m.x + (m.anchor === 'l' ? -26 : m.anchor === 'r' ? 26 : 0)
+    const seeds = full.filter((m) => m.inst?.effective_from === shown || m.id === current || pinned(m))
+    const xs: number[] = seeds.map(lx)
+    for (const m of seeds) drawn.add(m.id)
     const rank = (m: Item) => (m.state === 'baseline' ? 0 : m.state === 'unread' ? 1 : 2)
     for (const m of [...full].sort((a, b) => rank(a) - rank(b) || a.x - b.x)) {
-      if (xs.every((x) => Math.abs(x - m.x) >= MIN_LABEL_GAP)) {
+      if (drawn.has(m.id)) continue
+      if (xs.every((x) => Math.abs(x - lx(m)) >= MIN_LABEL_GAP)) {
         drawn.add(m.id)
-        xs.push(m.x)
+        xs.push(lx(m))
       }
     }
-    return { items: [...full, ...chg].sort((a, b) => a.x - b.x || (a.lane === 'full' ? -1 : 1)), drawn }
-  }, [instruments, scale, wide, shown])
+    return { items: [...full, ...chg].sort((a, b) => a.x - b.x || (a.lane === 'full' ? -1 : 1)), drawn, current }
+  }, [instruments, scale, wide, shown, pins])
 
+  const hotX = items.find((m) => m.id === hot)?.x
   const active = items.find((m) => m.id === roving) ?? items.find((m) => m.inst?.effective_from === shown) ?? items[0]
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -111,7 +132,14 @@ export function Marks({ instruments, scale, geo, zoom, only, shown, roving, onRo
   return (
     <div ref={host} className="absolute inset-x-0 top-0" style={{ height: geo.axis }} onKeyDown={onKeyDown}>
       {items.map((m) => {
-        const common = { 'data-mark-id': m.id, tabIndex: m.id === active?.id ? 0 : -1, onFocus: () => onRoving(m.id) }
+        const common = {
+          'data-mark-id': m.id,
+          tabIndex: m.id === active?.id ? 0 : -1,
+          onFocus: () => (onRoving(m.id), setHot(m.id)),
+          onBlur: () => setHot((h) => (h === m.id ? null : h)),
+          onMouseEnter: () => setHot(m.id),
+          onMouseLeave: () => setHot((h) => (h === m.id ? null : h)),
+        }
         if (m.q) {
           const q = m.q
           const total = q.ids.length
@@ -171,6 +199,8 @@ export function Marks({ instruments, scale, geo, zoom, only, shown, roving, onRo
         const height = isFull ? geo.full : geo.chg
         const amends = i.amends ? gazetteNumber(i.amends) : null
         const pres = presidentOf(i)
+        const visible = drawn.has(m.id)
+        const stepAside = hot !== null && hot !== m.id && hotX !== undefined && Math.abs(m.x - hotX) < MIN_LABEL_GAP
         return (
           <Tooltip key={m.id} delayDuration={150}>
             <TooltipTrigger asChild>
@@ -187,9 +217,11 @@ export function Marks({ instruments, scale, geo, zoom, only, shown, roving, onRo
                 {isFull && (
                   <span
                     className={cn(
-                      'pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 rounded-xs font-mono text-[10px] leading-none whitespace-nowrap text-ink3 transition-opacity duration-150',
-                      drawn.has(m.id) || selected ? 'opacity-100' : 'bg-bg2 px-0.5 opacity-0 group-hover:z-[2] group-hover:opacity-100 group-focus-visible:z-[2] group-focus-visible:opacity-100',
-                      dim && 'opacity-20',
+                      'pointer-events-none absolute top-0 rounded-xs font-mono text-[10px] leading-none whitespace-nowrap transition-opacity duration-150',
+                      m.anchor === 'l' ? 'right-1/2 mr-1.5' : m.anchor === 'r' ? 'left-1/2 ml-1.5' : 'left-1/2 -translate-x-1/2',
+                      m.id === current ? 'font-medium text-ink' : 'text-ink3',
+                      // a hidden number never takes the dim class: it would show at 20% and smear into its neighbours
+                      visible ? (stepAside ? 'opacity-0' : dim ? 'opacity-20' : 'opacity-100') : 'bg-bg2 px-0.5 opacity-0 group-hover:z-[2] group-hover:opacity-100 group-focus-visible:z-[2] group-focus-visible:opacity-100',
                     )}
                   >
                     {i.number}

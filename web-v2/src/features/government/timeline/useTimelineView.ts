@@ -3,7 +3,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { prefersReducedMotion, scrollBehavior } from '@/lib/usePan'
 import type { Zoom } from '../state'
-import { addDays, dayIndex, makeScale, PX_PER_YEAR, ppdFor, START_ISO, type Scale } from './scale'
+import { addDays, dayIndex, makeScale, ppdFor, PX_PER_YEAR, START_ISO, type Scale } from './scale'
 
 const FIT_MIN_PX = 48
 const FIT_PAD = 1.4
@@ -23,6 +23,7 @@ export type ViewArgs = {
 export function useTimelineView({ endIso, zoom, fit, focusIso }: ViewArgs) {
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const [vw, setVw] = useState(960)
+  const [measured, setMeasured] = useState(false)
   const days = dayIndex(endIso)
 
   // the target pixels-per-day: the zoom level's, or enough to read a short comparison span
@@ -30,9 +31,13 @@ export function useTimelineView({ endIso, zoom, fit, focusIso }: ViewArgs) {
     const base = ppdFor(zoom, vw, days)
     if (fit) {
       const span = Math.abs(dayIndex(fit.a) - dayIndex(fit.b))
-      if (span > 0 && span * base < FIT_MIN_PX) {
-        const ppd = Math.min(PX_PER_YEAR.close / 365.25, Math.max(base, vw / (span * FIT_PAD)))
-        return { target: ppd, fitted: true, fitMid: addDays(START_ISO, Math.round((dayIndex(fit.a) + dayIndex(fit.b)) / 2)) }
+      // a span that is too narrow to read, or too wide to see both ends, is fitted to the box
+      const tooNarrow = span * base < FIT_MIN_PX
+      const tooWide = span * base > vw - 96
+      if (span > 0 && (tooNarrow || tooWide)) {
+        const want = vw / (span * FIT_PAD)
+        const ppd = tooNarrow ? Math.min(PX_PER_YEAR.close / 365.25, Math.max(base, want)) : Math.max(ppdFor('all', vw, days), want)
+        if (Math.abs(ppd - base) > 1e-9) return { target: ppd, fitted: true, fitMid: addDays(START_ISO, Math.round((dayIndex(fit.a) + dayIndex(fit.b)) / 2)) }
       }
     }
     return { target: base, fitted: false, fitMid: '' }
@@ -59,7 +64,7 @@ export function useTimelineView({ endIso, zoom, fit, focusIso }: ViewArgs) {
   useLayoutEffect(() => {
     const el = viewportRef.current
     if (!el) return
-    const set = () => setVw(Math.max(220, el.clientWidth))
+    const set = () => (setVw(Math.max(220, el.clientWidth)), setMeasured(true))
     set()
     const ro = new ResizeObserver(set)
     ro.observe(el)
@@ -129,10 +134,11 @@ export function useTimelineView({ endIso, zoom, fit, focusIso }: ViewArgs) {
   const inited = useRef(false)
   useLayoutEffect(() => {
     const el = viewportRef.current
-    if (!el || inited.current) return
+    // wait for the real width and the pixels-per-day that go with it, or the scroll is worked out on the 960px guess
+    if (!el || inited.current || !measured || Math.abs(ppd - target) > 1e-9) return
     inited.current = true
     el.scrollLeft = scale.x(focusIso) - el.clientWidth / 2
-  }, [scale, focusIso])
+  }, [scale, focusIso, measured, ppd, target])
 
   /** keep `iso` at `screen` px from the viewport's left edge while the next zoom change plays */
   const setAnchor = useCallback((iso: string, screen: number) => {

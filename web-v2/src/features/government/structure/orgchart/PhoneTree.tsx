@@ -78,6 +78,7 @@ export function PhoneTree({
                       groups={groups}
                       theme={theme}
                       q={q}
+                      listClassName="flex flex-col gap-0.5"
                       renderName={(i, label) => (
                         <button
                           key={i.item_no}

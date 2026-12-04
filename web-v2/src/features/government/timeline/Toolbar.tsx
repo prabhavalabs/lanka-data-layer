@@ -1,5 +1,5 @@
 // The row under the strip: previous and next gazette, the date, Today; and the zoom controls.
-import { ChevronDown, ChevronLeft, ChevronRight, Minus, Plus } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, Minus, Plus, ZoomIn } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
@@ -34,9 +34,9 @@ export function Toolbar({ mode, shown, from, to, today, zoom, fitted, terms, com
   const at = ZOOMS.indexOf(zoom)
   const touch = 'max-sm:h-11 max-sm:min-w-11'
   return (
-    <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+    <div className={cn('mt-3 flex items-center justify-between gap-x-4 gap-y-2', compact ? 'flex-nowrap' : 'flex-wrap')}>
       {mode === 'date' ? (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className={cn('flex items-center gap-x-3 gap-y-2', compact ? 'flex-nowrap' : 'flex-wrap')}>
           <div className="inline-flex items-center overflow-hidden rounded-lg border border-line2 bg-bg2 text-sm">
             <Button type="button" variant="ghost" size="icon" onClick={() => onStep(-1)} aria-label="Previous gazette" className={cn('rounded-none', 'max-sm:size-11')}>
               <ChevronLeft className="size-4" />
@@ -68,10 +68,16 @@ export function Toolbar({ mode, shown, from, to, today, zoom, fitted, terms, com
         )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button type="button" variant="outline" size="sm" className={cn('gap-1.5', touch)} aria-label={`Zoom: ${ZOOM_LABEL[zoom]}${fitted ? ', fitted to the span' : ''}`}>
-              {fitted ? 'Fitted to span' : ZOOM_LABEL[zoom]}
-              <ChevronDown className="size-3.5 text-ink3" aria-hidden />
-            </Button>
+            {compact ? (
+              <Button type="button" variant="outline" size="icon" className="size-11 shrink-0" aria-label={`Zoom: ${ZOOM_LABEL[zoom]}${fitted ? ', fitted to the span' : ''}`}>
+                <ZoomIn className="size-4" aria-hidden />
+              </Button>
+            ) : (
+              <Button type="button" variant="outline" size="sm" className={cn('gap-1.5', touch)} aria-label={`Zoom: ${ZOOM_LABEL[zoom]}${fitted ? ', fitted to the span' : ''}`}>
+                {fitted ? 'Fitted to span' : ZOOM_LABEL[zoom]}
+                <ChevronDown className="size-3.5 text-ink3" aria-hidden />
+              </Button>
+            )}
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="max-h-[min(70vh,420px)] overflow-y-auto">
             <DropdownMenuRadioGroup value={zoom} onValueChange={(v) => onZoomTo(v as Zoom)}>

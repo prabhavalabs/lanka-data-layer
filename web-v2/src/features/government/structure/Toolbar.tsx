@@ -11,7 +11,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useMediaQuery, type Theme } from '@/lib/hooks'
 import { fmtInt } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { KIND_NOTE, KIND_PLAIN, kindFill } from '../shared'
+import { KIND_NOTE, KIND_PLAIN, KindDot } from '../shared'
 import type { Layout } from '../state'
 
 export type ToolbarProps = {
@@ -110,7 +110,9 @@ export function Toolbar({ q, onQ, kinds, onKinds, counts, layout, onLayout, them
                       value={k}
                       className="h-8 flex-none rounded-full border border-line px-3 text-xs data-[state=on]:border-line2 data-[state=on]:bg-bg4 max-sm:h-10 max-sm:px-3.5 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-bg3"
                     >
-                      <span className={cn('size-2.5 shrink-0', k === 'other' ? 'rounded-full' : 'rounded-xs')} style={kindFill(k, theme)} aria-hidden />
+                      <span aria-hidden className="flex">
+                        <KindDot kind={k} theme={theme} />
+                      </span>
                       {KIND_PLAIN[k]}
                       <span className="t-num text-ink3">{fmtInt(n)}</span>
                     </ToggleGroupItem>

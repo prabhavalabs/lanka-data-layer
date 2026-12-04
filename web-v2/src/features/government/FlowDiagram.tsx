@@ -212,8 +212,8 @@ export function FlowDiagram({ pairs, selected, onSelect }: { pairs: Pair[]; sele
                           pointerEvents="none"
                           className={cn('transition-[stroke] duration-180', on ? 'stroke-brand/45' : 'stroke-ink/12 group-hover/rib:stroke-ink/25 dark:stroke-ink/20 dark:group-hover/rib:stroke-ink/35')}
                         />
-                        {wd >= 20 && (
-                          <text x={(xl + xr + NODE_W) / 2} y={(ly + ry) / 2 + 4} textAnchor="middle" fontSize={12} fontWeight={600} className="t-num fill-ink" pointerEvents="none" style={{ paintOrder: 'stroke', stroke: 'var(--bg2)', strokeWidth: 3 }}>
+                        {wd >= 12 && (
+                          <text x={xl + NODE_W + 12} y={ly + 4} textAnchor="start" fontSize={12} fontWeight={600} className="t-num fill-ink" pointerEvents="none" style={{ paintOrder: 'stroke', stroke: 'var(--bg2)', strokeWidth: 3 }}>
                             {p.items.length}
                           </text>
                         )}

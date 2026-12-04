@@ -12,8 +12,8 @@ export type Tile = {
   y: number
   w: number
   h: number
-  /** the tile is big enough for its name and count */
-  label: boolean
+  /** how much of a heading the tile has room for: name over two lines and the count, name on one line and the count, or nothing */
+  label: 'full' | 'compact' | false
   blocks: Block[]
 }
 export type Layout = { tiles: Tile[]; rects: number; ms: number }
@@ -21,6 +21,7 @@ export type Layout = { tiles: Tile[]; rects: number; ms: number }
 /** the whole treemap draws at most this many rects (ministry tiles plus kind blocks) */
 export const MAX_RECTS = 192
 const HEAD = 38
+const HEAD_COMPACT = 20
 const PAD = 4
 
 type Ministry = { key: string; name: string; seq: number; count: number; kinds: [EntityKind, number][] }
@@ -43,8 +44,8 @@ export function computeLayout(sources: StructurePortfolio[], w: number, h: numbe
     const m = n.data as unknown as Ministry
     const tw = n.x1 - n.x0
     const th = n.y1 - n.y0
-    const label = tw >= 90 && th >= 48
-    const top = label ? HEAD : PAD
+    const label: Tile['label'] = tw >= 150 && th >= 56 ? 'full' : tw >= 56 && th >= 40 ? 'compact' : false
+    const top = label === 'full' ? HEAD : label === 'compact' ? HEAD_COMPACT : PAD
     const iw = tw - PAD * 2
     const ih = th - top - PAD
     const blocks: Block[] = []

@@ -33,31 +33,36 @@ export function KindList({
   theme,
   q,
   renderName,
+  listClassName,
 }: {
   groups: KindGroup[]
   theme: Theme
   q: string
   renderName: (i: StructureInstitution, label: ReactNode) => ReactNode
+  /** classes for the names under a heading (the row's own padding is added to this indent, so name and heading share a left edge) */
+  listClassName?: string
 }) {
   return (
     <>
       {groups.map((g) => (
-        <KindSection key={g.kind} group={g} theme={theme} q={q} renderName={renderName} />
+        <KindSection key={g.kind} group={g} theme={theme} q={q} renderName={renderName} listClassName={listClassName} />
       ))}
     </>
   )
 }
 
-function KindSection({ group, theme, q, renderName }: { group: KindGroup; theme: Theme; q: string; renderName: (i: StructureInstitution, label: ReactNode) => ReactNode }) {
+function KindSection({ group, theme, q, renderName, listClassName }: { group: KindGroup; theme: Theme; q: string; renderName: (i: StructureInstitution, label: ReactNode) => ReactNode; listClassName?: string }) {
   return (
     <>
-      <div aria-hidden className="t-label mt-3 flex break-after-avoid items-center gap-1.5 first:mt-0">
-        <KindDot kind={group.kind} theme={theme} />
+      <div aria-hidden className="t-label relative mt-3 break-after-avoid pl-3.5 first:mt-0">
+        <span className="absolute top-[0.35em] left-0 flex">
+          <KindDot kind={group.kind} theme={theme} />
+        </span>
         <span className="t-num">
           {KIND_PLAIN[group.kind]} {group.total}
         </span>
       </div>
-      {group.items.map((i) => renderName(i, <Mark text={i.text} q={q} />))}
+      <div className={cn('pl-2.5', listClassName)}>{group.items.map((i) => renderName(i, <Mark text={i.text} q={q} />))}</div>
     </>
   )
 }

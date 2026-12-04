@@ -1,6 +1,7 @@
 // One ministry as a card: number and stamp, title, count and kind bar, five institutions, and a footer that opens the sheet.
 // The card is a subgrid of five tracks (head, title, meter, list, footer), so a whole row of cards lines up. Without subgrid it is a flex column with the same reserved heights.
 import { ArrowRight } from 'lucide-react'
+import { useMediaQuery } from '@/lib/hooks'
 import { KINDS, shortOf, type StructureInstitution, type StructurePortfolio } from '@/api/civic'
 import { Card } from '@/components/ui/card'
 import type { Theme } from '@/lib/hooks'
@@ -8,8 +9,9 @@ import { fmtInt } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { GazetteStamp, KIND_PLAIN, KindDot, kindFill, Mark } from '../shared'
 
-/** How many institutions a card previews. Always five rows are reserved, so cards never change height. */
+/** How many institutions a card previews. Always five rows are reserved, so cards never change height. A phone shows three: the footer opens the rest. */
 export const PREVIEW = 5
+const PREVIEW_PHONE = 3
 
 const plural = (n: number, one: string, many: string) => `${fmtInt(n)} ${n === 1 ? one : many}`
 
@@ -45,7 +47,8 @@ export function MinistryCard({ p, full, q, theme, onEntity, onMinistry, classNam
   const name = shortOf(p)
   const titleHit = !!needle && name.toLowerCase().includes(needle)
   const matched = needle && !titleHit ? p.institutions.filter((i) => i.text.toLowerCase().includes(needle)) : p.institutions
-  const rows = matched.slice(0, PREVIEW)
+  const phone = useMediaQuery('(max-width: 639.98px)')
+  const rows = matched.slice(0, phone ? PREVIEW_PHONE : PREVIEW)
   const more = matched.length - rows.length
   const filtered = p.institutions.length !== full.institutions.length
   const counts = `${plural(full.institutions.length, 'institution', 'institutions')}, ${plural(full.functions.length, 'function', 'functions')}, ${plural(full.laws.length, 'law', 'laws')}`
@@ -80,7 +83,7 @@ export function MinistryCard({ p, full, q, theme, onEntity, onMinistry, classNam
           <KindBar items={p.institutions} theme={theme} />
         </div>
       </div>
-      <ul className={cn('px-3 pt-3 pb-3 min-h-[calc(5*1.75rem+1.5rem)]', listClassName)} aria-label={`${name}: institutions`}>
+      <ul className={cn('px-3 pt-3 pb-3 min-h-[calc(3*2.25rem+1.5rem)] sm:min-h-[calc(5*1.75rem+1.5rem)]', listClassName)} aria-label={`${name}: institutions`}>
         {rows.map((i) => (
           <li key={i.item_no} className="break-inside-avoid">
             {i.entity_key ? (
@@ -89,7 +92,7 @@ export function MinistryCard({ p, full, q, theme, onEntity, onMinistry, classNam
                 onClick={() => onEntity(i.entity_key!)}
                 title={`${i.text}: see its history`}
                 aria-label={`${i.text}: history`}
-                className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-sm text-ink hover:bg-bg3 hover:text-brand-ink"
+                className="flex h-9 w-full items-center gap-2 rounded-md px-2 text-left text-sm text-ink hover:bg-bg3 hover:text-brand-ink sm:h-7"
               >
                 <KindDot kind={i.kind} theme={theme} />
                 <span className="min-w-0 flex-1 truncate">
@@ -97,7 +100,7 @@ export function MinistryCard({ p, full, q, theme, onEntity, onMinistry, classNam
                 </span>
               </button>
             ) : (
-              <span className="flex h-7 w-full items-center gap-2 px-2 text-sm text-ink">
+              <span className="flex h-9 w-full items-center gap-2 px-2 text-sm text-ink sm:h-7">
                 <KindDot kind={i.kind} theme={theme} />
                 <span className="min-w-0 flex-1 truncate" title={i.text}>
                   {i.text}

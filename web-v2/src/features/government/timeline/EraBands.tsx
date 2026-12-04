@@ -85,7 +85,7 @@ export function EraBands({ terms, instruments, scale, geo, mode, onPresident, on
             {chip === 'rule' ? (
               <div title={label} className="h-0.5 bg-line2" />
             ) : (
-              <div className="sticky left-2 z-10 flex items-center" style={{ height: geo.faces, width: 'max-content', maxWidth: Math.max(0, b.w - 16) }}>
+              <div className="sticky z-10 flex items-center" style={{ left: 'calc(var(--fade-l, 0px) + 8px)', height: geo.faces, width: 'max-content', maxWidth: Math.max(0, b.w - 16) }}>
                 {mode === 'time' ? (
                   button
                 ) : (

@@ -1,13 +1,14 @@
 // The strip itself: left gutter with the lane names, then a pannable region holding bands, axis, marks and handles.
-import { useRef, type KeyboardEvent, type MouseEvent, type RefObject } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from 'react'
 import type { Instrument } from '@/api/civic'
 import { PanArea } from '@/components/ui/pan-area'
+import { cn } from '@/lib/utils'
 import type { MarkState, MergedTerm } from '../shared'
 import type { View, Zoom } from '../state'
 import { EraBands } from './EraBands'
 import { Handle } from './Handles'
-import { Marks } from './Marks'
-import { axisTicks, type Geo, type Quarter, type Scale } from './scale'
+import { Marks, type Pin } from './Marks'
+import { axisTicks, START_ISO, type Geo, type Quarter, type Scale } from './scale'
 
 export type TrackProps = {
   instruments: Instrument[]
@@ -40,6 +41,7 @@ export type TrackProps = {
   onPresident(personKey: string): void
   onShowTerm(term: MergedTerm): void
   onCompareTerm(term: MergedTerm): void
+  onReveal(iso: string): void
   onTouch(): void
 }
 
@@ -75,6 +77,25 @@ export function Track(p: TrackProps) {
   }
   const xa = p.from ? scale.x(p.from) : 0
   const xb = p.to ? scale.x(p.to) : 0
+  const pins: Pin[] = useMemo(() => (mode === 'date' ? [{ iso: p.at, side: 'l' }] : mode === 'compare' && p.from && p.to ? [{ iso: p.from, side: 'l' }, { iso: p.to, side: 'r' }] : []), [mode, p.at, p.from, p.to])
+
+  // the list in force on the shown day: when its mark is scrolled off, a chip on the nearer edge says so and brings it back
+  const current = useMemo(() => (mode === 'date' ? ([...p.instruments].filter((i) => i.kind === 'baseline' && i.portfolios > 0 && i.effective_from <= p.at).sort((a, b) => b.effective_from.localeCompare(a.effective_from))[0] ?? null) : null), [mode, p.instruments, p.at])
+  const [away, setAway] = useState<'l' | 'r' | null>(null)
+  const currentId = current?.doc_id
+  const currentIso = current?.effective_from
+  useEffect(() => {
+    const vp = viewportRef.current
+    const btn = currentId ? content.current?.querySelector<HTMLElement>(`[data-mark-id="${CSS.escape(currentId)}"]`) : null
+    if (!vp || !btn || !currentIso) {
+      setAway(null)
+      return
+    }
+    const io = new IntersectionObserver(([e]) => setAway(e.isIntersecting ? null : scale.x(currentIso) < vp.scrollLeft + vp.clientWidth / 2 ? 'l' : 'r'), { root: vp })
+    io.observe(btn)
+    return () => io.disconnect()
+  }, [currentId, currentIso, scale, viewportRef])
+
   const lane = (top: number, h: number, text: string) => (
     <p className="t-label absolute inset-x-0 flex items-center px-3 leading-tight" style={{ top, height: h }}>
       {text}
@@ -108,6 +129,7 @@ export function Track(p: TrackProps) {
             zoom={p.viewZoom}
             only={p.dimTo}
             shown={mode === 'date' ? p.at : ''}
+            pins={pins}
             roving={p.roving}
             onRoving={p.onRoving}
             onSelect={p.onSelect}
@@ -115,7 +137,20 @@ export function Track(p: TrackProps) {
             presidentOf={p.presidentOf}
             hint={p.hint}
           />
-          {mode === 'date' && (
+          {current && away && (
+            <div className="pointer-events-none absolute inset-x-0 z-[3] flex" style={{ top: geo.faces + 8 }}>
+              <button
+                type="button"
+                aria-label={`Show Gazette ${current.number}, the list in force, on the timeline`}
+                onClick={() => p.onReveal(current.effective_from)}
+                className={cn('pointer-events-auto sticky h-6 rounded-md border border-line bg-bg2 px-1.5 font-mono text-[11px] whitespace-nowrap text-ink2 hover:border-line2 hover:text-brand-ink', away === 'r' && 'ml-auto')}
+                style={away === 'l' ? { left: 'calc(var(--fade-l, 0px) + 8px)' } : { right: 'calc(var(--fade-r, 0px) + 8px)' }}
+              >
+                {away === 'l' ? `‹ ${current.number}` : `${current.number} ›`}
+              </button>
+            </div>
+          )}
+          {mode === 'date' && p.at >= START_ISO && (
             <Handle
               iso={p.at}
               scale={scale}

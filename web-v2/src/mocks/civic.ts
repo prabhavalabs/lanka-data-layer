@@ -5,7 +5,7 @@
 // real gazette numbers with approximate dates and no parsed schedule. Everything this file returns is flagged
 // `sample` by `src/api/civic.ts`, and the page marks it.
 import { ApiError } from '@/api/http'
-import type { AmendmentChange, AmendmentChanges, Diff, EntityDetail, EntityHit, EntityKind, Era, GazetteDocument, Instrument, Lineage, LineageLink, Person, PersonRef, PresidentTerm, Structure, StructureInstitution, StructurePortfolio } from '@/api/civic'
+import type { AmendmentChange, AmendmentChanges, Diff, EntityDetail, EntityHit, EntityKind, Era, GazetteDocument, Instrument, Lineage, LineageInterim, LineageLink, Person, PersonRef, PresidentTerm, Structure, StructureInstitution, StructurePortfolio } from '@/api/civic'
 
 /* ---------------- keys, as docs/architecture-v2/13-civic-record.md §2.1 defines them ---------------- */
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '')
@@ -252,7 +252,17 @@ const ERAS: Era[] = ERA_ROWS.map(([from, to, pres, pm, doc]) => ({
 }))
 
 function mockLineage(): Lineage {
-  const docs = [...parsed].reverse()
+  const all = [...parsed].reverse()
+  const day = (iso: string) => Date.parse(`${iso}T12:00:00Z`) / 86_400_000
+  // a full list that the next one replaces within 30 days is interim: not a column, and the links bridge over it
+  const interim: LineageInterim[] = []
+  const docs = all.filter((d, i) => {
+    const next = all[i + 1]
+    const days = next ? Math.round(day(next.date) - day(d.date)) : Infinity
+    if (days >= 30) return true
+    interim.push({ doc_id: d.id, effective_from: d.date, number: d.number, head_of_state_key: HEAD_KEY[d.head] ?? null, days_in_force: days, portfolios: (BUILT.get(d.id) ?? []).length })
+    return false
+  })
   const columns = docs.map((d) => ({
     doc_id: d.id,
     effective_from: d.date,
@@ -272,7 +282,7 @@ function mockLineage(): Lineage {
         links.push({ from_doc: docs[i].id, from_key: a.portfolio_key, to_doc: docs[i + 1].id, to_key: b.portfolio_key, institutions: shared, relation })
       }
   }
-  return { columns, links }
+  return { columns, links, interim }
 }
 
 export const mockCivic = {
