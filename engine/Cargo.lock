@@ -1826,6 +1826,7 @@ dependencies = [
  "bytes",
  "chrono",
  "clap",
+ "flate2",
  "futures",
  "lanka-core",
  "lanka-enrich",

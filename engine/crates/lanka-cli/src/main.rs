@@ -47,6 +47,7 @@ use lanka_store::FsStore;
 use sqlx::PgPool;
 use tracing_subscriber::EnvFilter;
 
+mod archive_cmd;
 mod civic_cmd;
 mod doc_cmd;
 mod docs_cmd;
@@ -165,6 +166,9 @@ enum Cmd {
     /// Documents archive (gazettes): harvest, status, full-text search.
     #[command(subcommand)]
     Docs(docs_cmd::DocsCmd),
+    /// Archive state: move the verified-on-GitHub record between databases.
+    #[command(subcommand)]
+    Archive(archive_cmd::ArchiveCmd),
     /// Dataset source files on GitHub, and extracts rebuilt on demand (ADR 0029).
     #[command(subcommand)]
     Sources(sources_cmd::SourcesCmd),
@@ -1071,6 +1075,7 @@ async fn run(cli: Cli) -> Result<()> {
         Cmd::Probe { url } => probe(&url).await?,
         Cmd::Tiles(cmd) => tiles_cmd::run(g, cmd).await?,
         Cmd::Docs(cmd) => docs_cmd::run(g, cmd).await?,
+        Cmd::Archive(cmd) => archive_cmd::run(g, cmd).await?,
         Cmd::Sources(cmd) => sources_cmd::run(g, cmd).await?,
         Cmd::Civic(cmd) => civic_cmd::run(g, cmd).await?,
         Cmd::Template(cmd) => doc_cmd::template(g, cmd).await?,
