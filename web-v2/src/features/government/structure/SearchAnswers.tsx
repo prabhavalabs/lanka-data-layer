@@ -2,12 +2,13 @@
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { entitySearchQuery, type EntityKind, type StructureInstitution, type StructurePortfolio } from '@/api/civic'
+import { entitySearchQuery, type EntityKind, type Holder, type StructureInstitution, type StructurePortfolio } from '@/api/civic'
 import { Button } from '@/components/ui/button'
 import type { Theme } from '@/lib/hooks'
 import { fmtInt } from '@/lib/format'
 import { fmtDay, GazetteStamp, KindDot, Mark, StateBox } from '../shared'
 import { L } from '@/i18n/localized'
+import { PersonLink } from '@/features/people/shared'
 
 const TOP = 3
 
@@ -70,7 +71,7 @@ function EveryYear({ q, inView, theme, onEntity }: { q: string; inView: Set<stri
   )
 }
 
-export function SearchAnswers({ all, ministriesShown, q, kinds, at, theme, onEntity, onClearSearch, onClearFilters }: SearchAnswersProps) {
+function InstitutionAnswers({ all, ministriesShown, q, kinds, at, theme, onEntity, onClearSearch, onClearFilters }: SearchAnswersProps) {
   const { t } = useTranslation('govdetail')
   const needle = q.trim()
   const [open, setOpen] = useState<{ q: string; every: boolean; more: boolean }>({ q: '', every: false, more: false })
@@ -148,5 +149,51 @@ export function SearchAnswers({ all, ministriesShown, q, kinds, at, theme, onEnt
         </div>
       )}
     </section>
+  )
+}
+
+/** Office holders in the structure already loaded whose name contains the text. Never a request: a name is not sent anywhere. */
+export function findHolders(all: StructurePortfolio[], q: string): { portfolio: StructurePortfolio; holder: Holder }[] {
+  const needle = q.trim().toLowerCase()
+  if (needle.length < 2) return []
+  const out: { portfolio: StructurePortfolio; holder: Holder }[] = []
+  for (const portfolio of all)
+    for (const holder of [portfolio.holder, ...(portfolio.other_holders ?? [])])
+      if (holder && holder.name.toLowerCase().includes(needle)) out.push({ portfolio, holder })
+  return out
+}
+
+function PeopleAnswers({ all, q }: { all: StructurePortfolio[]; q: string }) {
+  const { t } = useTranslation('people')
+  const hits = useMemo(() => findHolders(all, q), [all, q])
+  if (!hits.length) return null
+  return (
+    <section aria-label={t('search.region')} className="rounded-xl border border-line bg-bg2">
+      <p className="px-4 pt-3 text-sm font-semibold text-ink" role="status">
+        {t('search.summary', { count: hits.length, n: fmtInt(hits.length), q: q.trim() })}
+      </p>
+      <ul className="mt-1 divide-y divide-line">
+        {hits.slice(0, TOP).map(({ portfolio: p, holder }) => (
+          <li key={`${p.portfolio_key}-${holder.person_key}`} className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm text-ink2">
+            <span className="min-w-0">
+              <span className="font-semibold text-ink">
+                <PersonLink person={holder} />
+              </span>{' '}
+              {t('search.is', { office: p.title })}
+            </span>
+            {holder.evidence && <GazetteStamp docId={holder.evidence.doc_id} number={holder.evidence.number} page={holder.evidence.page} />}
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+export function SearchAnswers(props: SearchAnswersProps) {
+  return (
+    <>
+      <PeopleAnswers all={props.all} q={props.q} />
+      <InstitutionAnswers {...props} />
+    </>
   )
 }

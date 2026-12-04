@@ -1,5 +1,5 @@
 // The contract between Structure.tsx (toolbar, search, filters) and the three layouts it switches between.
-import type { EntityKind, PersonRef, StructurePortfolio } from '@/api/civic'
+import type { EntityKind, HoldersCoverage, PersonRef, StructurePortfolio } from '@/api/civic'
 import type { MergedTerm } from '../shared'
 
 export type LayoutProps = {
@@ -21,4 +21,8 @@ export type LayoutProps = {
   president: MergedTerm | null
   /** the Prime Minister in force on `at` (from /eras), or null */
   primeMinister: PersonRef | null
+  /** the first day ministers are recorded (`holders_coverage.from`), when the engine sends it */
+  coverageFrom?: string | null
+  /** how many ministries have a minister named that day, for the Cabinet node */
+  holders?: HoldersCoverage | null
 }

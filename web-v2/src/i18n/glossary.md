@@ -29,6 +29,7 @@ Source of truth: the designer's glossary, `/Volumes/externalSSD/lanka-data/plans
 | Cabinet minister / State minister / Deputy minister | කැබිනට් අමාත්‍ය / රාජ්‍ය අමාත්‍ය / නියෝජ්‍ය අමාත්‍ය | அமைச்சரவை அமைச்சர் / இராஜாங்க அமைச்சர் / பிரதி அமைச்சர் | |
 | Acting (minister) | වැඩ බලන | பதில் | |
 | Cabinet of Ministers | අමාත්‍ය මණ්ඩලය | அமைச்சரவை | |
+| Speaker | කථානායක | சபாநாயகர் | **(?)** |
 | President | ජනාධිපති | சனாதிபதி | gazette spelling |
 | Prime Minister | අග්‍රාමාත්‍ය (everyday: අගමැති) | பிரதம அமைச்சர் (everyday: பிரதமர்) | use the formal form in headings, everyday form in running text |
 | Head of State | රාජ්‍ය නායක | அரச தலைவர் | |

@@ -9,10 +9,11 @@ import { fmtInt } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { PresidentAvatar } from '../../PresidentAvatar'
 import type { MergedTerm } from '../../shared'
-import type { PersonRef } from '@/api/civic'
+import type { HoldersCoverage, PersonRef } from '@/api/civic'
+import { HolderLine, PersonLink } from '@/features/people/shared'
 import { L } from '@/i18n/localized'
 import { capGroups, countLabel, groupByKind, nameOf } from './model'
-import { KindBar, KindList, NewBadge } from './parts'
+import { KindBar, KindList, NewBadge, NodeHolder } from './parts'
 
 export type PhoneMinistry = { p: StructurePortfolio; items: StructureInstitution[]; dim: boolean; fresh: boolean }
 
@@ -20,6 +21,8 @@ export function PhoneTree({
   president,
   pm,
   total,
+  holders,
+  coverageFrom,
   ministries,
   openKey,
   onOpen,
@@ -31,6 +34,8 @@ export function PhoneTree({
   president: MergedTerm | null
   pm: PersonRef | null
   total: number
+  holders?: HoldersCoverage | null
+  coverageFrom?: string | null
   ministries: PhoneMinistry[]
   openKey: string | null
   onOpen: (key: string | null) => void
@@ -40,6 +45,7 @@ export function PhoneTree({
   onMinistry: (key: string) => void
 }) {
   const { t } = useTranslation('govdetail')
+  const { t: tp } = useTranslation('people')
   return (
     <div className="min-w-0">
       <div className="flex items-center gap-3">
@@ -56,6 +62,13 @@ export function PhoneTree({
             <span className="t-num">{fmtInt(total)}</span> {t('word.ministries', { count: total })}
           </span>
           {pm && <span className="block text-xs text-ink2">{t('orgchart.primeMinister', { name: pm.name })}</span>}
+          {holders && (
+            <button type="button" onClick={() => document.getElementById('cabinet-table')?.scrollIntoView({ block: 'start' })} className="block min-h-6 text-left text-xs text-brand-ink underline-offset-2 hover:underline">
+              {holders.with_holder >= holders.ministries
+                ? tp('cabinet.node.all', { count: holders.with_holder, n: fmtInt(holders.with_holder) })
+                : tp('cabinet.node.some', { named: fmtInt(holders.with_holder), without: fmtInt(holders.ministries - holders.with_holder) })}
+            </button>
+          )}
         </p>
         <Accordion type="single" collapsible value={openKey ?? ''} onValueChange={(v) => onOpen(v || null)} className="border-l border-line2 pl-3">
           {ministries.map(({ p, items, dim, fresh }) => {
@@ -70,15 +83,37 @@ export function PhoneTree({
                       </span>
                       {fresh && <NewBadge />}
                     </span>
-                    <span className="mt-1 flex items-center gap-2">
-                      <span className="t-num shrink-0 text-xs font-semibold text-ink">{fmtInt(items.length)}</span>
-                      <KindBar items={items} theme={theme} />
-                    </span>
+                    <NodeHolder info={p} className="mt-1" />
+                    <KindBar items={items} theme={theme} className="mt-1.5 flex-none" />
+                  </span>
+                  <span className="t-num ml-2 shrink-0 text-xs font-semibold text-ink" aria-label={countLabel(items.length)}>
+                    {fmtInt(items.length)}
                   </span>
                 </AccordionTrigger>
                 <AccordionContent>
                   <p className="sr-only">{countLabel(items.length)}</p>
                   <div className="flex flex-col gap-0.5 pb-1">
+                    {p.holder_state && (
+                      <div className="mb-3 flex flex-col gap-2 border-b border-line pb-3">
+                        <HolderLine info={{ holder_state: p.holder_state, holder: p.holder, other_holders: p.other_holders, last_holder: p.last_holder }} coverageFrom={coverageFrom} />
+                        {[
+                          [tp('panel.deputies'), p.deputies ?? []],
+                          [tp('panel.state'), p.state_ministers ?? []],
+                        ].map(([label, list]) =>
+                          (list as typeof p.deputies)!.length > 0 ? (
+                            <p key={label as string} className="text-sm text-ink2">
+                              {label as string}:{' '}
+                              {(list as NonNullable<typeof p.deputies>).map((h, i) => (
+                                <span key={h.person_key}>
+                                  {i > 0 && ', '}
+                                  <PersonLink person={h} short className="text-ink" />
+                                </span>
+                              ))}
+                            </p>
+                          ) : null,
+                        )}
+                      </div>
+                    )}
                     <KindList
                       groups={groups}
                       theme={theme}
