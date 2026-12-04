@@ -49,6 +49,30 @@ compose() {
   docker compose "${files[@]}" --env-file "$ENV_FILE" --profile green "$@"
 }
 
+# deployed_images: when the operator runs this script by hand (`compose.sh run
+# --rm worker ...`) and the image variables are unset, use the images the running
+# containers were deployed with. Without this, compose falls back to the
+# `lanka*:dev` defaults and, finding no such image, BUILDS the engine on this
+# shared host. deploy.sh sets the variables itself, so this only fills gaps.
+deployed_images() {
+  local svc var img
+  for pair in serve:LANKA_IMAGE worker:LANKA_WORKER_IMAGE tools:LANKA_TOOLS_IMAGE; do
+    svc=${pair%%:*}; var=${pair#*:}
+    [[ -n ${!var:-} ]] && continue
+    img=$(docker ps --filter "label=com.docker.compose.project=lanka-v2" \
+      --filter "label=com.docker.compose.service=$svc" --format '{{.Image}}' 2>/dev/null | head -1)
+    if [[ -z $img && $svc == serve ]]; then
+      img=$(docker ps --filter "label=com.docker.compose.project=lanka-v2" \
+        --filter "label=com.docker.compose.service=serve-green" --format '{{.Image}}' 2>/dev/null | head -1)
+    fi
+    if [[ -n $img ]]; then export "$var=$img"; fi
+  done
+  if [[ -z ${LANKA_WORKER_IMAGE:-} ]]; then
+    echo "compose.sh: no running worker to take the image from; set LANKA_WORKER_IMAGE (and LANKA_IMAGE) to a pulled tag" >&2
+  fi
+}
+
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+  deployed_images
   compose "$@"
 fi
