@@ -552,6 +552,246 @@ pub async fn diff(pool: &PgPool, from: NaiveDate, to: NaiveDate) -> CoreResult<D
     })
 }
 
+// ───────────────────────────── lineage ──────────────────────────────────────
+
+/// One ministry of a full list, with the institutions it lists.
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+pub struct LineagePortfolio {
+    pub portfolio_key: String,
+    /// Without `Minister of`: `Defence`.
+    pub short_title: String,
+    /// Institutions listed under it (each under the ministry that lists it first).
+    pub institutions: usize,
+}
+
+/// One full list of ministries (a baseline gazette).
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+pub struct LineageColumn {
+    pub doc_id: String,
+    pub effective_from: NaiveDate,
+    /// Gazette number as displayed elsewhere, `2412/08`.
+    pub number: Option<String>,
+    /// The person behind the printed head of state, when known.
+    pub head_of_state_key: Option<String>,
+    pub portfolios: Vec<LineagePortfolio>,
+}
+
+/// A ribbon between two consecutive columns.
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+pub struct LineageLink {
+    pub from_doc: String,
+    pub from_key: String,
+    pub to_doc: String,
+    pub to_key: String,
+    /// Institutions listed under `from_key` in the older list and under
+    /// `to_key` in the newer one.
+    pub institutions: usize,
+    /// `same`, `renamed`, `successor` (the ministry pairs `civic.diff` calls
+    /// kept) or `moved` (institutions that changed ministry between ministries
+    /// that are not a kept pair).
+    pub relation: String,
+}
+
+/// A full list left out of the columns because the next full list replaced it
+/// within [`LINEAGE_INTERIM_DAYS`] of its start.
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+pub struct LineageInterim {
+    pub doc_id: String,
+    pub effective_from: NaiveDate,
+    /// Gazette number as displayed elsewhere, `1896/28`.
+    pub number: Option<String>,
+    pub head_of_state_key: Option<String>,
+    /// Days until the next full list took effect.
+    pub days_in_force: i64,
+    /// How many ministries it lists.
+    pub portfolios: usize,
+}
+
+/// A full list replaced by the next one within this many days is interim.
+pub const LINEAGE_INTERIM_DAYS: i64 = 30;
+
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+pub struct Lineage {
+    /// One per validated or approved baseline, oldest first, without the
+    /// interim lists.
+    pub columns: Vec<LineageColumn>,
+    /// Only between consecutive columns; an interim list between two columns
+    /// is bridged, so the older column links straight to the newer one.
+    pub links: Vec<LineageLink>,
+    /// Full lists left out because the next full list replaced them within 30
+    /// days of their `effective_from`, oldest first.
+    pub interim: Vec<LineageInterim>,
+}
+
+#[derive(FromRow)]
+struct BaselineRow {
+    doc_id: String,
+    effective_from: NaiveDate,
+    head_of_state_key: Option<String>,
+    number: Option<String>,
+}
+
+/// Splits baselines (oldest first) into the kept ones and the interim ones
+/// with their days in force: a list the next list replaces within
+/// [`LINEAGE_INTERIM_DAYS`] days. The newest list is never interim.
+fn split_interim(rows: Vec<BaselineRow>) -> (Vec<BaselineRow>, Vec<(BaselineRow, i64)>) {
+    let next_dates: Vec<Option<NaiveDate>> = (0..rows.len())
+        .map(|i| rows.get(i + 1).map(|n| n.effective_from))
+        .collect();
+    let (mut kept, mut interim) = (Vec::new(), Vec::new());
+    for (r, next) in rows.into_iter().zip(next_dates) {
+        match next.map(|n| (n - r.effective_from).num_days()) {
+            Some(d) if d <= LINEAGE_INTERIM_DAYS => interim.push((r, d)),
+            _ => kept.push(r),
+        }
+    }
+    (kept, interim)
+}
+
+/// A cheap value that changes when the civic record is rebuilt or re-seeded:
+/// the database, the instruments (id, status, date, person), the latest parse
+/// time and the row counts of the schedules.
+pub async fn lineage_signal(pool: &PgPool) -> CoreResult<String> {
+    Ok(sqlx::query_scalar(
+        "SELECT current_database() || '|' || count(*) || '|' || COALESCE(max(parsed_at)::text, '') || '|'
+                || md5(COALESCE(string_agg(doc_id || status || effective_from::text || COALESCE(head_of_state_key, ''), ',' ORDER BY doc_id), ''))
+                || '|' || (SELECT count(*) FROM civic.portfolios)
+                || '|' || (SELECT count(*) FROM civic.items)
+                || '|' || (SELECT count(*) FROM civic.entities)
+         FROM civic.instruments",
+    )
+    .fetch_one(pool)
+    .await?)
+}
+
+/// The full lists of ministries (validated or approved baselines), oldest
+/// first, and how institutions flowed between consecutive lists. Each pair is
+/// matched with the rule of [`diff`]: ministries that are `same`, `renamed` or
+/// `successor` pairs, and institutions that moved between ministries that are
+/// not such a pair (`moved`). Institutions added or removed carry no ribbon.
+///
+/// A full list that the next full list replaces within
+/// [`LINEAGE_INTERIM_DAYS`] days is an interim list: it is not a column, the
+/// neighbouring columns are linked across it, and it is reported in `interim`.
+pub async fn lineage(pool: &PgPool) -> CoreResult<Lineage> {
+    let rows = sqlx::query_as::<_, BaselineRow>(
+        "SELECT i.doc_id, i.effective_from, i.head_of_state_key,
+                CASE WHEN d.number IS NULL THEN NULL ELSE d.number || COALESCE('/' || d.sub_number, '') END AS number
+         FROM civic.instruments i JOIN docs.documents d ON d.doc_id = i.doc_id
+         WHERE i.kind = 'baseline' AND i.status IN ('validated', 'approved')
+         ORDER BY i.effective_from, i.doc_id",
+    )
+    .fetch_all(pool)
+    .await?;
+    let ids: Vec<String> = rows.iter().map(|r| r.doc_id.clone()).collect();
+    let (rows, interim_rows) = split_interim(rows);
+    let heads: Vec<(String, i32, String)> = sqlx::query_as(
+        "SELECT doc_id, seq, portfolio_key FROM civic.portfolios WHERE doc_id = ANY($1) ORDER BY doc_id, seq",
+    )
+    .bind(&ids)
+    .fetch_all(pool)
+    .await?;
+    let interim: Vec<LineageInterim> = interim_rows
+        .into_iter()
+        .map(|(r, days)| LineageInterim {
+            portfolios: heads.iter().filter(|h| h.0 == r.doc_id).count(),
+            doc_id: r.doc_id,
+            effective_from: r.effective_from,
+            number: r.number,
+            head_of_state_key: r.head_of_state_key,
+            days_in_force: days,
+        })
+        .collect();
+    let mut sides: Vec<Side> = Vec::with_capacity(rows.len());
+    let mut columns: Vec<LineageColumn> = Vec::with_capacity(rows.len());
+    for r in &rows {
+        let step = Step {
+            effective_from: r.effective_from,
+            latest: r.doc_id.clone(),
+            composed: vec![(r.doc_id.clone(), r.effective_from)],
+            headings: heads
+                .iter()
+                .filter(|h| h.0 == r.doc_id)
+                .map(|h| Heading {
+                    doc_id: r.doc_id.clone(),
+                    seq: h.1,
+                    portfolio_key: h.2.clone(),
+                })
+                .collect(),
+        };
+        let side = side_of(pool, &step).await?;
+        columns.push(LineageColumn {
+            doc_id: r.doc_id.clone(),
+            effective_from: r.effective_from,
+            number: r.number.clone(),
+            head_of_state_key: r.head_of_state_key.clone(),
+            portfolios: side
+                .ministries
+                .iter()
+                .map(|m| LineagePortfolio {
+                    portfolio_key: m.key.clone(),
+                    short_title: short_title(&m.title),
+                    institutions: side
+                        .listings
+                        .iter()
+                        .filter(|l| l.ministry_key == m.key)
+                        .count(),
+                })
+                .collect(),
+        });
+        sides.push(side);
+    }
+    let mut links = Vec::new();
+    for (i, pair) in sides.windows(2).enumerate() {
+        let (a, b) = (&pair[0], &pair[1]);
+        let (from_doc, to_doc) = (&rows[i].doc_id, &rows[i + 1].doc_id);
+        let kept = crate::civic_timeline::compare(a, b).portfolios.kept;
+        // institutions carried, by (old ministry, new ministry)
+        let mut carried: std::collections::BTreeMap<(&str, &str), usize> =
+            std::collections::BTreeMap::new();
+        for old in &a.listings {
+            if let Some(new) = b.listings.iter().find(|l| l.entity_key == old.entity_key) {
+                *carried
+                    .entry((old.ministry_key.as_str(), new.ministry_key.as_str()))
+                    .or_default() += 1;
+            }
+        }
+        let mut out: Vec<LineageLink> = kept
+            .iter()
+            .map(|k| LineageLink {
+                from_doc: from_doc.clone(),
+                from_key: k.from_key.clone(),
+                to_doc: to_doc.clone(),
+                to_key: k.to_key.clone(),
+                institutions: carried
+                    .get(&(k.from_key.as_str(), k.to_key.as_str()))
+                    .copied()
+                    .unwrap_or(0),
+                relation: k.relation.clone(),
+            })
+            .collect();
+        for ((fk, tk), n) in &carried {
+            if !kept.iter().any(|k| k.from_key == *fk && k.to_key == *tk) {
+                out.push(LineageLink {
+                    from_doc: from_doc.clone(),
+                    from_key: (*fk).to_owned(),
+                    to_doc: to_doc.clone(),
+                    to_key: (*tk).to_owned(),
+                    institutions: *n,
+                    relation: "moved".to_owned(),
+                });
+            }
+        }
+        out.sort_by(|x, y| (&x.from_key, &x.to_key).cmp(&(&y.from_key, &y.to_key)));
+        links.extend(out);
+    }
+    Ok(Lineage {
+        columns,
+        links,
+        interim,
+    })
+}
+
 // ───────────────────────────── entities ─────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
