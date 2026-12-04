@@ -22,12 +22,12 @@
 //! | [`portraits`] | C3: pinned Commons portraits through a licence allow-list, as square WebP |
 
 pub mod amend;
+pub mod apply;
 pub mod appoint;
 pub mod appoint_build;
 pub mod appoint_match;
 pub mod appoint_review;
 pub mod appoint_run;
-pub mod apply;
 pub mod build;
 pub mod consolidate;
 pub mod discover;
