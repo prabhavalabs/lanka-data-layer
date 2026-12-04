@@ -8,10 +8,11 @@ import dataset from './dataset'
 import area from './area'
 import government from './government'
 import govdetail from './govdetail'
+import gazettes from './gazettes'
 import credits from './credits'
 import terms from './terms'
 import developers from './developers'
 import shared from './shared'
 import inspector from './inspector'
 
-export default { common, shell, landing, explore, workspace, catalogue, dataset, area, government, govdetail, credits, terms, developers, shared, inspector }
+export default { common, shell, landing, explore, workspace, catalogue, dataset, area, government, govdetail, gazettes, credits, terms, developers, shared, inspector }

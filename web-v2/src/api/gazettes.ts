@@ -1,0 +1,193 @@
+// Gazette search: `/v2/gazettes`, `/v2/gazettes/meta`, the Atom feed and the QR code of a feed link.
+// Shapes were read from the production API on 2026-12-04. When the engine is unreachable every read falls back to the
+// bundled sample in `src/mocks/gazettes.ts` and says so through `sample`, so the page can mark it.
+import { infiniteQueryOptions, keepPreviousData, queryOptions } from '@tanstack/react-query'
+import type { Trilingual } from '@/i18n/localized'
+import { mockGazettes } from '@/mocks/gazettes'
+import { absoluteApiUrl, apiAvailable, apiUrl, ApiError, getJson } from './http'
+
+export type FileLang = 'en' | 'si' | 'ta'
+export const FILE_LANGS: readonly FileLang[] = ['en', 'si', 'ta']
+
+export type GazetteFile = {
+  lang: FileLang
+  status: string
+  pages: number | null
+  bytes: number | null
+  /** `github` (a release asset of the public archive), `publisher` (documents.gov.lk) or `local` (only on our server so far) */
+  host: string
+  /** the direct address of the copy; null while the file is only on our server */
+  url: string | null
+  text: 'text' | 'ocr' | 'none'
+  searchable: boolean
+  /** the API's own same-origin address for the PDF (it redirects to `url`; 404 while there is no copy elsewhere) */
+  href: string
+}
+export type GazettePlace = { pcode: string; level: string; name: string; name_si?: string | null; name_ta?: string | null }
+export type SnippetSegment = { t: string; hit: boolean }
+export type Snippet = { lang: FileLang; source?: string; page: number | null; segments: SnippetSegment[] }
+export type Gazette = {
+  doc_id: string
+  number: string
+  issued_on: string
+  title: Trilingual
+  untitled: boolean
+  kind: string
+  kind_label: string
+  restricted: boolean
+  restricted_reason: string | null
+  withdrawn: boolean
+  places: GazettePlace[]
+  languages: FileLang[]
+  files: GazetteFile[]
+  matched_in: 'body' | 'title' | 'number' | 'place' | null
+  snippet: Snippet | null
+  cited_by: { type: string; href: string }[]
+  score?: number
+}
+export type SearchPage = {
+  total: number
+  total_is_estimate: boolean
+  /** restricted gazettes that this search could reach by title only */
+  restricted_in_scope: number
+  detected: { number: string | null; place: string | null; script: 'latn' | 'sinh' | 'taml' }
+  exact: Gazette | null
+  items: Gazette[]
+  next_cursor: string | null
+  facets: { kind: { id: string; count: number }[]; year: { id: number; count: number }[]; language: { id: string; count: number }[] }
+  place: { input: string; units: { pcode: string; level: number; name_en: string; name_si?: string | null; name_ta?: string | null }[]; terms: string[] } | null
+}
+export type GazetteMeta = {
+  total: number
+  from: string
+  newest: string
+  updated_at: string
+  kinds: { id: string; label: string; count: number; restricted: boolean }[]
+  text_coverage: Record<FileLang, { files: number; searchable: number; restricted_files?: number }>
+  restricted_total: number
+  mirrored_files: number
+  files: number
+}
+
+/** A read and whether it came from the bundled sample rather than the engine. */
+export type Sampled<T> = T & { sample: boolean }
+
+export type SortId = 'best' | 'new' | 'old'
+/** What the reader asked for: the URL state minus `doc`. Empty strings and arrays mean "not set". */
+export type GazetteParams = { q: string; no: string; from: string; to: string; kind: string[]; place: string; in: '' | FileLang; sort: '' | SortId }
+
+type Raw = Record<string, string | number | undefined>
+
+const filled = (p: GazetteParams): Raw => ({
+  q: p.q.trim() || undefined,
+  no: p.no.trim() || undefined,
+  from: p.from || undefined,
+  to: p.to || undefined,
+  kind: p.kind.length ? [...p.kind].sort().join(',') : undefined,
+  place: p.place || undefined,
+  in: p.in || undefined,
+})
+
+async function readSearch(params: Raw, signal?: AbortSignal): Promise<Sampled<SearchPage>> {
+  if (await apiAvailable()) {
+    try {
+      return { ...(await getJson<SearchPage>('/v2/gazettes', params, { signal })), sample: false }
+    } catch (e) {
+      if (e instanceof ApiError || (e instanceof DOMException && e.name === 'AbortError')) throw e
+      // the network failed after the probe said yes: fall through to the sample
+    }
+  }
+  return { ...(await mockGazettes.search(params)), sample: true }
+}
+
+const MINUTE = 60 * 1000
+const retry = (n: number, e: unknown) => !(e instanceof ApiError && e.status < 500) && n < 1
+
+/** Pages of 20, by cursor. `params` null (an invalid search) keeps the query off. */
+export const gazetteSearchQuery = (params: GazetteParams | null, limit = 20) =>
+  infiniteQueryOptions({
+    queryKey: ['gazettes', 'search', params && [filled(params), params.sort], limit],
+    queryFn: ({ pageParam, signal }) => readSearch({ ...filled(params!), sort: params!.sort || undefined, cursor: pageParam || undefined, limit }, signal),
+    initialPageParam: '',
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    enabled: params !== null,
+    placeholderData: keepPreviousData,
+    staleTime: 5 * MINUTE,
+    retry,
+  })
+
+/** The newest gazette of a search: what "new since your last visit" compares against. */
+export const gazetteNewestQuery = (params: GazetteParams | null, enabled: boolean) =>
+  queryOptions({
+    queryKey: ['gazettes', 'newest', params && filled(params)],
+    queryFn: async ({ signal }) => (await readSearch({ ...filled(params!), sort: 'new', limit: 1 }, signal)).items[0]?.issued_on ?? null,
+    enabled: params !== null && enabled,
+    staleTime: 5 * MINUTE,
+    retry: false,
+  })
+
+/** One gazette by document id (the `?doc=` of a link, and of the feed's entries). */
+export const gazetteDetailQuery = (docId: string) =>
+  queryOptions({
+    queryKey: ['gazettes', 'doc', docId],
+    queryFn: async ({ signal }) => {
+      const page = await readSearch({ no: docId, limit: 1 }, signal)
+      const hit = [page.exact, ...page.items].find((g) => g?.doc_id === docId) ?? null
+      return { gazette: hit, sample: page.sample }
+    },
+    enabled: !!docId,
+    staleTime: 30 * MINUTE,
+    retry,
+  })
+
+export const gazetteMetaQuery = () =>
+  queryOptions({
+    queryKey: ['gazettes', 'meta'],
+    queryFn: async (): Promise<Sampled<GazetteMeta>> => {
+      if (await apiAvailable()) {
+        try {
+          return { ...(await getJson<GazetteMeta>('/v2/gazettes/meta')), sample: false }
+        } catch (e) {
+          if (e instanceof ApiError) throw e
+        }
+      }
+      return { ...mockGazettes.meta(), sample: true }
+    },
+    staleTime: 30 * MINUTE,
+    retry,
+  })
+
+export type PlaceOption = { pcode: string; level: 2 | 3; name: Trilingual }
+type UnitList = { units: { pcode: string; name_en: string; name_si?: string | null; name_ta?: string | null }[] }
+/** Districts and divisional secretariats, to suggest places in the reader's language (the search itself takes the p-code). */
+export const gazettePlacesQuery = () =>
+  queryOptions({
+    queryKey: ['gazettes', 'places'],
+    queryFn: async (): Promise<PlaceOption[]> => {
+      if (await apiAvailable()) {
+        try {
+          const read = async (level: 2 | 3) => (await getJson<UnitList>('/v2/units', { level, limit: 2000 })).units.map((u): PlaceOption => ({ pcode: u.pcode, level, name: { en: u.name_en, si: u.name_si, ta: u.name_ta } }))
+          return [...(await read(2)), ...(await read(3))]
+        } catch {
+          /* the sample list below */
+        }
+      }
+      return mockGazettes.places()
+    },
+    staleTime: 24 * 60 * MINUTE,
+    retry: false,
+  })
+
+/* ---------------- links ---------------- */
+
+/** The feed of a search: the same words and filters, newest 50, no `sort` (a feed is always newest first). One search is one URL. */
+export function feedPath(p: GazetteParams): string {
+  const qs = new URLSearchParams()
+  for (const [k, v] of Object.entries(filled(p)).sort(([a], [b]) => a.localeCompare(b))) if (v !== undefined) qs.set(k, String(v))
+  const s = qs.toString()
+  return `/v2/gazettes/feed.atom${s ? `?${s}` : ''}`
+}
+/** The feed's full address, to paste into a feed reader. */
+export const feedHref = (p: GazetteParams) => absoluteApiUrl(feedPath(p))
+/** The QR code of a feed link (an SVG drawn by the engine, same origin). */
+export const qrSrc = (p: GazetteParams) => apiUrl(`/v2/qr.svg?path=${encodeURIComponent(feedPath(p))}`)
