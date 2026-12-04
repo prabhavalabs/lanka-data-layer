@@ -14,6 +14,7 @@ import { CC_BY_4, HOSTING, MAPS, OFFICIAL_EXTRA, SOFTWARE_EXTRA, type StaticEntr
 import { EntryCard, LevelGrid, LicenceLink, Section, StatusBadge } from '@/features/credits/parts'
 import { licenceLabel, matches, PACKAGES, publishedQuery, statusLabel, STATUS_VARIANT, viewSources, type CategoryId, type SourceView } from '@/features/credits/model'
 import { Portraits, usePortraitRows } from '@/features/credits/Portraits'
+import { LegalLanguageNotice } from '@/features/i18n/LegalLanguageNotice'
 import { fmtDate, fmtInt } from '@/lib/format'
 import { ARCHIVE_URL, CORRECTION_URL, GOVERNMENT_PRINTER_URL, LEGAL_UPDATED, OPERATOR } from '@/lib/legal'
 import { cn } from '@/lib/utils'
@@ -235,6 +236,7 @@ export default function Credits() {
         <div>
           <Eyebrow>{t('header.eyebrow')}</Eyebrow>
           <h1 className="t-h1 mt-5">{t('header.title')}</h1>
+          <LegalLanguageNotice className="mt-6 max-w-[58ch]" />
           <p className="t-lead mt-5 max-w-[58ch]">{t('header.lead')}</p>
           <p className="mt-4 max-w-[58ch] text-[14.5px] leading-relaxed text-ink2">
             <Trans t={t} i18nKey="header.howToRead" components={{ 1: <Link to="/terms" className="link-draw text-ink" /> }} />

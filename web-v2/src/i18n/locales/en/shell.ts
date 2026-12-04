@@ -38,12 +38,12 @@ const shell = {
     credits: 'Credits and sources',
     archive: 'Gazette archive (GitHub)',
     status: 'Status',
+    glossary: 'Glossary',
     legal: 'Legal',
     terms: 'Terms of use',
     privacy: 'Privacy',
     licensing: 'Data licensing',
     takedown: 'Takedown requests',
-    allFresh: 'all sources fresh',
     licenceLine: "Code MIT · data under each source's licence",
   },
   palette: {

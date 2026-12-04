@@ -39,12 +39,12 @@ const shell: Namespace<'shell'> = {
     credits: 'ස්තුතිය සහ මූලාශ්‍ර',
     archive: 'ගැසට් සංරක්ෂිතය (GitHub)',
     status: 'තත්ත්වය',
+    glossary: 'පාරිභාෂික පද මාලාව',
     legal: 'නීතිමය',
     terms: 'භාවිත කොන්දේසි',
     privacy: 'පෞද්ගලිකත්වය',
     licensing: 'දත්ත බලපත්‍රකරණය',
     takedown: 'ඉවත් කිරීමේ ඉල්ලීම්',
-    allFresh: 'සියලු මූලාශ්‍ර යාවත්කාලීනයි',
     licenceLine: 'කේතය MIT · දත්ත එක් එක් මූලාශ්‍රයේ බලපත්‍රය යටතේ',
   },
   palette: {
