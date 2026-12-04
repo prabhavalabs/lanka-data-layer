@@ -231,9 +231,9 @@ async fn diff(
 
 #[derive(Debug, Deserialize, IntoParams)]
 pub struct LineageParams {
-    /// `YYYY-MM-DD`: columns effective on or after this date.
+    /// `YYYY-MM-DD`: columns (and interim lists) effective on or after this date.
     pub from: Option<String>,
-    /// `YYYY-MM-DD`: columns effective on or before this date.
+    /// `YYYY-MM-DD`: columns (and interim lists) effective on or before this date.
     pub to: Option<String>,
 }
 
@@ -267,7 +267,11 @@ async fn cached_lineage(st: &AppState) -> Result<std::sync::Arc<Lineage>, ApiErr
 /// changed ministry between ministries that are not such a pair). `institutions`
 /// on a link counts the institutions carried along it; added and removed
 /// institutions have no ribbon. `from` and `to` keep the columns effective in
-/// that range; links are between the columns kept.
+/// that range; links are between the columns kept. A full list the next one
+/// replaces within 30 days is not a column: the columns around it are linked
+/// directly, and `interim` lists it (`doc_id`, `effective_from`, `number`,
+/// `head_of_state_key`, `days_in_force`, `portfolios` as a count). `from` and
+/// `to` filter `interim` by `effective_from` too.
 #[utoipa::path(get, path = "/v2/civic/lineage", tag = "civic", params(LineageParams),
     responses((status = 200, body = Envelope<Lineage>), (status = 400, body = ErrorBody)))]
 async fn lineage(
@@ -291,6 +295,9 @@ async fn lineage(
     let mut l = (*full).clone();
     if from.is_some() || to.is_some() {
         l.columns.retain(|c| {
+            from.is_none_or(|f| c.effective_from >= f) && to.is_none_or(|t| c.effective_from <= t)
+        });
+        l.interim.retain(|c| {
             from.is_none_or(|f| c.effective_from >= f) && to.is_none_or(|t| c.effective_from <= t)
         });
         let docs: Vec<&str> = l.columns.iter().map(|c| c.doc_id.as_str()).collect();
@@ -868,7 +875,7 @@ mod tests {
               ('sri-lanka-customs', 'gze-1000-01', 2, 'Minister of Beta', 'beta', '2020-01-01', '2021-01-01', 4)")
             .execute(&pool).await.expect("assignments");
 
-        let app = crate::router(state(pool, Some(store.clone())));
+        let app = crate::router(state(pool.clone(), Some(store.clone())));
 
         // instruments: every kind and status, newest first, with counts
         let (status, h, body) = get(&app, "/v2/civic/instruments").await;
@@ -970,6 +977,57 @@ mod tests {
         let p = &json(&body)["payload"];
         assert_eq!(p["columns"].as_array().expect("columns").len(), 1);
         assert_eq!(p["links"].as_array().expect("links").len(), 0);
+        assert_eq!(p["interim"].as_array().expect("interim").len(), 0);
+
+        // a short-lived full list (replaced 7 days later) is not a column: it
+        // is listed as interim and the columns around it stay linked
+        sql("INSERT INTO docs.documents (doc_id, collection, number, sub_number, issued_on, title, upstream_id, meta_hash)
+             VALUES ('gze-1900-01', 'lk-gazette-extraordinary', '1900', '01', '2020-12-25'::date, $1, 'gze-1900-01', 'h')")
+            .bind(serde_json::json!({"en": "Interim", "si": "", "ta": ""}))
+            .execute(&pool).await.expect("interim document");
+        sql("INSERT INTO civic.instruments (doc_id, kind, effective_from, amends, head_of_state, parser, status) VALUES
+              ('gze-1900-01', 'baseline', '2020-12-25', NULL, 'A. President', 't', 'validated')")
+            .execute(&pool).await.expect("interim instrument");
+        sql("INSERT INTO civic.portfolios (doc_id, seq, title, portfolio_key, first_page) VALUES
+              ('gze-1900-01', 1, 'Minister of Alpha', 'alpha', 2), ('gze-1900-01', 2, 'Minister of Beta', 'beta', 4)")
+            .execute(&pool).await.expect("interim portfolios");
+        let (_, _, body) = get(&app, "/v2/civic/lineage").await;
+        let p = &json(&body)["payload"];
+        let cols = p["columns"].as_array().expect("columns");
+        assert_eq!(cols.len(), 2, "the interim list is not a column");
+        assert_eq!(cols[1]["doc_id"], "gze-2000-01");
+        let interim = p["interim"].as_array().expect("interim");
+        assert_eq!(interim.len(), 1);
+        assert_eq!(interim[0]["doc_id"], "gze-1900-01");
+        assert_eq!(interim[0]["number"], "1900/01");
+        assert_eq!(interim[0]["effective_from"], "2020-12-25");
+        assert_eq!(interim[0]["days_in_force"], 7);
+        assert_eq!(interim[0]["portfolios"], 2);
+        let links = p["links"].as_array().expect("links");
+        assert_eq!(links.len(), 1, "bridged over the interim list");
+        assert_eq!(links[0]["from_doc"], "gze-1000-01");
+        assert_eq!(links[0]["to_doc"], "gze-2000-01");
+        assert_eq!(links[0]["relation"], "same");
+        // interim lists follow the same range filter, by effective_from
+        let (_, _, body) = get(&app, "/v2/civic/lineage?from=2021-01-01").await;
+        let p = &json(&body)["payload"];
+        assert_eq!(p["interim"].as_array().expect("interim").len(), 0);
+        let (_, _, body) = get(&app, "/v2/civic/lineage?to=2020-12-30").await;
+        let p = &json(&body)["payload"];
+        assert_eq!(p["columns"].as_array().expect("columns").len(), 1);
+        assert_eq!(p["interim"].as_array().expect("interim").len(), 1);
+        sql("DELETE FROM civic.portfolios WHERE doc_id = 'gze-1900-01'")
+            .execute(&pool)
+            .await
+            .expect("interim portfolios gone");
+        sql("DELETE FROM civic.instruments WHERE doc_id = 'gze-1900-01'")
+            .execute(&pool)
+            .await
+            .expect("interim instrument gone");
+        sql("DELETE FROM docs.documents WHERE doc_id = 'gze-1900-01'")
+            .execute(&pool)
+            .await
+            .expect("interim document gone");
 
         // entities
         let (_, _, body) = get(&app, "/v2/civic/entities?q=customs&limit=5").await;

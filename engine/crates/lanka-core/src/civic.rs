@@ -592,12 +592,35 @@ pub struct LineageLink {
     pub relation: String,
 }
 
+/// A full list left out of the columns because the next full list replaced it
+/// within [`LINEAGE_INTERIM_DAYS`] of its start.
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+pub struct LineageInterim {
+    pub doc_id: String,
+    pub effective_from: NaiveDate,
+    /// Gazette number as displayed elsewhere, `1896/28`.
+    pub number: Option<String>,
+    pub head_of_state_key: Option<String>,
+    /// Days until the next full list took effect.
+    pub days_in_force: i64,
+    /// How many ministries it lists.
+    pub portfolios: usize,
+}
+
+/// A full list replaced by the next one within this many days is interim.
+pub const LINEAGE_INTERIM_DAYS: i64 = 30;
+
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 pub struct Lineage {
-    /// One per validated or approved baseline, oldest first.
+    /// One per validated or approved baseline, oldest first, without the
+    /// interim lists.
     pub columns: Vec<LineageColumn>,
-    /// Only between consecutive columns.
+    /// Only between consecutive columns; an interim list between two columns
+    /// is bridged, so the older column links straight to the newer one.
     pub links: Vec<LineageLink>,
+    /// Full lists left out because the next full list replaced them within 30
+    /// days of their `effective_from`, oldest first.
+    pub interim: Vec<LineageInterim>,
 }
 
 #[derive(FromRow)]
@@ -606,6 +629,23 @@ struct BaselineRow {
     effective_from: NaiveDate,
     head_of_state_key: Option<String>,
     number: Option<String>,
+}
+
+/// Splits baselines (oldest first) into the kept ones and the interim ones
+/// with their days in force: a list the next list replaces within
+/// [`LINEAGE_INTERIM_DAYS`] days. The newest list is never interim.
+fn split_interim(rows: Vec<BaselineRow>) -> (Vec<BaselineRow>, Vec<(BaselineRow, i64)>) {
+    let next_dates: Vec<Option<NaiveDate>> = (0..rows.len())
+        .map(|i| rows.get(i + 1).map(|n| n.effective_from))
+        .collect();
+    let (mut kept, mut interim) = (Vec::new(), Vec::new());
+    for (r, next) in rows.into_iter().zip(next_dates) {
+        match next.map(|n| (n - r.effective_from).num_days()) {
+            Some(d) if d <= LINEAGE_INTERIM_DAYS => interim.push((r, d)),
+            _ => kept.push(r),
+        }
+    }
+    (kept, interim)
 }
 
 /// A cheap value that changes when the civic record is rebuilt or re-seeded:
@@ -629,6 +669,10 @@ pub async fn lineage_signal(pool: &PgPool) -> CoreResult<String> {
 /// matched with the rule of [`diff`]: ministries that are `same`, `renamed` or
 /// `successor` pairs, and institutions that moved between ministries that are
 /// not such a pair (`moved`). Institutions added or removed carry no ribbon.
+///
+/// A full list that the next full list replaces within
+/// [`LINEAGE_INTERIM_DAYS`] days is an interim list: it is not a column, the
+/// neighbouring columns are linked across it, and it is reported in `interim`.
 pub async fn lineage(pool: &PgPool) -> CoreResult<Lineage> {
     let rows = sqlx::query_as::<_, BaselineRow>(
         "SELECT i.doc_id, i.effective_from, i.head_of_state_key,
@@ -640,12 +684,24 @@ pub async fn lineage(pool: &PgPool) -> CoreResult<Lineage> {
     .fetch_all(pool)
     .await?;
     let ids: Vec<String> = rows.iter().map(|r| r.doc_id.clone()).collect();
+    let (rows, interim_rows) = split_interim(rows);
     let heads: Vec<(String, i32, String)> = sqlx::query_as(
         "SELECT doc_id, seq, portfolio_key FROM civic.portfolios WHERE doc_id = ANY($1) ORDER BY doc_id, seq",
     )
     .bind(&ids)
     .fetch_all(pool)
     .await?;
+    let interim: Vec<LineageInterim> = interim_rows
+        .into_iter()
+        .map(|(r, days)| LineageInterim {
+            portfolios: heads.iter().filter(|h| h.0 == r.doc_id).count(),
+            doc_id: r.doc_id,
+            effective_from: r.effective_from,
+            number: r.number,
+            head_of_state_key: r.head_of_state_key,
+            days_in_force: days,
+        })
+        .collect();
     let mut sides: Vec<Side> = Vec::with_capacity(rows.len());
     let mut columns: Vec<LineageColumn> = Vec::with_capacity(rows.len());
     for r in &rows {
@@ -729,7 +785,11 @@ pub async fn lineage(pool: &PgPool) -> CoreResult<Lineage> {
         out.sort_by(|x, y| (&x.from_key, &x.to_key).cmp(&(&y.from_key, &y.to_key)));
         links.extend(out);
     }
-    Ok(Lineage { columns, links })
+    Ok(Lineage {
+        columns,
+        links,
+        interim,
+    })
 }
 
 // ───────────────────────────── entities ─────────────────────────────────────
