@@ -16,8 +16,14 @@
 //!   the daemon is down) the PDF is still archived (`ok`, `text_status`
 //!   `none`); `lanka docs harvest <c> --mode text` fills the text later.
 //!
+//! - A PDF over the sandbox's input limit (`LANKA_EXTRACTD_MAX_INPUT_MB`, 200
+//!   by default: the document is held in memory several times over) is intact:
+//!   `status` stays `ok`, `text_status` becomes `too_large`, and it is not a
+//!   failure. `--retry-too-large` reads it again after the limit is raised.
+//!
 //! `text_status`: `text` (text layer only), `ocr` (some page needed OCR),
-//! `empty` (no text found), `none` (not read yet).
+//! `empty` (no text found), `none` (not read yet), `too_large` (over the
+//! sandbox limit; text not read).
 
 use std::time::Duration;
 
@@ -41,11 +47,16 @@ const MIN_PAGE_CHARS: usize = 5;
 
 const OCR_DPI: u32 = 300;
 
+const MIB: u64 = 1024 * 1024;
+
 #[derive(Debug, Clone)]
 pub struct FileOpts {
     pub limit: Option<usize>,
     /// Only read the text of files already archived.
     pub text_only: bool,
+    /// With `text_only`: also try files marked `too_large` again (after the
+    /// sandbox's `LANKA_EXTRACTD_MAX_INPUT_MB` was raised).
+    pub retry_too_large: bool,
     pub concurrency: usize,
     pub ocr_page_cap: usize,
     /// Only files of documents issued in `[from, to)`.
@@ -58,6 +69,9 @@ pub struct FileReport {
     pub failed: i32,
     pub missing: i32,
     pub corrupt: i32,
+    /// Archived (counted in `ok` too) but over the sandbox's input limit:
+    /// `text_status = 'too_large'`, not a failure.
+    pub too_large: i32,
     pub text_done: i32,
 }
 
@@ -71,7 +85,11 @@ struct Row {
 }
 
 enum Outcome {
-    Ok { text: bool },
+    Ok {
+        text: bool,
+    },
+    /// Archived fine; too big for the document sandbox to read.
+    TooLarge,
     Missing,
     Corrupt,
     Failed,
@@ -108,7 +126,8 @@ pub async fn run(
             "SELECT f.doc_id, f.lang, f.upstream_path, f.sha256, f.bytes
                FROM docs.files f JOIN docs.documents d USING (doc_id)
               WHERE d.collection = $1 AND f.status = 'ok' AND f.sha256 IS NOT NULL
-                AND f.text_status IS NOT DISTINCT FROM 'none'
+                AND (f.text_status IS NOT DISTINCT FROM 'none'
+                     OR ($5 AND f.text_status = 'too_large'))
                 AND ($3::date IS NULL OR (d.issued_on >= $3 AND d.issued_on < $4))
               ORDER BY d.issued_on DESC, f.doc_id, f.lang LIMIT $2",
         )
@@ -116,6 +135,7 @@ pub async fn run(
         .bind(limit)
         .bind(from)
         .bind(to)
+        .bind(opts.retry_too_large)
         .fetch_all(pool)
         .await?
     } else {
@@ -158,6 +178,10 @@ pub async fn run(
             Outcome::Ok { text } => {
                 report.ok += 1;
                 report.text_done += i32::from(text);
+            }
+            Outcome::TooLarge => {
+                report.ok += 1;
+                report.too_large += 1;
             }
             Outcome::Missing => report.missing += 1,
             Outcome::Corrupt => report.corrupt += 1,
@@ -239,6 +263,7 @@ fn describe(o: &Outcome) -> &'static str {
     match o {
         Outcome::Ok { text: true } => "archived, text read",
         Outcome::Ok { text: false } => "archived, no text yet",
+        Outcome::TooLarge => "archived, too large for the text extractor",
         Outcome::Missing => "missing upstream (404)",
         Outcome::Corrupt => "corrupt",
         Outcome::Failed => "failed",
@@ -326,6 +351,16 @@ async fn read_blob(ctx: &Ctx<'_>, doc_id: &str, lang: &str, blob: &BlobRef) -> R
         .await?;
         return Ok(Outcome::Ok { text: false });
     };
+    // over the sandbox's input limit: do not even load it (a file of hundreds
+    // of MB is archived and mirrored as it is; only its text is not read)
+    if blob.bytes > sb.max_input_bytes() {
+        let t = lanka_extractd::InputTooLarge {
+            bytes: blob.bytes,
+            limit_mb: sb.max_input_bytes() / MIB,
+        };
+        mark_too_large(ctx, doc_id, lang, &t).await?;
+        return Ok(Outcome::TooLarge);
+    }
     // the blob may have been pruned from the store: read-through from GitHub
     let pdf = if ctx.store.exists(Ns::Raw, &blob.key).await? {
         ctx.store.get(blob).await?
@@ -333,6 +368,10 @@ async fn read_blob(ctx: &Ctx<'_>, doc_id: &str, lang: &str, blob: &BlobRef) -> R
         super::readthrough::pdf(ctx.pool, ctx.store, doc_id, lang).await?
     };
     match extract(sb, &pdf, lang, ctx.ocr_cap).await {
+        Err(TextError::TooLarge(t)) => {
+            mark_too_large(ctx, doc_id, lang, &t).await?;
+            Ok(Outcome::TooLarge)
+        }
         Err(TextError::Unreadable(e)) => {
             sqlx::query(
                 "UPDATE docs.files SET status = 'corrupt', last_error = $3, text_status = NULL
@@ -394,6 +433,41 @@ async fn read_blob(ctx: &Ctx<'_>, doc_id: &str, lang: &str, blob: &BlobRef) -> R
             Ok(Outcome::Ok { text: true })
         }
     }
+}
+
+/// The PDF is intact and archived (`status` stays `ok`, so it is mirrored and
+/// served like any other); only its text was not read. `lanka docs harvest
+/// <c> --mode text --retry-too-large` tries again once the limit is raised.
+async fn mark_too_large(
+    ctx: &Ctx<'_>,
+    doc_id: &str,
+    lang: &str,
+    t: &lanka_extractd::InputTooLarge,
+) -> Result<()> {
+    sqlx::query("DELETE FROM docs.search WHERE doc_id = $1 AND lang = $2")
+        .bind(doc_id)
+        .bind(lang)
+        .execute(ctx.pool)
+        .await?;
+    set_text(
+        ctx,
+        doc_id,
+        lang,
+        None,
+        "too_large",
+        None,
+        Some(&too_large_note(t)),
+    )
+    .await
+}
+
+#[must_use]
+pub fn too_large_note(t: &lanka_extractd::InputTooLarge) -> String {
+    format!(
+        "too large for the text extractor ({} MB, limit {} MB): archived, text not read",
+        t.bytes.div_ceil(MIB),
+        t.limit_mb
+    )
 }
 
 async fn set_text(
@@ -564,7 +638,11 @@ async fn stream_to(
 
 // ── text ───────────────────────────────────────────────────────────────────
 
+#[derive(Debug)]
 pub enum TextError {
+    /// The document is over the sandbox's input limit: not damaged, just not
+    /// readable here (`text_status = 'too_large'`).
+    TooLarge(lanka_extractd::InputTooLarge),
     /// The page count could not be read: the PDF is damaged.
     Unreadable(anyhow::Error),
     /// The text layer could not be read: try again later.
@@ -635,7 +713,12 @@ pub async fn extract(
     lang: &str,
     ocr_cap: usize,
 ) -> Result<Extracted, TextError> {
-    let pages = sb.page_count(pdf).await.map_err(TextError::Unreadable)?;
+    let pages = sb.page_count(pdf).await.map_err(|e| {
+        match e.downcast_ref::<lanka_extractd::InputTooLarge>() {
+            Some(t) => TextError::TooLarge(*t),
+            None => TextError::Unreadable(e),
+        }
+    })?;
     let words = sb.pdf_words(pdf, 0, 0).await.map_err(TextError::Failed)?;
     let mut texts = page_texts(&words, pages);
     let blank: Vec<u32> = (1..=pages)
@@ -722,6 +805,30 @@ mod tests {
         assert!(has_text(&t[0]));
         assert!(!has_text(&t[1]));
         assert!(!has_text("  1 \n"));
+    }
+
+    #[tokio::test]
+    async fn a_pdf_over_the_sandbox_limit_is_too_large_not_corrupt() {
+        let sb = Sandbox::Local {
+            tools: lanka_extractd::Tools::discover(),
+            limits: lanka_extractd::Limits {
+                max_input_mb: 1,
+                ..lanka_extractd::Limits::default()
+            },
+        };
+        let mut pdf = b"%PDF-1.7\n".to_vec();
+        pdf.resize(3 * 1024 * 1024, b' ');
+        assert_eq!(sb.max_input_bytes(), MIB);
+        match extract(&sb, &pdf, "en", 10).await {
+            Err(TextError::TooLarge(t)) => {
+                assert_eq!((t.bytes, t.limit_mb), (3 * MIB, 1));
+                assert_eq!(
+                    too_large_note(&t),
+                    "too large for the text extractor (3 MB, limit 1 MB): archived, text not read"
+                );
+            }
+            other => panic!("expected TooLarge, got {other:?}"),
+        }
     }
 
     #[test]

@@ -19,5 +19,5 @@ pub mod server;
 pub mod words;
 
 pub use client::Sandbox;
-pub use ops::{Limits, Op, Tools};
+pub use ops::{InputTooLarge, Limits, Op, Tools};
 pub use words::{PageBox, Word, Words};

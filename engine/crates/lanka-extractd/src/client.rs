@@ -74,9 +74,30 @@ impl Sandbox {
         }
     }
 
-    /// Runs one operation; the output bytes of the tool.
+    /// Largest document the sandbox accepts, in bytes. For the socket backend
+    /// this reads the same `LANKA_EXTRACTD_MAX_INPUT_MB` the daemon does, so
+    /// the engine and the `tools` container must be configured alike.
+    #[must_use]
+    pub fn max_input_bytes(&self) -> u64 {
+        let mb = match self {
+            Self::Local { limits, .. } => limits.max_input_mb,
+            Self::Socket { .. } => Limits::from_env().max_input_mb,
+        };
+        mb.saturating_mul(1024 * 1024)
+    }
+
+    /// Runs one operation; the output bytes of the tool. A document over the
+    /// limit fails with a typed [`ops::InputTooLarge`] (find it with
+    /// `err.downcast_ref`) before anything is sent.
     pub async fn run(&self, op: &Op, input: &[u8]) -> Result<Vec<u8>> {
         op.validate()?;
+        if input.len() as u64 > self.max_input_bytes() {
+            return Err(anyhow::Error::new(ops::InputTooLarge {
+                bytes: input.len() as u64,
+                limit_mb: self.max_input_bytes() / (1024 * 1024),
+            })
+            .context(format!("sandbox op {}", op.name())));
+        }
         match self {
             Self::Local { tools, limits } => ops::run(op, input, limits, tools)
                 .await

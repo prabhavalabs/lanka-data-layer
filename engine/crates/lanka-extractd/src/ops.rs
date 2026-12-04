@@ -92,6 +92,24 @@ impl Op {
     }
 }
 
+/// The document is larger than the sandbox accepts (`max_input_mb`). It is
+/// not damaged: callers file this apart from an unreadable PDF. The whole
+/// document is held in memory by the engine, the daemon and the tool's
+/// working copy, so the limit is a memory bound, not a judgement of the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InputTooLarge {
+    pub bytes: u64,
+    pub limit_mb: u64,
+}
+
+impl std::fmt::Display for InputTooLarge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "input {} bytes exceeds {} MB", self.bytes, self.limit_mb)
+    }
+}
+
+impl std::error::Error for InputTooLarge {}
+
 /// Resource limits for one operation. The server's limits are fixed by its
 /// own configuration; a client cannot raise them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -364,12 +382,13 @@ pub async fn run(op: &Op, input: &[u8], lim: &Limits, tools: &Tools) -> Result<V
         return versions(tools).await;
     }
     ensure!(!input.is_empty(), "empty input");
-    ensure!(
-        input.len() as u64 <= lim.max_input_mb * 1024 * 1024,
-        "input {} bytes exceeds {} MB",
-        input.len(),
-        lim.max_input_mb
-    );
+    if input.len() as u64 > lim.max_input_mb * 1024 * 1024 {
+        return Err(InputTooLarge {
+            bytes: input.len() as u64,
+            limit_mb: lim.max_input_mb,
+        }
+        .into());
+    }
     ensure!(
         looks_like_pdf(input),
         "input is not a PDF (no %PDF- header)"
@@ -554,6 +573,23 @@ mod tests {
         assert!(bad.validate().is_err());
         let json = serde_json::to_string(&Op::PdfWords { first: 1, last: 2 }).expect("json");
         assert_eq!(json, r#"{"op":"pdf_words","first":1,"last":2}"#);
+    }
+
+    #[tokio::test]
+    async fn oversized_input_is_a_typed_error_not_a_damaged_pdf() {
+        let lim = Limits {
+            max_input_mb: 1,
+            ..Limits::default()
+        };
+        let mut pdf = b"%PDF-1.4\n".to_vec();
+        pdf.resize(2 * 1024 * 1024, b' ');
+        let tools = Tools::discover();
+        let e = run(&Op::PdfInfo, &pdf, &lim, &tools)
+            .await
+            .expect_err("too large");
+        let t = e.downcast_ref::<InputTooLarge>().expect("typed");
+        assert_eq!((t.bytes, t.limit_mb), (2 * 1024 * 1024, 1));
+        assert_eq!(e.to_string(), "input 2097152 bytes exceeds 1 MB");
     }
 
     #[test]

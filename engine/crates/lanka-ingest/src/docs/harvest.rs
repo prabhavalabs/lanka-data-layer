@@ -89,6 +89,8 @@ pub struct Options {
     pub skip_files: bool,
     /// Restrict the files tail to documents issued in this month (`YYYY-MM`).
     pub month: Option<String>,
+    /// With `--mode text`: try files marked `too_large` again.
+    pub retry_too_large: bool,
 }
 
 /// `docs.collections.harvest`.
@@ -160,6 +162,8 @@ pub struct Report {
     pub files_failed: i32,
     pub files_missing: i32,
     pub files_corrupt: i32,
+    /// Archived, text not read: over the sandbox limit (counted in `files_ok`).
+    pub files_too_large: i32,
     pub text_done: i32,
 }
 
@@ -595,11 +599,11 @@ async fn run_inner(
         Mode::Incremental | Mode::Sweep => {
             list(pool, col, opts, mode, started, report).await?;
             if !opts.skip_files {
-                files_tail(pool, store, col, opts.limit, false, range, report).await?;
+                files_tail(pool, store, col, opts, false, range, report).await?;
             }
         }
-        Mode::Files => files_tail(pool, store, col, opts.limit, false, range, report).await?,
-        Mode::Text => files_tail(pool, store, col, opts.limit, true, range, report).await?,
+        Mode::Files => files_tail(pool, store, col, opts, false, range, report).await?,
+        Mode::Text => files_tail(pool, store, col, opts, true, range, report).await?,
         Mode::Gaps => fill_gaps(pool, col, opts, report).await?,
     }
     Ok(())
@@ -609,7 +613,7 @@ async fn files_tail(
     pool: &PgPool,
     store: &dyn BlobStore,
     col: &Collection,
-    limit: Option<usize>,
+    opts: &Options,
     text_only: bool,
     range: Option<(NaiveDate, NaiveDate)>,
     report: &mut Report,
@@ -619,8 +623,9 @@ async fn files_tail(
         store,
         col,
         &files::FileOpts {
-            limit,
+            limit: opts.limit,
             text_only,
+            retry_too_large: opts.retry_too_large,
             concurrency: col.cfg.file_concurrency.max(1),
             ocr_page_cap: col.cfg.ocr_page_cap,
             range,
@@ -631,6 +636,7 @@ async fn files_tail(
     report.files_failed += fr.failed;
     report.files_missing += fr.missing;
     report.files_corrupt += fr.corrupt;
+    report.files_too_large += fr.too_large;
     report.text_done += fr.text_done;
     Ok(())
 }

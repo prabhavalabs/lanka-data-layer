@@ -18,7 +18,7 @@ export type GazetteFile = {
   host: string
   /** the direct address of the copy; null while the file is only on our server */
   url: string | null
-  text: 'text' | 'ocr' | 'none'
+  text: 'text' | 'ocr' | 'none' | 'too_large'
   searchable: boolean
   /** the API's own same-origin address for the PDF (it redirects to `url`; 404 while there is no copy elsewhere) */
   href: string
