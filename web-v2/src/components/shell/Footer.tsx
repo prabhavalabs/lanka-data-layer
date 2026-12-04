@@ -1,17 +1,16 @@
-import { Link, useLocation } from 'react-router'
+import { Link } from 'react-router'
 import { Logo } from '@/components/common/bits'
+import { ARCHIVE_URL } from '@/lib/legal'
 import { FooterSkyline } from './FooterSkyline'
 
 const COLS: { h: string; links: [string, string][] }[] = [
   { h: 'Product', links: [['Explore map', '/explore'], ['Area profiles', '/area/LK11'], ['Data catalogue', '/data'], ['Indicators', '/explore']] },
   { h: 'Developers', links: [['REST API v2', '/developers#rest'], ['MCP server', '/developers#mcp'], ['lanka CLI', '/developers#cli'], ['Bulk downloads', '/data']] },
-  { h: 'Project', links: [['Method', '/developers'], ['Licences', '/terms#licensing'], ['Status', '/data'], ['Releases', '/data']] },
-  { h: 'Legal', links: [['Terms of use', '/terms'], ['Data licensing', '/terms#licensing'], ['Takedown requests', '/terms#takedown'], ['Privacy', '/terms#privacy']] },
+  { h: 'Project', links: [['Method', '/developers'], ['Credits and sources', '/credits'], ['Gazette archive (GitHub)', ARCHIVE_URL], ['Status', '/data']] },
+  { h: 'Legal', links: [['Terms of use', '/terms'], ['Privacy', '/terms#privacy'], ['Data licensing', '/terms#licensing'], ['Takedown requests', '/terms#takedown']] },
 ]
 
 export function Footer() {
-  // pages that read the real record (the Government page) say so themselves when they fall back to sample values, so the site-wide mockup badge stays off them
-  const realData = useLocation().pathname.startsWith('/government')
   return (
     <footer className="relative">
       <FooterSkyline />
@@ -34,9 +33,16 @@ export function Footer() {
                 <ul className="space-y-2">
                   {c.links.map(([label, to]) => (
                     <li key={label}>
-                      <Link to={to} className="link-draw text-sm text-ink2 hover:text-ink">
-                        {label}
-                      </Link>
+                      {/^https?:/.test(to) ? (
+                        <a href={to} target="_blank" rel="noreferrer noopener" className="link-draw text-sm text-ink2 hover:text-ink">
+                          {label}
+                          <span className="sr-only"> (opens in a new tab)</span>
+                        </a>
+                      ) : (
+                        <Link to={to} className="link-draw text-sm text-ink2 hover:text-ink">
+                          {label}
+                        </Link>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -53,8 +59,7 @@ export function Footer() {
             <span>7.8731°N 80.7718°E</span>
           </div>
           <div className="flex flex-wrap gap-x-4 gap-y-1">
-            {!realData && <span className="rounded border border-line2 px-1.5 py-px text-warn">design mockup · values are artificial</span>}
-            <Link to="/terms" className="hover:text-ink">
+            <Link to="/credits" className="hover:text-ink">
               Code MIT · data under each source's licence
             </Link>
           </div>
