@@ -2,6 +2,10 @@
 //! an external monitor polls these. Everything here is read-only SQL that the
 //! `lanka_api` role may run.
 //!
+//! The public `/v2/status` rollup (`ok|degraded|failing`) is `crate::health`; the
+//! `overall` below is the older ops rollup (sources, trains, backups); it is
+//! no longer serialised (its source and backup fields still are).
+//!
 //! `overall` rule (a contract the monitor depends on):
 //! - `failing` — the worker's last tick is older than 5 min (or it never
 //!   ticked), the last release train failed, or a P0 source is `failing`;
@@ -38,7 +42,8 @@ pub struct Queue {
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct WorkerStatus {
-    /// Worker id of the batch leader (`host:pid:started`).
+    /// Worker id of the batch leader (`host:pid:started`): internal, never serialised.
+    #[serde(skip_serializing)]
     pub leader: Option<String>,
     pub last_tick_at: Option<DateTime<Utc>>,
     pub tick_age_s: Option<f64>,

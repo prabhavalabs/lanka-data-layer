@@ -19,6 +19,7 @@ use utoipa::OpenApi;
         super::status_runs,
         super::status_events,
         super::status_incidents,
+        super::status_outages,
         super::catalog,
         super::dataset,
         super::area,

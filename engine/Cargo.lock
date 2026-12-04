@@ -2040,6 +2040,8 @@ dependencies = [
  "lanka-grid",
  "lanka-mapdoc",
  "lanka-mcp",
+ "nix",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2",

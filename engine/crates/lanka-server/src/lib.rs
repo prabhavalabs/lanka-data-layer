@@ -37,6 +37,7 @@ pub mod civic_api;
 pub mod features_api;
 pub mod frame_codec;
 pub mod grids;
+pub mod monitor;
 pub mod openapi;
 pub mod points;
 pub mod units_api;
@@ -476,25 +477,22 @@ fn ops_ok<T: Serialize>(cat: &Catalog, payload: T) -> Response {
     )
 }
 
-/// One-screen platform summary with the computed `overall` state. Always 200: the body says what is wrong.
+/// Health summary: `overall` (ok | degraded | down), per-component state and the version.
+/// Always 200: the body says what is wrong. Cached in-process for 30 s; no secrets.
 #[utoipa::path(get, path = "/v2/status", tag = "ops",
-    responses((status = 200, body = Envelope<status::StatusSummary>)))]
+    responses((status = 200, body = Envelope<lanka_core::health::HealthReport>)))]
 async fn status_summary(State(st): State<AppState>) -> Response {
     let cat = st.catalog();
-    match status::summary(&st.pool).await {
-        Ok(s) => ops_ok(&cat, s),
-        Err(e) => {
-            tracing::error!(error = %e, "status summary failed");
-            ops_ok(
-                &cat,
-                serde_json::json!({
-                    "overall": "failing",
-                    "reasons": ["database unreachable or status query failed"],
-                    "generated_at": sqlx::types::chrono::Utc::now(),
-                }),
-            )
-        }
-    }
+    ops_ok(&cat, monitor::status_payload(&st).await)
+}
+
+/// Recent `incident` issues of the GitHub repository (the external probe's alerts; the same object as `public_incidents` in `/v2/status`),
+/// cached for 10 minutes; fails soft with `stale: true`.
+#[utoipa::path(get, path = "/v2/status/outages", tag = "ops",
+    responses((status = 200, body = Envelope<Vec<monitor::Outage>>)))]
+async fn status_outages(State(st): State<AppState>) -> Response {
+    let cat = st.catalog();
+    ops_ok(&cat, monitor::public_incidents(true).await)
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -1315,6 +1313,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v2/status/runs", get(status_runs))
         .route("/v2/status/events", get(status_events))
         .route("/v2/status/incidents", get(status_incidents))
+        .route("/v2/status/outages", get(status_outages))
         .route("/v2/catalog", get(catalog))
         .route("/v2/datasets/{id}", get(dataset))
         .route("/v2/areas/{pcode}", get(area))
