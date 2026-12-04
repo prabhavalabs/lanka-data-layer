@@ -20,6 +20,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail, ensure};
 use futures::StreamExt;
 use lanka_core::docs_search::KINDS;
+use lanka_core::legacy_script;
 use lanka_store::BlobStore;
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
@@ -234,10 +235,10 @@ pub fn script_share(s: &str, lang: &str) -> f64 {
     script as f64 / (script + other) as f64
 }
 
-/// The excerpt of a file's text, or `None` when there is nothing readable to
-/// show (empty text, or a Sinhala/Tamil file in a legacy font encoding).
-#[must_use]
-pub fn excerpt_of(text: &str, lang: &str) -> Option<String> {
+/// The excerpt of already-Unicode (or English) text, or `None` when there is
+/// nothing readable to show (empty text, or a Sinhala/Tamil file whose text is
+/// not in its script).
+fn excerpt_plain(text: &str, lang: &str) -> Option<String> {
     let head: String = text.chars().take(HEAD_CHARS * 4).collect();
     let body = clean(after_boilerplate(&head), HEAD_CHARS);
     let ex = body.chars().take(EXCERPT_CHARS).collect::<String>();
@@ -246,6 +247,56 @@ pub fn excerpt_of(text: &str, lang: &str) -> Option<String> {
         return None;
     }
     (script_share(&ex, lang) >= MIN_SCRIPT_SHARE).then_some(ex)
+}
+
+/// The excerpt of a file's text as the text stands (no conversion): what the
+/// archive had before the legacy fonts were converted. Used by the report.
+#[must_use]
+pub fn excerpt_unconverted(text: &str, lang: &str) -> Option<String> {
+    excerpt_plain(text, lang)
+}
+
+/// The excerpt of a file's text, or `None` when there is nothing readable to
+/// show. A Sinhala or Tamil text in a legacy font is converted to Unicode
+/// first (`lanka_core::legacy_script`).
+#[must_use]
+pub fn excerpt_of(text: &str, lang: &str) -> Option<String> {
+    if legacy_script::applies_to(lang) {
+        let head: String = text.chars().take(HEAD_CHARS * 4).collect();
+        excerpt_plain(&legacy_script::convert(&head, lang).text, lang)
+    } else {
+        excerpt_plain(text, lang)
+    }
+}
+
+/// A file's text read for the excerpt and the index.
+#[derive(Debug)]
+pub struct Prepared {
+    pub excerpt: Option<String>,
+    /// The whole text in Unicode, when conversion or repair changed it.
+    pub converted: Option<String>,
+    pub report: legacy_script::Report,
+}
+
+/// Converts the text of a Sinhala or Tamil file (other languages pass
+/// through) and derives the excerpt from the result.
+#[must_use]
+pub fn prepare(text: &str, lang: &str) -> Prepared {
+    if !legacy_script::applies_to(lang) {
+        return Prepared {
+            excerpt: excerpt_plain(text, lang),
+            converted: None,
+            report: legacy_script::Report::default(),
+        };
+    }
+    let c = legacy_script::convert(text, lang);
+    let excerpt = excerpt_plain(&c.text, lang);
+    let changed = c.text != text;
+    Prepared {
+        excerpt,
+        converted: changed.then_some(c.text),
+        report: c.report,
+    }
 }
 
 // ── the run ────────────────────────────────────────────────────────────────
@@ -281,8 +332,17 @@ pub struct Report {
     pub excerpts_stored: usize,
     /// Excerpts withheld on purpose (title-only kinds).
     pub excerpts_withheld: usize,
-    /// Sinhala/Tamil files whose text is in a legacy font encoding (no excerpt).
+    /// Sinhala/Tamil files whose text is still not readable after the legacy
+    /// fonts were converted (no excerpt).
     pub excerpts_unreadable: usize,
+    /// Sinhala/Tamil files converted from a legacy font to Unicode.
+    pub files_converted: usize,
+    /// `docs.search` rows rewritten from the converted text.
+    pub index_rewritten: usize,
+    /// Converted files of a gazette with a vague title and no English text:
+    /// not made searchable, because nothing can confirm it is not a
+    /// private-data notice (the body safety net reads English).
+    pub withheld_unverified: usize,
     pub files_without_text: usize,
     /// `docs.search` rows of title-only gazettes removed: their body text is
     /// not in the index at all.
@@ -322,6 +382,10 @@ struct DocOutcome {
     files: Vec<(String, String, Option<String>)>,
     withheld: usize,
     unreadable: usize,
+    converted: usize,
+    unverified: usize,
+    /// (lang, whole converted text): the index rows to rewrite once the kind is stored.
+    reindex: Vec<(String, String)>,
 }
 
 async fn process(
@@ -350,6 +414,9 @@ async fn process(
         files: Vec::new(),
         withheld: 0,
         unreadable: 0,
+        converted: 0,
+        unverified: 0,
+        reindex: Vec::new(),
     };
     if !base.body_searchable {
         // title-only kind: the text is not read, nothing is kept
@@ -361,6 +428,10 @@ async fn process(
         return Ok(out);
     }
     let mut keep: Vec<(String, String, Option<String>)> = Vec::new();
+    let mut reindex: Vec<(String, String)> = Vec::new();
+    // the body safety net reads English: a vague title with no English text
+    // leaves a converted Sinhala/Tamil body unchecked
+    let has_english = files.iter().any(|f| f.lang == "en");
     for f in &files {
         let done = !all && f.excerpt_sha256.as_deref() == Some(f.text_sha256.as_str());
         let ex = if done {
@@ -370,11 +441,26 @@ async fn process(
                 .await
                 .with_context(|| format!("{} {}: text {}", doc.doc_id, f.lang, f.text_sha256))?;
             let text = String::from_utf8_lossy(&bytes);
-            let ex = excerpt_of(&text, &f.lang);
-            if ex.is_none() && matches!(f.lang.as_str(), "si" | "ta") && !text.trim().is_empty() {
-                out.unreadable += 1;
+            let p = prepare(&text, &f.lang);
+            let was_legacy = p.report.converted();
+            if was_legacy && base.key == "other" && !has_english && p.excerpt.is_some() {
+                out.unverified += 1;
+                None
+            } else {
+                if p.excerpt.is_some()
+                    && let Some(full) = p.converted
+                {
+                    out.converted += usize::from(was_legacy);
+                    reindex.push((f.lang.clone(), full));
+                }
+                if p.excerpt.is_none()
+                    && matches!(f.lang.as_str(), "si" | "ta")
+                    && !text.trim().is_empty()
+                {
+                    out.unreadable += 1;
+                }
+                p.excerpt
             }
-            ex
         };
         // the safety net looks at the heading of every file, the new ones and the kept ones
         if let Some(e) = &ex
@@ -389,8 +475,10 @@ async fn process(
     if out.promoted {
         out.withheld = keep.len();
         out.files = keep.into_iter().map(|(l, s, _)| (l, s, None)).collect();
+        out.converted = 0;
     } else {
         out.files = keep;
+        out.reindex = reindex;
     }
     Ok(out)
 }
@@ -421,6 +509,11 @@ async fn write(pool: &PgPool, doc_id: &str, o: &DocOutcome) -> Result<()> {
         .await?;
     }
     tx.commit().await?;
+    // the converted text replaces the legacy-font noise in the body index; `index_text`
+    // refuses a gazette of a title-only kind, and the kind is stored by now
+    for (lang, text) in &o.reindex {
+        super::files::index_text(pool, doc_id, lang, text).await?;
+    }
     Ok(())
 }
 
@@ -493,6 +586,9 @@ pub async fn run(
                 rep.promoted += usize::from(o.promoted);
                 rep.excerpts_withheld += o.withheld;
                 rep.excerpts_unreadable += o.unreadable;
+                rep.files_converted += o.converted;
+                rep.withheld_unverified += o.unverified;
+                rep.index_rewritten += if opts.dry_run { 0 } else { o.reindex.len() };
                 rep.excerpts_stored += o.files.iter().filter(|f| f.2.is_some()).count();
             }
             Err(e) => {
@@ -730,10 +826,36 @@ mod tests {
     }
 
     #[test]
-    fn legacy_font_text_is_not_an_excerpt() {
+    fn legacy_font_text_is_converted_to_an_excerpt() {
         let legacy = "Y%S ,xld m%cd;dka;%sl iudcjd§ ckrcfha w;s úfYI wxl 2062$50";
-        assert_eq!(excerpt_of(legacy, "si"), None);
+        // before the converter this was no excerpt: it read as ASCII noise
+        assert_eq!(excerpt_unconverted(legacy, "si"), None);
+        let ex = excerpt_of(legacy, "si").expect("converted");
+        assert!(
+            ex.starts_with("ශ්\u{200d}රී ලංකා ප්\u{200d}රජාතාන්ත්\u{200d}රික සමාජවාදී ජනරජයේ"),
+            "{ex}"
+        );
+        assert!(ex.contains("2062/50"), "{ex}");
         assert!(excerpt_of("මාතර දිස්ත්‍රික්කයේ ඉඩම් අත්පත් කර ගැනීම", "si").is_some());
         assert!(excerpt_of(legacy, "en").is_some());
+    }
+
+    #[test]
+    fn text_that_stays_unreadable_is_no_excerpt() {
+        // glyph codes of a font the converter does not know
+        let junk =
+            "\u{2e6}\u{2f3}\u{f0a}\u{f12}\u{2d8}\u{f02}\u{2e0}\u{2c1}\u{1e7}\u{2eb} ".repeat(10);
+        assert_eq!(excerpt_of(&junk, "si"), None);
+    }
+
+    #[test]
+    fn prepare_reports_what_it_converted() {
+        let p = prepare("wxl 2062$50 m%cd;dka;%sl", "si");
+        assert!(p.report.converted());
+        assert!(p.converted.is_some());
+        let unicode = prepare("මාතර දිස්ත්‍රික්කයේ ඉඩම් අත්පත් කර ගැනීම", "si");
+        assert!(!unicode.report.converted());
+        assert!(unicode.converted.is_none());
+        assert!(prepare("English only text here", "en").converted.is_none());
     }
 }

@@ -7,6 +7,7 @@ use lanka_core::db::PoolRole;
 use lanka_ingest::docs::duplicates;
 use lanka_ingest::docs::excerpts;
 use lanka_ingest::docs::harvest::{self, Mode, Options};
+use lanka_ingest::docs::legacy_scan;
 use lanka_ingest::docs::mirror::{self, MirrorOptions};
 use lanka_ingest::docs::prune::{self, PruneOptions};
 use lanka_ingest::docs::textmirror;
@@ -199,6 +200,29 @@ pub enum DocsCmd {
         #[arg(long)]
         dry_run: bool,
         /// Gazettes in flight at once.
+        #[arg(long, default_value_t = 6)]
+        concurrency: usize,
+    },
+    /// Dry-run report of the legacy-font conversion of the Sinhala and Tamil
+    /// text (FM Abhaya, Bamini): per encoding, how many files there are and
+    /// how many read as their own script (the 20% excerpt threshold) before
+    /// and after conversion, the glyph codes the converter did not know, and
+    /// a few converted sentences to read. Writes nothing; reads only the
+    /// gazettes that are searchable by body text.
+    LegacyScan {
+        /// Collection id (default `lk-gazette-extraordinary`).
+        #[arg(default_value = "lk-gazette-extraordinary")]
+        collection: String,
+        /// Only `si` or only `ta` (default both).
+        #[arg(long, value_parser = ["si", "ta"])]
+        lang: Option<String>,
+        /// At most N files (a stable pseudo-random sample).
+        #[arg(long)]
+        limit: Option<usize>,
+        /// Converted sentences to print per language.
+        #[arg(long, default_value_t = 5)]
+        samples: usize,
+        /// Files in flight at once.
         #[arg(long, default_value_t = 6)]
         concurrency: usize,
     },
@@ -417,6 +441,33 @@ pub async fn run(g: &Global, cmd: DocsCmd) -> Result<()> {
             .with_context(|| format!("docs excerpts {collection}"))?;
             print_json(&report)?;
             anyhow::ensure!(report.failed == 0, "{} gazettes failed", report.failed);
+            Ok(())
+        }
+        DocsCmd::LegacyScan {
+            collection,
+            lang,
+            limit,
+            samples,
+            concurrency,
+        } => {
+            let dir = find_registry(g.registry.as_deref())?;
+            let st = store(g, &dir);
+            let pool = pool(g, PoolRole::Ingest).await?;
+            let report = legacy_scan::run(
+                &pool,
+                &st,
+                &collection,
+                &legacy_scan::Options {
+                    lang,
+                    limit,
+                    concurrency,
+                    samples,
+                },
+            )
+            .await
+            .with_context(|| format!("docs legacy-scan {collection}"))?;
+            print_json(&report)?;
+            anyhow::ensure!(report.failed == 0, "{} files failed", report.failed);
             Ok(())
         }
         DocsCmd::Text { doc_id, lang, head } => {
