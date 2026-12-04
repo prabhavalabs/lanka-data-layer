@@ -369,6 +369,7 @@ infra/v2/set-archive-token.sh --clear  # job off again
 | `infra/v2/bootstrap.sh` | one-time server preparation, with an optional dump restore |
 | `infra/v2/sync-store.sh` | Mac to server copy of the part of the store the server needs |
 | `infra/v2/set-archive-token.sh` | archive job on or off |
+| `infra/v2/finish-archive.sh`, `infra/v2/prune-mac-archive.sh` | copy the verified-on-GitHub state to production and prune the server; free the Mac's copies (9.11) |
 | `infra/v2/docker-compose.prod.yml`, `postgres/postgresql.prod.conf` | memory and CPU limits, small PostgreSQL |
 | `infra/v2/nginx/` | vhost, http-level config, locations, headers, CSP generator, and the nginx tests (`test/run.sh`, `test/vhost.sh`) |
 
@@ -410,3 +411,33 @@ docker images --format '{{.Repository}}:{{.Tag}}' | grep -E '^lanka(-worker|-too
 ```
 
 The pattern requires the exact repository names and a 12-hex tag, so `lanka-data-layer-api`, `lanka-weather-*`, `lanka-price-lens` and the `ghcr.io/...` images do not match, and `docker rmi` refuses an image a container still uses.
+
+### 9.11 Finishing the archive move: verified state to production, then prune
+
+Production was restored from a dump taken while the gazette backfill was still running (2026-12-04 12:02 UTC), so most of its `docs.files`, `ops.artifacts` and `ops.extracts` rows read "not verified": PDF links answer `404` because `mirror_url` is only exposed for a verified file, and the server still holds gazette text (about 2.8 GB), the allowlisted source files (about 0.97 GB) and extracts that GitHub or a rebuild can replace. The production database has also grown its own rows since (harvests, ingests), so it is never overwritten: the state is exported from the owner's database and applied as an **update only**.
+
+**Tools.**
+
+| Tool | What it does |
+|---|---|
+| `lanka archive export-state --out F` | Writes the verification state as JSON lines (gzip when `F` ends in `.gz`): `docs.files` `mirror_*` and the text mirror columns, `docs.text_archives`, `ops.artifacts` `mirror_*`, `ops.extracts` `rebuild_*`, each with the row's hash. Read-only. |
+| `lanka archive import-state F [--dry-run]` | Applies it. A row matches on its natural key (`doc_id` + `lang`, artifact id, extract id) **and** an equal hash (PDF `sha256`, `text_sha256`, artifact and extract `sha256`; an extract also needs the same `extractor_ver`); another hash is counted as a mismatch and left alone. A verification that is already as new or newer is kept (never downgraded). Rows the export lacks are never touched; rows the database lacks are never created, except missing `docs.text_archives` rows, which are inserted (an existing one with another sha256 is left alone and its files stay unverified). One transaction; `--dry-run` rolls it back, so its counts are the real run's. |
+| the `local` flags | Not copied. For every matched row, `local` and `text_local` are recomputed from what the **target's own store** holds, so on the server they are true to the server (rows production has and the export lacks keep their flags). |
+| `lanka archive status` | `key=value` counts (pending files, unverified PDFs and text, verified, local) for the scripts; `--json`. |
+| `lanka archive prunable-keys pdf\|text` | Store keys of the blobs GitHub holds verified, under the `docs prune-local` rule, for the snapshot clean-up. |
+| `infra/v2/finish-archive.sh` | The server side, run from the Mac (below). |
+| `infra/v2/prune-mac-archive.sh` | The Mac side (below). |
+
+**Run it, in this order, after the backfill has finished** (the backfill pid file is `/Volumes/externalSSD/lanka-data/run/archive-mirror.pid`; the scripts refuse while it is alive):
+
+1. Merge the PR that adds these commands and wait for the deploy: the one-off container uses the running worker's image, which must know `lanka archive`. The excerpt change (gazette search, migration 0024) must be merged and deployed too before step 5.
+2. Preview, which changes nothing: `infra/v2/finish-archive.sh`. It checks that no file is pending and none is unverified (with `--allow-unverified` it goes on anyway), runs `lanka docs text-verify --record` locally when text is unverified (only with `--apply`), exports the state, copies it with `scp` over `ssh vps`, and prints the import's **dry-run table**. Read the table: `mismatch` rows are left alone and need an explanation, `missing` rows are not in production.
+3. `infra/v2/finish-archive.sh --apply`. It asks before each real step and prints the dry run of every destructive one first: the import; the excerpt backfill (step 5, below); `docs prune-local` (PDFs: the server holds none, this settles the flags); `docs prune-local --text`; `sources prune-local`; `sources prune-extracts`. Then it verifies: a sample of production PDF URLs answers `302` to `github.com`, one pruned text is read back through GitHub (its month is pruned again afterwards), and `df` before and after.
+4. `infra/v2/prune-mac-archive.sh` (dry run), then `--apply`, once the server is confirmed.
+5. The daily archive job: `infra/v2/set-archive-token.sh` on the server if the token is not set (9.7); the script prints the instruction and never touches the token.
+
+**Excerpts before text.** Gazette search keeps a short excerpt per file in the database (`docs.files.search_excerpt`, migration 0024, added by the search change). It is cut from the text blob, so the backfill has to run on the server **before** the text is pruned, or each excerpt would need a GitHub round trip. Step 5 of `finish-archive.sh` is a clearly marked placeholder: pass the backfill's command with `--excerpt-cmd 'docs <backfill command> lk-gazette-extraordinary'` (it runs in the same one-off container), or `--excerpts-done` if it already ran. Without either, the script skips the text prune (it still prints that prune's dry run for the numbers) and finishes the rest; re-run with the flag later.
+
+**The Mac.** The owner wants no master copy of the PDFs on the SSD. `prune-mac-archive.sh` runs `lanka docs prune-local --text` on the Mac's store and then removes, from each backup snapshot `backups/store/<ts>/`, exactly the files whose sha256 is a verified mirrored PDF or text (the same list the prune uses; a blob that anything else references, or that is not verified, is kept), because snapshots hard-link the blobs and the store prune frees nothing while a link remains. A snapshot's `<ts>.sha256` manifest drops the removed lines (the original is kept beside it as `.sha256.pre-prune`). Database dumps (`backups/pg`) and every other snapshot file are untouched. The dry run prints the count and the bytes that would be freed, hard links counted once.
+
+**Rollback and re-runs.** Everything here is repeatable: the import is idempotent (a second run writes nothing), and a pruned blob can be read back from GitHub at any time (`lanka docs text`, the PDF `302`, `sources` read-through). The export file on the server (`/srv/lanka/store/tmp/archive-state-*.jsonl.gz`) is removed by the script when it ends.
