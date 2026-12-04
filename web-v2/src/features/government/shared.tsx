@@ -1,13 +1,61 @@
 // Small things the Government view's parts share: colours, dates, the gazette PDF link, the sample note.
 import { FileText } from 'lucide-react'
-import type { ReactNode } from 'react'
-import { gazettePdf, KIND_LABEL, KINDS, type EntityKind } from '@/api/civic'
+import type { CSSProperties, ReactNode } from 'react'
+import { gazettePdf, isApplied, KINDS, type EntityKind, type Instrument } from '@/api/civic'
 import { categorical } from '@/lib/palettes'
 import type { Theme } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 
+/** What a gazette is, in words a citizen would use. One map for the whole page: the timeline legend, aria labels, badges. */
+export type MarkState = 'baseline' | 'supplement' | 'applied' | 'pending' | 'unread'
+export const MARK_LABEL: Record<MarkState, string> = {
+  baseline: 'Full list of ministries',
+  supplement: 'Additional list',
+  applied: 'Change, applied',
+  pending: 'Change, not applied yet',
+  unread: 'Not read yet',
+}
+export const MARK_NOTE: Record<MarkState, string> = {
+  baseline: 'The President set out every ministry and what it is in charge of. Everything on this page starts from one of these.',
+  supplement: 'A list for ministers appointed just after a change of government. Several together make one cabinet.',
+  applied: 'A gazette that changed part of the list. We have read it and applied it to what you see.',
+  pending: 'A gazette that changed part of the list. We have not been able to apply it safely yet, so the lists below do not include it.',
+  unread: 'We have the gazette but have not read its list.',
+}
+/** Which of the five a gazette is: an amendment counts as read when its changes are applied; a list when its schedule was read. */
+export function markState(i: Pick<Instrument, 'kind' | 'portfolios' | 'status'>): MarkState {
+  if (i.kind === 'amendment') return isApplied(i) ? 'applied' : 'pending'
+  if (i.portfolios <= 0) return 'unread'
+  return i.kind === 'supplement' ? 'supplement' : 'baseline'
+}
+
+/** Institution kinds in plain words ("other" is not a real category: it is what our name matching could not sort). */
+export const KIND_PLAIN: Record<EntityKind, string> = {
+  department: 'Department',
+  statutory_body: 'Statutory body',
+  corporation: 'Corporation',
+  company: 'Company',
+  fund: 'Fund',
+  university: 'University',
+  force: 'Armed force or police',
+  other: 'Not classified',
+}
+export const KIND_NOTE: Record<EntityKind, string> = {
+  department: 'Run directly by the ministry as part of government.',
+  statutory_body: 'Set up by its own Act of Parliament, for example a board, authority or commission.',
+  corporation: 'A public corporation owned by the State.',
+  company: 'A company in which the State holds the shares.',
+  fund: 'A fund or trust held for a public purpose.',
+  university: 'A State university or higher-education institute.',
+  force: 'An armed force or the police.',
+  other: 'We sort institutions by their names. These did not match a type.',
+}
+
 /** One colour per kind, fixed order (the contract's order), from the categorical set. */
-export const kindColor = (kind: EntityKind, theme: Theme) => categorical(theme)[Math.max(0, KINDS.indexOf(kind))]
+export const kindColor = (kind: EntityKind, theme: Theme) => (kind === 'other' ? 'var(--ink3)' : categorical(theme)[Math.max(0, KINDS.indexOf(kind))])
+/** Fill for a kind's swatch: solid colour, or (for "Not classified") a hollow grey ring. */
+export const kindFill = (kind: EntityKind, theme: Theme): CSSProperties =>
+  kind === 'other' ? { background: 'transparent', boxShadow: 'inset 0 0 0 1.5px var(--ink3)' } : { background: kindColor(kind, theme) }
 
 /** A ministry's colour: stable from its key, so a ministry keeps its colour across the flow, the lists and the drawer. */
 export function ministryColor(key: string, theme: Theme) {
@@ -51,7 +99,7 @@ export function Evidence({ docId, page, label, className }: { docId: string; pag
 }
 
 export function KindDot({ kind, theme }: { kind: EntityKind; theme: Theme }) {
-  return <span className="inline-block size-2 shrink-0 rounded-full" style={{ background: kindColor(kind, theme) }} title={KIND_LABEL[kind]} role="img" aria-label={KIND_LABEL[kind]} />
+  return <span className="inline-block size-2 shrink-0 rounded-full" style={kindFill(kind, theme)} title={KIND_PLAIN[kind]} role="img" aria-label={KIND_PLAIN[kind]} />
 }
 
 /** Text with the part matching `q` marked. */

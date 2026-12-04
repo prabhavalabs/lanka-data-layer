@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { gazetteNumber, plain, shortOf, type Added, type Diff, type Instrument, type Moved, type Removed } from '@/api/civic'
 import { SampleMark } from '@/components/common/bits'
 import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
 import { useTheme } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 import { FlowDiagram, matchesSel, pairsOf } from './FlowDiagram'
@@ -32,9 +33,9 @@ export function CompareControls({ baselines, from, to, onChange }: { baselines: 
           {opts(from)}
         </select>
       </label>
-      <button type="button" onClick={() => onChange(to, from)} aria-label="Swap the two dates" className="pressable grid size-10 shrink-0 place-items-center rounded-xl border border-line2 bg-bg2 text-ink2 hover:text-ink">
+      <Button type="button" variant="outline" size="icon" onClick={() => onChange(to, from)} aria-label="Swap the two dates" className="size-10 shrink-0 rounded-xl">
         <ArrowLeftRight className="size-4" />
-      </button>
+      </Button>
       <label className="flex min-w-[220px] flex-1 flex-col gap-1.5 text-[12px] font-medium text-ink2 sm:max-w-[320px]">
         To
         <select className={sel} value={to} onChange={(e) => onChange(from, e.target.value)}>
@@ -47,10 +48,10 @@ export function CompareControls({ baselines, from, to, onChange }: { baselines: 
 
 function Tile({ label, value, tone }: { label: string; value: number; tone?: 'brand' }) {
   return (
-    <div className="surface px-4 py-3">
+    <Card className="gap-0 rounded-xl px-4 py-3 shadow-none">
       <div className={cn('t-num text-[28px] leading-none font-semibold tracking-[-0.03em]', tone === 'brand' ? 'text-brand-ink' : 'text-ink')}>{value}</div>
       <div className="mt-1.5 text-[12.5px] text-ink2">{label}</div>
-    </div>
+    </Card>
   )
 }
 
@@ -58,7 +59,7 @@ type Side = { page?: number | null; doc_id?: string | null }
 type Row = { entity_key: string; name: string; kind: Moved['kind']; from?: Side; to?: Side }
 function Group({ title, rows, fromDoc, toDoc, onOpen, theme }: { title: React.ReactNode; rows: Row[]; fromDoc?: string; toDoc?: string; onOpen: (k: string) => void; theme: 'dark' | 'light' }) {
   return (
-    <div className="surface p-4">
+    <Card className="gap-0 rounded-xl p-4 shadow-none">
       <h4 className="flex flex-wrap items-center gap-x-2 text-[14px] font-semibold tracking-[-0.01em] text-ink">
         {title}
         <span className="t-num font-normal text-ink3">{rows.length}</span>
@@ -75,7 +76,7 @@ function Group({ title, rows, fromDoc, toDoc, onOpen, theme }: { title: React.Re
           </li>
         ))}
       </ul>
-    </div>
+    </Card>
   )
 }
 
@@ -198,14 +199,14 @@ export function CompareView({ diff, sample, onOpen }: { diff: Diff; sample: bool
           <FlowDiagram pairs={pairs} selected={sel} onSelect={setSel} theme={theme} />
           <div aria-live="polite">
             {picked.length > 0 && (
-              <div className="surface mt-3 p-4">
+              <Card className="mt-3 gap-0 rounded-xl p-4 shadow-none">
                 <div className="flex items-start justify-between gap-3">
                   <h4 className="text-[14px] font-semibold text-ink">
                     {sel?.includes(':') ? `${pickedItems} moved ${sel.startsWith('L:') ? 'out of' : 'into'} ${sel.startsWith('L:') ? picked[0].from.title : picked[0].to.title}` : `${picked[0].from.title} → ${picked[0].to.title}`}
                   </h4>
-                  <button type="button" onClick={() => setSel(null)} aria-label="Clear selection" className="pressable grid size-7 shrink-0 place-items-center rounded-md text-ink3 hover:bg-bg3 hover:text-ink">
+                  <Button type="button" variant="ghost" size="icon-sm" onClick={() => setSel(null)} aria-label="Clear selection" className="size-7 shrink-0 text-ink3">
                     <X className="size-4" />
-                  </button>
+                  </Button>
                 </div>
                 <div className="mt-2 flex flex-col gap-3">
                   {picked.map((p) => (
@@ -229,7 +230,7 @@ export function CompareView({ diff, sample, onOpen }: { diff: Diff; sample: bool
                     </div>
                   ))}
                 </div>
-              </div>
+              </Card>
             )}
           </div>
         </section>

@@ -6,22 +6,24 @@ import { diffQuery, earliestOf, instrumentsQuery, isApplied, structureQuery } fr
 import { ApiError } from '@/api/http'
 import { SampleMark } from '@/components/common/bits'
 import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { AmendmentDrawer } from '@/features/government/AmendmentDrawer'
 import { CompareControls, CompareView } from '@/features/government/Compare'
 import { HistoryDrawer } from '@/features/government/HistoryDrawer'
 import { fmtDay, isDay, isoDay, StateBox } from '@/features/government/shared'
+import { cn } from '@/lib/utils'
 import { StructureView } from '@/features/government/Structure'
 import { Timeline } from '@/features/government/Timeline'
 
 const today = isoDay(new Date())
 
-function Skeleton({ h }: { h: string }) {
+function BodySkeleton({ h }: { h: string }) {
   return (
     <div className="flex flex-col gap-3" aria-busy aria-label="Loading">
-      <div className="skeleton h-6 w-[min(520px,90%)]" />
-      <div className="skeleton h-4 w-[min(320px,70%)]" />
-      <div className={`skeleton ${h} w-full`} />
+      <Skeleton className="h-6 w-[min(520px,90%)]" />
+      <Skeleton className="h-4 w-[min(320px,70%)]" />
+      <Skeleton className={`${h} w-full`} />
     </div>
   )
 }
@@ -73,6 +75,8 @@ export default function GovernmentPage() {
   const sample = !!(instruments.data?.sample || structure.data?.sample || diff.data?.sample)
   const first = earliestOf(structure.error) ?? earliestOf(diff.error) ?? schedules[schedules.length - 1]?.effective_from
   const noSchedule = structure.error instanceof ApiError && structure.error.status === 404
+  // stepping the date keeps the previous result on screen (dimmed) until the new one arrives
+  const refreshing = compare ? diff.isPlaceholderData : structure.isPlaceholderData
   const open = (key: string) => update({ e: key })
 
   return (
@@ -90,7 +94,7 @@ export default function GovernmentPage() {
 
       <section className="mt-8" aria-label="Timeline of gazettes">
         {instruments.isPending ? (
-          <div className="skeleton h-[150px] w-full rounded-2xl" aria-busy aria-label="Loading the timeline" />
+          <Skeleton className="h-[150px] w-full rounded-2xl" aria-busy aria-label="Loading the timeline" />
         ) : instruments.isError ? (
           <Failure error={instruments.error} retry={() => void instruments.refetch()} />
         ) : list && list.length ? (
@@ -112,14 +116,14 @@ export default function GovernmentPage() {
         {compare && schedules.length > 1 && <CompareControls baselines={schedules} from={from} to={to} onChange={(f, t) => update({ from: f, to: t })} />}
       </div>
 
-      <div className="mt-6 min-h-[320px]">
+      <div className={cn('mt-6 min-h-[320px] transition-opacity', refreshing && 'opacity-60')} aria-busy={refreshing || undefined}>
         {instruments.isPending ? (
-          <Skeleton h="h-72" />
+          <BodySkeleton h="h-72" />
         ) : compare ? (
           !from || !to ? (
             <StateBox title="Two schedules are needed to compare">Only one gazette has been read so far, so there is nothing to compare it with yet.</StateBox>
           ) : diff.isPending ? (
-            <Skeleton h="h-80" />
+            <BodySkeleton h="h-80" />
           ) : diff.isError ? (
             diff.error instanceof ApiError && diff.error.status === 404 ? (
               <StateBox title="No schedule in force on one of these dates">The record starts on {first ? fmtDay(first) : 'the first parsed baseline'}. Choose dates on or after it.</StateBox>
@@ -130,7 +134,7 @@ export default function GovernmentPage() {
             <CompareView diff={diff.data.data} sample={diff.data.sample} onOpen={open} />
           )
         ) : structure.isPending ? (
-          <Skeleton h="h-96" />
+          <BodySkeleton h="h-96" />
         ) : structure.isError ? (
           noSchedule ? (
             <StateBox title={`No schedule read before ${first ? fmtDay(first) : 'the first gazette'}`}>

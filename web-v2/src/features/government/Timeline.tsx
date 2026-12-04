@@ -3,13 +3,15 @@
 import { scaleTime } from 'd3-scale'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
-import { isApplied, type Instrument } from '@/api/civic'
+import { type Instrument } from '@/api/civic'
 import { useMeasure } from '@/components/charts/chartKit'
-import { fmtDay, isoDay, parseDay } from './shared'
+import { Button } from '@/components/ui/button'
+import { fmtDay, isoDay, markState, MARK_LABEL, parseDay } from './shared'
 
 const START = new Date(2010, 0, 1, 12)
 const DAY = 86_400_000
-const MIN_W = 1180
+/** Below this the box is too narrow to read the axis, so the strip scrolls sideways instead of shrinking further. */
+const FLOOR_W = 720
 const M = { l: 14, r: 18 }
 const H = 150
 const AXIS_Y = 112
@@ -51,11 +53,12 @@ function bandsOf(instruments: Instrument[], end: Date): Band[] {
 }
 
 export function Timeline({ instruments, at, onChange, today }: { instruments: Instrument[]; at: string; onChange: (iso: string) => void; today: string }) {
-  const [boxRef, boxW] = useMeasure<HTMLDivElement>(MIN_W)
+  const [boxRef, boxW] = useMeasure<HTMLDivElement>(FLOOR_W)
   const scroller = useRef<HTMLDivElement | null>(null)
   const svgRef = useRef<SVGSVGElement | null>(null)
   const [drag, setDrag] = useState<string | null>(null)
-  const w = Math.max(boxW, MIN_W)
+  // the strip's own border takes 2px, so the drawing fits the box exactly at desktop widths and only scrolls below the floor
+  const w = Math.max(boxW - 2, FLOOR_W)
   const end = useMemo(() => parseDay(today), [today])
   const x = useMemo(() => scaleTime().domain([START, end]).range([M.l, w - M.r]), [end, w])
   const bands = useMemo(() => bandsOf(instruments, end), [instruments, end])
@@ -194,12 +197,13 @@ export function Timeline({ instruments, at, onChange, today }: { instruments: In
           {sorted.map((i) => {
             const px = x(parseDay(i.effective_from))
             const base = i.kind === 'baseline'
+            const state = markState(i)
             // an amendment counts as read when its changes are applied to the structure
-            const parsedOk = i.kind === 'amendment' ? isApplied(i) : i.portfolios > 0
+            const parsedOk = state !== 'pending' && state !== 'unread'
             const h = base ? 52 : i.kind === 'supplement' ? 34 : 18
             const bw = base ? 6 : i.kind === 'supplement' ? 5 : 3
             const hit = hitW.get(i.doc_id) ?? 12
-            const label = `Gazette ${i.number}, ${i.kind}, ${fmtDay(i.effective_from)}${i.head_of_state ? `, President ${i.head_of_state}` : ''}${parsedOk ? '' : i.kind === 'amendment' ? ', not applied yet' : ', not yet parsed'}`
+            const label = `Gazette ${i.number}, ${MARK_LABEL[state]}, ${fmtDay(i.effective_from)}${i.head_of_state ? `, President ${i.head_of_state}` : ''}`
             const select = () => onChange(i.effective_from)
             return (
               <g
@@ -218,7 +222,6 @@ export function Timeline({ instruments, at, onChange, today }: { instruments: In
                   }
                 }}
               >
-                <title>{label}</title>
                 <rect x={px - hit / 2} y={AXIS_Y - h - 6} width={hit} height={h + 6} fill="transparent" />
                 <rect
                   className="m"
@@ -268,27 +271,27 @@ export function Timeline({ instruments, at, onChange, today }: { instruments: In
         </svg>
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
-        <div className="inline-flex items-center overflow-hidden rounded-lg border border-line2 bg-bg2 text-[13px]">
-          <button type="button" onClick={() => step(-1)} aria-label="Previous gazette" className="pressable grid h-9 w-9 place-items-center text-ink2 hover:bg-bg3 hover:text-ink">
+        <div className="inline-flex items-center overflow-hidden rounded-lg border border-line2 bg-bg2 text-sm">
+          <Button type="button" variant="ghost" size="icon" onClick={() => step(-1)} aria-label="Previous gazette" className="rounded-none">
             <ChevronLeft className="size-4" />
-          </button>
-          <span className="t-num min-w-[112px] border-x border-line2 px-3 py-2 text-center font-semibold text-brand-ink" aria-live="polite">
+          </Button>
+          <span className="t-num min-w-28 border-x border-line2 px-3 py-2 text-center font-semibold text-brand-ink" aria-live="polite">
             {fmtDay(shown)}
           </span>
-          <button type="button" onClick={() => step(1)} aria-label="Next gazette" className="pressable grid h-9 w-9 place-items-center text-ink2 hover:bg-bg3 hover:text-ink">
+          <Button type="button" variant="ghost" size="icon" onClick={() => step(1)} aria-label="Next gazette" className="rounded-none">
             <ChevronRight className="size-4" />
-          </button>
+          </Button>
         </div>
-        <button type="button" onClick={() => onChange(today)} className="pressable rounded-lg px-2.5 py-2 text-[12.5px] font-medium text-ink2 hover:bg-bg3 hover:text-ink">
+        <Button type="button" variant="ghost" size="sm" onClick={() => onChange(today)}>
           Today
-        </button>
+        </Button>
       </div>
-      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px] text-ink3">
-        <span className="inline-flex items-center gap-1.5"><span className="inline-block h-3.5 w-1.5 rounded-[2px] bg-ink" /> Baseline gazette</span>
-        <span className="inline-flex items-center gap-1.5"><span className="inline-block h-2.5 w-1 rounded-[2px] bg-ink2" /> Supplement</span>
-        <span className="inline-flex items-center gap-1.5"><span className="inline-block h-2 w-1 rounded-[2px] bg-brand" /> Amendment, applied</span>
-        <span className="inline-flex items-center gap-1.5"><span className="inline-block h-2 w-1 rounded-[2px] border border-dashed border-brand" /> Amendment, not applied yet</span>
-        <span className="inline-flex items-center gap-1.5"><span className="inline-block h-3.5 w-1.5 rounded-[2px] border border-dashed border-ink3" /> Not yet read</span>
+      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink3">
+        <span className="inline-flex items-center gap-1.5"><span className="inline-block h-3.5 w-1.5 rounded-xs bg-ink" /> {MARK_LABEL.baseline}</span>
+        <span className="inline-flex items-center gap-1.5"><span className="inline-block h-2.5 w-1 rounded-xs bg-ink2" /> {MARK_LABEL.supplement}</span>
+        <span className="inline-flex items-center gap-1.5"><span className="inline-block h-2 w-1 rounded-xs bg-brand" /> {MARK_LABEL.applied}</span>
+        <span className="inline-flex items-center gap-1.5"><span className="inline-block h-2 w-1 rounded-xs border border-dashed border-brand" /> {MARK_LABEL.pending}</span>
+        <span className="inline-flex items-center gap-1.5"><span className="inline-block h-3.5 w-1.5 rounded-xs border border-dashed border-ink3" /> {MARK_LABEL.unread}</span>
         <span className="max-md:hidden">Drag the handle, click a mark, or use the arrow keys. Marks within a cluster: use the arrows beside the date.</span>
         <span className="md:hidden">Scroll sideways; tap a mark.</span>
       </div>
