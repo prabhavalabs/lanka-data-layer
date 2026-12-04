@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Link, NavLink, useLocation } from 'react-router'
 import { Kbd, Logo } from '@/components/common/bits'
 import { Button } from '@/components/ui/button'
-import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
+import { Dialog, DialogClose, DialogDescription, DialogTitle, DialogTrigger, ModalBody, ModalContent, ModalHeader } from '@/components/ui/dialog'
 import { useLang } from '@/i18n'
 import { useTheme } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
@@ -100,27 +100,40 @@ export function TopNav({ overlay = false }: { overlay?: boolean }) {
               <Github />
             </a>
           </Button>
-          <Sheet>
-            <SheetTrigger asChild>
+          {/* the menu below 1024px: a modal over the whole screen, the links at thumb size and the language choice at the foot */}
+          <Dialog>
+            <DialogTrigger asChild>
               <Button variant="ghost" size="icon-sm" className="lg:hidden" aria-label={t('nav.menu')}>
                 <Menu />
               </Button>
-            </SheetTrigger>
-            <SheetContent side="bottom" aria-describedby={undefined}>
-              <SheetTitle className="px-5 pt-5 font-mono text-xs font-normal text-ink3">{t('nav.menu')}</SheetTitle>
-              <SheetDescription className="sr-only">{t('nav.menuDescription')}</SheetDescription>
-              <nav className="flex flex-col p-3 pb-5">
-                {[{ to: '/', key: 'home' as const }, ...LINKS].map((l) => (
-                  <SheetClose asChild key={l.to}>
-                    <Link to={l.to} className="pressable rounded-xl px-3 py-3 text-[22px] font-semibold tracking-[-0.03em] text-ink active:bg-bg3">
-                      {t(`nav.${l.key}`)}
-                    </Link>
-                  </SheetClose>
-                ))}
-              </nav>
-              <LanguageSwitcher variant="segments" className="pb-[max(16px,env(safe-area-inset-bottom))]" />
-            </SheetContent>
-          </Sheet>
+            </DialogTrigger>
+            <ModalContent size="full">
+              <ModalHeader className="flex h-[62px] items-center py-0">
+                <DialogTitle className="sr-only">{t('nav.menu')}</DialogTitle>
+                <DialogDescription className="sr-only">{t('nav.menuDescription')}</DialogDescription>
+                <DialogClose asChild>
+                  <Link to="/" className="rounded-md" aria-label={t('nav.homeLabel')}>
+                    <Logo />
+                  </Link>
+                </DialogClose>
+              </ModalHeader>
+              <ModalBody className="px-3 pb-3 sm:px-4">
+                <nav className="mx-auto flex w-full max-w-[560px] flex-col" aria-label={t('nav.primary')}>
+                  {[{ to: '/', key: 'home' as const, match: undefined }, ...LINKS].map((l) => {
+                    const active = l.to === '/' ? pathname === '/' : pathname.startsWith(l.match ?? l.to)
+                    return (
+                      <DialogClose asChild key={l.to}>
+                        <Link to={l.to} aria-current={active ? 'page' : undefined} className={cn('pressable rounded-xl px-3 py-3 text-[22px] font-semibold tracking-[-0.03em] active:bg-bg3', active ? 'bg-bg3 text-ink' : 'text-ink2 hover:text-ink')}>
+                          {t(`nav.${l.key}`)}
+                        </Link>
+                      </DialogClose>
+                    )
+                  })}
+                </nav>
+              </ModalBody>
+              <LanguageSwitcher variant="segments" className="mx-auto w-full max-w-[560px] shrink-0 border-t border-line pt-3 pb-4" />
+            </ModalContent>
+          </Dialog>
         </div>
       </div>
     </header>

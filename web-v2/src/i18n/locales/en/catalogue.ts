@@ -39,6 +39,8 @@ const catalogue = {
     filtersCount: 'Filters · {{count}}',
     filtersTitle: 'Filters',
     filtersDescription: 'Narrow the dataset list',
+    filtersShow_one: 'Show {{n}} dataset',
+    filtersShow_other: 'Show {{n}} datasets',
     layout: 'Layout',
     list: 'List',
     grid: 'Grid',

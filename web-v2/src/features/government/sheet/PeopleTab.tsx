@@ -1,4 +1,4 @@
-// The ministry sheet's fourth tab: who is in office for this ministry on the day, and who held it before (design spec 2, section 1.5).
+// The ministry modal's fourth tab: who is in office for this ministry on the day, and who held it before (design spec 2, section 1.5).
 import { useQuery } from '@tanstack/react-query'
 import { ArrowRight, CircleDashed } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
@@ -58,7 +58,7 @@ function None() {
   )
 }
 
-/** The sheet wording for the minister, by state: a sentence, never a bare name. */
+/** The modal's wording for the minister, by state: a sentence, never a bare name. */
 function Sentence({ p, at, today }: { p: StructurePortfolio; at: string; today: string }) {
   const { t } = useTranslation('people')
   const tense = at >= today ? 'has' : 'had'
@@ -114,7 +114,7 @@ export function PeopleTab({ p, at, today, coverageFrom, onChart }: { p: Structur
   const many = state === 'multiple' ? [p.holder, ...(p.other_holders ?? [])].filter((h): h is Holder => !!h) : []
 
   return (
-    <div className="flex flex-col gap-7 px-5 py-4">
+    <div className="flex flex-col gap-7 px-5 py-4 sm:px-6">
       {state && <Sentence p={p} at={at} today={today} />}
 
       <section aria-labelledby="sheet-on-date">

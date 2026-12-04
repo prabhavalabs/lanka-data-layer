@@ -5,8 +5,7 @@ import { feedHref, qrSrc, type GazetteParams } from '@/api/gazettes'
 import { absoluteApiUrl } from '@/api/http'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
-import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
+import { DetailModal } from '@/components/ui/dialog'
 import { fmtDate } from '@/lib/format'
 import { useCopy, useMediaQuery } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
@@ -154,45 +153,25 @@ function Body({ params, summary, newest, phone }: Omit<Props, 'open' | 'onOpenCh
   )
 }
 
-/** The follow dialog on a computer, a bottom sheet on a phone (where the QR code is left out: the reader is already on the phone). */
+/** The follow dialog: a modal, the whole screen on a phone (where the QR code is left out: the reader is already on the phone). */
 export function FollowDialog(props: Props) {
   const { t } = useTranslation('gazettes')
   const phone = useMediaQuery('(max-width: 639.98px)')
-  const title = (
-    <span className="flex items-center gap-2">
-      <Rss className="size-[18px] text-brand-ink" aria-hidden /> {props.summary.length ? t('follow.title') : t('follow.titleAll')}
-    </span>
-  )
-  const head = (
-    <div className="p-5 pr-14 pb-3 sm:p-6 sm:pb-3">
-      <p className="text-[13px] font-medium text-ink2">{t('follow.promise')}</p>
-    </div>
-  )
   const { open, onOpenChange, ...body } = props
-  if (phone) {
-    return (
-      <Sheet open={open} onOpenChange={onOpenChange}>
-        <SheetContent side="bottom" className="h-[92svh] max-h-[92svh]">
-          <SheetTitle className="px-5 pt-5 pr-14 text-[17px] font-semibold">{title}</SheetTitle>
-          <SheetDescription className="sr-only">{t('follow.promise')}</SheetDescription>
-          <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
-            {head}
-            <Body {...body} phone />
-          </div>
-        </SheetContent>
-      </Sheet>
-    )
-  }
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="top-[6vh] max-h-[88vh] max-w-[720px] overflow-y-auto" aria-describedby="gz-follow-desc">
-        <DialogTitle className="px-6 pt-6 pr-14 text-[18px] font-semibold tracking-tight text-ink">{title}</DialogTitle>
-        <DialogDescription id="gz-follow-desc" className="sr-only">
-          {t('follow.promise')}
-        </DialogDescription>
-        {head}
-        <Body {...body} phone={false} />
-      </DialogContent>
-    </Dialog>
+    <DetailModal
+      open={open}
+      onOpenChange={onOpenChange}
+      size="lg"
+      title={
+        <span className="flex items-center gap-2">
+          <Rss className="size-[18px] shrink-0 text-brand-ink" aria-hidden /> {props.summary.length ? t('follow.title') : t('follow.titleAll')}
+        </span>
+      }
+      meta={<span className="font-medium">{t('follow.promise')}</span>}
+      bodyClassName="px-0 pb-0 sm:px-0"
+    >
+      <Body {...body} phone={phone} />
+    </DetailModal>
   )
 }

@@ -734,24 +734,16 @@
     opacity: 0;
   }
 }
-@keyframes sheet-in-right {
+@keyframes modal-in {
   from {
-    transform: translateX(100%);
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
   }
 }
-@keyframes sheet-out-right {
+@keyframes modal-out {
   to {
-    transform: translateX(100%);
-  }
-}
-@keyframes sheet-in-bottom {
-  from {
-    transform: translateY(100%);
-  }
-}
-@keyframes sheet-out-bottom {
-  to {
-    transform: translateY(100%);
+    opacity: 0;
+    transform: translateY(4px) scale(0.99);
   }
 }
 @keyframes pop-in {

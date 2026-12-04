@@ -4,10 +4,10 @@ import { useTranslation } from 'react-i18next'
 import { provenanceQuery } from '@/api/queries'
 import type { Provenance } from '@/api/types'
 import { LicenceLight } from '@/components/common/bits'
-import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
+import { DetailModal } from '@/components/ui/dialog'
 import { fmtDay, fmtUtc } from '@/features/dataset-chart/format'
 import { fmtInt } from '@/lib/format'
-import { useIsDesktop } from '@/lib/hooks'
+import { useLast } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 
 /** A rendered "crop" of the source page: the printed table with the cell we read highlighted. */
@@ -64,75 +64,76 @@ function Row({ icon: Icon, label, children }: { icon: typeof FileText; label: st
 /** "Every number traceable": value → document → page and cell → file hash → review. */
 export function ProvenanceDrawer({ observationId, onClose, title }: { observationId: string | null; onClose: () => void; title?: string }) {
   const { t } = useTranslation('dataset')
-  const desktop = useIsDesktop()
+  const open = !!observationId
+  // the observation stays on screen while the modal fades out
+  observationId = useLast(observationId)
   const { data: p, isPending } = useQuery(provenanceQuery(observationId))
   return (
-    <Sheet open={!!observationId} onOpenChange={(o) => !o && onClose()}>
-      <SheetContent side={desktop ? 'right' : 'bottom'} aria-describedby={undefined}>
-        <div className="border-b border-line px-5 pt-5 pb-4">
-          <div className="t-label mb-1.5">{t('provenance.label')} · {observationId}</div>
-          <SheetTitle className="t-h3">{title ?? p?.indicator ?? t('provenance.observation')}</SheetTitle>
-          <SheetDescription className="sr-only">{t('provenance.description')}</SheetDescription>
+    <DetailModal
+      open={open}
+      onOpenChange={(o) => !o && onClose()}
+      size="md"
+      eyebrow={<>{t('provenance.label')} · {observationId}</>}
+      title={title ?? p?.indicator ?? t('provenance.observation')}
+      description={t('provenance.description')}
+      headerClassName="border-b border-line pb-4"
+    >
+      {isPending || !p ? (
+        <div className="space-y-3 pt-5">
+          <div className="skeleton h-14" />
+          <div className="skeleton h-40" />
+          <div className="skeleton h-24" />
         </div>
-        <div className="scroll-thin flex-1 overflow-y-auto px-5 pb-6">
-          {isPending || !p ? (
-            <div className="space-y-3 pt-5">
-              <div className="skeleton h-14" />
-              <div className="skeleton h-40" />
-              <div className="skeleton h-24" />
+      ) : (
+        <div className="divide-y divide-line">
+          <div className="flex items-end justify-between gap-4 py-4">
+            <div>
+              <div className="t-label mb-1">{t('provenance.valueServed')}</div>
+              <div className="t-num text-[28px] leading-none font-semibold tracking-[-0.03em]">{p.value}</div>
             </div>
-          ) : (
-            <div className="divide-y divide-line">
-              <div className="flex items-end justify-between gap-4 py-4">
-                <div>
-                  <div className="t-label mb-1">{t('provenance.valueServed')}</div>
-                  <div className="t-num text-[28px] leading-none font-semibold tracking-[-0.03em]">{p.value}</div>
-                </div>
-                <div className="text-right">
-                  <div className="t-label mb-1">{t('provenance.printed')}</div>
-                  <div className="t-num font-mono text-[15px] text-ink2">“{p.verbatim}”</div>
-                </div>
-              </div>
-              <div className="py-4">
-                <PageCrop p={p} />
-                <p className="mt-2 text-xs text-ink3">
-                  {p.locator.page ? t('provenance.cropPage', { page: fmtInt(p.locator.page) }) : t('provenance.cropTable')} {t('provenance.cropCell', { row: p.locator.row, column: p.locator.column })}
-                </p>
-              </div>
-              <Row icon={FileText} label={t('provenance.document')}>
-                <a href={p.document.url} target="_blank" rel="noreferrer" className="inline-flex items-start gap-1 font-medium hover:text-brand-ink">
-                  {p.document.title} <ArrowUpRight className="mt-0.5 size-3.5 shrink-0" />
-                </a>
-                <div className="mt-0.5 text-ink2">
-                  {t('provenance.publishedBy', { publisher: p.document.publisher, date: fmtDay(p.document.published) })}
-                  {p.document.pages ? ` · ${t('provenance.pages', { count: p.document.pages, n: fmtInt(p.document.pages) })}` : ''}
-                </div>
-              </Row>
-              <Row icon={ScanSearch} label={t('provenance.locator')}>
-                <span className="font-mono text-[12.5px]">
-                  {[p.locator.page ? t('provenance.locatorPage', { page: fmtInt(p.locator.page) }) : '', p.locator.table, t('provenance.locatorRow', { row: p.locator.row }), t('provenance.locatorColumn', { column: p.locator.column })].filter(Boolean).join(' › ')}
-                </span>
-              </Row>
-              <Row icon={Fingerprint} label={t('provenance.hash')}>
-                <span className="font-mono text-[12px] break-all text-ink2">{p.sha256}</span>
-                <div className="mt-1 text-xs text-ink3">{t('provenance.retrieved', { when: fmtUtc(p.retrieved) })}</div>
-              </Row>
-              <Row icon={UserCheck} label={t('provenance.review')}>
-                {p.review.method}
-                <div className="mt-0.5 text-ink2">
-                  {t('provenance.checkedBy', { reviewer: p.review.reviewer, date: fmtDay(p.review.date) })}
-                </div>
-              </Row>
-              <div className="pt-4">
-                <LicenceLight status={p.licence.status} label={p.licence.label} />
-                <p className="mt-2 text-xs leading-relaxed text-ink3">
-                  {t('provenance.licenceNote')}
-                </p>
-              </div>
+            <div className="text-right">
+              <div className="t-label mb-1">{t('provenance.printed')}</div>
+              <div className="t-num font-mono text-[15px] text-ink2">“{p.verbatim}”</div>
             </div>
-          )}
+          </div>
+          <div className="py-4">
+            <PageCrop p={p} />
+            <p className="mt-2 text-xs text-ink3">
+              {p.locator.page ? t('provenance.cropPage', { page: fmtInt(p.locator.page) }) : t('provenance.cropTable')} {t('provenance.cropCell', { row: p.locator.row, column: p.locator.column })}
+            </p>
+          </div>
+          <Row icon={FileText} label={t('provenance.document')}>
+            <a href={p.document.url} target="_blank" rel="noreferrer" className="inline-flex items-start gap-1 font-medium hover:text-brand-ink">
+              {p.document.title} <ArrowUpRight className="mt-0.5 size-3.5 shrink-0" />
+            </a>
+            <div className="mt-0.5 text-ink2">
+              {t('provenance.publishedBy', { publisher: p.document.publisher, date: fmtDay(p.document.published) })}
+              {p.document.pages ? ` · ${t('provenance.pages', { count: p.document.pages, n: fmtInt(p.document.pages) })}` : ''}
+            </div>
+          </Row>
+          <Row icon={ScanSearch} label={t('provenance.locator')}>
+            <span className="font-mono text-[12.5px]">
+              {[p.locator.page ? t('provenance.locatorPage', { page: fmtInt(p.locator.page) }) : '', p.locator.table, t('provenance.locatorRow', { row: p.locator.row }), t('provenance.locatorColumn', { column: p.locator.column })].filter(Boolean).join(' › ')}
+            </span>
+          </Row>
+          <Row icon={Fingerprint} label={t('provenance.hash')}>
+            <span className="font-mono text-[12px] break-all text-ink2">{p.sha256}</span>
+            <div className="mt-1 text-xs text-ink3">{t('provenance.retrieved', { when: fmtUtc(p.retrieved) })}</div>
+          </Row>
+          <Row icon={UserCheck} label={t('provenance.review')}>
+            {p.review.method}
+            <div className="mt-0.5 text-ink2">
+              {t('provenance.checkedBy', { reviewer: p.review.reviewer, date: fmtDay(p.review.date) })}
+            </div>
+          </Row>
+          <div className="pt-4">
+            <LicenceLight status={p.licence.status} label={p.licence.label} />
+            <p className="mt-2 text-xs leading-relaxed text-ink3">
+              {t('provenance.licenceNote')}
+            </p>
+          </div>
         </div>
-      </SheetContent>
-    </Sheet>
+      )}
+    </DetailModal>
   )
 }

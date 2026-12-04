@@ -87,6 +87,13 @@ export function useTheme(): [Theme, (t: Theme) => void] {
   return [theme, setTheme]
 }
 
+/** The last value that was not empty: keeps a modal's content on screen while it fades out after its id is cleared. */
+export function useLast<T>(value: T | null | undefined | ''): T | null {
+  const [kept, setKept] = useState<T | null>(value || null)
+  if (value && value !== kept) setKept(value)
+  return value || kept
+}
+
 /** Copy-to-clipboard with a transient "copied" flag. */
 export function useCopy(timeout = 1400) {
   const [copied, setCopied] = useState(false)

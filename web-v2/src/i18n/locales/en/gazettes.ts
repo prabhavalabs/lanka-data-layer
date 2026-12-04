@@ -15,6 +15,9 @@ const gazettes = {
   filtersCount: 'Filters · {{count}}',
   filtersTitle: 'Filter gazettes',
   filtersDescription: 'Narrow the gazettes by kind, date, place and the language of the text.',
+  filtersShow_one: 'Show {{n}} gazette',
+  filtersShow_other: 'Show {{n}} gazettes',
+  filtersShowAny: 'Show gazettes',
   kinds: { label: 'Kind', all: 'All kinds', some: 'Kind · {{count}}', titleOnly: 'title, number, date and place only' },
   kind: {
     appointments: 'Appointments and ministerial functions',

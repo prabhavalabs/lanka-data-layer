@@ -40,6 +40,8 @@ const catalogue: Namespace<'catalogue'> = {
     filtersCount: 'පෙරහන් · {{count}}',
     filtersTitle: 'පෙරහන්',
     filtersDescription: 'දත්ත කට්ටල ලැයිස්තුව සීමා කරන්න',
+    filtersShow_one: 'දත්ත කට්ටල {{n}}ක් පෙන්වන්න',
+    filtersShow_other: 'දත්ත කට්ටල {{n}}ක් පෙන්වන්න',
     layout: 'පිරිසැලසුම',
     list: 'ලැයිස්තුව',
     grid: 'ජාලය',
