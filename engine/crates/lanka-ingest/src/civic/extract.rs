@@ -20,7 +20,7 @@ use super::exceptions::Exceptions;
 use super::instrument::{self, Kind};
 use super::validate::{self, Check};
 use super::{PARSER, amend, schedule, schedule_b};
-use crate::docs::files::blob_ref;
+use crate::docs::readthrough;
 
 /// Why a document was not extracted (the batch skips these).
 #[derive(Debug, thiserror::Error)]
@@ -59,7 +59,6 @@ struct DocRow {
     issued_on: NaiveDate,
     number: Option<String>,
     sha256: Option<String>,
-    bytes: Option<i64>,
     status: String,
     text_sha256: Option<String>,
 }
@@ -175,7 +174,7 @@ pub async fn extract(
     let row: DocRow = sqlx::query_as(
         "SELECT d.issued_on,
                 CASE WHEN d.number IS NULL THEN NULL ELSE d.number || COALESCE('/' || d.sub_number, '') END AS number,
-                f.sha256, f.bytes, f.status, f.text_sha256
+                f.sha256, f.status, f.text_sha256
          FROM docs.documents d JOIN docs.files f ON f.doc_id = d.doc_id AND f.lang = 'en'
          WHERE d.doc_id = $1",
     )
@@ -184,7 +183,7 @@ pub async fn extract(
     .await
     .map_err(anyhow::Error::from)?
     .ok_or_else(|| ExtractError::NotReady(format!("{doc_id} has no English file")))?;
-    let (Some(sha), Some(text_sha), "ok") = (
+    let (Some(_), Some(text_sha), "ok") = (
         row.sha256.as_deref(),
         row.text_sha256.as_deref(),
         row.status.as_str(),
@@ -232,8 +231,7 @@ pub async fn extract(
                 ok,
                 detail,
             });
-            let blob = blob_ref(sha, row.bytes.unwrap_or(0))?;
-            let pdf = store.get(&blob).await?;
+            let pdf = readthrough::pdf(pool, store, doc_id, "en").await?;
             let words = sandbox.pdf_words(&pdf, 0, 0).await?;
             let am = amend::parse(&words);
             checks.push(changes_read(&am));
@@ -252,8 +250,7 @@ pub async fn extract(
             }
         }
         Kind::Baseline | Kind::Supplement => {
-            let blob = blob_ref(sha, row.bytes.unwrap_or(0))?;
-            let pdf = store.get(&blob).await?;
+            let pdf = readthrough::pdf(pool, store, doc_id, "en").await?;
             let words = sandbox.pdf_words(&pdf, 0, 0).await?;
             sched = schedule::parse(&words);
             if sched.portfolios.is_empty() {

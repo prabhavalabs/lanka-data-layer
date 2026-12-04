@@ -6,6 +6,7 @@ use clap::{Subcommand, ValueEnum};
 use lanka_core::db::PoolRole;
 use lanka_ingest::docs::harvest::{self, Mode, Options};
 use lanka_ingest::docs::mirror::{self, MirrorOptions};
+use lanka_ingest::docs::prune::{self, PruneOptions};
 
 use crate::{Global, find_registry, pool, print_json, store};
 
@@ -59,40 +60,74 @@ pub enum DocsCmd {
         #[arg(long, value_name = "YYYY-MM")]
         month: Option<String>,
     },
-    /// Publish the archive to GitHub: one release per complete month (PDF tar,
-    /// text tar.gz, manifest) and the metadata, month files and README
-    /// statistics committed to the archive repository (13 §1.4). Only months
-    /// whose manifest changed are published; a re-run with nothing new does
-    /// nothing. Needs an authenticated `gh`.
+    /// Publish the PDFs to GitHub, one release asset each (13 §1.4, ADR 0028):
+    /// releases `gazettes-YYYY-MM-<lang>`, the text and manifest of the month in
+    /// `text-YYYY-MM`, and the metadata, README and the weekly verify workflow
+    /// committed to the archive repository after every month. Idempotent and
+    /// resumable: a file counts as mirrored only after GitHub's own SHA-256
+    /// digest and size matched ours; an asset that is already there with the
+    /// right digest is recorded, a wrong one is replaced. Needs an
+    /// authenticated `gh` (or `LANKA_ARCHIVE_GITHUB_TOKEN`).
     Mirror {
-        /// Collection id, e.g. `lk-gazette-extraordinary`.
+        /// Collection id (default `lk-gazette-extraordinary`).
+        #[arg(default_value = "lk-gazette-extraordinary")]
         collection: String,
-        /// Local clone of the archive repository.
-        #[arg(long)]
+        /// Local clone of the archive repository (cloned when missing).
+        #[arg(long, env = "LANKA_ARCHIVE_DIR")]
         repo_dir: std::path::PathBuf,
-        /// Mirror this month (YYYY-MM); repeatable. Default: every complete
-        /// month whose manifest changed, oldest first.
+        /// Mirror this month (YYYY-MM); repeatable. Default: every month with
+        /// files not yet on GitHub, oldest first.
         #[arg(long, value_name = "YYYY-MM")]
         month: Vec<String>,
-        /// Build and verify the packs in a temporary directory; do not
-        /// upload, commit or push.
+        /// Stop after N files.
+        #[arg(long)]
+        limit: Option<usize>,
+        /// Plan and check against GitHub (read-only); upload, record and
+        /// commit nothing.
         #[arg(long)]
         dry_run: bool,
-        /// Mirror at most N months in this run.
+        /// Files in flight at once.
+        #[arg(long, default_value_t = 3)]
+        concurrency: usize,
+        /// Pacing of content-creating requests per minute (0 = unpaced).
+        #[arg(long, default_value_t = 80)]
+        per_minute: u32,
+        /// Pacing of content-creating requests per hour (0 = unpaced).
+        #[arg(long, default_value_t = 500)]
+        per_hour: u32,
+        /// Keep the old tar release of a month after migrating it.
         #[arg(long)]
-        max_months: Option<usize>,
-        /// Testing only: mirror a month with files still pending.
-        #[arg(long)]
-        allow_incomplete: bool,
+        keep_legacy: bool,
         /// GitHub repository, `owner/name`.
-        #[arg(long, default_value = mirror::DEFAULT_REPO)]
+        #[arg(long, env = "LANKA_ARCHIVE_REPO", default_value = mirror::DEFAULT_REPO)]
         github_repo: String,
         /// The GitHub CLI binary.
         #[arg(long, env = "LANKA_GH_BIN", default_value = "gh")]
         gh_bin: String,
-        /// Directory for the packs (default: the system temp directory).
+        /// Token for `gh` and `git push` (default: the machine's login).
+        #[arg(long, env = "LANKA_ARCHIVE_GITHUB_TOKEN", hide_env_values = true)]
+        token: Option<String>,
+        /// Directory for the temporary text and manifest files.
         #[arg(long)]
         work_dir: Option<std::path::PathBuf>,
+    },
+    /// Delete the store's copy of PDFs that GitHub holds, verified: only blobs
+    /// whose every row has `mirror_verified_at` set with the matching SHA-256,
+    /// and that nothing else references. Frees disk; the API then redirects to
+    /// GitHub and the read-through fetches a blob back when the engine needs it.
+    PruneLocal {
+        /// Collection id (default `lk-gazette-extraordinary`).
+        #[arg(default_value = "lk-gazette-extraordinary")]
+        collection: String,
+        /// Only these months (YYYY-MM); repeatable.
+        #[arg(long, value_name = "YYYY-MM")]
+        month: Vec<String>,
+        /// At most N blobs.
+        #[arg(long)]
+        limit: Option<usize>,
+        /// Report what would be deleted and the bytes freed; delete nothing.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Counts by file and text status, the last harvests, withdrawn documents.
     Status {
@@ -144,29 +179,74 @@ pub async fn run(g: &Global, cmd: DocsCmd) -> Result<()> {
             collection,
             repo_dir,
             month,
+            limit,
             dry_run,
-            max_months,
-            allow_incomplete,
+            concurrency,
+            per_minute,
+            per_hour,
+            keep_legacy,
             github_repo,
             gh_bin,
+            token,
             work_dir,
         } => {
             let dir = find_registry(g.registry.as_deref())?;
             let st = store(g, &dir);
-            let pool = pool(g, PoolRole::Api).await?;
+            let pool = pool(g, PoolRole::Ingest).await?;
             let mut opts = MirrorOptions::new(repo_dir);
             opts.months = month;
             opts.dry_run = dry_run;
-            opts.max_months = max_months;
-            opts.allow_incomplete = allow_incomplete;
+            opts.limit = limit;
+            opts.concurrency = concurrency;
+            opts.per_minute = per_minute;
+            opts.per_hour = per_hour;
+            opts.retire_legacy = !keep_legacy;
             opts.github_repo = github_repo;
             opts.gh_bin = gh_bin;
+            opts.token = token.filter(|t| !t.trim().is_empty());
             opts.work_dir = work_dir;
             let report = mirror::run(&pool, &st, &collection, &opts)
                 .await
                 .with_context(|| format!("docs mirror {collection}"))?;
             println!("{}", report.message);
-            print_json(&report)
+            print_json(&report)?;
+            anyhow::ensure!(report.failed == 0, "{} files failed", report.failed);
+            Ok(())
+        }
+        DocsCmd::PruneLocal {
+            collection,
+            month,
+            limit,
+            dry_run,
+        } => {
+            let dir = find_registry(g.registry.as_deref())?;
+            let st = store(g, &dir);
+            let pool = pool(g, PoolRole::Ingest).await?;
+            let report = prune::run(
+                &pool,
+                &st,
+                &collection,
+                &PruneOptions {
+                    dry_run,
+                    months: month,
+                    limit,
+                },
+            )
+            .await
+            .with_context(|| format!("docs prune-local {collection}"))?;
+            println!(
+                "{}{} blobs, {} freed",
+                if dry_run {
+                    "dry run: would delete "
+                } else {
+                    "deleted "
+                },
+                report.pruned,
+                report.freed
+            );
+            print_json(&report)?;
+            anyhow::ensure!(report.errors.is_empty(), "{} errors", report.errors.len());
+            Ok(())
         }
         DocsCmd::Status { collection, json } => {
             let pool = pool(g, PoolRole::Api).await?;

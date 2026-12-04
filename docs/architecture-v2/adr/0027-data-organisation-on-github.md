@@ -1,6 +1,6 @@
 # ADR 0027: A separate GitHub organisation for data: captures, archives and release mirrors
 
-Status: proposed · 2026-11-24 · Detail: [13 §1.4](../13-civic-record.md#14-off-site-copy-on-github-needs-the-owners-go-ahead), [07 §6.1](../07-operations.md#61-single-host-form-built-the-off-site-copy-above-is-still-to-come)
+Status: proposed · 2026-11-24 · The Archive row is superseded by [ADR 0028](0028-github-sole-home-of-public-pdfs.md) (one asset per PDF, GitHub the sole copy) · Detail: [13 §1.4](../13-civic-record.md#14-off-site-copy-on-github-needs-the-owners-go-ahead), [07 §6.1](../07-operations.md#61-single-host-form-built-the-off-site-copy-above-is-still-to-come)
 
 ## Context
 

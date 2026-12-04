@@ -92,19 +92,48 @@ Politeness: one listing request at a time, two file downloads, a `User-Agent` na
 ### 1.3 API
 
 - `GET /v2/documents?q=&collection=&from=&to=&lang=&page=` returns hits with `doc_id`, number, date, titles, languages available, and a highlighted snippet (`ts_headline`).
-- `GET /v2/documents/{doc_id}` returns the record, its revisions, its files (status, pages, sha256, download link) and the mentions from track C.
-- `GET /v2/documents/{doc_id}/{lang}.pdf` serves the archived blob, with the source URL in a `Link: rel="via"` header. `GET /v2/documents/{doc_id}/{lang}.txt` serves the text.
+- `GET /v2/documents/{doc_id}` returns the record, its revisions, its files (status, pages, bytes, sha256, and `url`, the file's stable GitHub URL once GitHub has verified it, see §1.4) and the mentions from track C.
+- `GET /v2/documents/{doc_id}/{lang}.pdf` serves the blob from the store while the store has it, with the source URL in a `Link: rel="via"` header. Once the local copy has been pruned it answers `302` to the file's GitHub URL; `404` when the file is neither local nor mirrored. `GET /v2/documents/{doc_id}/{lang}.txt` serves the text.
 - `GET /v2/documents/stats?collection=&by=day|month|year` returns counts, for the calendar heatmap (track D).
 - MCP: `search_documents` and `get_document`, which return text with the page number, so an assistant can quote and cite.
 
-### 1.4 Off-site copy on GitHub (needs the owner's go-ahead)
+### 1.4 GitHub is the home of the public PDFs (ADR 0028)
 
-The PDFs are large and immutable, which suits GitHub Release assets: up to 2 GiB per asset, kept out of git history so clones stay small.
+The PDFs are large (about 26 GB for 108,000 files), immutable and public, so GitHub holds them and the server does not have to. The server keeps the database (every row, the search index, the civic record) and the small derived data (extracted text, about 2.8 GB). `lanka docs mirror` puts each PDF in the public repository `lanka-data-layer/archive-gazettes` as **one release asset with one stable public URL**. After `lanka docs prune-local` the GitHub copy is the only copy of the PDF.
 
-- A data repository (`prabhavalabs/lanka-civic-archive`) gets one release per month, `gazettes-2026-11`.
-- Each release carries a tar of that month's PDFs, named by sha256, plus `manifest.jsonl` (doc_id, lang, sha256, bytes, source URL).
-- `metadata/<year>.jsonl`, the documents and revisions, is committed as text so the history is diffable.
-- `lanka docs mirror --to github` builds and uploads only the months whose manifest changed. Restore is the reverse: `lanka docs restore --from github`.
+**Layout.**
+
+| Where | What |
+|---|---|
+| Release `gazettes-YYYY-MM-<lang>` (`en`, `si`, `ta`) | the month's PDFs in that language, one asset each, named `<doc_id>_<lang>.pdf` |
+| Release `gazettes-YYYY-MM-<lang>-2`, `-3`, … | the same month and language when a release would pass 950 assets (GitHub allows 1,000). A file takes the first chunk that has room, in `(issued_on, doc_id)` order, and keeps its tag for ever, so adding files never renumbers or moves an asset |
+| Release `text-YYYY-MM` | `text-YYYY-MM.tar.gz` (UTF-8 text per file, pages separated by form feeds) and `manifest-YYYY-MM.jsonl` (every file of the month: sha256, bytes, pages, source URL, and its GitHub `url`, `release`, `asset`). Refreshed whenever the month's manifest changes |
+| git `metadata/documents/<year>.jsonl` | the documents and their files, each file with `{sha256, bytes, url, release, asset}`; `metadata/revisions/<year>.jsonl`, `months/<YYYY-MM>.json`, the README statistics and `.github/workflows/verify.yml` |
+
+A file's URL is `https://github.com/<repo>/releases/download/<tag>/<doc_id>_<lang>.pdf`. It answers `302` to a signed download URL that lasts about an hour, served as an attachment and without CORS. Only the stable URL is stored and linked. The web links to it (or to `/v2/documents/{doc_id}/{lang}.pdf`, which redirects there); it never embeds the PDF cross-origin.
+
+**What the database records** (`docs.files`, migration 0021): `mirror_repo`, `mirror_tag`, `mirror_asset`, `mirror_asset_id`, `mirror_url`, `mirror_sha256` (the hash GitHub's digest matched), `mirror_verified_at`, and `local` (the blob is still in the store). A file counts as archived on GitHub only when `mirror_verified_at` is set and `mirror_sha256 = sha256`. If the upstream bytes change later, the file is "not verified" again and is re-mirrored.
+
+**`lanka docs mirror`.** For every `ok` file that is not verified, a few at a time (default 3):
+
+1. The release is found or created. An asset of the right name that already has GitHub's `digest` and size equal to ours is recorded, not uploaded again. One with a wrong digest, or an upload that never completed, is deleted.
+2. The local blob is re-hashed against the database, then uploaded. GitHub computes a SHA-256 `digest` for every asset, so the upload is verified without downloading it: the digest and size must equal ours. A mismatch deletes the asset and tries again, up to three times.
+3. Only then is the row marked verified. A failed file is logged and counted, and the others carry on; the run exits non-zero and the next run picks the file up again.
+4. After each month: the text archive and manifest (when the manifest changed), the year's metadata, the month file, the README (layout, how to verify, statistics, licence pointer) and the weekly `verify` workflow are written, committed and pushed (`data: mirror YYYY-MM`). A backfill therefore leaves one commit per month and can be stopped and restarted at any point. The old tar release of a month (`YYYY-MM`) is deleted only after every `ok` file of the month is verified in the new layout and that commit is pushed.
+
+Flags: `--month YYYY-MM` (repeatable), `--limit N` files, `--dry-run` (reads GitHub, changes nothing), `--concurrency`, `--per-minute` and `--per-hour` (pacing), `--keep-legacy`.
+
+**Rate limits.** GitHub's documented secondary limits are 80 content-creating requests a minute and 500 an hour, and it does not say whether asset uploads count. The mirror therefore paces release creation and every upload under both budgets by default, which means about 9 days for 108,000 files if uploads do count. With `--per-minute 0 --per-hour 0` it sends as fast as the connection allows. A `403` or `429` that reads as a rate limit (`Retry-After`, `x-ratelimit-remaining: 0`, or "rate limit", "secondary" or "abuse" in the message) pauses every worker for the time asked, or for 1, 2, 4, 8 and then 15 minutes, and the request is retried up to eight times. Throughput and the number of rate-limit hits are in the run report.
+
+**Integrity on GitHub.** `.github/workflows/verify.yml` in the archive repository runs weekly (and on demand), needs no secrets, and checks every asset named in `metadata/documents/*.jsonl` and `months/*.json` against GitHub: it must exist, be fully uploaded, and have the recorded size and `sha256:` digest. A mismatch or a missing asset fails the workflow. The mirror keeps the workflow and its script up to date.
+
+**`lanka docs prune-local [--dry-run] [--month …] [--limit N]`.** Deletes a PDF's raw blob from the store only when every `docs.files` row that points at it is an archived file that is verified with a matching hash, and nothing else references the blob (no `ops.artifacts` row, no portrait). It touches nothing else (not the text, not other raw blobs), sets `local = false`, and reports the bytes freed. It is run by the owner; the scheduled job runs it only when `LANKA_ARCHIVE_AUTOPRUNE=1`.
+
+**Read-through.** Engine code that needs the bytes of a gazette (civic extraction, text re-extraction) asks `docs::readthrough::pdf(pool, store, doc_id, lang)`. When the blob is not in the store it is fetched from the file's stable GitHub URL, its SHA-256 and size are checked against the database (a mismatch is refused and nothing is cached), and it is stored again with `local = true`, where the next prune finds it. A file that is neither local nor verified on GitHub fails with a clear error. Evidence pages of the dataset pipeline read `ops.artifacts` inputs, not docs PDFs, and are not affected.
+
+**Autonomy.** With `LANKA_ARCHIVE_GITHUB_TOKEN` set, the worker's scheduler tick enqueues one `maintenance` job a day (`LANKA_ARCHIVE_AT`, default 01:30 UTC): incremental harvest (list, fetch, extract text) → text for files that still lack it → mirror → prune of the mirrored months when `LANKA_ARCHIVE_AUTOPRUNE=1`. Without the token it is off. It needs `git` and `gh` on the host that runs the worker.
+
+**Restore.** The PDFs come back from the stable URLs (the read-through does it one file at a time); the database is restored from its own backup. The mirror's `months/*.json` and `metadata/*` in git are a second copy of the metadata.
 
 ## 2. The state over time (track C)
 

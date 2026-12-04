@@ -326,7 +326,12 @@ async fn read_blob(ctx: &Ctx<'_>, doc_id: &str, lang: &str, blob: &BlobRef) -> R
         .await?;
         return Ok(Outcome::Ok { text: false });
     };
-    let pdf = ctx.store.get(blob).await?;
+    // the blob may have been pruned from the store: read-through from GitHub
+    let pdf = if ctx.store.exists(Ns::Raw, &blob.key).await? {
+        ctx.store.get(blob).await?
+    } else {
+        super::readthrough::pdf(ctx.pool, ctx.store, doc_id, lang).await?
+    };
     match extract(sb, &pdf, lang, ctx.ocr_cap).await {
         Err(TextError::Unreadable(e)) => {
             sqlx::query(

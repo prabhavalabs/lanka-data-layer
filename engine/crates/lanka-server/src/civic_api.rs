@@ -15,7 +15,7 @@
 //! | `GET /v2/civic/persons/{key}` | one person: portrait and every tenure |
 //! | `GET /v2/civic/persons/{key}/portrait/{96\|256}.webp` | the portrait, `Link: <Commons page>; rel="via"`; 404 = show initials |
 //! | `GET /v2/documents/{doc_id}` | an archived gazette: files, pages, hashes, the publisher's URL |
-//! | `GET /v2/documents/{doc_id}/{lang}.pdf` | the archived PDF, with `Link: <source>; rel="via"` |
+//! | `GET /v2/documents/{doc_id}/{lang}.pdf` | the archived PDF from the store, or a 302 to its stable GitHub URL once pruned (13 §1.4) |
 //!
 //! Civic routes serve `validated` and `approved` instruments only, except
 //! the instrument list. Every response cites the gazette collection and its
@@ -560,11 +560,15 @@ fn blob_path(root: &std::path::Path, sha: &str) -> PathBuf {
     root.join("raw").join(&sha[0..2]).join(&sha[2..4]).join(sha)
 }
 
-/// The archived PDF of one language, streamed from the blob store.
+/// The archived PDF of one language: streamed from the blob store while the
+/// store has it, otherwise a `302` to the file's stable GitHub URL, where the
+/// public PDFs live (13 §1.4). `404` when the file is neither in the store
+/// nor mirrored.
 #[utoipa::path(get, path = "/v2/documents/{doc_id}/{lang}.pdf", tag = "documents",
     params(("doc_id" = String, Path, description = "document id, e.g. gze-2412-08"),
            ("lang" = String, Path, description = "`en`, `si` or `ta`")),
-    responses((status = 200, description = "the PDF; `Link: <publisher URL>; rel=\"via\"`", content_type = "application/pdf"),
+    responses((status = 200, description = "the PDF, from the store; `Link: <publisher URL>; rel=\"via\"`", content_type = "application/pdf"),
+              (status = 302, description = "the PDF is not in the store: redirect to its stable GitHub release-asset URL (`Location`)"),
               (status = 404, body = ErrorBody), (status = 503, body = ErrorBody)))]
 async fn document_pdf(
     State(st): State<AppState>,
@@ -585,26 +589,51 @@ async fn document_pdf(
     let f = civic::pdf_file(&st.pool, &doc_id, lang)
         .await
         .map_err(|e| fail(&st, e))?;
+    let redirect = |f: &civic::PdfFile| -> Option<Response> {
+        let url = f.mirror_url.as_deref()?;
+        let mut res = Response::new(Body::empty());
+        *res.status_mut() = StatusCode::FOUND;
+        let h = res.headers_mut();
+        h.insert(header::LOCATION, HeaderValue::from_str(url).ok()?);
+        h.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("public, max-age=3600"),
+        );
+        if let Some(src) = &f.source_url
+            && let Ok(v) = HeaderValue::from_str(&format!("<{src}>; rel=\"via\""))
+        {
+            h.insert(header::LINK, v);
+        }
+        Some(res)
+    };
     let Some(root) = st.store_dir.as_deref() else {
-        return Err(ApiError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "the document store is not configured",
-        )
-        .with_version(st.catalog().data_version.clone()));
+        return redirect(&f).ok_or_else(|| {
+            ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "the document store is not configured",
+            )
+            .with_version(st.catalog().data_version.clone())
+        });
+    };
+    let path = blob_path(root, &f.sha256);
+    let file = match tokio::fs::File::open(&path).await {
+        Ok(file) => file,
+        Err(e) => {
+            if let Some(r) = redirect(&f) {
+                return Ok(r);
+            }
+            tracing::error!(path = %path.display(), error = %e, "archived PDF not readable");
+            return Err(ApiError::new(
+                StatusCode::NOT_FOUND,
+                "not_found: the archived file is neither in the store nor mirrored",
+            )
+            .with_version(st.catalog().data_version.clone()));
+        }
     };
     let etag = format!("\"{}\"", f.sha256);
     if let Some(r) = crate::not_modified(&headers, &etag, "public, max-age=86400") {
         return Ok(r);
     }
-    let path = blob_path(root, &f.sha256);
-    let file = tokio::fs::File::open(&path).await.map_err(|e| {
-        tracing::error!(path = %path.display(), error = %e, "archived PDF not readable");
-        ApiError::new(
-            StatusCode::NOT_FOUND,
-            "not_found: the archived file is not in the store",
-        )
-        .with_version(st.catalog().data_version.clone())
-    })?;
     let len = file.metadata().await.ok().map(|m| m.len());
     let body = Body::from_stream(stream::unfold(Some(file), |state| async move {
         let mut file = state?;
@@ -1115,6 +1144,90 @@ mod tests {
             get(&app, "/v2/documents/gze-0000-00/en.pdf").await.0,
             StatusCode::NOT_FOUND
         );
+        // ── GitHub is the home of the PDF (13 §1.4) ──
+        let gh_url = "https://github.com/test-org/archive/releases/download/gazettes-2021-01-en/gze-2000-01_en.pdf";
+        // not mirrored: no url in the record
+        let (_, _, body) = get(&app, "/v2/documents/gze-2000-01").await;
+        assert!(json(&body)["payload"]["files"][0]["url"].is_null());
+        // mirrored and verified: the record links GitHub, the store still serves the bytes
+        sql("UPDATE docs.files SET mirror_repo = 'test-org/archive', mirror_tag = 'gazettes-2021-01-en',
+                    mirror_asset = 'gze-2000-01_en.pdf', mirror_asset_id = 7, mirror_url = $2,
+                    mirror_sha256 = $1, mirror_verified_at = now()
+              WHERE doc_id = 'gze-2000-01' AND lang = 'en'")
+            .bind(&sha)
+            .bind(gh_url)
+            .execute(&app_pool(&url).await)
+            .await
+            .expect("mirror row");
+        let (_, _, body) = get(&app, "/v2/documents/gze-2000-01").await;
+        let f = &json(&body)["payload"]["files"][0];
+        assert_eq!(
+            (f["url"].as_str(), f["sha256"].as_str(), f["bytes"].as_i64()),
+            (Some(gh_url), Some(sha.as_str()), Some(30))
+        );
+        let (status, _, body) = get(&app, "/v2/documents/gze-2000-01/en.pdf").await;
+        assert_eq!(
+            (status, body.as_slice()),
+            (StatusCode::OK, &b"%PDF-1.4 a small test document"[..])
+        );
+        // pruned from the store: 302 to the stable GitHub URL
+        let hidden = blob.with_extension("hidden");
+        std::fs::rename(&blob, &hidden).expect("hide blob");
+        let (status, h, body) = get(&app, "/v2/documents/gze-2000-01/en.pdf").await;
+        assert_eq!(status, StatusCode::FOUND);
+        assert_eq!(h.get(header::LOCATION).expect("location"), gh_url);
+        assert!(body.is_empty());
+        // a verified copy of an older version of the file is not linked
+        sql(
+            "UPDATE docs.files SET mirror_sha256 = $1 WHERE doc_id = 'gze-2000-01' AND lang = 'en'",
+        )
+        .bind("e".repeat(64))
+        .execute(&app_pool(&url).await)
+        .await
+        .expect("stale");
+        assert_eq!(
+            get(&app, "/v2/documents/gze-2000-01/en.pdf").await.0,
+            StatusCode::NOT_FOUND
+        );
+        let (_, _, body) = get(&app, "/v2/documents/gze-2000-01").await;
+        assert!(json(&body)["payload"]["files"][0]["url"].is_null());
+        sql(
+            "UPDATE docs.files SET mirror_sha256 = $1 WHERE doc_id = 'gze-2000-01' AND lang = 'en'",
+        )
+        .bind(&sha)
+        .execute(&app_pool(&url).await)
+        .await
+        .expect("fresh again");
+        // no store configured: the redirect still works
+        let bare = crate::router(state(app_pool(&url).await, None));
+        let (status, h, _) = get(&bare, "/v2/documents/gze-2000-01/en.pdf").await;
+        assert_eq!(
+            (
+                status,
+                h.get(header::LOCATION)
+                    .expect("location")
+                    .to_str()
+                    .expect("str")
+            ),
+            (StatusCode::FOUND, gh_url)
+        );
+        std::fs::rename(&hidden, &blob).expect("restore blob");
+        // back in the store, the store wins again
+        assert_eq!(
+            get(&app, "/v2/documents/gze-2000-01/en.pdf").await.0,
+            StatusCode::OK
+        );
+        // the mirror link goes: nothing in the store (hidden again) and nothing mirrored is a 404
+        std::fs::rename(&blob, &hidden).expect("hide blob");
+        sql("UPDATE docs.files SET mirror_verified_at = NULL WHERE doc_id = 'gze-2000-01' AND lang = 'en'")
+            .execute(&app_pool(&url).await)
+            .await
+            .expect("unverify");
+        assert_eq!(
+            get(&app, "/v2/documents/gze-2000-01/en.pdf").await.0,
+            StatusCode::NOT_FOUND
+        );
+        std::fs::rename(&hidden, &blob).expect("restore blob");
         // ── persons, presidents, eras, portraits (13 §2.3) ──
         let pic = "cd34".to_owned() + &"1".repeat(60);
         let pic96 = "ef56".to_owned() + &"2".repeat(60);

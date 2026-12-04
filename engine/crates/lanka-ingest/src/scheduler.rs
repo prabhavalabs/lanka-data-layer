@@ -36,6 +36,9 @@ pub struct TickConfig {
     pub local_inputs: HashMap<String, PathBuf>,
     /// Blob store disk usage (percent) measured by the worker this tick.
     pub store_pct: Option<f32>,
+    /// Daily time (UTC) of the documents archive job (`LANKA_ARCHIVE_AT`);
+    /// `None` = off, i.e. no `LANKA_ARCHIVE_GITHUB_TOKEN` (13 §1.4).
+    pub archive_at: Option<NaiveTime>,
 }
 
 impl Default for TickConfig {
@@ -45,6 +48,7 @@ impl Default for TickConfig {
             live_trains: true,
             local_inputs: HashMap::new(),
             store_pct: None,
+            archive_at: None,
         }
     }
 }
@@ -64,6 +68,7 @@ impl TickConfig {
         }
         c.local_inputs =
             parse_local_inputs(&std::env::var("LANKA_LOCAL_INPUTS").unwrap_or_default());
+        c.archive_at = crate::docs::archive::schedule_from_env();
         c
     }
 }
@@ -84,6 +89,8 @@ pub struct TickReport {
     /// (source, job id) of ingests enqueued this tick.
     pub enqueued: Vec<(String, i64)>,
     pub train_job: Option<i64>,
+    /// The documents archive job enqueued this tick.
+    pub archive_job: Option<i64>,
     pub incidents_opened: usize,
     pub incidents_closed: usize,
 }
@@ -164,6 +171,24 @@ pub async fn tick(pool: &PgPool, cfg: &TickConfig) -> Result<TickReport> {
             let slot = format!("live:{}{:02}", now.format("%Y%m%d"), now.hour());
             let (id, _) = jobs::enqueue(pool, &NewJob::release(&slot, "schedule", "live")).await?;
             rep.train_job = Some(id);
+        }
+    }
+
+    // ── the documents archive: harvest, mirror to GitHub, prune (once a day) ──
+    if let Some(at) = cfg.archive_at
+        && now >= now.date_naive().and_time(at).and_utc()
+    {
+        let day = now.format("%Y%m%d");
+        let key = format!("maintenance:docs-archive:{day}");
+        let exists: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM ops.jobs WHERE dedupe_key = $1)")
+                .bind(&key)
+                .fetch_one(pool)
+                .await?;
+        if !exists {
+            let (id, _) =
+                jobs::enqueue(pool, &NewJob::docs_archive(&day.to_string(), "schedule")).await?;
+            rep.archive_job = Some(id);
         }
     }
 

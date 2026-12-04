@@ -9,12 +9,20 @@
 //! | [`record`] | normalised record, `meta_hash`, `doc_id` derivation, the stop and withdrawal rules (pure) |
 //! | [`harvest`] | listing modes `incremental` and `sweep`, upserts, revisions, `docs.harvests` |
 //! | [`files`] | downloads into the store, text layer and OCR through the sandbox, `docs.search` |
-//! | [`mirror`] | publishes the archive to GitHub: monthly release assets plus metadata in git (13 §1.4) |
+//! | [`gh`] | the GitHub side: releases, assets, pacing and rate-limit handling |
+//! | [`mirror`] | publishes the PDFs to GitHub (one asset each), text and metadata too (13 §1.4) |
+//! | [`readthrough`] | fetches a PDF that is no longer in the store back from GitHub, verified |
+//! | [`prune`] | frees the store's copies of verified, mirrored PDFs |
+//! | [`archive`] | the scheduled job: harvest, fetch, text, mirror, prune |
 
 pub mod action;
+pub mod archive;
 pub mod files;
+pub mod gh;
 pub mod harvest;
 pub mod mirror;
+pub mod prune;
+pub mod readthrough;
 pub mod record;
 pub mod rsc;
 
