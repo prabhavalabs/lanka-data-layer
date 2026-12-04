@@ -9,6 +9,7 @@ import { FollowDialog } from '@/features/gazettes/FollowDialog'
 import { GazetteDetail } from '@/features/gazettes/GazetteDetail'
 import { Results } from '@/features/gazettes/Results'
 import { SearchBar } from '@/features/gazettes/SearchBar'
+import { TypeTabs } from '@/features/gazettes/TypeTabs'
 import { NUMBER_RE, SINHALA, TAMIL, tidyNumber, useGazetteSearch } from '@/features/gazettes/state'
 import { useLastSeen } from '@/features/gazettes/useLastSeen'
 import { fmtDate, fmtInt, fmtPct } from '@/lib/format'
@@ -32,7 +33,7 @@ export default function Gazettes() {
   const { t } = useTranslation('gazettes')
   const s = useGazetteSearch()
   const [following, setFollowing] = useState(false)
-  const metaQ = useQuery(gazetteMetaQuery())
+  const metaQ = useQuery(gazetteMetaQuery(s.search.type))
   const places = useQuery(gazettePlacesQuery()).data ?? []
   const query = useQuery(gazetteSearchQuery(s.valid, s.page))
   const meta = metaQ.data
@@ -62,10 +63,21 @@ export default function Gazettes() {
 
   const submit = (text: string) => {
     const typed = text.trim()
-    if (NUMBER_RE.test(typed)) s.set({ no: tidyNumber(typed), q: '' }, { push: true })
+    // "28/2026" is an Act's or a Bill's number: the extraordinary gazettes have none like it
+    if (NUMBER_RE.test(typed)) s.set({ no: tidyNumber(typed), q: '', ...(/^\d{1,3}\s*\/\s*\d{4}$/.test(typed) && !s.typed ? { type: 'all' as const } : {}) }, { push: true })
     else s.set({ q: typed, no: '', in: s.search.in || (SINHALA.test(typed) ? 'si' : TAMIL.test(typed) ? 'ta' : '') }, { push: true })
   }
 
+  // the one line under the title: what the archive holds of the type on screen
+  const type = s.search.type
+  const lead = meta
+    ? type === 'extraordinary'
+      ? t('hero.lead', { total: fmtInt(meta.total), from: fmtDate(meta.from, 'medium'), newest: fmtDate(meta.newest, 'medium') })
+      : // i18n-used: gazettes:hero.leadBy.
+        t(`hero.leadBy.${type}`, { total: fmtInt(meta.total), from: fmtDate(meta.from, 'medium'), newest: fmtDate(meta.newest, 'medium') })
+    : type === 'extraordinary'
+      ? t('hero.leadLoading')
+      : t('hero.leadLoadingOther')
   const cov = meta?.text_coverage
   const pct = (l: 'en' | 'si' | 'ta') => (cov && cov[l].files > 0 ? fmtPct((100 * cov[l].searchable) / cov[l].files, 0) : '…')
 
@@ -77,7 +89,7 @@ export default function Gazettes() {
           {t('hero.title')}
           {meta?.sample && <SampleMark className="ml-3 align-middle" title={t('sample.note')} />}
         </h1>
-        <p className="t-lead mt-4">{meta ? t('hero.lead', { total: fmtInt(meta.total), from: fmtDate(meta.from, 'medium'), newest: fmtDate(meta.newest, 'medium') }) : t('hero.leadLoading')}</p>
+        <p className="t-lead mt-4">{lead}</p>
         <p className="mt-2 text-[14px] leading-relaxed text-ink2">
           <Trans t={t} i18nKey="hero.official" components={{ 0: <a href={GOVERNMENT_PRINTER_URL} target="_blank" rel="noreferrer noopener" className="link-draw text-ink" /> }} />
         </p>
@@ -88,6 +100,7 @@ export default function Gazettes() {
         <div className="sticky top-[calc(var(--nav-h)+8px)] z-30 -mx-5 bg-bg px-5 py-2 sm:static sm:mx-0 sm:bg-transparent sm:p-0">
           <SearchBar value={s.search.q || s.search.no} onSubmit={submit} onClear={() => s.set({ q: '', no: '' }, { push: true })} />
         </div>
+        <TypeTabs s={s} meta={meta} />
         <Filters s={s} places={places} meta={meta} kindCounts={kindCounts} total={s.searching ? first?.total : meta?.total} />
         <FilterChips chips={chips} onClear={s.clear} />
       </div>
@@ -107,7 +120,7 @@ export default function Gazettes() {
       </div>
 
       <FollowDialog open={following} onOpenChange={setFollowing} params={s.search} summary={summary} newest={newest} />
-      <GazetteDetail docId={s.doc} known={loaded.find((g) => g.doc_id === s.doc)} onClose={() => s.set({ doc: '' })} />
+      <GazetteDetail docId={s.doc} known={loaded.find((g) => g.doc_id === s.doc)} onClose={() => s.set({ doc: '' })} onOpen={(doc) => s.set({ doc }, { push: true })} />
     </div>
   )
 }

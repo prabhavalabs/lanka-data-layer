@@ -1,7 +1,7 @@
 import { CalendarDays, ListFilter, MapPin, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { FILE_LANGS, type FileLang, type GazetteMeta, type PlaceOption, type SortId } from '@/api/gazettes'
+import { DEFAULT_TYPE, FILE_LANGS, type FileLang, type GazetteMeta, type PlaceOption, type SortId } from '@/api/gazettes'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -15,8 +15,9 @@ import { fmtDate, fmtInt } from '@/lib/format'
 import { useMediaQuery } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 import { NATIVE } from './FileLinks'
-import { KIND_IDS, RESTRICTED_KINDS, useKindLabel } from './kinds'
+import { kindsOf, RESTRICTED_KINDS, useKindLabel } from './kinds'
 import type { useGazetteSearch } from './state'
+import { useTypeLabel } from './TypeTabs'
 
 type S = ReturnType<typeof useGazetteSearch>
 const iso = (d: Date) => d.toISOString().slice(0, 10)
@@ -28,6 +29,7 @@ export type Chip = { id: string; label: string; onRemove: () => void }
 export function useFilterChips(s: S, places: PlaceOption[], knownPlace?: string) {
   const { t } = useTranslation('gazettes')
   const kindLabel = useKindLabel()
+  const typeLabel = useTypeLabel()
   const text = useLocalizedText()
   const { search, set } = s
   return useMemo(() => {
@@ -42,10 +44,11 @@ export function useFilterChips(s: S, places: PlaceOption[], knownPlace?: string)
       chips.push({ id: 'place', label: p ? text(p.name) : (knownPlace ?? search.place), onRemove: () => set({ place: '' }) })
     }
     if (search.in) chips.push({ id: 'in', label: t('chips.in', { language: NATIVE[search.in] }), onRemove: () => set({ in: '' }) })
-    const words: string[] = [search.q.trim() && `“${search.q.trim()}”`, search.no && t('chips.number', { number: search.no })].filter(Boolean) as string[]
+    // the type is a tab, not a chip, but it says what a followed search covers
+    const words: string[] = [search.type !== DEFAULT_TYPE && typeLabel(search.type), search.q.trim() && `“${search.q.trim()}”`, search.no && t('chips.number', { number: search.no })].filter(Boolean) as string[]
     return { chips, summary: [...words, ...chips.map((c) => c.label)] }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `text` and `kindLabel` change with the language, which `t` already tracks
-  }, [search, places, knownPlace, set, t, text, kindLabel])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `text`, `kindLabel` and `typeLabel` change with the language, which `t` already tracks
+  }, [search, places, knownPlace, set, t, text, kindLabel, typeLabel])
 }
 
 /* ---------------- the four controls ---------------- */
@@ -57,7 +60,7 @@ function KindList({ s, counts }: { s: S; counts: Record<string, number> }) {
   const toggle = (id: string, on: boolean) => set({ kind: on ? [...search.kind, id] : search.kind.filter((x) => x !== id) })
   return (
     <ul className="space-y-0.5">
-      {KIND_IDS.map((id) => {
+      {kindsOf(search.type).map((id) => {
         const dom = `gz-kind-${id}`
         const n = counts[id]
         return (
@@ -220,6 +223,8 @@ export function Filters({ s, places, meta, kindCounts, total }: FiltersProps) {
   const wide = useMediaQuery('(min-width: 768px)')
   const [open, setOpen] = useState(false)
   const kindCount = s.search.kind.length
+  // an Act and a Bill each have one kind: nothing to filter by
+  const hasKinds = kindsOf(s.search.type).length > 1
   const coverageNote = t('lang.note')
 
   if (!wide) {
@@ -247,12 +252,14 @@ export function Filters({ s, places, meta, kindCounts, total }: FiltersProps) {
             </>
           }
         >
-          <section aria-labelledby="gz-f-kind">
-            <h3 id="gz-f-kind" className="t-label mb-2">
-              {t('kinds.label')}
-            </h3>
-            <KindList s={s} counts={kindCounts} />
-          </section>
+          {hasKinds && (
+            <section aria-labelledby="gz-f-kind">
+              <h3 id="gz-f-kind" className="t-label mb-2">
+                {t('kinds.label')}
+              </h3>
+              <KindList s={s} counts={kindCounts} />
+            </section>
+          )}
           <section aria-labelledby="gz-f-date">
             <h3 id="gz-f-date" className="t-label mb-2">
               {t('date.label')}
@@ -280,17 +287,19 @@ export function Filters({ s, places, meta, kindCounts, total }: FiltersProps) {
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <Popover>
-        <PopoverTrigger asChild>
-          <Button variant="outline" className={triggerCls}>
-            <ListFilter aria-hidden /> {kindCount ? t('kinds.some', { count: kindCount }) : t('kinds.all')}
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent className="w-[min(380px,calc(100vw-24px))]">
-          <p className="t-label mb-1.5 px-1.5">{t('kinds.label')}</p>
-          <KindList s={s} counts={kindCounts} />
-        </PopoverContent>
-      </Popover>
+      {hasKinds && (
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button variant="outline" className={triggerCls}>
+              <ListFilter aria-hidden /> {kindCount ? t('kinds.some', { count: kindCount }) : t('kinds.all')}
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent className="w-[min(380px,calc(100vw-24px))]">
+            <p className="t-label mb-1.5 px-1.5">{t('kinds.label')}</p>
+            <KindList s={s} counts={kindCounts} />
+          </PopoverContent>
+        </Popover>
+      )}
       <Popover>
         <PopoverTrigger asChild>
           <Button variant="outline" className={triggerCls}>

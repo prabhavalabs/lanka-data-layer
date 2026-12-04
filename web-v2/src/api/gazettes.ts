@@ -1,4 +1,5 @@
-// Gazette search: `/v2/gazettes`, `/v2/gazettes/meta`, the Atom feed and the QR code of a feed link.
+// Document search: `/v2/gazettes` (extraordinary and weekly gazettes, Acts and Bills; `type=` picks), `/v2/gazettes/meta`,
+// the Atom feed and the QR code of a feed link.
 // Shapes were read from the production API on 2026-12-04. When the engine is unreachable every read falls back to the
 // bundled sample in `src/mocks/gazettes.ts` and says so through `sample`, so the page can mark it.
 import { keepPreviousData, queryOptions, useQuery } from '@tanstack/react-query'
@@ -8,6 +9,15 @@ import { absoluteApiUrl, apiAvailable, apiUrl, ApiError, getJson } from './http'
 
 export type FileLang = 'en' | 'si' | 'ta'
 export const FILE_LANGS: readonly FileLang[] = ['en', 'si', 'ta']
+
+/** The kinds of document the archive holds: extraordinary gazettes, sections of the weekly gazette, Acts and Bills. */
+export const DOC_TYPES = ['extraordinary', 'weekly', 'act', 'bill'] as const
+export type DocType = (typeof DOC_TYPES)[number]
+/** What the search covers: one type, or every one (`all`). */
+export type TypeFilter = DocType | 'all'
+/** The search covered the extraordinary gazettes only before the other types came; it still does when `type` is left out. */
+export const DEFAULT_TYPE: TypeFilter = 'extraordinary'
+export const isTypeFilter = (v: string | null): v is TypeFilter => v === 'all' || (DOC_TYPES as readonly string[]).includes(v ?? '')
 
 export type GazetteFile = {
   lang: FileLang
@@ -28,7 +38,10 @@ export type SnippetSegment = { t: string; hit: boolean }
 export type Snippet = { lang: FileLang; source?: string; page: number | null; segments: SnippetSegment[] }
 export type Gazette = {
   doc_id: string
-  number: string
+  /** extraordinary gazette, a section of the weekly gazette, an Act or a Bill */
+  type: DocType
+  /** `2412/08`; `28/2026` for an Act or a Bill (number and year); null for a section of the weekly gazette */
+  number: string | null
   issued_on: string
   title: Trilingual
   untitled: boolean
@@ -48,7 +61,9 @@ export type Gazette = {
 /** A file of `/v2/gazettes/{doc_id}`: the SHA-256 of the PDF and, for a gazette that is not title-only, the start of its text (plain text). */
 export type GazetteFileFull = GazetteFile & { sha256?: string | null; excerpt?: string | null }
 /** `GET /v2/gazettes/{doc_id}`; read through the search instead (older engine), the files carry no hash or excerpt. */
-export type GazetteFull = Omit<Gazette, 'files' | 'matched_in' | 'snippet' | 'score'> & { files: GazetteFileFull[]; place_codes?: string[]; related?: { rel: string; type: string; href: string }[] }
+/** `cited_by`: a civic instrument uses it; `bill` / `act`: the Bill an Act came from and the Act a Bill became (matched by title and date). */
+export type RelatedDoc = { rel: string; type: string; href: string; label?: string | null; doc_id?: string | null }
+export type GazetteFull = Omit<Gazette, 'files' | 'matched_in' | 'snippet' | 'score'> & { files: GazetteFileFull[]; place_codes?: string[]; related?: RelatedDoc[] }
 export type SearchPage = {
   total: number
   total_is_estimate: boolean
@@ -65,15 +80,19 @@ export type SearchPage = {
   pages_capped: boolean
   page_size: number
   next_cursor: string | null
-  facets: { kind: { id: string; count: number }[]; year: { id: number; count: number }[]; language: { id: string; count: number }[] }
+  facets: { kind: { id: string; count: number }[]; year: { id: number; count: number }[]; language: { id: string; count: number }[]; type?: { id: DocType; count: number }[] }
   place: { input: string; units: { pcode: string; level: number; name_en: string; name_si?: string | null; name_ta?: string | null }[]; terms: string[] } | null
 }
 export type GazetteMeta = {
+  /** the types the figures below are about (what `type` asked for) */
+  types_searched?: DocType[]
+  /** every type with its own count and dates, whatever `type` asked for */
+  types?: { id: DocType; count: number; newest: string | null; from: string | null }[]
   total: number
   from: string
   newest: string
   updated_at: string
-  kinds: { id: string; label: string; count: number; restricted: boolean }[]
+  kinds: { id: string; label: string; count: number; restricted: boolean; type?: DocType }[]
   text_coverage: Record<FileLang, { files: number; searchable: number; restricted_files?: number }>
   restricted_total: number
   mirrored_files: number
@@ -85,7 +104,7 @@ export type Sampled<T> = T & { sample: boolean }
 
 export type SortId = 'best' | 'new' | 'old'
 /** What the reader asked for: the URL state minus `doc`. Empty strings and arrays mean "not set". */
-export type GazetteParams = { q: string; no: string; from: string; to: string; kind: string[]; place: string; in: '' | FileLang; sort: '' | SortId }
+export type GazetteParams = { q: string; no: string; from: string; to: string; kind: string[]; type: TypeFilter; place: string; in: '' | FileLang; sort: '' | SortId }
 
 type Raw = Record<string, string | number | undefined>
 
@@ -95,6 +114,7 @@ const filled = (p: GazetteParams): Raw => ({
   from: p.from || undefined,
   to: p.to || undefined,
   kind: p.kind.length ? [...p.kind].sort().join(',') : undefined,
+  type: p.type === DEFAULT_TYPE ? undefined : p.type,
   place: p.place || undefined,
   in: p.in || undefined,
 })
@@ -160,7 +180,7 @@ export const gazetteNewestQuery = (params: GazetteParams | null, enabled: boolea
   })
 
 /** The engine answered 404 for the gazette itself (not for a route it does not have). */
-const isNoSuchGazette = (e: ApiError) => /no such gazette/i.test(`${e.message} ${e.problem?.detail ?? ''}`)
+const isNoSuchGazette = (e: ApiError) => /no such (gazette|document)/i.test(`${e.message} ${e.problem?.detail ?? ''}`)
 
 /**
  * One gazette by document id (the `?doc=` of a link, and of the feed's entries), from `/v2/gazettes/{doc_id}`:
@@ -184,11 +204,12 @@ export const gazetteDetailQuery = (docId: string) =>
           // no such route on this engine, or the network failed after the probe said yes: the search below
         }
       }
-      const page = await readSearch({ no: docId, limit: 1 }, signal)
+      const page = await readSearch({ no: docId, type: 'all', limit: 1 }, signal)
       const hit = [page.exact, ...page.items].find((g) => g?.doc_id === docId) ?? null
       if (!hit) return { gazette: null, sample: page.sample }
       const gazette: GazetteFull = {
         doc_id: hit.doc_id,
+        type: hit.type,
         number: hit.number,
         issued_on: hit.issued_on,
         title: hit.title,
@@ -213,13 +234,14 @@ export const gazetteDetailQuery = (docId: string) =>
 /** The gazette of a document id with its files in full. */
 export const useGazette = (docId: string, enabled = true) => useQuery({ ...gazetteDetailQuery(docId), enabled: !!docId && enabled })
 
-export const gazetteMetaQuery = () =>
+/** The archive's figures for a type (the extraordinary gazettes by default); `types` in the answer always lists every type. */
+export const gazetteMetaQuery = (type: TypeFilter = DEFAULT_TYPE) =>
   queryOptions({
-    queryKey: ['gazettes', 'meta'],
+    queryKey: ['gazettes', 'meta', type],
     queryFn: async (): Promise<Sampled<GazetteMeta>> => {
       if (await apiAvailable()) {
         try {
-          return { ...(await getJson<GazetteMeta>('/v2/gazettes/meta')), sample: false }
+          return { ...(await getJson<GazetteMeta>('/v2/gazettes/meta', { type: type === DEFAULT_TYPE ? undefined : type })), sample: false }
         } catch (e) {
           if (e instanceof ApiError) throw e
         }

@@ -57,8 +57,17 @@ pub fn chunk_url(page_url: &str, path: &str) -> Result<String> {
         .to_string())
 }
 
+/// The action the weekly gazette's date list uses.
+pub const DATES_ACTION: &str = "fetchDates";
+
 /// Fetches the page and its chunks and returns the id of `TableDataAction`.
 pub async fn resolve(http: &reqwest::Client, page_url: &str) -> Result<String> {
+    resolve_named(http, page_url, TABLE_ACTION).await
+}
+
+/// Fetches the page and its chunks and returns the id of the server action
+/// called `name`.
+pub async fn resolve_named(http: &reqwest::Client, page_url: &str, name: &str) -> Result<String> {
     let html = http
         .get(page_url)
         .send()
@@ -85,13 +94,13 @@ pub async fn resolve(http: &reqwest::Client, page_url: &str) -> Result<String> {
                 continue;
             }
         };
-        if let Some(id) = extract_action_id(&js, TABLE_ACTION) {
-            tracing::info!(id, chunk = path, "resolved the {TABLE_ACTION} id");
+        if let Some(id) = extract_action_id(&js, name) {
+            tracing::info!(id, chunk = path, "resolved the {name} id");
             return Ok(id);
         }
     }
     bail!(
-        "no {TABLE_ACTION} reference in the {} chunks of {page_url}",
+        "no {name} reference in the {} chunks of {page_url}",
         chunks.len()
     )
 }
