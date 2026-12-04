@@ -1,4 +1,4 @@
-import { Link } from 'react-router'
+import { Link, useLocation } from 'react-router'
 import { Logo } from '@/components/common/bits'
 import { FooterSkyline } from './FooterSkyline'
 
@@ -10,6 +10,8 @@ const COLS: { h: string; links: [string, string][] }[] = [
 ]
 
 export function Footer() {
+  // pages that read the real record (the Government page) say so themselves when they fall back to sample values, so the site-wide mockup badge stays off them
+  const realData = useLocation().pathname.startsWith('/government')
   return (
     <footer className="relative">
       <FooterSkyline />
@@ -51,7 +53,7 @@ export function Footer() {
             <span>7.8731°N 80.7718°E</span>
           </div>
           <div className="flex flex-wrap gap-x-4 gap-y-1">
-            <span className="rounded border border-line2 px-1.5 py-px text-warn">design mockup · values are artificial</span>
+            {!realData && <span className="rounded border border-line2 px-1.5 py-px text-warn">design mockup · values are artificial</span>}
             <Link to="/terms" className="hover:text-ink">
               Code MIT · data under each source's licence
             </Link>

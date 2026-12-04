@@ -15,6 +15,8 @@ export type Instrument = {
   effective_from: string
   amends: string | null
   head_of_state: string | null
+  /** who held the presidency on `effective_from`; null on 3 rows (2288/24, 1913/04, 1909/54): fall back to the date */
+  head_of_state_key: string | null
   status: InstrumentStatus
   portfolios: number
   institutions: number
@@ -118,6 +120,109 @@ export type GazetteDocument = {
   source_url: string | null
 }
 
+/* ---------------- people, eras and lineage (live shapes, 2026-12-04) ---------------- */
+
+export type Portrait = {
+  /** paths relative to the API origin, with a `?v=` cache key; wrap with `portraitSrc` */
+  src_96: string
+  src_256: string
+  width: number
+  height: number
+  alt: string
+  artist: string
+  licence: string
+  licence_url: string | null
+  source_url: string | null
+  /** unreliable (a Commons licence-tag blurb): credit with `artist` and `licence` instead */
+  credit: string | null
+  taken_on: string | null
+}
+export type EvidenceRef = { doc_id: string; number: string; page: number | null; quote: string }
+export type PresidentBasis = 'elected' | 'elected_by_parliament' | 'succession' | 'acting'
+export type PresidentTerm = {
+  person_key: string
+  name: string
+  /** already disambiguated: "M. Rajapaksa", "G. Rajapaksa" */
+  short_name: string
+  from: string
+  to: string | null
+  basis: PresidentBasis
+  ended_by: string | null
+  /** never rendered */
+  party: string | null
+  election: string | null
+  contested: boolean
+  evidence: EvidenceRef | null
+  end_evidence: EvidenceRef | null
+  evidence_url: string | null
+  verified: boolean
+  note: string | null
+  portrait: Portrait | null
+  initials: string
+}
+export type PersonRef = { person_key: string; name: string; short_name: string }
+export type Era = {
+  era_id: string
+  from: string
+  to: string | null
+  president: PersonRef
+  prime_minister: PersonRef | null
+  parliament_no: number | null
+  structure: { doc_id: string; number: string } | null
+}
+export type Tenure = {
+  office_key: string
+  title: string
+  from: string
+  to: string | null
+  basis: string
+  ended_by: string | null
+  party: string | null
+  election: string | null
+  contested: boolean
+  evidence: EvidenceRef | null
+  end_evidence: EvidenceRef | null
+  evidence_url: string | null
+  see_also: string[]
+  verified: boolean
+  note: string | null
+}
+export type Person = {
+  person_key: string
+  name: string
+  short_name: string
+  aliases: string[]
+  wikidata?: string | null
+  wikidata_url?: string | null
+  initials: string
+  portrait: Portrait | null
+  elections?: unknown[]
+  tenures: Tenure[]
+}
+export type LineagePortfolio = { portfolio_key: string; short_title: string; institutions: number }
+export type LineageColumn = {
+  doc_id: string
+  effective_from: string
+  number: string
+  /** may be null (fall back to the date). 1896/28 (2015-01-10) lists only 3 ministries: the President's own, in the January 2015 interim government. */
+  head_of_state_key: string | null
+  portfolios: LineagePortfolio[]
+}
+export type LineageRelation = 'same' | 'renamed' | 'successor' | 'moved'
+export type LineageLink = { from_doc: string; from_key: string; to_doc: string; to_key: string; institutions: number; relation: LineageRelation }
+/** A full list that another full list replaced within 30 days (1896/28 in January 2015). Left out of `columns`; the links bridge over it. */
+export type LineageInterim = {
+  doc_id: string
+  effective_from: string
+  number: string
+  head_of_state_key: string | null
+  days_in_force: number
+  /** how many ministries it listed */
+  portfolios: number
+}
+/** `interim` is missing on an older engine, which still lists such a list as a column. */
+export type Lineage = { columns: LineageColumn[]; links: LineageLink[]; interim?: LineageInterim[] }
+
 /** A read and whether it came from the bundled sample rather than the engine. */
 export type Civic<T> = { data: T; sample: boolean }
 
@@ -182,6 +287,29 @@ export const amendmentChangesQuery = (docId: string | null) =>
     enabled: !!docId,
     retry: false,
   })
+
+export const presidentsQuery = () =>
+  queryOptions({ queryKey: ['civic', 'presidents'], queryFn: () => read<PresidentTerm[]>('/v2/civic/presidents', {}, () => mockCivic.presidents()), staleTime: HOUR })
+
+export const erasQuery = () => queryOptions({ queryKey: ['civic', 'eras'], queryFn: () => read<Era[]>('/v2/civic/eras', {}, () => mockCivic.eras()), staleTime: HOUR })
+
+export const personQuery = (key: string | null) =>
+  queryOptions({
+    queryKey: ['civic', 'person', key],
+    queryFn: () => read<Person>(`/v2/civic/persons/${encodeURIComponent(key ?? '')}`, {}, () => mockCivic.person(key ?? '')),
+    staleTime: HOUR,
+    enabled: !!key,
+    retry: false,
+  })
+
+/** The route can be missing (404) on an older engine: that reads as sample data, never as a guess from diffs. */
+export const lineageQuery = () => queryOptions({ queryKey: ['civic', 'lineage'], queryFn: () => read<Lineage>('/v2/civic/lineage', {}, () => mockCivic.lineage()), staleTime: HOUR })
+
+/** A portrait's image URL at 96 or 256 px, with the API origin; null when the person has no portrait. */
+export const portraitSrc = (p: Pick<PresidentTerm, 'portrait'> | Portrait | null | undefined, size: 96 | 256 = 96): string | null => {
+  const portrait = p && 'portrait' in p ? p.portrait : (p as Portrait | null | undefined)
+  return portrait ? apiUrl(size === 256 ? portrait.src_256 : portrait.src_96) : null
+}
 
 /** The gazette's archived PDF; `page` opens it there. */
 export const gazettePdf = (docId: string, page?: number | null, lang = 'en') => `${apiUrl(`/v2/documents/${encodeURIComponent(docId)}/${lang}.pdf`)}${page ? `#page=${page}` : ''}`

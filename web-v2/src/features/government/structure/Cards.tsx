@@ -1,0 +1,54 @@
+// Ministry cards: one per ministry, in the gazette's order, on one grid so every row lines up and the last row is full.
+import { Skeleton } from '@/components/ui/skeleton'
+import { useTheme } from '@/lib/hooks'
+import { Question } from '../shared'
+import { MinistryCard } from './MinistryCard'
+import type { LayoutProps } from './types'
+
+/**
+ * Where card `i` of `n` goes. Three across from 1024px (a six-track grid, each card two tracks), two across from 640px, one below.
+ * The last row is always full: at 1024px a remainder of 2 gives two cards of three tracks, a remainder of 1 one card of six tracks
+ * whose rows flow in three columns; at 640px an odd last card spans both.
+ */
+function place(i: number, n: number): { card: string; list: string } {
+  let card = 'lg:col-span-2'
+  let list = ''
+  const rest = n % 3
+  if (rest === 2 && i >= n - 2) card = 'lg:col-span-3'
+  if (rest === 1 && i === n - 1) {
+    card = 'lg:col-span-6'
+    list = 'lg:columns-3 lg:min-h-0'
+  }
+  if (n % 2 === 1 && i === n - 1) {
+    card += ' sm:max-lg:col-span-2'
+    list += ' sm:max-lg:columns-2 sm:max-lg:min-h-0'
+  }
+  return { card, list }
+}
+
+export function CardsSkeleton({ n = 6 }: { n?: number }) {
+  return (
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-busy aria-label="Loading the ministries">
+      {Array.from({ length: n }, (_, i) => (
+        <Skeleton key={i} className="h-[332px] rounded-xl" />
+      ))}
+    </div>
+  )
+}
+
+export function Cards({ portfolios, all, q, onEntity, onMinistry }: LayoutProps) {
+  const [theme] = useTheme()
+  const byKey = new Map(all.map((p) => [p.portfolio_key, p]))
+  const n = portfolios.length
+  return (
+    <section aria-labelledby="gov-cards-q" className="flex flex-col gap-4">
+      <Question id="gov-cards-q" title="What is each minister in charge of?" note="One card per ministry, in the gazette's order. Open a card for the full list, its functions and its laws." />
+      <div className="grid grid-cols-1 gap-x-4 gap-y-4 sm:grid-cols-2 lg:grid-cols-6" role="list" aria-label={`${n} ${n === 1 ? 'ministry' : 'ministries'}`}>
+        {portfolios.map((p, i) => {
+          const { card, list } = place(i, n)
+          return <MinistryCard key={`${p.doc_id}-${p.seq}`} p={p} full={byKey.get(p.portfolio_key) ?? p} q={q} theme={theme} onEntity={onEntity} onMinistry={onMinistry} className={card} listClassName={list} />
+        })}
+      </div>
+    </section>
+  )
+}
