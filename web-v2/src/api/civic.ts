@@ -46,7 +46,7 @@ export type StructurePortfolio = {
   functions: Item[]
   institutions: StructureInstitution[]
   laws: Item[]
-}
+} & Partial<PortfolioHolders>
 export type Structure = {
   at: string
   instrument: { doc_id: string; effective_from: string; number: string }
@@ -55,6 +55,8 @@ export type Structure = {
   /** amendments in force by then that are not applied: not read yet, or waiting for review */
   amendments_since: { doc_id: string; effective_from: string; title: string }[]
   portfolios: StructurePortfolio[]
+  /** how many ministries have a minister on record that day (missing on an engine that does not read ministers yet) */
+  holders_coverage?: HoldersCoverage
 }
 
 export type PortfolioRef = { portfolio_key: string; title: string; short_title?: string; page?: number | null; doc_id?: string | null }
@@ -140,7 +142,7 @@ export type Portrait = {
   credit: string | null
   taken_on: string | null
 }
-export type EvidenceRef = { doc_id: string; number: string; page: number | null; quote: string }
+export type EvidenceRef = { doc_id: string; number: string; page: number | null; quote: string | null }
 export type PresidentBasis = 'elected' | 'elected_by_parliament' | 'succession' | 'acting'
 export type PresidentTerm = {
   person_key: string
@@ -189,6 +191,13 @@ export type Tenure = {
   see_also: string[]
   verified: boolean
   note: string | null
+  /** office tenures (ministers and others) also carry these; president rows leave them out or null */
+  office_kind?: OfficeKind
+  portfolio_key?: string | null
+  family_key?: string | null
+  title_printed?: string | null
+  short_title?: string | null
+  status?: string
 }
 export type Person = {
   person_key: string
@@ -201,7 +210,73 @@ export type Person = {
   portrait: Portrait | null
   elections?: unknown[]
   tenures: Tenure[]
+  /** offices held today */
+  current?: Holder[]
+  first_gazetted?: string | null
 }
+/* ---------------- ministers (live shapes, 2026-12-04) ---------------- */
+
+export type HolderState = 'known' | 'none_found' | 'vacant' | 'multiple' | 'held_by_president' | 'not_covered'
+export type OfficeKind = 'head_of_state' | 'head_of_government' | 'speaker' | 'cabinet_minister' | 'non_cabinet_minister' | 'state_minister' | 'deputy_minister' | 'ministry_secretary'
+/** One person in one office for a stretch of time, with the gazettes that began and ended it. `/tenures` rows add the ministry keys. */
+export type Holder = {
+  person_key: string
+  name: string
+  /** unique among people in office together; never shortened in the browser */
+  short_name: string
+  initials: string
+  portrait: Portrait | null
+  office_key: string
+  office_kind: OfficeKind
+  title_printed: string | null
+  from: string
+  to: string | null
+  basis: string
+  ended_by: string | null
+  evidence: EvidenceRef | null
+  end_evidence: EvidenceRef | null
+  evidence_url: string | null
+  verified: boolean
+  /** 'validated' | 'needs_review' */
+  status?: string
+  contested: boolean
+  note: string | null
+  portfolio_key?: string | null
+  family_key?: string | null
+  office_title?: string
+  short_title?: string | null
+}
+export type PortfolioHolders = {
+  holder_state: HolderState
+  /** the one to show; for 'multiple', the most recently gazetted */
+  holder: Holder | null
+  other_holders: Holder[]
+  /** for 'vacant': the last minister, with `to` and `end_evidence` */
+  last_holder: Holder | null
+  deputies: Holder[]
+  state_ministers: Holder[]
+  non_cabinet_ministers: Holder[]
+  secretary: Holder | null
+  /** stable key for "who was minister of X over time" */
+  family_key: string
+}
+export type HoldersCoverage = { from: string; ministries: number; with_holder: number; needs_review: number }
+export type Offices = {
+  at: string
+  president: Holder | null
+  prime_minister: Holder | null
+  deputy_ministers: Holder[]
+  state_ministers: Holder[]
+  secretaries: Holder[]
+  /** people the gazette names under a title that matches no ministry in force (a deputy of "Housing" under "Urban Development, Construction and Housing") */
+  unmatched: { deputy_ministers: Holder[]; state_ministers: Holder[] }
+  coverage: HoldersCoverage
+}
+export type Family = { family_key: string; label: string; current: boolean; titles: string[]; from: string; to: string | null }
+export type FamilyPeriod = { from: string; to: string | null; title_printed: string; portfolio_key: string; doc_id: string | null; page: number | null }
+export type FamilyGap = { from: string; to: string; days: number; office_kind: OfficeKind }
+export type FamilyTenures = { family_key: string; label: string; periods: FamilyPeriod[]; tenures: Holder[]; gaps: FamilyGap[] }
+
 export type LineagePortfolio = { portfolio_key: string; short_title: string; institutions: number }
 export type LineageColumn = {
   doc_id: string
@@ -302,6 +377,20 @@ export const personQuery = (key: string | null) =>
     queryFn: () => read<Person>(`/v2/civic/persons/${encodeURIComponent(key ?? '')}`, {}, () => mockCivic.person(key ?? '')),
     staleTime: HOUR,
     enabled: !!key,
+    retry: false,
+  })
+
+export const officesQuery = (at: string) =>
+  queryOptions({ queryKey: ['civic', 'offices', at], queryFn: () => read<Offices>('/v2/civic/offices', { at }, () => mockCivic.offices(at)), staleTime: HOUR, placeholderData: keepPreviousData, retry: false })
+
+export const familiesQuery = () => queryOptions({ queryKey: ['civic', 'families'], queryFn: () => read<Family[]>('/v2/civic/portfolio-families', {}, () => mockCivic.families()), staleTime: HOUR })
+
+export const familyTenuresQuery = (family: string | null) =>
+  queryOptions({
+    queryKey: ['civic', 'family-tenures', family],
+    queryFn: () => read<FamilyTenures>('/v2/civic/tenures', { family: family ?? '' }, () => mockCivic.familyTenures(family ?? '')),
+    staleTime: HOUR,
+    enabled: !!family,
     retry: false,
   })
 

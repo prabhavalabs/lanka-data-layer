@@ -5,7 +5,8 @@
 // real gazette numbers with approximate dates and no parsed schedule. Everything this file returns is flagged
 // `sample` by `src/api/civic.ts`, and the page marks it.
 import { ApiError } from '@/api/http'
-import type { AmendmentChange, AmendmentChanges, Diff, EntityDetail, EntityHit, EntityKind, Era, GazetteDocument, Instrument, Lineage, LineageInterim, LineageLink, Person, PersonRef, PresidentTerm, Structure, StructureInstitution, StructurePortfolio } from '@/api/civic'
+import { mockPeople } from './people'
+import type { AmendmentChange, AmendmentChanges, Diff, EntityDetail, EntityHit, EntityKind, Era, Family, FamilyTenures, GazetteDocument, Instrument, Lineage, LineageInterim, LineageLink, Offices, Person, PersonRef, PresidentTerm, Structure, StructureInstitution, StructurePortfolio } from '@/api/civic'
 
 /* ---------------- keys, as docs/architecture-v2/13-civic-record.md §2.1 defines them ---------------- */
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '')
@@ -299,7 +300,11 @@ export const mockCivic = {
   async person(key: string): Promise<Person> {
     await lag()
     const terms = PRESIDENTS.filter((p) => p.person_key === key)
-    if (!terms.length) throw new ApiError(`No such person: ${key}`, 404, null)
+    if (!terms.length) {
+      const minister = mockPeople.person(key)
+      if (minister) return minister
+      throw new ApiError(`No such person: ${key}`, 404, null)
+    }
     const t = terms[0]
     return {
       person_key: key,
@@ -338,13 +343,34 @@ export const mockCivic = {
     await lag()
     const base = baselineAt(at)
     if (!base) throw new ApiError(`No parsed schedule in force on ${at}`, 404, { problem: { code: 'not_in_coverage', earliest: parsed[parsed.length - 1].date } })
+    const portfolios = (BUILT.get(base.id) ?? []).map((p) => ({ ...p, ...mockPeople.holdersFor(p, at) }))
+    const named = portfolios.filter((p) => p.holder_state === 'known' || p.holder_state === 'held_by_president').length
     return {
       at,
       instrument: { doc_id: base.id, effective_from: base.date, number: base.number },
       composed_of: [{ doc_id: base.id, effective_from: base.date }],
       amendments_since: DOCS.filter((d) => d.amends === base.id && d.date <= at && d.date > base.date).map((d) => ({ doc_id: d.id, effective_from: d.date, title: titleOf(d) })),
-      portfolios: BUILT.get(base.id) ?? [],
+      portfolios,
+      holders_coverage: { from: '2024-09-24', ministries: portfolios.length, with_holder: named, needs_review: 0 },
     }
+  },
+
+  async offices(at: string): Promise<Offices> {
+    await lag()
+    const base = baselineAt(at)
+    if (!base) throw new ApiError(`No parsed schedule in force on ${at}`, 404, { problem: { code: 'not_in_coverage', earliest: parsed[parsed.length - 1].date } })
+    const president = PRESIDENTS.find((t) => at >= t.from && (t.to === null || at < t.to)) ?? null
+    return mockPeople.offices(at, BUILT.get(base.id) ?? [], president)
+  },
+
+  async families(): Promise<Family[]> {
+    await lag()
+    return mockPeople.families()
+  },
+
+  async familyTenures(key: string): Promise<FamilyTenures> {
+    await lag()
+    return mockPeople.familyTenures(key)
   },
 
   async diff(from: string, to: string): Promise<Diff> {

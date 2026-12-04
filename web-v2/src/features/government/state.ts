@@ -7,7 +7,7 @@ import { isDay, isoDay } from './shared'
 export type View = 'date' | 'compare' | 'time'
 export type Layout = 'cards' | 'tree' | 'sizes'
 export type Zoom = 'all' | 'era' | 'close'
-export type GovKey = 'at' | 'view' | 'layout' | 'z' | 'from' | 'to' | 'm' | 'e' | 'am'
+export type GovKey = 'at' | 'view' | 'layout' | 'z' | 'from' | 'to' | 'm' | 'e' | 'am' | 'who'
 export type GovPatch = Partial<Record<GovKey, string | null>>
 
 export const TODAY = isoDay(new Date())
@@ -61,6 +61,8 @@ export function useGovState() {
     e: params.get('e'),
     /** amendment drawer: doc_id */
     am: params.get('am'),
+    /** "Ministers over time": the portfolio family (family_key) */
+    who: params.get('who'),
     set,
   }
 }

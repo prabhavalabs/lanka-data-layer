@@ -15,6 +15,8 @@ import { fmtInt } from '@/lib/format'
 import { L, useLocalizedText } from '@/i18n/localized'
 import { useMediaQuery, useTheme, type Theme } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
+import { HolderLine } from '@/features/people/shared'
+import { peopleCount, PeopleTab } from './sheet/PeopleTab'
 import { fmtDay, GazetteStamp, KIND_PLAIN, KindDot, Mark, StateBox } from './shared'
 
 export type MinistrySheetProps = {
@@ -30,9 +32,13 @@ export type MinistrySheetProps = {
   onNavigate(portfolioKey: string): void
   /** "See what it became": open What changed between two days */
   onCompare(from: string, to: string): void
+  /** today, for "has been" and "had been" */
+  today: string
+  /** "Open chart": Ministers over time for this ministry's subject */
+  onChart(familyKey: string): void
 }
 
-type Tab = 'institutions' | 'functions' | 'laws'
+type Tab = 'institutions' | 'functions' | 'laws' | 'people'
 
 function Numbered({ items, empty }: { items: { item_no: number; text: string }[]; empty: string }) {
   if (!items.length) return <p className="px-5 py-6 text-sm text-ink2">{empty}</p>
@@ -116,7 +122,7 @@ function Institutions({ p, onEntity, theme }: { p: StructurePortfolio; onEntity(
   )
 }
 
-export function MinistrySheet({ portfolioKey, structure, at, onClose, onEntity, onNavigate, onCompare }: MinistrySheetProps) {
+export function MinistrySheet({ portfolioKey, structure, at, onClose, onEntity, onNavigate, onCompare, today, onChart }: MinistrySheetProps) {
   const { t } = useTranslation('government')
   const text = useLocalizedText()
   const wide = useMediaQuery('(min-width: 640px)')
@@ -187,6 +193,7 @@ export function MinistrySheet({ portfolioKey, structure, at, onClose, onEntity, 
         <header className="shrink-0 px-5 pt-5 pr-14 pb-3">
           <p className="t-label t-num">{p ? t('ministry.heading', { seq: String(p.seq).padStart(2, '0') }) : t('ministry.label')}</p>
           <SheetTitle ref={titleRef} tabIndex={-1} className="t-h3 mt-1 outline-none">{p ? <L v={p.title} /> : gone && goneTitle ? <L v={goneTitle} /> : t('ministry.label')}</SheetTitle>
+          {p?.holder_state && <HolderLine info={{ holder_state: p.holder_state, holder: p.holder, other_holders: p.other_holders, last_holder: p.last_holder }} coverageFrom={loaded?.holders_coverage?.from} size="md" className="mt-3" />}
           <SheetDescription className="mt-2 flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-ink2">
             {p ? (
               <>
@@ -210,16 +217,21 @@ export function MinistrySheet({ portfolioKey, structure, at, onClose, onEntity, 
         {p ? (
           <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} className="min-h-0 flex-1 gap-0">
             <div className="shrink-0 px-5 pb-1">
-              <TabsList className="grid h-10 w-full grid-cols-3 max-sm:h-11">
-                <TabsTrigger value="institutions" className="text-[13px]">
+              <TabsList className={cn('h-10 w-full max-sm:flex max-sm:h-11 max-sm:justify-start max-sm:overflow-x-auto max-sm:no-scrollbar', p.holder_state ? 'sm:grid sm:grid-cols-4' : 'sm:grid sm:grid-cols-3')}>
+                <TabsTrigger value="institutions" className="text-[13px] max-sm:shrink-0 max-sm:px-3">
                   {t('ministry.tabs.institutions')} <span className="t-num text-ink3">{fmtInt(p.institutions.length)}</span>
                 </TabsTrigger>
-                <TabsTrigger value="functions" className="text-[13px]">
+                <TabsTrigger value="functions" className="text-[13px] max-sm:shrink-0 max-sm:px-3">
                   {t('ministry.tabs.functions')} <span className="t-num text-ink3">{fmtInt(p.functions.length)}</span>
                 </TabsTrigger>
-                <TabsTrigger value="laws" className="text-[13px]">
+                <TabsTrigger value="laws" className="text-[13px] max-sm:shrink-0 max-sm:px-3">
                   {t('ministry.tabs.laws')} <span className="t-num text-ink3">{fmtInt(p.laws.length)}</span>
                 </TabsTrigger>
+                {p.holder_state && (
+                  <TabsTrigger value="people" className="text-[13px] max-sm:shrink-0 max-sm:px-3">
+                    {t('ministry.tabs.people')} <span className="t-num text-ink3">{fmtInt(peopleCount(p))}</span>
+                  </TabsTrigger>
+                )}
               </TabsList>
             </div>
             <TabsContent value="institutions" className="flex min-h-0 flex-1 flex-col border-t border-line">
@@ -236,6 +248,13 @@ export function MinistrySheet({ portfolioKey, structure, at, onClose, onEntity, 
                 <Numbered items={p.laws} empty={t('ministry.noLaws')} />
               </ScrollArea>
             </TabsContent>
+            {p.holder_state && (
+              <TabsContent value="people" className="flex min-h-0 flex-1 flex-col border-t border-line">
+                <ScrollArea className="min-h-0 flex-1">
+                  <PeopleTab key={p.portfolio_key} p={p} at={at} today={today} coverageFrom={loaded?.holders_coverage?.from} onChart={onChart} />
+                </ScrollArea>
+              </TabsContent>
+            )}
           </Tabs>
         ) : gone ? (
           <div className="min-h-0 flex-1 overflow-y-auto border-t border-line px-5 py-6">

@@ -1,7 +1,10 @@
 // Small pieces the desktop chart and the phone list share: the kind bar, the grouped name list, the "New" badge.
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
+import { CircleDashed } from 'lucide-react'
 import { KINDS, type StructureInstitution } from '@/api/civic'
+import { HollowAvatar, holderBrief, PersonAvatar, REVIEW_RING, type HolderInfo } from '@/features/people/shared'
+import { L } from '@/i18n/localized'
 import { Badge } from '@/components/ui/badge'
 import type { Theme } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
@@ -68,5 +71,28 @@ function KindSection({ group, theme, q, renderName, listClassName }: { group: Ki
       </div>
       <div className={cn('pl-2.5', listClassName)}>{group.items.map((i) => renderName(i, <Mark text={i.text} q={q} />))}</div>
     </>
+  )
+}
+
+/** The chart's third line: a 20px face and the minister's short name (as the API sends it), or why there is none. Every ministry has one, so rows end level. */
+export function NodeHolder({ info, className }: { info: Partial<HolderInfo>; className?: string }) {
+  useTranslation('people') // re-render on a language switch: holderBrief reads the active language
+  const b = holderBrief(info)
+  return (
+    <span className={cn('flex h-5 min-w-0 items-center gap-1.5 text-xs', b.person ? 'text-ink2' : 'text-ink3', className)} data-holder={info.holder_state}>
+      {b.person ? <PersonAvatar person={b.person} size={20} className={cn(b.review && REVIEW_RING)} /> : b.hollow && info.holder_state ? <HollowAvatar size={20} /> : null}
+      {b.review && !b.person && <CircleDashed className="size-3.5 shrink-0" aria-hidden />}
+      <span className="min-w-0 truncate">
+        {b.person ? (
+          <>
+            <L v={b.person.short_name} marker={false} />
+            {b.suffix && <span> · {b.suffix}</span>}
+          </>
+        ) : (
+          b.text
+        )}
+      </span>
+      {b.review && b.person && <CircleDashed className="size-3 shrink-0" aria-hidden />}
+    </span>
   )
 }

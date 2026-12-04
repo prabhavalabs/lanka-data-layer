@@ -1,5 +1,5 @@
-// One ministry as a card: number and stamp, title, count and kind bar, five institutions, and a footer that opens the sheet.
-// The card is a subgrid of five tracks (head, title, meter, list, footer), so a whole row of cards lines up. Without subgrid it is a flex column with the same reserved heights.
+// One ministry as a card: number and stamp, title, the minister, count and kind bar, five institutions, and a footer that opens the sheet.
+// The card is a subgrid of six tracks (head, title, holder, meter, list, footer), so a whole row of cards lines up. Without subgrid it is a flex column with the same reserved heights.
 import { ArrowRight } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useMediaQuery } from '@/lib/hooks'
@@ -8,6 +8,7 @@ import { Card } from '@/components/ui/card'
 import type { Theme } from '@/lib/hooks'
 import { fmtInt } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { HolderLine } from '@/features/people/shared'
 import { GazetteStamp, KindDot, kindFill, Mark } from '../shared'
 import { kindSentence } from './kinds'
 
@@ -37,17 +38,21 @@ export type MinistryCardProps = {
   theme: Theme
   onEntity(key: string): void
   onMinistry(key: string): void
+  /** the first day ministers are recorded, for the "recorded from" line */
+  coverageFrom?: string | null
   /** grid placement classes (column spans for the last row) */
   className?: string
   /** classes for the list when the card is wide enough to flow its rows into columns */
   listClassName?: string
 }
 
-export function MinistryCard({ p, full, q, theme, onEntity, onMinistry, className, listClassName }: MinistryCardProps) {
+export function MinistryCard({ p, full, q, theme, onEntity, onMinistry, coverageFrom, className, listClassName }: MinistryCardProps) {
   const { t } = useTranslation('govdetail')
+  const { t: tp } = useTranslation('people')
   const needle = q.trim().toLowerCase()
   const name = shortOf(p)
-  const titleHit = !!needle && name.toLowerCase().includes(needle)
+  // a minister's name matching counts like the ministry's own name: the whole card stays
+  const titleHit = !!needle && (name.toLowerCase().includes(needle) || [p.holder, ...(p.other_holders ?? [])].some((h) => !!h && h.name.toLowerCase().includes(needle)))
   const matched = needle && !titleHit ? p.institutions.filter((i) => i.text.toLowerCase().includes(needle)) : p.institutions
   const phone = useMediaQuery('(max-width: 639.98px)')
   const rows = matched.slice(0, phone ? PREVIEW_PHONE : PREVIEW)
@@ -58,7 +63,9 @@ export function MinistryCard({ p, full, q, theme, onEntity, onMinistry, classNam
     functions: t('count.functions', { count: full.functions.length, n: fmtInt(full.functions.length) }),
     laws: t('count.laws', { count: full.laws.length, n: fmtInt(full.laws.length) }),
   })
-  const footer = needle && more > 0 ? t('card.footerMatches', { count: more, n: fmtInt(more) }) : t('card.footerAll', { counts })
+  const deputies = p.deputies?.length ?? 0
+  const base = needle && more > 0 ? t('card.footerMatches', { count: more, n: fmtInt(more) }) : t('card.footerAll', { counts })
+  const footer = deputies > 0 ? tp('card.withDeputies', { footer: base, deputies: tp('card.deputies', { count: deputies, n: fmtInt(deputies) }) }) : base
   const headId = `ministry-${p.portfolio_key}`
   return (
     <Card
@@ -67,7 +74,7 @@ export function MinistryCard({ p, full, q, theme, onEntity, onMinistry, classNam
       className={cn(
         'group/card min-w-0 gap-0 overflow-hidden rounded-xl border-line bg-bg2 p-0 shadow-none transition-colors duration-150 [@media(hover:hover)]:hover:border-line2',
         // subgrid: five tracks of the parent grid, no gap inside the card; flex column otherwise
-        'flex flex-col supports-[grid-template-rows:subgrid]:row-span-5 supports-[grid-template-rows:subgrid]:grid supports-[grid-template-rows:subgrid]:grid-rows-subgrid supports-[grid-template-rows:subgrid]:gap-y-0 grid-cols-[minmax(0,1fr)]',
+        'flex flex-col supports-[grid-template-rows:subgrid]:row-span-6 supports-[grid-template-rows:subgrid]:grid supports-[grid-template-rows:subgrid]:grid-rows-subgrid supports-[grid-template-rows:subgrid]:gap-y-0 grid-cols-[minmax(0,1fr)]',
         className,
       )}
     >
@@ -80,6 +87,7 @@ export function MinistryCard({ p, full, q, theme, onEntity, onMinistry, classNam
           <Mark text={name} q={q} />
         </span>
       </h3>
+      <div className="px-5 pt-3 min-h-[3.25rem]">{p.holder_state ? <HolderLine info={{ holder_state: p.holder_state, holder: p.holder, other_holders: p.other_holders, last_holder: p.last_holder }} coverageFrom={coverageFrom} /> : null}</div>
       <div className="px-5 pt-2">
         <p className="t-num text-sm text-ink2">
           <span className="font-semibold text-ink">{fmtInt(p.institutions.length)}</span>

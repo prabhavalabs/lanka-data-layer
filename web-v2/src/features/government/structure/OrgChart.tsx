@@ -34,7 +34,7 @@ function useFresh(keys: string[]) {
   return fresh
 }
 
-export function OrgChart({ portfolios, all, q, kinds, onMinistry, onEntity, president, primeMinister }: LayoutProps) {
+export function OrgChart({ portfolios, all, q, kinds, onMinistry, onEntity, president, primeMinister, coverageFrom, holders }: LayoutProps) {
   const [theme] = useTheme()
   const { t } = useTranslation('govdetail')
   const wide = useMediaQuery('(min-width: 640px)')
@@ -133,7 +133,7 @@ export function OrgChart({ portfolios, all, q, kinds, onMinistry, onEntity, pres
         {header}
         {count}
         <div className="mt-6">
-          <PhoneTree president={president} pm={primeMinister} total={all.length} ministries={list} openKey={openKey} onOpen={setOpenKey} theme={theme} q={q} onEntity={onEntity} onMinistry={onMinistry} />
+          <PhoneTree president={president} pm={primeMinister} total={all.length} holders={holders} coverageFrom={coverageFrom} ministries={list} openKey={openKey} onOpen={setOpenKey} theme={theme} q={q} onEntity={onEntity} onMinistry={onMinistry} />
         </div>
       </section>
     )
@@ -148,7 +148,7 @@ export function OrgChart({ portfolios, all, q, kinds, onMinistry, onEntity, pres
         <Connectors box={box} />
         <PresidentNode term={president} rove={rove} onKey={onKey} />
         <div className="h-10 shrink-0" aria-hidden />
-        <CabinetNode count={all.length} pm={primeMinister} rove={rove} onKey={onKey} />
+        <CabinetNode count={all.length} pm={primeMinister} holders={holders} rove={rove} onKey={onKey} />
         <div role="presentation" className="mt-10 flex w-full flex-col gap-8">
           {chunk(rows, cols).flatMap((row, r) => {
             const hasOpen = row.some((m) => m.p.portfolio_key === openKey)
@@ -178,7 +178,7 @@ export function OrgChart({ portfolios, all, q, kinds, onMinistry, onEntity, pres
             ]
             if (hasOpen && open) {
               out.push(
-                <FocusPanel key={`panel-${open.p.portfolio_key}`} id={panelId} p={open.p} items={open.items} theme={theme} q={q} rove={rove} onKey={onKey} onEntity={onEntity} onMinistry={() => onMinistry(open.p.portfolio_key)} />,
+                <FocusPanel key={`panel-${open.p.portfolio_key}`} id={panelId} p={open.p} items={open.items} theme={theme} q={q} rove={rove} onKey={onKey} onEntity={onEntity} onMinistry={() => onMinistry(open.p.portfolio_key)} coverageFrom={coverageFrom} />,
               )
             }
             return out

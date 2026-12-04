@@ -3,7 +3,8 @@ import { ArrowRight, ChevronDown, Landmark } from 'lucide-react'
 import { useEffect, useState, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { L } from '@/i18n/localized'
-import type { PersonRef, StructureInstitution, StructurePortfolio } from '@/api/civic'
+import type { HoldersCoverage, PersonRef, StructureInstitution, StructurePortfolio } from '@/api/civic'
+import { HolderLine, holderBrief, PersonLink } from '@/features/people/shared'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { Theme } from '@/lib/hooks'
@@ -13,12 +14,12 @@ import { PresidentAvatar } from '../../PresidentAvatar'
 import type { MergedTerm } from '../../shared'
 import { capGroups, countLabel, groupByKind, nameOf } from './model'
 import { kindName } from '../kinds'
-import { KindBar, KindList, NewBadge } from './parts'
+import { KindBar, KindList, NewBadge, NodeHolder } from './parts'
 
 /** What a tree item needs to take part in the roving tab stop. */
 export type Rove = { active: string; onFocus(key: string): void }
 
-const NODE = 'flex h-[72px] min-w-0 flex-col justify-between rounded-lg border px-3 py-2 text-left outline-offset-2'
+const NODE = 'flex min-w-0 flex-col justify-between rounded-lg border px-3 py-2 text-left outline-offset-2'
 
 export function PresidentNode({ term, rove, onKey }: { term: MergedTerm | null; rove: Rove; onKey: (e: KeyboardEvent) => void }) {
   const { t } = useTranslation('govdetail')
@@ -36,7 +37,7 @@ export function PresidentNode({ term, rove, onKey }: { term: MergedTerm | null; 
           tabIndex={rove.active === 'president' ? 0 : -1}
           onFocus={() => rove.onFocus('president')}
           onKeyDown={onKey}
-          className={cn(NODE, 'mx-auto w-full max-w-[420px] flex-row items-center justify-start gap-3 border-line2 bg-bg3')}
+          className={cn(NODE, 'mx-auto h-[72px] w-full max-w-[420px] flex-row items-center justify-start gap-3 border-line2 bg-bg3')}
         >
           {term ? <PresidentAvatar person={term} size={40} /> : <Landmark className="size-6 shrink-0 text-ink3" aria-hidden />}
           <span className="min-w-0">
@@ -50,8 +51,14 @@ export function PresidentNode({ term, rove, onKey }: { term: MergedTerm | null; 
   )
 }
 
-export function CabinetNode({ count, pm, rove, onKey }: { count: number; pm: PersonRef | null; rove: Rove; onKey: (e: KeyboardEvent) => void }) {
+export function CabinetNode({ count, pm, holders, rove, onKey }: { count: number; pm: PersonRef | null; holders?: HoldersCoverage | null; rove: Rove; onKey: (e: KeyboardEvent) => void }) {
   const { t } = useTranslation('govdetail')
+  const { t: tp } = useTranslation('people')
+  // the Cabinet table is on the same page: this node takes you to it
+  const toTable = () => {
+    const el = document.getElementById('cabinet-table')
+    el?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' })
+  }
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -65,17 +72,25 @@ export function CabinetNode({ count, pm, rove, onKey }: { count: number; pm: Per
           data-key="cabinet"
           tabIndex={rove.active === 'cabinet' ? 0 : -1}
           onFocus={() => rove.onFocus('cabinet')}
-          onKeyDown={onKey}
-          className={cn(NODE, 'mx-auto w-full max-w-[420px] justify-center gap-0.5 border-line2 bg-bg3')}
+          onKeyDown={(e) => (holders && (e.key === 'Enter' || e.key === ' ') ? (e.preventDefault(), toTable()) : onKey(e))}
+          onClick={holders ? toTable : undefined}
+          className={cn(NODE, 'mx-auto min-h-[72px] w-full max-w-[420px] justify-center gap-0.5 border-line2 bg-bg3', holders && 'cursor-pointer hover:border-line2 hover:bg-bg4')}
         >
           <span className="t-label block">{t('orgchart.cabinet')}</span>
           <span className="block truncate text-sm font-semibold text-ink">
             <span className="t-num">{fmtInt(count)}</span> {t('word.ministries', { count })}
           </span>
           {pm && <span className="block truncate text-xs text-ink2">{t('orgchart.primeMinister', { name: pm.name })}</span>}
+          {holders && (
+            <span className="block truncate text-xs text-ink2">
+              {holders.with_holder >= holders.ministries
+                ? tp('cabinet.node.all', { count: holders.with_holder, n: fmtInt(holders.with_holder) })
+                : tp('cabinet.node.some', { named: fmtInt(holders.with_holder), without: fmtInt(holders.ministries - holders.with_holder) })}
+            </span>
+          )}
         </div>
       </TooltipTrigger>
-      <TooltipContent>{t('orgchart.constitution')}</TooltipContent>
+      <TooltipContent>{holders ? tp('cabinet.node.tip') : t('orgchart.constitution')}</TooltipContent>
     </Tooltip>
   )
 }
@@ -114,7 +129,9 @@ export function MinistryNode({
   onSheet: () => void
 }) {
   const { t } = useTranslation('govdetail')
+  const { t: tp } = useTranslation('people')
   const name = nameOf(p)
+  const brief = holderBrief(p).text
   return (
     <div
       role="treeitem"
@@ -123,7 +140,7 @@ export function MinistryNode({
       aria-posinset={index + 1}
       aria-expanded={open}
       aria-owns={open ? panelId : undefined}
-      aria-label={t('orgchart.ministryLabel', { name, items: countLabel(count) })}
+      aria-label={brief ? tp('node.label', { label: t('orgchart.ministryLabel', { name, items: countLabel(count) }), holder: brief }) : t('orgchart.ministryLabel', { name, items: countLabel(count) })}
       data-conn="m"
       data-key={p.portfolio_key}
       data-open={open}
@@ -136,7 +153,7 @@ export function MinistryNode({
       style={{ gridColumn: col }}
       className={cn(
         NODE,
-        'cursor-pointer gap-1 transition-[background-color,border-color,opacity] duration-[180ms] motion-reduce:transition-none',
+        'h-[92px] cursor-pointer gap-1 transition-[background-color,border-color,opacity] duration-[180ms] motion-reduce:transition-none',
         open ? 'border-brand bg-brand-soft' : 'border-line bg-bg2 hover:border-line2 hover:bg-bg3',
         dim && 'opacity-35',
       )}
@@ -151,6 +168,7 @@ export function MinistryNode({
         <span className="t-num shrink-0 text-xs font-semibold text-ink">{fmtInt(count)}</span>
         <KindBar items={items} theme={theme} />
       </span>
+      <NodeHolder info={p} />
     </div>
   )
 }
@@ -180,6 +198,7 @@ export function FocusPanel({
   onKey,
   onEntity,
   onMinistry,
+  coverageFrom,
 }: {
   id: string
   p: StructurePortfolio
@@ -190,9 +209,15 @@ export function FocusPanel({
   onKey: (e: KeyboardEvent) => void
   onEntity: (key: string) => void
   onMinistry: () => void
+  coverageFrom?: string | null
 }) {
   const { t } = useTranslation('govdetail')
+  const { t: tp } = useTranslation('people')
   const { groups, more } = capGroups(groupByKind(items))
+  const others = [
+    [tp('panel.deputies'), p.deputies ?? []],
+    [tp('panel.state'), p.state_ministers ?? []],
+  ] as const
   return (
     <div data-conn="panel" className="w-full">
       <Reveal>
@@ -205,6 +230,24 @@ export function FocusPanel({
               {t('orgchart.openFull')} <ArrowRight aria-hidden />
             </Button>
           </div>
+          {p.holder_state && (
+            <div className="mb-4 flex flex-col gap-2 border-b border-line pb-4">
+              <HolderLine info={{ holder_state: p.holder_state, holder: p.holder, other_holders: p.other_holders, last_holder: p.last_holder }} coverageFrom={coverageFrom} size="md" className="max-w-md" />
+              {others.map(([label, list]) =>
+                list.length > 0 ? (
+                  <p key={label} className="text-sm text-ink2">
+                    {label}:{' '}
+                    {list.map((h, i) => (
+                      <span key={h.person_key}>
+                        {i > 0 && ', '}
+                        <PersonLink person={h} short className="text-ink" />
+                      </span>
+                    ))}
+                  </p>
+                ) : null,
+              )}
+            </div>
+          )}
           <div id={id} role="group" aria-label={t('card.group', { name: nameOf(p) })} className="columns-2 gap-x-7 [column-rule:1px_solid_var(--line)] lg:columns-4">
             <KindList
               groups={groups}

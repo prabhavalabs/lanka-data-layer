@@ -33,13 +33,13 @@ export function CardsSkeleton({ n = 6 }: { n?: number }) {
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-busy aria-label={t('cards.loading')}>
       {Array.from({ length: n }, (_, i) => (
-        <Skeleton key={i} className="h-[332px] rounded-xl" />
+        <Skeleton key={i} className="h-[388px] rounded-xl" />
       ))}
     </div>
   )
 }
 
-export function Cards({ portfolios, all, q, onEntity, onMinistry }: LayoutProps) {
+export function Cards({ portfolios, all, q, onEntity, onMinistry, coverageFrom }: LayoutProps) {
   const { t } = useTranslation('govdetail')
   const [theme] = useTheme()
   const byKey = new Map(all.map((p) => [p.portfolio_key, p]))
@@ -50,7 +50,7 @@ export function Cards({ portfolios, all, q, onEntity, onMinistry }: LayoutProps)
       <div className="grid grid-cols-1 gap-x-4 gap-y-4 sm:grid-cols-2 lg:grid-cols-6" role="list" aria-label={t('count.ministries', { count: n, n: fmtInt(n) })}>
         {portfolios.map((p, i) => {
           const { card, list } = place(i, n)
-          return <MinistryCard key={`${p.doc_id}-${p.seq}`} p={p} full={byKey.get(p.portfolio_key) ?? p} q={q} theme={theme} onEntity={onEntity} onMinistry={onMinistry} className={card} listClassName={list} />
+          return <MinistryCard key={`${p.doc_id}-${p.seq}`} p={p} full={byKey.get(p.portfolio_key) ?? p} q={q} theme={theme} onEntity={onEntity} onMinistry={onMinistry} coverageFrom={coverageFrom} className={card} listClassName={list} />
         })}
       </div>
     </section>

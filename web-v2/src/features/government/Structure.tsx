@@ -11,6 +11,7 @@ import { fmtInt, fmtList } from '@/lib/format'
 import { fmtDay, GazetteStamp, StateBox, type MergedTerm } from './shared'
 import type { Layout } from './state'
 import { Cards } from './structure/Cards'
+import { CabinetTable } from './structure/CabinetTable'
 import { OrgChart } from './structure/OrgChart'
 import { SearchAnswers } from './structure/SearchAnswers'
 import { Sizes } from './structure/Sizes'
@@ -59,7 +60,8 @@ export function StructureView({ s, sample, at, layout, onLayout, onMinistry, onE
 
   // the search narrows the ministries to those whose name or institutions match; the kind filter then narrows each ministry's institutions (both apply to all three layouts)
   const shown = useMemo(() => {
-    const bySearch = needle ? s.portfolios.filter((p) => shortOf(p).toLowerCase().includes(needle) || p.institutions.some((i) => i.text.toLowerCase().includes(needle))) : s.portfolios
+    const holderHit = (p: (typeof s.portfolios)[number]) => [p.holder, ...(p.other_holders ?? [])].some((h) => !!h && h.name.toLowerCase().includes(needle))
+    const bySearch = needle ? s.portfolios.filter((p) => shortOf(p).toLowerCase().includes(needle) || holderHit(p) || p.institutions.some((i) => i.text.toLowerCase().includes(needle))) : s.portfolios
     return kinds.length ? bySearch.map((p) => ({ ...p, institutions: p.institutions.filter((i) => kinds.includes(i.kind)) })).filter((p) => p.institutions.length) : bySearch
   }, [s.portfolios, needle, kinds])
   const counts = useMemo(() => KINDS.map((k) => [k, s.portfolios.reduce((n, p) => n + p.institutions.filter((i) => i.kind === k).length, 0)] as const).filter(([, n]) => n > 0), [s.portfolios])
@@ -68,7 +70,7 @@ export function StructureView({ s, sample, at, layout, onLayout, onMinistry, onE
   const composed = (s.composed_of ?? []).filter((c) => c.kind !== 'amendment')
   const amended = (s.composed_of ?? []).filter((c) => c.kind === 'amendment')
   const base = composed.length ? composed : [{ doc_id: s.instrument.doc_id, effective_from: s.instrument.effective_from }]
-  const layoutProps: LayoutProps = { portfolios: shown, all: s.portfolios, q, kinds, at, onMinistry, onEntity, president, primeMinister }
+  const layoutProps: LayoutProps = { portfolios: shown, all: s.portfolios, q, kinds, at, onMinistry, onEntity, president, primeMinister, coverageFrom: s.holders_coverage?.from ?? null, holders: s.holders_coverage ?? null }
 
   return (
     <div className="flex flex-col gap-5">
@@ -116,7 +118,10 @@ export function StructureView({ s, sample, at, layout, onLayout, onMinistry, onE
       <SearchAnswers all={s.portfolios} ministriesShown={shown.length} q={q} kinds={kinds} at={at} theme={theme} onEntity={onEntity} onClearSearch={() => setQ('')} onClearFilters={() => setKinds([])} />
 
       {shown.length > 0 ? (
-        <Layouts layout={layout} props={layoutProps} />
+        <>
+          <Layouts layout={layout} props={layoutProps} />
+          <CabinetTable s={s} at={at} onMinistry={onMinistry} />
+        </>
       ) : needle.length < 2 ? (
         <StateBox title={t('structure.noMatchTitle')}>
           <p>{t('structure.noMatchHint')}</p>

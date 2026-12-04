@@ -65,7 +65,7 @@ function useOnScreen<T extends Element>() {
 export default function GovernmentPage() {
   const { t } = useTranslation('government')
   const lang = useLang()
-  const { at, today, view, layout, zoom, from: rawFrom, to: rawTo, m, e: entity, am: amendment, set } = useGovState()
+  const { at, today, view, layout, zoom, from: rawFrom, to: rawTo, m, e: entity, am: amendment, who, set } = useGovState()
   const compare = view === 'compare'
 
   const instruments = useQuery(instrumentsQuery())
@@ -326,6 +326,8 @@ export default function GovernmentPage() {
                 terms={terms}
                 lineage={lineage.data?.data}
                 today={today}
+                who={who}
+                onWho={(k) => set({ who: k })}
                 onAt={(d) => set({ view: null, at: d })}
                 onCompare={(f, t) => set({ view: 'compare', from: f, to: t })}
               />
@@ -344,6 +346,11 @@ export default function GovernmentPage() {
         onEntity={(k) => set({ e: k })}
         onNavigate={(k) => set({ m: k })}
         onCompare={(f, t) => set({ m: null, view: 'compare', from: f, to: t })}
+        today={today}
+        onChart={(family) => {
+          set({ m: null, view: 'time', who: family })
+          jump('ministers', 'time', false)
+        }}
       />
       <HistoryDrawer entityKey={entity} onClose={() => set({ e: null })} today={today} />
       <AmendmentDrawer docId={amendment} onClose={() => set({ am: null })} onCompare={(f, t) => set({ am: null, view: 'compare', from: f, to: t })} />

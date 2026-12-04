@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { PresidentAvatar } from './PresidentAvatar'
 import { PresidentCard } from './PresidentCard'
+import { fmtInt } from '@/lib/format'
 import { fmtDay, GazetteStamp, StateBox, verbFor, type MergedTerm } from './shared'
 
 export type EraReadoutProps = {
@@ -123,6 +124,11 @@ export function EraReadout({ at, today, structure, term, primeMinister, state, e
         />
         {sample && <span className="text-ink2">{t('readout.sample')}</span>}
       </p>
+      {structure.holders_coverage && structure.holders_coverage.ministries > 0 && (
+        <p className="t-lead col-span-2 max-w-[62ch] text-ink sm:col-span-1 sm:col-start-2">
+          <HoldersSentence cov={structure.holders_coverage} shown={shown} />
+        </p>
+      )}
       <div className="col-span-2 flex flex-wrap items-center justify-between gap-x-6 gap-y-1 sm:col-span-1 sm:col-start-2">
         <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-ink2 max-sm:flex-col max-sm:items-start">
           {term && (
@@ -159,6 +165,29 @@ export function EraReadout({ at, today, structure, term, primeMinister, state, e
         </Button>
       </div>
     </div>
+  )
+}
+
+/** One more sentence: how many ministries have a minister named in a gazette that day, and how many of those still wait for a person to check them. */
+function HoldersSentence({ cov, shown }: { cov: NonNullable<Structure['holders_coverage']>; shown: string }) {
+  const { t } = useTranslation('government')
+  if (shown < cov.from) return <span className="text-ink2">{t('readout.holders.notCovered', { date: fmtDay(cov.from) })}</span>
+  const toTable = () => document.getElementById('cabinet-table')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  return (
+    <>
+      {cov.with_holder >= cov.ministries ? (
+        t('readout.holders.all')
+      ) : (
+        <Trans
+          t={t}
+          i18nKey="readout.holders.some"
+          count={cov.ministries}
+          values={{ named: fmtInt(cov.with_holder), total: fmtInt(cov.ministries) }}
+          components={{ 2: <button type="button" onClick={toTable} className="link-draw t-num rounded-sm font-semibold" /> }}
+        />
+      )}
+      {cov.needs_review > 0 && <> {t('readout.holders.review', { count: cov.needs_review, n: fmtInt(cov.needs_review) })}</>}
+    </>
   )
 }
 
