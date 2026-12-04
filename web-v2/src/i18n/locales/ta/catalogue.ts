@@ -40,6 +40,8 @@ const catalogue: Namespace<'catalogue'> = {
     filtersCount: 'வடிகட்டிகள் · {{count}}',
     filtersTitle: 'வடிகட்டிகள்',
     filtersDescription: 'தரவுத்தொகுப்புப் பட்டியலைச் சுருக்கு',
+    filtersShow_one: '{{n}} தரவுத்தொகுப்பைக் காட்டு',
+    filtersShow_other: '{{n}} தரவுத்தொகுப்புகளைக் காட்டு',
     layout: 'அமைப்பு',
     list: 'பட்டியல்',
     grid: 'கட்டம்',

@@ -1,5 +1,5 @@
 import { CalendarDays, ListFilter, MapPin, X } from 'lucide-react'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { FILE_LANGS, type FileLang, type GazetteMeta, type PlaceOption, type SortId } from '@/api/gazettes'
 import { Badge } from '@/components/ui/badge'
@@ -8,7 +8,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Combobox, type ComboGroup } from '@/components/ui/combobox'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
+import { DetailModal } from '@/components/ui/dialog'
 import { useLang } from '@/i18n'
 import { pickLocalized, useLocalizedText } from '@/i18n/localized'
 import { fmtDate, fmtInt } from '@/lib/format'
@@ -204,57 +204,75 @@ export function SortSelect({ s, className }: { s: S; className?: string }) {
   )
 }
 
-/* ---------------- the row and the phone sheet ---------------- */
+/* ---------------- the row and the phone modal ---------------- */
 
-type FiltersProps = { s: S; places: PlaceOption[]; meta?: GazetteMeta; kindCounts: Record<string, number> }
+type FiltersProps = {
+  s: S
+  places: PlaceOption[]
+  meta?: GazetteMeta
+  kindCounts: Record<string, number>
+  /** how many gazettes the filters leave, once known: the count on the phone modal's button */
+  total?: number
+}
 
-export function Filters({ s, places, meta, kindCounts }: FiltersProps) {
+export function Filters({ s, places, meta, kindCounts, total }: FiltersProps) {
   const { t } = useTranslation('gazettes')
   const wide = useMediaQuery('(min-width: 768px)')
+  const [open, setOpen] = useState(false)
   const kindCount = s.search.kind.length
   const coverageNote = t('lang.note')
 
   if (!wide) {
     return (
       <div className="flex items-center gap-2">
-        <Sheet>
-          <SheetTrigger asChild>
-            <Button variant="outline" className="h-11 flex-1 justify-start">
-              <ListFilter /> {s.filters ? t('filtersCount', { count: s.filters }) : t('filters')}
-            </Button>
-          </SheetTrigger>
-          <SheetContent side="bottom" className="h-[85svh] max-h-[85svh]" aria-describedby={undefined}>
-            <SheetTitle className="px-5 pt-5 text-[17px] font-semibold">{t('filtersTitle')}</SheetTitle>
-            <SheetDescription className="sr-only">{t('filtersDescription')}</SheetDescription>
-            <div className="scroll-thin min-h-0 flex-1 space-y-6 overflow-x-hidden overflow-y-auto px-5 pt-4 pb-6">
-              <section aria-labelledby="gz-f-kind">
-                <h3 id="gz-f-kind" className="t-label mb-2">
-                  {t('kinds.label')}
-                </h3>
-                <KindList s={s} counts={kindCounts} />
-              </section>
-              <section aria-labelledby="gz-f-date">
-                <h3 id="gz-f-date" className="t-label mb-2">
-                  {t('date.label')}
-                </h3>
-                <DateFields s={s} />
-              </section>
-              <section aria-labelledby="gz-f-place">
-                <h3 id="gz-f-place" className="t-label mb-2">
-                  {t('place.label')}
-                </h3>
-                <PlaceFilter s={s} places={places} full />
-              </section>
-              <section aria-labelledby="gz-f-lang">
-                <h3 id="gz-f-lang" className="t-label mb-2">
-                  {t('lang.label')}
-                </h3>
-                <LangFilter s={s} meta={meta} full />
-                <p className="mt-2 text-[12.5px] leading-relaxed text-ink3">{coverageNote}</p>
-              </section>
-            </div>
-          </SheetContent>
-        </Sheet>
+        <Button variant="outline" className="h-11 flex-1 justify-start" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+          <ListFilter /> {s.filters ? t('filtersCount', { count: s.filters }) : t('filters')}
+        </Button>
+        <DetailModal
+          open={open}
+          onOpenChange={setOpen}
+          size="md"
+          title={t('filtersTitle')}
+          description={t('filtersDescription')}
+          bodyClassName="space-y-6 pt-2"
+          footerClassName="justify-between"
+          footer={
+            <>
+              <Button type="button" variant="ghost" className="h-11" disabled={!s.filters} onClick={() => s.set({ from: '', to: '', kind: [], place: '', in: '' })}>
+                {t('chips.clear')}
+              </Button>
+              <Button type="button" className="h-11" onClick={() => setOpen(false)}>
+                {total == null ? t('filtersShowAny') : t('filtersShow', { count: total, n: fmtInt(total) })}
+              </Button>
+            </>
+          }
+        >
+          <section aria-labelledby="gz-f-kind">
+            <h3 id="gz-f-kind" className="t-label mb-2">
+              {t('kinds.label')}
+            </h3>
+            <KindList s={s} counts={kindCounts} />
+          </section>
+          <section aria-labelledby="gz-f-date">
+            <h3 id="gz-f-date" className="t-label mb-2">
+              {t('date.label')}
+            </h3>
+            <DateFields s={s} />
+          </section>
+          <section aria-labelledby="gz-f-place">
+            <h3 id="gz-f-place" className="t-label mb-2">
+              {t('place.label')}
+            </h3>
+            <PlaceFilter s={s} places={places} full />
+          </section>
+          <section aria-labelledby="gz-f-lang">
+            <h3 id="gz-f-lang" className="t-label mb-2">
+              {t('lang.label')}
+            </h3>
+            <LangFilter s={s} meta={meta} full />
+            <p className="mt-2 text-[12.5px] leading-relaxed text-ink3">{coverageNote}</p>
+          </section>
+        </DetailModal>
         <SortSelect s={s} />
       </div>
     )

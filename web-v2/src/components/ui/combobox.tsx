@@ -3,7 +3,7 @@ import * as React from 'react'
 import { Button } from '@/components/ui/button'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
+import { DetailModal } from '@/components/ui/dialog'
 import { useMediaQuery } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 
@@ -58,11 +58,11 @@ type ComboboxProps<T> = {
   placeholder?: string
   emptyText?: React.ReactNode
   footer?: React.ReactNode
-  /** accessible name of the trigger, the sheet title and the search box */
+  /** accessible name of the trigger, the modal title and the search box */
   label: string
   /** the trigger's accessible name when it should include the value ("From, 27 Sep 2024"); defaults to `label` */
   triggerLabel?: string
-  /** the sheet's one-line description for assistive tech */
+  /** the modal's one-line description for assistive tech */
   description?: string
   className?: string
   triggerClassName?: string
@@ -72,7 +72,7 @@ type ComboboxProps<T> = {
 }
 
 /**
- * Popover + Command on wide screens; the same Command in a bottom sheet (80svh) below 640px, so the keyboard does not
+ * Popover + Command on wide screens; the same Command in a full-screen modal below 640px, so the keyboard does not
  * cover the list and the search box is 16px (no iOS zoom). Focus returns to the trigger on close.
  */
 export function Combobox<T>({
@@ -166,22 +166,22 @@ export function Combobox<T>({
     return (
       <div className={className}>
         {button}
-        <Sheet open={open} onOpenChange={setOpenAndReset}>
-          <SheetContent
-            side="bottom"
-            className="h-[80svh]"
-            onCloseAutoFocus={(e) => {
+        <DetailModal
+          open={open}
+          onOpenChange={setOpenAndReset}
+          title={label}
+          description={description ?? `Type to filter, then choose an option for ${label}.`}
+          headerClassName="px-4 pt-4 pb-2"
+          scroll={false}
+          contentProps={{
+            onCloseAutoFocus: (e) => {
               e.preventDefault()
               trigger.current?.focus()
-            }}
-          >
-            <div className="px-4 pt-4 pr-14 pb-2">
-              <SheetTitle className="t-h3">{label}</SheetTitle>
-              <SheetDescription className="sr-only">{description ?? `Type to filter, then choose an option for ${label}.`}</SheetDescription>
-            </div>
-            <div className="flex min-h-0 flex-1 flex-col">{list}</div>
-          </SheetContent>
-        </Sheet>
+            },
+          }}
+        >
+          <div className="flex min-h-0 flex-1 flex-col">{list}</div>
+        </DetailModal>
       </div>
     )
   }

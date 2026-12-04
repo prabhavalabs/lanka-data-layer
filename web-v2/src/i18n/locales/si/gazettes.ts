@@ -16,6 +16,9 @@ const gazettes: Namespace<'gazettes'> = {
   filtersCount: 'පෙරහන් · {{count}}',
   filtersTitle: 'ගැසට් පත්‍ර පෙරන්න',
   filtersDescription: 'වර්ගය, දිනය, ප්‍රදේශය සහ පෙළේ භාෂාව අනුව ගැසට් පත්‍ර පටු කරන්න.',
+  filtersShow_one: 'ගැසට් පත්‍ර {{n}}ක් පෙන්වන්න',
+  filtersShow_other: 'ගැසට් පත්‍ර {{n}}ක් පෙන්වන්න',
+  filtersShowAny: 'ගැසට් පත්‍ර පෙන්වන්න',
   kinds: { label: 'වර්ගය', all: 'සියලු වර්ග', some: 'වර්ගය · {{count}}', titleOnly: 'මාතෘකාව, අංකය, දිනය සහ ප්‍රදේශය පමණි' },
   kind: {
     appointments: 'පත් කිරීම් සහ අමාත්‍ය කාර්යයන්',

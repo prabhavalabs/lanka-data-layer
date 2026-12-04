@@ -88,7 +88,7 @@ export default function Gazettes() {
         <div className="sticky top-[calc(var(--nav-h)+8px)] z-30 -mx-5 bg-bg px-5 py-2 sm:static sm:mx-0 sm:bg-transparent sm:p-0">
           <SearchBar value={s.search.q || s.search.no} onSubmit={submit} onClear={() => s.set({ q: '', no: '' }, { push: true })} />
         </div>
-        <Filters s={s} places={places} meta={meta} kindCounts={kindCounts} />
+        <Filters s={s} places={places} meta={meta} kindCounts={kindCounts} total={s.searching ? first?.total : meta?.total} />
         <FilterChips chips={chips} onClear={s.clear} />
       </div>
 

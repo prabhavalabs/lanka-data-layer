@@ -16,6 +16,9 @@ const gazettes: Namespace<'gazettes'> = {
   filtersCount: 'வடிகட்டிகள் · {{count}}',
   filtersTitle: 'வர்த்தமானிகளை வடிகட்டுக',
   filtersDescription: 'வகை, திகதி, இடம், உரையின் மொழி ஆகியவற்றால் வர்த்தமானிகளைக் குறுக்குக.',
+  filtersShow_one: '{{n}} வர்த்தமானியைக் காட்டுக',
+  filtersShow_other: '{{n}} வர்த்தமானிகளைக் காட்டுக',
+  filtersShowAny: 'வர்த்தமானிகளைக் காட்டுக',
   kinds: { label: 'வகை', all: 'எல்லா வகைகளும்', some: 'வகை · {{count}}', titleOnly: 'தலைப்பு, இலக்கம், திகதி, இடம் மட்டும்' },
   kind: {
     appointments: 'நியமனங்களும் அமைச்சுப் பணிகளும்',

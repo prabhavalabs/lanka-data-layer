@@ -11,9 +11,10 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
+import { DetailModal } from '@/components/ui/dialog'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { fmtCompact, fmtDate, fmtInt } from '@/lib/format'
+import { useIsDesktop } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 
 type FacetKey = 'theme' | 'licence' | 'level' | 'publisher' | 'format'
@@ -266,6 +267,9 @@ export default function Catalogue() {
 
   const chip = (k: FacetKey, v: string) => (k === 'theme' ? labels.theme(v) : k === 'licence' ? labels.licence(v) : k === 'publisher' ? labels.publisher(v) : k === 'level' ? labels.level(v) : v)
   const facets = <Facets data={data} filters={filters} toggle={toggle} labels={labels} />
+  // the filters modal is for widths where the side column is hidden; it closes if the window grows past that
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const desktop = useIsDesktop()
 
   return (
     <div className="mx-auto max-w-[1240px] px-5 pt-28 pb-24 sm:px-8 sm:pt-32">
@@ -308,18 +312,30 @@ export default function Catalogue() {
                 className="h-10 w-full rounded-lg border border-line2 bg-bg2 pr-3 pl-9 text-[14px] text-ink outline-none placeholder:text-ink3 focus-visible:border-ink3"
               />
             </label>
-            <Sheet>
-              <SheetTrigger asChild>
-                <Button variant="outline" className="h-10 lg:hidden">
-                  <SlidersHorizontal /> {active.length ? t('toolbar.filtersCount', { count: active.length }) : t('toolbar.filters')}
-                </Button>
-              </SheetTrigger>
-              <SheetContent side="bottom" aria-describedby={undefined}>
-                <SheetTitle className="px-5 pt-5 text-[17px] font-semibold">{t('toolbar.filtersTitle')}</SheetTitle>
-                <SheetDescription className="sr-only">{t('toolbar.filtersDescription')}</SheetDescription>
-                <div className="scroll-thin overflow-x-hidden overflow-y-auto px-5 pt-4 pb-6">{facets}</div>
-              </SheetContent>
-            </Sheet>
+            <Button variant="outline" className="h-10 lg:hidden" aria-haspopup="dialog" onClick={() => setFiltersOpen(true)}>
+              <SlidersHorizontal /> {active.length ? t('toolbar.filtersCount', { count: active.length }) : t('toolbar.filters')}
+            </Button>
+            <DetailModal
+              open={filtersOpen && !desktop}
+              onOpenChange={setFiltersOpen}
+              size="sm"
+              title={t('toolbar.filtersTitle')}
+              description={t('toolbar.filtersDescription')}
+              bodyClassName="pt-2"
+              footerClassName="justify-between"
+              footer={
+                <>
+                  <Button type="button" variant="ghost" className="h-11 sm:h-9" disabled={!active.length} onClick={() => setFilters(EMPTY)}>
+                    {t('summary.clearAll')}
+                  </Button>
+                  <Button type="button" className="h-11 sm:h-9" onClick={() => setFiltersOpen(false)}>
+                    {t('toolbar.filtersShow', { count: rows.length, n: fmtInt(rows.length) })}
+                  </Button>
+                </>
+              }
+            >
+              {facets}
+            </DetailModal>
             <ToggleGroup type="single" value={view} onValueChange={(v) => v && setParam('view', v === 'grid' ? 'grid' : null)} aria-label={t('toolbar.layout')} className="h-10 w-[84px] shrink-0">
               <ToggleGroupItem value="list" aria-label={t('toolbar.list')} title={t('toolbar.list')}>
                 <List />
