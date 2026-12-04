@@ -15,14 +15,33 @@
 ARG RUST_IMAGE=rust:1.94-slim-trixie
 ARG RUNTIME_IMAGE=debian:trixie-slim
 
-FROM ${RUST_IMAGE} AS build
+# Dependencies are compiled in a layer of their own (cargo-chef), because the
+# CI cache (buildx type=gha) keeps layers but not cache-mount contents; see
+# the comment above the `chef` stage in Dockerfile.
+FROM ${RUST_IMAGE} AS chef
+ARG CARGO_CHEF_VERSION=0.1.77
+RUN --mount=type=cache,id=lanka-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=lanka-cargo-git,target=/usr/local/cargo/git,sharing=locked \
+    cargo install cargo-chef --locked --version "${CARGO_CHEF_VERSION}"
 WORKDIR /src
+
+FROM chef AS planner
 COPY . .
-RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
-    --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
-    --mount=type=cache,target=/src/target-tools,sharing=locked \
-    CARGO_TARGET_DIR=/src/target-tools cargo build --release --locked -p lanka-extractd \
- && install -D -m 0755 /src/target-tools/release/lanka-extractd /out/lanka-extractd
+RUN cargo chef prepare --recipe-path recipe.json
+
+FROM chef AS build
+ARG CARGO_BUILD_JOBS=3
+ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
+COPY --from=planner /src/recipe.json recipe.json
+RUN --mount=type=cache,id=lanka-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=lanka-cargo-git,target=/usr/local/cargo/git,sharing=locked \
+    cargo chef cook --release --locked -p lanka-extractd --recipe-path recipe.json
+COPY . .
+RUN --mount=type=cache,id=lanka-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=lanka-cargo-git,target=/usr/local/cargo/git,sharing=locked \
+    find . -path ./target -prune -o -type f \( -name '*.rs' -o -name Cargo.toml \) -exec touch {} + \
+ && cargo build --release --locked -p lanka-extractd \
+ && install -D -m 0755 target/release/lanka-extractd /out/lanka-extractd
 
 FROM ${RUNTIME_IMAGE}
 ARG GIT_REV=unknown

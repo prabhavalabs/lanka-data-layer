@@ -2,7 +2,7 @@
 # infra/v2/deploy.sh <tag> — blue/green deploy of the v2 engine on the host
 # (07 §2, §7). Run on the VPS from the repository checkout:
 #
-#   infra/v2/deploy.sh <tag>          # image ghcr.io/prabhavalabs/lanka:<tag>
+#   infra/v2/deploy.sh <tag>          # images ghcr.io/prabhavalabs/lanka{,-worker,-tools}:<tag>
 #   LANKA_IMAGE=lanka:dev infra/v2/deploy.sh local   # a locally built image
 #
 # The worker runs from its own image (Dockerfile target `worker`, with git and
@@ -28,7 +28,8 @@ export ENV_FILE
 source "$HERE/compose.sh"
 STATE_DIR=${STATE_DIR:-/etc/lanka}
 NGINX_UPSTREAM=${NGINX_UPSTREAM:-/etc/nginx/lanka-v2-upstream.conf}
-export LANKA_IMAGE=${LANKA_IMAGE:-ghcr.io/prabhavalabs/lanka:${TAG}}
+GHCR=${GHCR:-ghcr.io/prabhavalabs}
+export LANKA_IMAGE=${LANKA_IMAGE:-$GHCR/lanka:${TAG}}
 export LANKA_WORKER_IMAGE=${LANKA_WORKER_IMAGE:-${LANKA_IMAGE/lanka:/lanka-worker:}}
 export LANKA_TOOLS_IMAGE=${LANKA_TOOLS_IMAGE:-${LANKA_IMAGE/lanka:/lanka-tools:}}
 export LANKA_GIT_REV=${LANKA_GIT_REV:-$TAG}
@@ -44,6 +45,7 @@ fi
 
 echo "==> image $LANKA_IMAGE, worker $LANKA_WORKER_IMAGE (active: $ACTIVE → $NEXT on 127.0.0.1:$NEXT_PORT)"
 if [[ $LANKA_IMAGE == */* ]]; then
+  registry_auth
   compose pull migrate "$NEXT_SVC" worker tools
 fi
 
@@ -54,7 +56,7 @@ echo "==> migrate"
 compose run --rm --no-deps migrate
 
 echo "==> start $NEXT_SVC"
-compose up -d --no-deps --force-recreate "$NEXT_SVC"
+compose up -d --no-deps --no-build --force-recreate "$NEXT_SVC"
 curl -fsS --retry 30 --retry-all-errors --retry-delay 2 "http://127.0.0.1:$NEXT_PORT/v2/health" >/dev/null
 echo "    $NEXT_SVC healthy"
 
@@ -73,9 +75,9 @@ mkdir -p "$STATE_DIR"
 echo "$NEXT" >"$STATE_DIR/serve-colour"
 
 echo "==> document sandbox (tools) up to date"
-compose up -d --no-deps tools
+compose up -d --no-deps --no-build tools
 
 echo "==> recreate worker"
-compose up -d --no-deps --force-recreate worker
+compose up -d --no-deps --no-build --force-recreate worker
 
 echo "==> deploy OK: $LANKA_IMAGE serving on $NEXT ($NEXT_PORT)"

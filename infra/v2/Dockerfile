@@ -31,24 +31,49 @@ ARG GH_VERSION=2.103.3
 ARG GH_SHA256_AMD64=4c806978ffce1cec70853302a56d70ac6da4f19bae7adca4e1a8ab00633dd91d
 ARG GH_SHA256_ARM64=ee32df2323c8847f5fac6cb6b4b69ca75828e9329a8f22f677021f7b3306ce63
 
-FROM ${RUST_IMAGE} AS build
-# The production host is shared with other projects: cap the compile's
-# parallelism so a deploy-time build cannot starve them (override with
-# --build-arg CARGO_BUILD_JOBS=n; 0 would mean "all cores", so use a number).
+# ── dependency caching (cargo-chef) ──────────────────────────────────────────
+# CI builds these images on GitHub-hosted runners and caches them with the
+# buildx `type=gha` exporter, which exports image LAYERS only, never
+# `RUN --mount=type=cache` contents. So the dependency compile is made a
+# layer of its own: `cargo chef prepare` reduces the workspace to a recipe
+# (manifests + lockfile), `cargo chef cook` compiles every dependency from
+# that recipe alone, and the layer is reused for as long as the recipe is
+# unchanged (i.e. until Cargo.lock or a manifest changes). Only the
+# workspace crates are compiled on a normal run.
+FROM ${RUST_IMAGE} AS chef
+ARG CARGO_CHEF_VERSION=0.1.77
+# The cache mount ids are lanka's own so that `docker builder prune` can be
+# limited to them (infra/deploy.sh, 07-operations.md section 9.10).
+RUN --mount=type=cache,id=lanka-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=lanka-cargo-git,target=/usr/local/cargo/git,sharing=locked \
+    cargo install cargo-chef --locked --version "${CARGO_CHEF_VERSION}"
+WORKDIR /src
+
+FROM chef AS planner
+COPY . .
+RUN cargo chef prepare --recipe-path recipe.json
+
+FROM chef AS build
+# Builds run on CI runners (4 vCPU) and, as an emergency, on the production
+# host, which is shared with other projects: cap the compile's parallelism
+# (override with --build-arg CARGO_BUILD_JOBS=n; 0 would mean "all cores").
 ARG CARGO_BUILD_JOBS=3
 ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
 # openssl-sys (reqwest native-tls) links the system libssl3 at build time.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends pkg-config libssl-dev \
  && rm -rf /var/lib/apt/lists/*
-WORKDIR /src
+COPY --from=planner /src/recipe.json recipe.json
+RUN --mount=type=cache,id=lanka-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=lanka-cargo-git,target=/usr/local/cargo/git,sharing=locked \
+    cargo chef cook --release --locked -p lanka-cli --recipe-path recipe.json
 COPY . .
-# Registry and target caches survive between builds; the binary is copied
-# out of the cache mount so the final stage can see it.
-RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
-    --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
-    --mount=type=cache,target=/src/target,sharing=locked \
-    cargo build --release --locked -p lanka-cli \
+# touch: the real sources must be newer than the dummy ones the cook step
+# compiled, or cargo would reuse the stub build of a workspace crate.
+RUN --mount=type=cache,id=lanka-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=lanka-cargo-git,target=/usr/local/cargo/git,sharing=locked \
+    find . -path ./target -prune -o -type f \( -name '*.rs' -o -name Cargo.toml \) -exec touch {} + \
+ && cargo build --release --locked -p lanka-cli \
  && install -D -m 0755 target/release/lanka /out/lanka
 
 FROM ${WORKER_BASE_IMAGE} AS worker

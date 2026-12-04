@@ -5,6 +5,7 @@
 #
 #   bash infra/deploy.sh            # origin/main
 #   bash infra/deploy.sh <sha>      # a specific commit (this is the rollback)
+#   LANKA_BUILD_LOCAL=1 bash infra/deploy.sh [ref]   # EMERGENCY: build on this host
 #
 # Steps:
 #   1. reset the checkout to origin/<branch> (or the given commit)
@@ -12,10 +13,17 @@
 #      (v1 -> web-dist, v2 -> web-v2-dist)
 #   3. rebuild and restart the v1 API (127.0.0.1:8600)
 #   4. v2, only when /etc/lanka/v2.env exists (infra/v2/bootstrap.sh makes it):
-#      install the nginx include files, build the lanka, lanka-worker and
-#      lanka-tools images tagged with the commit, and run
-#      infra/v2/deploy.sh local (migrate, blue/green switch, worker restart)
+#      pull ghcr.io/prabhavalabs/{lanka,lanka-worker,lanka-tools}:<12-char sha>
+#      (built and pushed by the `images` job of the GitHub workflow, which the
+#      deploy job waits for; nothing is compiled here), install the nginx
+#      include files, and run infra/v2/deploy.sh (migrate, blue/green switch,
+#      worker restart). The pull happens BEFORE anything is changed, so a
+#      commit without images stops the deploy early.
 #   5. keep the 3 newest images of each v2 repository
+#
+# LANKA_BUILD_LOCAL=1 is the emergency fallback for when GHCR or the images
+# job is unavailable: it builds lanka:<sha>, lanka-worker:<sha> and
+# lanka-tools:<sha> on this host as before. It is never chosen automatically.
 #
 # Deploys CODE only: data (the database, the store) is never touched here
 # (see infra/README.md and docs/architecture-v2/07-operations.md).
@@ -28,6 +36,14 @@ REPO_DIR=${REPO_DIR:-/opt/lanka-data-layer}
 V2_ENV=${V2_ENV:-/etc/lanka/v2.env}
 NGINX_DIR=${NGINX_DIR:-/etc/nginx}
 KEEP_IMAGES=${KEEP_IMAGES:-3}
+GHCR=${GHCR:-ghcr.io/prabhavalabs}
+BUILD_LOCAL=${LANKA_BUILD_LOCAL:-0}
+# BuildKit cache records that belong to lanka's own builds: the cargo-chef
+# and cargo steps (-p lanka-cli, -p lanka-extractd) and the cache mounts with
+# the explicit ids lanka-cargo-registry and lanka-cargo-git. `docker builder
+# prune` is host-wide; this regex (a `description~=` filter) is what keeps a
+# prune to these records. Never prune the cache without it.
+LANKA_CACHE_RE='(lanka-cli|lanka-extractd|lanka-cargo-)'
 
 log() { printf '==> %s\n' "$*"; }
 # v2_env NAME DEFAULT: a value from the v2 env file (never printed).
@@ -97,9 +113,36 @@ build_image() {
     log "image $repo:$tag exists"
     return 0
   fi
-  log "building $repo:$tag (BuildKit cache, 3 cargo jobs)"
+  log "building $repo:$tag LOCALLY (emergency path, 3 cargo jobs)"
   DOCKER_BUILDKIT=1 docker build -f "$dockerfile" -t "$repo:$tag" \
     --build-arg "GIT_REV=$tag" --build-arg CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-3}" "$@" engine
+}
+
+# pull_images SHA: fetch the three images CI pushed. Fails early (nothing has
+# been changed yet) when one is missing, with the way out spelled out.
+pull_images() (
+  local sha=$1 name
+  # shellcheck source=v2/compose.sh
+  ENV_FILE=$V2_ENV source "$REPO_DIR/infra/v2/compose.sh"
+  registry_auth
+  for name in lanka lanka-worker lanka-tools; do
+    log "pulling $GHCR/$name:$sha"
+    if ! docker pull -q "$GHCR/$name:$sha" >/dev/null; then
+      log "cannot pull $GHCR/$name:$sha. Either the images job for this commit has not finished (or failed),"
+      log "or this host may not read the package (see docs/architecture-v2/07-operations.md 9.5)."
+      log "Emergency only: LANKA_BUILD_LOCAL=1 bash infra/deploy.sh $sha builds on this host."
+      exit 1
+    fi
+  done
+)
+
+# prune_lanka_cache [UNTIL]: remove lanka's BuildKit cache records (see
+# LANKA_CACHE_RE), only those, optionally only ones older than UNTIL (24h,
+# 168h ...). Other projects' cache on this shared host is never matched.
+prune_lanka_cache() {
+  local args=(-f --filter "description~=$LANKA_CACHE_RE")
+  [[ -z ${1:-} ]] || args+=(--filter "until=$1")
+  docker builder prune "${args[@]}" >/dev/null 2>&1 || true
 }
 
 # prune_images REPO: keep the newest KEEP_IMAGES tags (docker lists newest
@@ -114,13 +157,19 @@ deploy_v2() {
   local sha=$1
   sync_nginx
 
-  build_image lanka "$sha" infra/v2/Dockerfile --target serve
-  build_image lanka-worker "$sha" infra/v2/Dockerfile --target worker
-  build_image lanka-tools "$sha" infra/v2/tools.Dockerfile
-
-  log "v2: migrate and blue/green switch"
-  LANKA_IMAGE=lanka:$sha LANKA_WORKER_IMAGE=lanka-worker:$sha LANKA_TOOLS_IMAGE=lanka-tools:$sha \
-    LANKA_GIT_REV=$sha ENV_FILE=$V2_ENV bash infra/v2/deploy.sh local
+  if [[ $BUILD_LOCAL == 1 ]]; then
+    log "LANKA_BUILD_LOCAL=1: building the images on this host (emergency path)"
+    build_image lanka "$sha" infra/v2/Dockerfile --target serve
+    build_image lanka-worker "$sha" infra/v2/Dockerfile --target worker
+    build_image lanka-tools "$sha" infra/v2/tools.Dockerfile
+    log "v2: migrate and blue/green switch (local images)"
+    LANKA_IMAGE=lanka:$sha LANKA_WORKER_IMAGE=lanka-worker:$sha LANKA_TOOLS_IMAGE=lanka-tools:$sha \
+      LANKA_GIT_REV=$sha ENV_FILE=$V2_ENV bash infra/v2/deploy.sh local
+  else
+    log "v2: migrate and blue/green switch (images from $GHCR)"
+    LANKA_IMAGE=$GHCR/lanka:$sha LANKA_WORKER_IMAGE=$GHCR/lanka-worker:$sha LANKA_TOOLS_IMAGE=$GHCR/lanka-tools:$sha \
+      LANKA_GIT_REV=$sha ENV_FILE=$V2_ENV bash infra/v2/deploy.sh "$sha"
+  fi
 
   local colour port
   colour=$(cat /etc/lanka/serve-colour 2>/dev/null || echo blue)
@@ -128,10 +177,11 @@ deploy_v2() {
   log "v2 health ($colour, 127.0.0.1:$port)"
   curl -fsS --retry 15 --retry-all-errors --retry-delay 2 "http://127.0.0.1:$port/v2/health" >/dev/null
 
-  for repo in lanka lanka-worker lanka-tools; do prune_images "$repo"; done
-  # build cache: keep a bounded amount (the cargo registry and target caches
-  # make the next build incremental)
-  docker builder prune -f --keep-storage 10GB >/dev/null 2>&1 || true
+  for repo in "$GHCR/lanka" "$GHCR/lanka-worker" "$GHCR/lanka-tools" lanka lanka-worker lanka-tools; do prune_images "$repo"; done
+  # Nothing is compiled on this host any more, so a routine deploy leaves no
+  # build cache. After an emergency local build keep a week of lanka's own
+  # cache for the next one and drop the rest; only lanka's records match.
+  if [[ $BUILD_LOCAL == 1 ]]; then prune_lanka_cache 168h; fi
 }
 
 main() {
@@ -148,6 +198,9 @@ main() {
   fi
   local sha
   sha=$(git rev-parse --short=12 HEAD)
+
+  # v2 images first: when they are missing nothing on the host has been changed
+  if [[ -f $V2_ENV && $BUILD_LOCAL != 1 ]]; then pull_images "$sha" || exit 1; fi
 
   log "Building web bundles (throwaway node container)"
   docker run --rm \
