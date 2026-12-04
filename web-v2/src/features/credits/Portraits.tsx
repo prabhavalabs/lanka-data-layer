@@ -1,6 +1,7 @@
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { ExternalLink } from 'lucide-react'
 import { useMemo } from 'react'
+import { useTranslation } from 'react-i18next'
 import { erasQuery, personQuery, portraitSrc, presidentsQuery, type Portrait } from '@/api/civic'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -54,23 +55,24 @@ function Face({ row }: { row: PortraitRow }) {
 }
 
 export function Portraits({ q, rows, loading, error, sample, withoutPortrait }: { q: string } & ReturnType<typeof usePortraitRows>) {
+  const { t } = useTranslation('credits')
   const shown = rows.filter((r) => matches(q, r.name, r.portrait.artist, r.portrait.licence))
   if (loading) return <Skeleton className="h-72 w-full rounded-xl" />
-  if (error && !rows.length) return <p className="surface p-5 text-[14px] text-ink2">The portrait credits are read from the live record, which cannot be reached right now. Try again shortly.</p>
-  if (!shown.length) return <p className="surface p-5 text-[14px] text-ink2">No portrait matches “{q}”.</p>
+  if (error && !rows.length) return <p className="surface p-5 text-[14px] text-ink2">{t('portraits.error')}</p>
+  if (!shown.length) return <p className="surface p-5 text-[14px] text-ink2">{t('portraits.none', { query: q })}</p>
   return (
     <div className="overflow-hidden rounded-xl border border-line bg-bg2">
       {sample && (
         <div className="border-b border-line px-4 py-2.5 text-[12.5px] text-ink3">
-          <SampleMark className="mr-2" /> The live record is not reachable, so these rows are bundled sample values.
+          <SampleMark className="mr-2" /> {t('portraits.sample')}
         </div>
       )}
-      <div role="table" aria-label="Portrait credits" className="text-[13.5px]">
+      <div role="table" aria-label={t('portraits.tableLabel')} className="text-[13.5px]">
         <div role="row" className="t-label hidden grid-cols-[minmax(0,1.1fr)_minmax(0,1.7fr)_minmax(0,1fr)_88px] gap-4 border-b border-line bg-bg3/40 px-4 py-2.5 sm:grid">
-          <span role="columnheader">Person</span>
-          <span role="columnheader">Artist or photographer</span>
-          <span role="columnheader">Licence</span>
-          <span role="columnheader">Source</span>
+          <span role="columnheader">{t('portraits.person')}</span>
+          <span role="columnheader">{t('portraits.artist')}</span>
+          <span role="columnheader">{t('portraits.licence')}</span>
+          <span role="columnheader">{t('portraits.source')}</span>
         </div>
         {shown.map((r) => (
           <div key={r.key} role="row" className="grid grid-cols-[40px_minmax(0,1fr)] items-start gap-x-3 gap-y-2 border-b border-line px-4 py-3.5 last:border-0 sm:grid-cols-[minmax(0,1.1fr)_minmax(0,1.7fr)_minmax(0,1fr)_88px] sm:items-center sm:gap-x-4">
@@ -79,7 +81,7 @@ export function Portraits({ q, rows, loading, error, sample, withoutPortrait }: 
               <span className="min-w-0 self-center font-medium text-ink [overflow-wrap:anywhere]">{r.name}</span>
             </div>
             <div role="cell" className="col-start-2 min-w-0 text-ink2 [overflow-wrap:anywhere] sm:col-start-auto">
-              <span className="t-label mr-1.5 sm:hidden">Artist</span>
+              <span className="t-label mr-1.5 sm:hidden">{t('portraits.artistShort')}</span>
               {r.portrait.artist}
             </div>
             <div role="cell" className="col-start-2 min-w-0 sm:col-start-auto">
@@ -90,17 +92,17 @@ export function Portraits({ q, rows, loading, error, sample, withoutPortrait }: 
             <div role="cell" className="col-start-2 sm:col-start-auto">
               {r.portrait.source_url ? (
                 <a href={r.portrait.source_url} target="_blank" rel="noreferrer noopener" className="link-draw inline-flex items-center gap-1.5 text-[13px] font-medium text-ink">
-                  Source <ExternalLink className="size-3.5 text-ink3" />
-                  <span className="sr-only">for the portrait of {r.name} (opens in a new tab)</span>
+                  {t('portraits.source')} <ExternalLink className="size-3.5 text-ink3" />
+                  <span className="sr-only">{t('portraits.sourceFor', { name: r.name })}</span>
                 </a>
               ) : (
-                <span className="text-ink3">n/a</span>
+                <span className="text-ink3">{t('portraits.na')}</span>
               )}
             </div>
           </div>
         ))}
       </div>
-      {withoutPortrait > 0 && !q && <p className="border-t border-line px-4 py-3 text-[12.5px] text-ink3">{withoutPortrait} {withoutPortrait === 1 ? 'person has' : 'people have'} no portrait under a licence we can credit, so the site shows initials instead.</p>}
+      {withoutPortrait > 0 && !q && <p className="border-t border-line px-4 py-3 text-[12.5px] text-ink3">{t('portraits.without', { count: withoutPortrait })}</p>}
     </div>
   )
 }

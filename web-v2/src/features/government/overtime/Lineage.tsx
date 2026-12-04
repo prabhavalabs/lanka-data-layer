@@ -1,22 +1,27 @@
 // "Where did a ministry come from?": one column per full list, ribbons for the institutions that carried over (design spec 8.3).
 import { Popover as PopoverPrimitive } from 'radix-ui'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Trans, useTranslation } from 'react-i18next'
 import type { Lineage as LineageData, LineageRelation } from '@/api/civic'
 import { SampleMark } from '@/components/common/bits'
 import { Button } from '@/components/ui/button'
 import { Combobox, type ComboGroup } from '@/components/ui/combobox'
 import { PanArea } from '@/components/ui/pan-area'
 import { PopoverContent } from '@/components/ui/popover'
+import { L } from '@/i18n/localized'
+import { fmtInt } from '@/lib/format'
 import { useMediaQuery, useTheme } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 import { PresidentAvatar } from '../PresidentAvatar'
+import { joinNodes } from '../compare/joinNodes'
 import { fmtDay, GazetteStamp, presidentAt, Question, StateBox, type MergedTerm } from '../shared'
 import { COL_W, layoutLineage, NODE_W, trace, type LRibbon } from './lineageLayout'
 import { MinistryPath } from './MinistryPath'
 
 const HEAD_H = 64
 const PAD_B = 16
-const RELATION: Record<LineageRelation, string> = { same: 'Same ministry', renamed: 'Renamed', successor: 'Successor', moved: 'Institutions moved' }
+// i18n-used: govdetail:lineage.relation.
+const RELATIONS: readonly LineageRelation[] = ['same', 'renamed', 'successor', 'moved']
 
 type Props = {
   lineage: LineageData | undefined
@@ -29,6 +34,7 @@ type Props = {
 }
 
 export function LineageBlock({ lineage, sample, loading, terms, onAt, onCompare }: Props) {
+  const { t } = useTranslation('govdetail')
   const phone = useMediaQuery('(max-width: 639.98px)')
   const [theme] = useTheme()
   const dark = theme === 'dark'
@@ -97,20 +103,20 @@ export function LineageBlock({ lineage, sample, loading, terms, onAt, onCompare 
       layout
         ? [...layout.columns].reverse().map((c) => ({
             key: c.doc_id,
-            heading: `${fmtDay(c.effective_from)} · Gazette ${c.number}`,
+            heading: t('lineage.groupHeading', { date: fmtDay(c.effective_from), number: c.number }),
             items: [...c.portfolios]
               .sort((a, b) => a.short_title.localeCompare(b.short_title))
               .map((p) => ({ value: `${c.doc_id}|${p.portfolio_key}`, keywords: [p.short_title, c.number, fmtDay(c.effective_from), c.effective_from.slice(0, 4)], data: { id: `${c.doc_id}|${p.portfolio_key}` } })),
           }))
         : [],
-    [layout],
+    [layout, t],
   )
 
-  const title = 'Where did a ministry come from?'
+  const title = t('lineage.title')
   const note = (
     <>
-      {phone ? 'Pick a ministry to see what it was called, and what it gained or lost, at each full list.' : 'One column per full list. Follow a band to see a ministry keep, lose or gain institutions.'}{' '}
-      {sample && <SampleMark title="The live record does not serve the family tree yet: these are bundled sample values, based on the real gazettes" />}
+      {phone ? t('lineage.notePhone') : t('lineage.noteWide')}{' '}
+      {sample && <SampleMark title={t('lineage.sample')} />}
     </>
   )
 
@@ -119,9 +125,9 @@ export function LineageBlock({ lineage, sample, loading, terms, onAt, onCompare 
       <section aria-labelledby="lineage-h" className="flex flex-col gap-4">
         <Question id="lineage-h" title={title} note={note} />
         {loading ? (
-          <div className="h-[560px] animate-pulse rounded-2xl bg-bg3" aria-busy aria-label="Loading the ministry family tree" />
+          <div className="h-[560px] animate-pulse rounded-2xl bg-bg3" aria-busy aria-label={t('lineage.loading')} />
         ) : (
-          <StateBox title="The ministry family tree is being built">It will show how each ministry was renamed, merged and split from one full list to the next.</StateBox>
+          <StateBox title={t('lineage.buildingTitle')}>{t('lineage.buildingBody')}</StateBox>
         )}
       </section>
     )
@@ -137,28 +143,30 @@ export function LineageBlock({ lineage, sample, loading, terms, onAt, onCompare 
   const picker = (
     <div className="flex w-full items-center gap-2 sm:w-auto">
       <Combobox
-        label="Follow a ministry"
-        description="Choose a ministry in any full list to follow where it came from and what it became."
+        label={t('lineage.follow')}
+        description={t('lineage.followHelp')}
         value={followed}
         onChange={(it) => setFollowed(it.data.id)}
         groups={groups}
-        placeholder="Search ministries"
-        emptyText="No ministry matches."
+        placeholder={t('lineage.search')}
+        emptyText={t('lineage.empty')}
         className="min-w-0 flex-1 sm:w-[340px] sm:flex-none"
         renderItem={(it) => {
           const n = layout.byId.get(it.data.id)
           return (
             <span className="flex min-w-0 items-baseline justify-between gap-3">
-              <span className="truncate">{n?.title}</span>
-              <span className="t-num shrink-0 text-xs text-ink3">{n?.institutions}</span>
+              <span className="truncate">
+                <L v={n?.title} marker={false} />
+              </span>
+              <span className="t-num shrink-0 text-xs text-ink3">{n ? fmtInt(n.institutions) : ''}</span>
             </span>
           )
         }}
-        renderValue={() => (followedNode ? <span className="truncate">{followedNode.title} <span className="text-ink3">· {yearOf(followedNode.doc_id)}</span></span> : <span className="text-ink2">Follow a ministry</span>)}
+        renderValue={() => (followedNode ? <span className="truncate"><L v={followedNode.title} marker={false} /> <span className="text-ink3">· {yearOf(followedNode.doc_id)}</span></span> : <span className="text-ink2">{t('lineage.follow')}</span>)}
       />
       {followed && (
         <Button variant="ghost" size="sm" onClick={() => setFollowed(null)}>
-          Clear
+          {t('lineage.clear')}
         </Button>
       )}
     </div>
@@ -190,18 +198,19 @@ export function LineageBlock({ lineage, sample, loading, terms, onAt, onCompare 
 
   // full lists that another full list replaced within 30 days are not columns: say so, so the missing list is not a surprise
   const interim = lineage?.interim ?? []
-  const days = (n: number) => `${n} ${n === 1 ? 'day' : 'days'}`
+  const days = (n: number) => t('count.days', { count: n, n: fmtInt(n) })
   const interimNote = interim.length ? (
     <p className="text-xs text-ink2">
-      Leaves out{' '}
-      {interim.map((x, i) => (
-        <span key={x.doc_id}>
-          {i > 0 && (i === interim.length - 1 ? ' and ' : ', ')}
-          <GazetteStamp docId={x.doc_id} number={x.number} variant="inline" label={x.number} className="t-num font-medium" />
-          {interim.length === 1 ? `, an interim list in force ${days(x.days_in_force)}` : ` (${days(x.days_in_force)})`}
-        </span>
-      ))}
-      {interim.length === 1 ? '.' : ', interim lists that another full list replaced within 30 days.'}
+      {t('lineage.interimLead')}{' '}
+      {joinNodes(
+        interim.map((x) => (
+          <span key={x.doc_id}>
+            <GazetteStamp docId={x.doc_id} number={x.number} variant="inline" label={x.number} className="t-num font-medium" />
+            {interim.length > 1 && t('lineage.interimItem', { days: days(x.days_in_force) })}
+          </span>
+        )),
+      )}
+      {interim.length === 1 ? t('lineage.interimOne', { days: days(interim[0].days_in_force) }) : t('lineage.interimEnd')}
     </p>
   ) : null
 
@@ -223,21 +232,27 @@ export function LineageBlock({ lineage, sample, loading, terms, onAt, onCompare 
             {followedNode && line ? (
               <span>
                 {line.firstId === followedNode.id ? (
-                  <>
-                    Following <strong className="font-semibold text-ink">{followedNode.title}</strong> ({yearOf(followedNode.doc_id)}).
-                  </>
+                  <Trans
+                    t={t}
+                    i18nKey="lineage.following"
+                    values={{ name: followedNode.title, year: yearOf(followedNode.doc_id) }}
+                    components={{ 0: <strong className="font-semibold text-ink" /> }}
+                  />
                 ) : (
-                  <>
-                    Following <strong className="font-semibold text-ink">{followedNode.title}</strong> back to <strong className="font-semibold text-ink">{nodeOf(line.firstId)?.title}</strong> ({fmtDay(colDate(line.firstDoc))}).
-                  </>
+                  <Trans
+                    t={t}
+                    i18nKey="lineage.followingBack"
+                    values={{ name: followedNode.title, first: nodeOf(line.firstId)?.title ?? '', date: fmtDay(colDate(line.firstDoc)) }}
+                    components={{ 0: <strong className="font-semibold text-ink" /> }}
+                  />
                 )}
-                {line.firstDoc !== layout.columns[0]?.doc_id && ' The record does not link it further back yet.'}
+                {line.firstDoc !== layout.columns[0]?.doc_id && ` ${t('lineage.noFurther')}`}
               </span>
             ) : (
-              <span className="rounded-full bg-bg3 px-2.5 py-1">Pick a ministry to follow it across the years.</span>
+              <span className="rounded-full bg-bg3 px-2.5 py-1">{t('lineage.pickPrompt')}</span>
             )}
           </div>
-          <PanArea label="Ministry family tree, one column per full list" viewportRef={scroller} step={layout.colW} fadeSize={12}>
+          <PanArea label={t('lineage.pan')} viewportRef={scroller} step={layout.colW} fadeSize={12}>
             <div ref={stage} className="relative" style={{ width: layout.width, height: HEAD_H + layout.height + PAD_B }}>
               {layout.columns.map((c, ci) => {
                 const t = (c.head_of_state_key && terms.find((x) => x.person_key === c.head_of_state_key)) || presidentAt(terms, c.effective_from)
@@ -274,7 +289,7 @@ export function LineageBlock({ lineage, sample, loading, terms, onAt, onCompare 
                           ? {
                               tabIndex: 0,
                               role: 'button',
-                              'aria-label': `${r.n} institutions carried from ${r.from.title} (${yearOf(r.from.doc_id)}) to ${r.to.title} (${yearOf(r.to.doc_id)}). Press Enter for details.`,
+                              'aria-label': t('lineage.ribbonLabel', { items: t('count.institutions', { count: r.n, n: fmtInt(r.n) }), from: r.from.title, fromYear: yearOf(r.from.doc_id), to: r.to.title, toYear: yearOf(r.to.doc_id) }),
                               onKeyDown: (e: React.KeyboardEvent) => {
                                 if (e.key === 'Enter' || e.key === ' ') {
                                   e.preventDefault()
@@ -301,7 +316,7 @@ export function LineageBlock({ lineage, sample, loading, terms, onAt, onCompare 
                       tabIndex={n.id === roveId ? 0 : -1}
                       title={n.title}
                       aria-pressed={sel}
-                      aria-label={`${n.title}, ${n.institutions} institutions, ${fmtDay(colDate(n.doc_id))}. Press Enter to follow it.`}
+                      aria-label={t('lineage.nodeLabel', { name: n.title, items: t('count.institutions', { count: n.institutions, n: fmtInt(n.institutions) }), date: fmtDay(colDate(n.doc_id)) })}
                       className="group/node absolute z-10 cursor-pointer rounded-[2px] outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-1 focus-visible:ring-offset-bg2"
                       style={{ left: n.x, top: HEAD_H + n.y, width: NODE_W + 6, height: n.h }}
                       onMouseEnter={() => setHover(n.id)}
@@ -332,10 +347,15 @@ export function LineageBlock({ lineage, sample, loading, terms, onAt, onCompare 
                 {pop && (
                   <PopoverContent className="w-72 max-w-[calc(100vw-24px)]">
                     <p className="text-sm text-ink">
-                      <span className="t-num font-semibold">{pop.r.n}</span> {pop.r.n === 1 ? 'institution' : 'institutions'} carried from <strong className="font-semibold">{pop.r.from.title}</strong> ({yearOf(pop.r.from.doc_id)}) to{' '}
-                      <strong className="font-semibold">{pop.r.to.title}</strong> ({yearOf(pop.r.to.doc_id)})
+                      <Trans
+                        t={t}
+                        i18nKey="lineage.carried"
+                        count={pop.r.n}
+                        values={{ n: fmtInt(pop.r.n), from: pop.r.from.title, fromYear: yearOf(pop.r.from.doc_id), to: pop.r.to.title, toYear: yearOf(pop.r.to.doc_id) }}
+                        components={{ 0: <span className="t-num font-semibold" />, 1: <strong className="font-semibold" /> }}
+                      />
                     </p>
-                    <p className="mt-1.5 text-xs text-ink2">{RELATION[pop.r.link.relation]}</p>
+                    <p className="mt-1.5 text-xs text-ink2">{RELATIONS.includes(pop.r.link.relation) ? t(`lineage.relation.${pop.r.link.relation}`) : pop.r.link.relation}</p>
                     <Button
                       variant="outline"
                       size="sm"
@@ -345,7 +365,7 @@ export function LineageBlock({ lineage, sample, loading, terms, onAt, onCompare 
                         setPop(null)
                       }}
                     >
-                      See what changed
+                      {t('lineage.seeChanged')}
                     </Button>
                   </PopoverContent>
                 )}

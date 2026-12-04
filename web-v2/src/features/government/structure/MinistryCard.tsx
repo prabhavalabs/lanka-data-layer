@@ -1,25 +1,26 @@
 // One ministry as a card: number and stamp, title, count and kind bar, five institutions, and a footer that opens the sheet.
 // The card is a subgrid of five tracks (head, title, meter, list, footer), so a whole row of cards lines up. Without subgrid it is a flex column with the same reserved heights.
 import { ArrowRight } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import { useMediaQuery } from '@/lib/hooks'
 import { KINDS, shortOf, type StructureInstitution, type StructurePortfolio } from '@/api/civic'
 import { Card } from '@/components/ui/card'
 import type { Theme } from '@/lib/hooks'
 import { fmtInt } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { GazetteStamp, KIND_PLAIN, KindDot, kindFill, Mark } from '../shared'
+import { GazetteStamp, KindDot, kindFill, Mark } from '../shared'
+import { kindSentence } from './kinds'
 
 /** How many institutions a card previews. Always five rows are reserved, so cards never change height. A phone shows three: the footer opens the rest. */
 export const PREVIEW = 5
 const PREVIEW_PHONE = 3
 
-const plural = (n: number, one: string, many: string) => `${fmtInt(n)} ${n === 1 ? one : many}`
-
 function KindBar({ items, theme }: { items: StructureInstitution[]; theme: Theme }) {
+  const { t } = useTranslation('govdetail')
   const counts = KINDS.map((k) => [k, items.filter((i) => i.kind === k).length] as const).filter(([, n]) => n > 0)
-  const label = counts.map(([k, n]) => `${n} ${KIND_PLAIN[k].toLowerCase()}`).join(', ')
+  const label = kindSentence(counts)
   return (
-    <div className="flex h-1.5 gap-[2px] overflow-hidden rounded-full bg-bg3" role="img" aria-label={label || 'No institutions listed'}>
+    <div className="flex h-1.5 gap-[2px] overflow-hidden rounded-full bg-bg3" role="img" aria-label={label || t('sizes.none')}>
       {counts.map(([k, n]) => (
         <span key={k} style={{ flex: `${n} 1 0%`, ...kindFill(k, theme) }} className="min-w-[3px]" />
       ))}
@@ -43,6 +44,7 @@ export type MinistryCardProps = {
 }
 
 export function MinistryCard({ p, full, q, theme, onEntity, onMinistry, className, listClassName }: MinistryCardProps) {
+  const { t } = useTranslation('govdetail')
   const needle = q.trim().toLowerCase()
   const name = shortOf(p)
   const titleHit = !!needle && name.toLowerCase().includes(needle)
@@ -51,8 +53,12 @@ export function MinistryCard({ p, full, q, theme, onEntity, onMinistry, classNam
   const rows = matched.slice(0, phone ? PREVIEW_PHONE : PREVIEW)
   const more = matched.length - rows.length
   const filtered = p.institutions.length !== full.institutions.length
-  const counts = `${plural(full.institutions.length, 'institution', 'institutions')}, ${plural(full.functions.length, 'function', 'functions')}, ${plural(full.laws.length, 'law', 'laws')}`
-  const footer = needle && more > 0 ? `+${fmtInt(more)} more ${more === 1 ? 'match' : 'matches'}, open the full list` : `All ${counts}`
+  const counts = t('card.counts', {
+    institutions: t('count.institutions', { count: full.institutions.length, n: fmtInt(full.institutions.length) }),
+    functions: t('count.functions', { count: full.functions.length, n: fmtInt(full.functions.length) }),
+    laws: t('count.laws', { count: full.laws.length, n: fmtInt(full.laws.length) }),
+  })
+  const footer = needle && more > 0 ? t('card.footerMatches', { count: more, n: fmtInt(more) }) : t('card.footerAll', { counts })
   const headId = `ministry-${p.portfolio_key}`
   return (
     <Card
@@ -77,21 +83,21 @@ export function MinistryCard({ p, full, q, theme, onEntity, onMinistry, classNam
       <div className="px-5 pt-2">
         <p className="t-num text-sm text-ink2">
           <span className="font-semibold text-ink">{fmtInt(p.institutions.length)}</span>
-          {filtered && <span> of {fmtInt(full.institutions.length)}</span>} {full.institutions.length === 1 ? 'institution' : 'institutions'}
+          {filtered && <span> {t('card.ofTotal', { n: fmtInt(full.institutions.length) })}</span>} {t('word.institutions', { count: full.institutions.length })}
         </p>
         <div className="mt-2">
           <KindBar items={p.institutions} theme={theme} />
         </div>
       </div>
-      <ul className={cn('px-3 pt-3 pb-3 min-h-[calc(3*2.25rem+1.5rem)] sm:min-h-[calc(5*1.75rem+1.5rem)]', listClassName)} aria-label={`${name}: institutions`}>
+      <ul className={cn('px-3 pt-3 pb-3 min-h-[calc(3*2.25rem+1.5rem)] sm:min-h-[calc(5*1.75rem+1.5rem)]', listClassName)} aria-label={t('card.group', { name })}>
         {rows.map((i) => (
           <li key={i.item_no} className="break-inside-avoid">
             {i.entity_key ? (
               <button
                 type="button"
                 onClick={() => onEntity(i.entity_key!)}
-                title={`${i.text}: see its history`}
-                aria-label={`${i.text}: history`}
+                title={t('card.seeHistory', { name: i.text })}
+                aria-label={t('answers.historyOf', { name: i.text })}
                 className="flex h-9 w-full items-center gap-2 rounded-md px-2 text-left text-sm text-ink hover:bg-bg3 hover:text-brand-ink sm:h-7"
               >
                 <KindDot kind={i.kind} theme={theme} />
@@ -109,7 +115,7 @@ export function MinistryCard({ p, full, q, theme, onEntity, onMinistry, classNam
             )}
           </li>
         ))}
-        {!rows.length && <li className="flex h-7 items-center px-2 text-sm text-ink3">No institutions listed.</li>}
+        {!rows.length && <li className="flex h-7 items-center px-2 text-sm text-ink3">{t('noInstitutions')}</li>}
       </ul>
       <button
         type="button"

@@ -2,8 +2,10 @@
 // point colours) is edited here, over a histogram of the values it classifies.
 import { Minus, Plus, X } from 'lucide-react'
 import { useMemo, useRef, type PointerEvent as ReactPointerEvent } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Slider } from '@/components/ui/slider'
 import type { Theme } from '@/lib/hooks'
+import { fmtInt } from '@/lib/format'
 import type { Scale, ScaleType } from '@/lib/map-spec'
 import { quantile, tidy } from '@/lib/stats'
 import { cn } from '@/lib/utils'
@@ -13,15 +15,10 @@ import { Field, RampPicker, Seg, useLive } from './controls'
 
 const BINS = 44
 type Mode = 'quantile' | 'equal' | 'jenks' | 'manual' | 'continuous'
-const MODES: { value: Mode; label: string; hint: string }[] = [
-  { value: 'quantile', label: 'Quantile', hint: 'The same number of values in every class' },
-  { value: 'equal', label: 'Equal', hint: 'Classes of the same width' },
-  { value: 'jenks', label: 'Jenks', hint: 'Natural breaks: classes that are alike inside and unlike each other' },
-  { value: 'manual', label: 'Manual', hint: 'Breaks you set; drag them on the histogram' },
-  { value: 'continuous', label: 'Smooth', hint: 'No classes: colour follows the value' },
-]
+const MODES: Mode[] = ['quantile', 'equal', 'jenks', 'manual', 'continuous']
 
 export function ScaleEditor({ scale, values, unit, scheme, onChange, smooth = false }: { scale: Scale; values: number[]; unit: string; scheme: Theme; onChange: (scale: Scale, key?: string) => void; smooth?: boolean }) {
+  const { t } = useTranslation('inspector')
   const mode = (scale.type === 'diverging' || scale.type === 'categorical' ? 'quantile' : scale.type) as Mode
   const resolved = useMemo(() => resolveScale(values, scale, scheme), [values, scale, scheme])
   const sorted = useMemo(() => [...values].sort((a, b) => a - b), [values])
@@ -71,7 +68,7 @@ export function ScaleEditor({ scale, values, unit, scheme, onChange, smooth = fa
 
   return (
     <div className="space-y-3">
-      <Seg value={mode} onChange={setMode} label="Classification" options={MODES.filter((m) => smooth || m.value !== 'continuous')} />
+      <Seg value={mode} onChange={setMode} label={t('scale.classification')} options={MODES.filter((m) => smooth || m !== 'continuous').map((m) => ({ value: m, label: t(`scale.mode.${m}`), hint: t(`scale.modeHint.${m}`) }))} />
 
       <div>
         <div ref={plot} className="relative h-[68px]">
@@ -88,7 +85,7 @@ export function ScaleEditor({ scale, values, unit, scheme, onChange, smooth = fa
                 key={i}
                 role={mode === 'manual' ? 'slider' : undefined}
                 tabIndex={mode === 'manual' ? 0 : undefined}
-                aria-label={mode === 'manual' ? `Break ${i + 1}` : undefined}
+                aria-label={mode === 'manual' ? t('scale.breakN', { n: i + 1 }) : undefined}
                 aria-valuenow={mode === 'manual' ? b : undefined}
                 aria-valuetext={mode === 'manual' ? `${fmt(b, unit)} ${unitSuffix(unit)}` : undefined}
                 onPointerDown={drag(i)}
@@ -109,7 +106,7 @@ export function ScaleEditor({ scale, values, unit, scheme, onChange, smooth = fa
         </div>
         <div className="mt-1.5 flex justify-between font-mono text-[10px] leading-none text-ink3">
           <span className="t-num">{fmt(lo, unit)}</span>
-          <span>{values.length.toLocaleString('en')} values</span>
+          <span>{t('scale.values', { count: values.length, n: fmtInt(values.length) })}</span>
           <span className="t-num">
             {fmt(hi, unit)} {unitSuffix(unit)}
           </span>
@@ -117,7 +114,7 @@ export function ScaleEditor({ scale, values, unit, scheme, onChange, smooth = fa
       </div>
 
       {resolved.kind === 'classes' && (
-        <div className="flex flex-wrap items-center gap-1" aria-label="Class breaks">
+        <div className="flex flex-wrap items-center gap-1" aria-label={t('scale.classBreaks')}>
           {mode === 'manual' ? (
             <>
               {breaks.map((b, i) => (
@@ -127,12 +124,12 @@ export function ScaleEditor({ scale, values, unit, scheme, onChange, smooth = fa
                     type="number"
                     value={b}
                     step="any"
-                    aria-label={`Break ${i + 1}`}
+                    aria-label={t('scale.breakN', { n: i + 1 })}
                     data-sheet-nodrag
                     onChange={(e) => e.target.value !== '' && setBreak(i, Number(e.target.value))}
                     className="t-num w-[58px] bg-transparent font-mono text-[11.5px] text-ink outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
                   />
-                  <button type="button" disabled={breaks.length <= 1} onClick={() => onChange({ ...scale, breaks: breaks.filter((_, k) => k !== i) })} aria-label={`Remove break ${i + 1}`} className="grid h-full w-6 place-items-center text-ink3 outline-none disabled:opacity-30 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink">
+                  <button type="button" disabled={breaks.length <= 1} onClick={() => onChange({ ...scale, breaks: breaks.filter((_, k) => k !== i) })} aria-label={t('scale.removeBreak', { n: i + 1 })} className="grid h-full w-6 place-items-center text-ink3 outline-none disabled:opacity-30 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink">
                     <X className="size-3" />
                   </button>
                 </span>
@@ -150,7 +147,7 @@ export function ScaleEditor({ scale, values, unit, scheme, onChange, smooth = fa
                 className="pressable flex h-7 items-center gap-1 rounded-md border border-dashed border-line2 px-2 text-[12px] text-ink2 outline-none disabled:opacity-40 max-md:h-9 [@media(hover:hover)_and_(pointer:fine)]:hover:border-ink3 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink"
               >
                 <Plus className="size-3" />
-                Break
+                {t('scale.addBreak')}
               </button>
             </>
           ) : (
@@ -163,12 +160,12 @@ export function ScaleEditor({ scale, values, unit, scheme, onChange, smooth = fa
                   </span>
                 ))}
               </span>
-              <span className="flex h-7 shrink-0 items-center rounded-md border border-line2 bg-bg2/60 max-md:h-9" role="group" aria-label="Number of classes">
-                <button type="button" disabled={classes <= 2} onClick={() => onChange({ ...scale, classes: classes - 1 })} aria-label="Fewer classes" className="grid h-full w-7 place-items-center text-ink2 outline-none disabled:opacity-30 max-md:w-9">
+              <span className="flex h-7 shrink-0 items-center rounded-md border border-line2 bg-bg2/60 max-md:h-9" role="group" aria-label={t('scale.numClasses')}>
+                <button type="button" disabled={classes <= 2} onClick={() => onChange({ ...scale, classes: classes - 1 })} aria-label={t('scale.fewer')} className="grid h-full w-7 place-items-center text-ink2 outline-none disabled:opacity-30 max-md:w-9">
                   <Minus className="size-3" />
                 </button>
                 <span className="t-num w-4 text-center font-mono text-[11.5px] text-ink">{classes}</span>
-                <button type="button" disabled={classes >= 9} onClick={() => onChange({ ...scale, classes: classes + 1 })} aria-label="More classes" className="grid h-full w-7 place-items-center text-ink2 outline-none disabled:opacity-30 max-md:w-9">
+                <button type="button" disabled={classes >= 9} onClick={() => onChange({ ...scale, classes: classes + 1 })} aria-label={t('scale.more')} className="grid h-full w-7 place-items-center text-ink2 outline-none disabled:opacity-30 max-md:w-9">
                   <Plus className="size-3" />
                 </button>
               </span>
@@ -179,26 +176,26 @@ export function ScaleEditor({ scale, values, unit, scheme, onChange, smooth = fa
 
       {resolved.kind === 'continuous' && sorted.length > 0 && (
         <>
-          <Field label="Stretch">
+          <Field label={t('scale.stretch')}>
             <Seg
               value={scale.transform ?? 'linear'}
               onChange={(t) => onChange({ ...scale, transform: t })}
-              label="Transform"
+              label={t('scale.transform')}
               options={[
-                { value: 'linear', label: 'Linear' },
-                { value: 'sqrt', label: 'Root' },
-                { value: 'log', label: 'Log', disabled: sorted[0] <= 0 && (scale.clamp?.[0] ?? 0) <= 0 },
+                { value: 'linear', label: t('scale.linear') },
+                { value: 'sqrt', label: t('scale.root') },
+                { value: 'log', label: t('scale.log'), disabled: sorted[0] <= 0 && (scale.clamp?.[0] ?? 0) <= 0 },
               ]}
             />
           </Field>
-          <Field label="Clamp" stack hint={`${fmt(clamp[0], unit)} – ${fmt(clamp[1], unit)}`}>
+          <Field label={t('scale.clamp')} stack hint={`${fmt(clamp[0], unit)} – ${fmt(clamp[1], unit)}`}>
             <Slider
               className="max-md:h-8"
               min={0}
               max={1000}
               step={1}
               minStepsBetweenThumbs={10}
-              aria-label="Colour range"
+              aria-label={t('scale.colourRange')}
               value={[((clamp[0] - sorted[0]) / (sorted[sorted.length - 1] - sorted[0] || 1)) ** 0.5 * 1000, ((clamp[1] - sorted[0]) / (sorted[sorted.length - 1] - sorted[0] || 1)) ** 0.5 * 1000]}
               onValueChange={([a, b]) => {
                 // the slider is square-root spaced, so the low end of a skewed range has room
@@ -213,7 +210,7 @@ export function ScaleEditor({ scale, values, unit, scheme, onChange, smooth = fa
         </>
       )}
 
-      <Field label="Ramp">
+      <Field label={t('scale.ramp')}>
         <RampPicker value={scale.ramp ?? 'ldl.seq.blue'} reverse={!!scale.reverse} scheme={scheme} onChange={(ramp) => onChange({ ...scale, ramp })} onReverse={(reverse) => onChange({ ...scale, reverse })} />
       </Field>
     </div>

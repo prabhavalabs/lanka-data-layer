@@ -1,11 +1,13 @@
 // "Who is responsible for X?" answered as sentences above the layouts, with History; and the no-match state with "Search every year".
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { entitySearchQuery, type EntityKind, type StructureInstitution, type StructurePortfolio } from '@/api/civic'
 import { Button } from '@/components/ui/button'
 import type { Theme } from '@/lib/hooks'
 import { fmtInt } from '@/lib/format'
 import { fmtDay, GazetteStamp, KindDot, Mark, StateBox } from '../shared'
+import { L } from '@/i18n/localized'
 
 const TOP = 3
 
@@ -39,11 +41,12 @@ export type SearchAnswersProps = {
 }
 
 function EveryYear({ q, inView, theme, onEntity }: { q: string; inView: Set<string>; theme: Theme; onEntity(key: string): void }) {
+  const { t } = useTranslation('govdetail')
   const hits = useQuery(entitySearchQuery(q.trim()))
-  if (hits.isPending) return <p className="mt-3 text-sm text-ink2">Searching every year…</p>
-  if (hits.isError) return <p className="mt-3 text-sm text-bad">The search could not be completed. Try again in a moment.</p>
+  if (hits.isPending) return <p className="mt-3 text-sm text-ink2">{t('answers.searching')}</p>
+  if (hits.isError) return <p className="mt-3 text-sm text-bad">{t('answers.failed')}</p>
   const list = hits.data.data
-  if (!list.length) return <p className="mt-3 text-sm text-ink2">No institution in the record has a name like “{q.trim()}”.</p>
+  if (!list.length) return <p className="mt-3 text-sm text-ink2">{t('answers.noneInRecord', { q: q.trim() })}</p>
   return (
     <ul className="mt-3 divide-y divide-line rounded-xl border border-line bg-bg2 text-left">
       {list.map((h) => (
@@ -51,13 +54,15 @@ function EveryYear({ q, inView, theme, onEntity }: { q: string; inView: Set<stri
           <div className="flex min-w-0 items-center gap-2 text-sm">
             <KindDot kind={h.kind} theme={theme} />
             <span className="min-w-0">
-              <span className="font-medium text-ink">{h.name}</span>
-              <span className="text-ink2">{inView.has(h.entity_key) ? ' is listed on this day' : ' is not listed on this day'}</span>
-              {h.current && <span className="text-ink2">; now under the {h.current.portfolio_title}</span>}
+              <span className="font-medium text-ink">
+                <L v={h.name} marker={false} />
+              </span>{' '}
+              <span className="text-ink2">{inView.has(h.entity_key) ? t('answers.listed') : t('answers.notListed')}</span>
+              {h.current && <span className="text-ink2">{t('answers.currentUnder', { ministry: h.current.portfolio_title })}</span>}
             </span>
           </div>
           <Button type="button" variant="outline" size="sm" onClick={() => onEntity(h.entity_key)}>
-            History
+            {t('answers.history')}
           </Button>
         </li>
       ))}
@@ -66,6 +71,7 @@ function EveryYear({ q, inView, theme, onEntity }: { q: string; inView: Set<stri
 }
 
 export function SearchAnswers({ all, ministriesShown, q, kinds, at, theme, onEntity, onClearSearch, onClearFilters }: SearchAnswersProps) {
+  const { t } = useTranslation('govdetail')
   const needle = q.trim()
   const [open, setOpen] = useState<{ q: string; every: boolean; more: boolean }>({ q: '', every: false, more: false })
   // the toggles belong to one query: a new query starts closed
@@ -77,20 +83,23 @@ export function SearchAnswers({ all, ministriesShown, q, kinds, at, theme, onEnt
   if (!hits.length) {
     if (ministriesShown > 0) return null
     return (
-      <StateBox title={`Nothing matches “${needle}” on this day`}>
-        <p>{kinds.length ? 'Nothing in the lists for this day matches, with these filters on. ' : ''}It may have had a different name then, or it may not have been listed.</p>
+      <StateBox title={t('answers.nothingTitle', { q: needle })}>
+        <p>
+          {kinds.length ? `${t('answers.nothingFiltered')} ` : ''}
+          {t('answers.nothingHint')}
+        </p>
         <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
           {!state.every && (
             <Button type="button" variant="outline" size="sm" onClick={() => setOpen({ ...state, every: true })}>
-              Search every year
+              {t('answers.searchEveryYear')}
             </Button>
           )}
           <Button type="button" variant="ghost" size="sm" onClick={onClearSearch}>
-            Clear search
+            {t('answers.clearSearch')}
           </Button>
           {kinds.length > 0 && (
             <Button type="button" variant="ghost" size="sm" onClick={onClearFilters}>
-              Clear filters
+              {t('answers.clearFilters')}
             </Button>
           )}
         </div>
@@ -102,9 +111,9 @@ export function SearchAnswers({ all, ministriesShown, q, kinds, at, theme, onEnt
   const shown = state.more ? hits : hits.slice(0, TOP)
   const left = hits.length - shown.length
   return (
-    <section aria-label="Search answers" className="rounded-xl border border-line bg-bg2" role="region">
+    <section aria-label={t('answers.region')} className="rounded-xl border border-line bg-bg2" role="region">
       <p className="px-4 pt-3 text-sm font-semibold text-ink" role="status">
-        {fmtInt(hits.length)} {hits.length === 1 ? 'institution matches' : 'institutions match'} “{needle}” on {fmtDay(at)}
+        {t('answers.summary', { count: hits.length, n: fmtInt(hits.length), q: needle, date: fmtDay(at) })}
       </p>
       <ul className="mt-1 divide-y divide-line">
         {shown.map(({ portfolio: p, institution: i }) => (
@@ -117,14 +126,14 @@ export function SearchAnswers({ all, ministriesShown, q, kinds, at, theme, onEnt
                 <span className="font-semibold text-ink">
                   <Mark text={i.text} q={q} />
                 </span>{' '}
-                is under the {p.title}.
+                {t('answers.under', { ministry: p.title })}
               </span>
             </p>
             <div className="flex items-center gap-2 max-sm:pl-4">
               <GazetteStamp docId={i.doc_id ?? p.doc_id} page={i.page} />
               {i.entity_key && (
-                <Button type="button" variant="outline" size="sm" onClick={() => onEntity(i.entity_key!)} aria-label={`${i.text}: history`}>
-                  History
+                <Button type="button" variant="outline" size="sm" onClick={() => onEntity(i.entity_key!)} aria-label={t('answers.historyOf', { name: i.text })}>
+                  {t('answers.history')}
                 </Button>
               )}
             </div>
@@ -134,7 +143,7 @@ export function SearchAnswers({ all, ministriesShown, q, kinds, at, theme, onEnt
       {hits.length > TOP && (
         <div className="border-t border-line px-2 py-1.5">
           <Button type="button" variant="ghost" size="sm" onClick={() => setOpen({ ...state, more: !state.more })}>
-            {left > 0 ? `Show ${fmtInt(left)} more` : 'Show fewer'}
+            {left > 0 ? t('answers.showMore', { n: fmtInt(left) }) : t('answers.showFewer')}
           </Button>
         </div>
       )}

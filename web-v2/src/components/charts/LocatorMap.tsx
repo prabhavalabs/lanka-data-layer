@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { geoMercator, geoPath } from 'd3-geo'
 import { useMemo } from 'react'
+import { useTranslation } from 'react-i18next'
 import { geo, type AdminCollection } from '@/lib/geo'
 import { cn } from '@/lib/utils'
 
@@ -20,6 +21,7 @@ export function LocatorMap({
   graticule?: boolean
   onPick?: (pcode: string) => void
 }) {
+  const { t } = useTranslation('dataset')
   const { data } = useQuery({ queryKey: ['geo', 'adm2'], queryFn: geo.adm2, staleTime: Infinity })
   const drawn = useMemo(() => {
     if (!data) return null
@@ -39,7 +41,7 @@ export function LocatorMap({
 
   const isHit = (p: string) => !!pcode && pcode !== 'LK' && (p === pcode || p.startsWith(pcode) || pcode.startsWith(p))
   return (
-    <svg viewBox={`0 0 ${width} ${height}`} className={cn('h-auto w-full', className)} role="img" aria-label={pcode ? `Locator map highlighting ${pcode}` : 'Map of Sri Lanka'}>
+    <svg viewBox={`0 0 ${width} ${height}`} className={cn('h-auto w-full', className)} role="img" aria-label={pcode ? t('charts.locator.highlight', { code: pcode }) : t('charts.locator.island')}>
       {graticule &&
         drawn?.ticks.map((t) =>
           t.x !== undefined ? (

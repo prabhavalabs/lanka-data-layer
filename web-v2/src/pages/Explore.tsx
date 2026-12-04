@@ -6,14 +6,16 @@
 // cursor (`t`) and the selected area (`area`), so a link can point into a map without forking it.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
-import { apiAvailable } from '@/api/http'
-import { createSnapshot, snapshotError } from '@/api/real/share'
+import { ApiError, apiAvailable } from '@/api/http'
+import { createSnapshot } from '@/api/real/share'
 import { BASE_MAP, baseMap, catalogueQuery, datasetMapQuery, DEFAULT_MAP, glance, isStarter, mapQuery, saveMap } from '@/api/workspace'
 import type { DocActions } from '@/features/workspace/DocBar'
 import { exportJson, shareLink } from '@/features/workspace/exporting'
 import { actions, getWs, useDoc, useWs } from '@/features/workspace/store'
 import { Workspace } from '@/features/workspace/Workspace'
+import { i18n } from '@/i18n'
 import { useTheme } from '@/lib/hooks'
 import { blankDocument, decodeDocument, type MapDocument } from '@/lib/map-spec'
 
@@ -30,8 +32,18 @@ const readDraft = (key: string): MapDocument | null => {
   }
 }
 
+/** A sentence for a refused snapshot: when to try again, the JSON pointer of the problem, or that the server could not be reached. */
+function shareError(e: unknown): string {
+  if (!(e instanceof ApiError)) return i18n.t('workspace:doc.share.errNetwork')
+  if (e.status === 429) return i18n.t('workspace:doc.share.errRate', { minutes: Math.ceil((e.retryAfter ?? 60) / 60) })
+  if (e.status === 413) return i18n.t('workspace:doc.share.errTooLarge')
+  const first = e.problem?.problems?.[0]
+  return first ? i18n.t('workspace:doc.share.errNotShareable', { path: first.path || '/', message: first.message }) : e.message
+}
+
 /** `shared`: a snapshot opened at `/m/{id}` (read from the app plane, never written back: snapshots are immutable). */
 export default function Explore({ shared }: { shared?: MapDocument } = {}) {
+  const { t: tr } = useTranslation('explore')
   const [theme] = useTheme()
   const [params] = useSearchParams()
   const { hash } = useLocation()
@@ -201,14 +213,14 @@ export default function Explore({ shared }: { shared?: MapDocument } = {}) {
         // a snapshot on the app plane (`/m/ms_…`); without the engine, the whole document in the link's fragment
         if (!(await apiAvailable())) {
           await navigator.clipboard?.writeText(await shareLink(withView(d))).catch(() => {})
-          return 'Link copied (map in the link)'
+          return i18n.t('workspace:doc.share.copiedInLink')
         }
         try {
           const snap = await createSnapshot(withView(d))
           await navigator.clipboard?.writeText(snap.url).catch(() => {})
-          return `Link copied · ${snap.id}`
+          return i18n.t('workspace:doc.share.copiedId', { id: snap.id })
         } catch (e) {
-          return snapshotError(e)
+          return shareError(e)
         }
       },
       exportJson: () => {
@@ -227,14 +239,14 @@ export default function Explore({ shared }: { shared?: MapDocument } = {}) {
       <div className="grid h-[100dvh] place-items-center bg-bg px-6">
         {failed ? (
           <div className="max-w-sm text-center">
-            <h1 className="t-h3">{noLayers ? 'This dataset has no map layer yet' : 'This map could not be opened'}</h1>
-            <p className="mt-2 text-[14px] leading-[1.55] text-ink2">{noLayers ? 'Its tables are on its page and in the API; it is not drawn on the map yet.' : inline ? 'The link is incomplete, or it was made by a newer version of the map format.' : 'It is not among the starters or the maps saved in this browser.'}</p>
+            <h1 className="t-h3">{noLayers ? tr('page.noLayerTitle') : tr('page.failedTitle')}</h1>
+            <p className="mt-2 text-[14px] leading-[1.55] text-ink2">{noLayers ? tr('page.noLayerBody') : inline ? tr('page.badLinkBody') : tr('page.notFoundBody')}</p>
             <button type="button" onClick={() => navigate('/explore')} className="pressable mt-5 h-9 rounded-lg bg-ink px-4 text-[13.5px] font-medium text-bg">
-              Open the default map
+              {tr('page.openDefault')}
             </button>
           </div>
         ) : (
-          <div className="skeleton h-1 w-40" role="status" aria-label="Opening the map" />
+          <div className="skeleton h-1 w-40" role="status" aria-label={tr('page.opening')} />
         )}
       </div>
     )

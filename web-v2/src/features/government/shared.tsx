@@ -1,28 +1,21 @@
 // Small things the Government view's parts share: colours, dates, the gazette PDF link, the sample note.
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, FileText, Minus, Plus, type LucideIcon } from 'lucide-react'
 import type { CSSProperties, ReactNode } from 'react'
-import { gazettePdf, gazetteNumber, isApplied, KINDS, type EntityKind, type Instrument, type Portrait, type PresidentTerm } from '@/api/civic'
+import { useTranslation } from 'react-i18next'
+import { documentQuery, gazettePdf, gazetteNumber, isApplied, KINDS, lazyMap, pdfLangFor, type EntityKind, type Instrument, type Portrait, type PresidentTerm } from '@/api/civic'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { i18n, useLang } from '@/i18n'
+import { fmtDate } from '@/lib/format'
 import { categorical } from '@/lib/palettes'
 import type { Theme } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 
 /** What a gazette is, in words a citizen would use. One map for the whole page: the timeline legend, aria labels, badges. */
 export type MarkState = 'baseline' | 'supplement' | 'applied' | 'pending' | 'unread'
-export const MARK_LABEL: Record<MarkState, string> = {
-  baseline: 'Full list of ministries',
-  supplement: 'Additional list',
-  applied: 'Change, applied',
-  pending: 'Change, not applied yet',
-  unread: 'Not read yet',
-}
-export const MARK_NOTE: Record<MarkState, string> = {
-  baseline: 'The President set out every ministry and what it is in charge of. Everything on this page starts from one of these.',
-  supplement: 'A list for ministers appointed just after a change of government. Several together make one cabinet.',
-  applied: 'A gazette that changed part of the list. We have read it and applied it to what you see.',
-  pending: 'A gazette that changed part of the list. We have not been able to apply it safely yet, so the lists below do not include it.',
-  unread: 'We have the gazette but have not read its list.',
-}
+const MARK_STATES: readonly MarkState[] = ['baseline', 'supplement', 'applied', 'pending', 'unread']
+export const MARK_LABEL: Record<MarkState, string> = lazyMap(MARK_STATES, (k) => i18n.t(`government:mark.label.${k}`))
+export const MARK_NOTE: Record<MarkState, string> = lazyMap(MARK_STATES, (k) => i18n.t(`government:mark.note.${k}`))
 /** Which of the five a gazette is: an amendment counts as read when its changes are applied; a list when its schedule was read. */
 export function markState(i: Pick<Instrument, 'kind' | 'portfolios' | 'status'>): MarkState {
   if (i.kind === 'amendment') return isApplied(i) ? 'applied' : 'pending'
@@ -31,26 +24,8 @@ export function markState(i: Pick<Instrument, 'kind' | 'portfolios' | 'status'>)
 }
 
 /** Institution kinds in plain words ("other" is not a real category: it is what our name matching could not sort). */
-export const KIND_PLAIN: Record<EntityKind, string> = {
-  department: 'Department',
-  statutory_body: 'Statutory body',
-  corporation: 'Corporation',
-  company: 'Company',
-  fund: 'Fund',
-  university: 'University',
-  force: 'Armed force or police',
-  other: 'Not classified',
-}
-export const KIND_NOTE: Record<EntityKind, string> = {
-  department: 'Run directly by the ministry as part of government.',
-  statutory_body: 'Set up by its own Act of Parliament, for example a board, authority or commission.',
-  corporation: 'A public corporation owned by the State.',
-  company: 'A company in which the State holds the shares.',
-  fund: 'A fund or trust held for a public purpose.',
-  university: 'A State university or higher-education institute.',
-  force: 'An armed force or the police.',
-  other: 'We sort institutions by their names. These did not match a type.',
-}
+export const KIND_PLAIN: Record<EntityKind, string> = lazyMap(KINDS, (k) => i18n.t(`government:kind.plain.${k}`))
+export const KIND_NOTE: Record<EntityKind, string> = lazyMap(KINDS, (k) => i18n.t(`government:kind.note.${k}`))
 
 /** One colour per kind, fixed order (the contract's order), from the categorical set. */
 export const kindColor = (kind: EntityKind, theme: Theme) => (kind === 'other' ? 'var(--ink3)' : categorical(theme)[Math.max(0, KINDS.indexOf(kind))])
@@ -66,12 +41,10 @@ export function ministryColor(key: string, theme: Theme) {
   return set[h % set.length]
 }
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-/** "25 Nov 2024" from "2024-11-25". */
+/** "25 Nov 2024" from "2024-11-25", in the active language; "today" (translated) for no date. */
 export function fmtDay(iso: string | null | undefined) {
-  if (!iso) return 'today'
-  const [y, m, d] = iso.slice(0, 10).split('-').map(Number)
-  return `${d} ${MONTHS[m - 1]} ${y}`
+  if (!iso) return i18n.t('government:date.today')
+  return fmtDate(iso.slice(0, 10), 'medium')
 }
 export const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 /** Local-noon date from an ISO day, so day arithmetic never crosses a DST edge. */
@@ -95,13 +68,19 @@ export type StampProps = {
 }
 /** The one proof stamp: a small mono chip that opens the gazette PDF at the page. Mono type on this page means "this is from the gazette". */
 export function GazetteStamp({ docId, number, page, variant = 'stamp', label, className }: StampProps) {
+  const { t } = useTranslation('government')
+  const lang = useLang()
+  const qc = useQueryClient()
   const full = number ?? gazetteNumber(docId)
-  const name = `Gazette ${full}${page ? `, page ${page}` : ''}`
-  const aria = `${name} (opens the PDF in a new tab)`
-  const href = gazettePdf(docId, page)
+  const name = page ? t('stamp.namePage', { number: full, page }) : t('stamp.name', { number: full })
+  const aria = t('stamp.aria', { name })
+  // the PDF in the reader's language when the gazette has one (read from the cache; fetched the first time the stamp is pointed at, so the click already knows)
+  const doc = useQuery({ ...documentQuery(docId), enabled: false })
+  const href = gazettePdf(docId, page, pdfLangFor(doc.data?.data, lang))
+  const warm = lang === 'en' ? {} : { onPointerEnter: () => void qc.prefetchQuery(documentQuery(docId)), onFocus: () => void qc.prefetchQuery(documentQuery(docId)) }
   if (variant === 'inline') {
     return (
-      <a href={href} target="_blank" rel="noreferrer" aria-label={aria} className={cn('text-brand-ink underline-offset-2 hover:underline', className)}>
+      <a href={href} target="_blank" rel="noreferrer" aria-label={aria} {...warm} className={cn('text-brand-ink underline-offset-2 hover:underline', className)}>
         {label ?? name}
       </a>
     )
@@ -115,6 +94,7 @@ export function GazetteStamp({ docId, number, page, variant = 'stamp', label, cl
             target="_blank"
             rel="noreferrer"
             aria-label={aria}
+            {...warm}
             className={cn('pressable inline-flex size-6 shrink-0 items-center justify-center rounded-md text-ink3 hover:bg-bg4 hover:text-brand-ink', TOUCH, className)}
           >
             <FileText className="size-3.5" aria-hidden />
@@ -124,13 +104,14 @@ export function GazetteStamp({ docId, number, page, variant = 'stamp', label, cl
       </Tooltip>
     )
   }
-  const text = label ?? (number ? (page ? `${number} · p.${page}` : number) : page ? `p.${page}` : 'PDF')
+  const text = label ?? (number ? (page ? `${number} · ${t('stamp.page', { page })}` : number) : page ? t('stamp.page', { page }) : 'PDF')
   return (
     <a
       href={href}
       target="_blank"
       rel="noreferrer"
       aria-label={aria}
+      {...warm}
       className={cn(
         'pressable inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-line bg-bg3 px-1.5 font-mono text-[11px] whitespace-nowrap text-ink2 hover:border-line2 hover:bg-bg4 hover:text-brand-ink',
         TOUCH,
@@ -159,10 +140,10 @@ export function Question({ id, title, note, action, className }: { id?: string; 
 }
 
 /** Added, removed, moved: always an icon and a word as well as a colour. `moved` takes `categorical(theme)[3]`. */
-export const CHANGE_TONE: Record<'added' | 'removed' | 'moved', { word: string; Icon: LucideIcon; text: string; bar: string }> = {
-  added: { word: 'Added', Icon: Plus, text: 'text-ok', bar: 'bg-ok' },
-  removed: { word: 'Removed', Icon: Minus, text: 'text-bad', bar: 'bg-bad' },
-  moved: { word: 'Moved', Icon: ArrowRight, text: 'text-ink', bar: '' },
+export const CHANGE_TONE: Record<'added' | 'removed' | 'moved', { readonly word: string; Icon: LucideIcon; text: string; bar: string }> = {
+  added: { get word() { return i18n.t('government:change.added') }, Icon: Plus, text: 'text-ok', bar: 'bg-ok' },
+  removed: { get word() { return i18n.t('government:change.removed') }, Icon: Minus, text: 'text-bad', bar: 'bg-bad' },
+  moved: { get word() { return i18n.t('government:change.moved') }, Icon: ArrowRight, text: 'text-ink', bar: '' },
 }
 
 /** A person's terms as one run: back-to-back terms of one person join (Wickremesinghe: acting, then elected by Parliament). */
@@ -204,7 +185,7 @@ export function termLanding(term: MergedTerm, instruments: Pick<Instrument, 'kin
 
 /** "Artist · licence" for a portrait, built from the two reliable fields (never `credit`). The artist is cut at 60 characters. */
 export function creditLine(portrait: Portrait | null | undefined): string {
-  if (!portrait) return 'No licensed photo yet.'
+  if (!portrait) return i18n.t('government:credit.none')
   const artist = portrait.artist.length > 60 ? `${portrait.artist.slice(0, 59).trimEnd()}…` : portrait.artist
   return [artist, portrait.licence].filter(Boolean).join(' · ')
 }

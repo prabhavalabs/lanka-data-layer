@@ -1,10 +1,13 @@
 import { scaleLinear } from 'd3-scale'
 import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import type { PyramidRow } from '@/api/types'
+import { fmtInt, fmtPct } from '@/lib/format'
 import { AXIS_TEXT, ChartTip, TipRow, TipTitle, hbar, useMeasure } from './chartKit'
 
 /** Population pyramid: current year as bars, the comparison year as a stepped outline. */
 export function Pyramid({ rows, male, female, yearNow, yearThen }: { rows: PyramidRow[]; male: string; female: string; yearNow: number; yearThen: number }) {
+  const { t: tr } = useTranslation('dataset')
   const [ref, w] = useMeasure<HTMLDivElement>()
   const [hi, setHi] = useState<number | null>(null)
   const mid = 48
@@ -26,7 +29,7 @@ export function Pyramid({ rows, male, female, yearNow, yearThen }: { rows: Pyram
   }
   const ticks = sx.ticks(w < 420 ? 2 : 4).filter((t) => t > 0)
   const h = hi === null ? null : data[hi]
-  const pct = (v: number) => `${v.toFixed(1)}%`
+  const pct = (v: number) => fmtPct(v, 1)
 
   return (
     <div ref={ref} className="relative" data-chart>
@@ -35,7 +38,7 @@ export function Pyramid({ rows, male, female, yearNow, yearThen }: { rows: Pyram
         width="100%"
         height={height}
         role="img"
-        aria-label={`Population pyramid by five-year age band and sex, ${yearNow} against ${yearThen}`}
+        aria-label={tr('charts.pyramid.aria', { now: yearNow, then: yearThen })}
         className="block touch-pan-y"
         onPointerMove={(e) => {
           const b = e.currentTarget.getBoundingClientRect()
@@ -45,23 +48,23 @@ export function Pyramid({ rows, male, female, yearNow, yearThen }: { rows: Pyram
         onPointerLeave={() => setHi(null)}
       >
         <text x={xl} y={11} textAnchor="end" {...AXIS_TEXT} fill="var(--ink2)">
-          Male
+          {tr('charts.pyramid.male')}
         </text>
         <text x={xr} y={11} {...AXIS_TEXT} fill="var(--ink2)">
-          Female
+          {tr('charts.pyramid.female')}
         </text>
         <text x={w / 2} y={11} textAnchor="middle" {...AXIS_TEXT}>
-          age
+          {tr('charts.pyramid.age')}
         </text>
         {ticks.map((t) => (
           <g key={t}>
             <line x1={xl - sx(t)} x2={xl - sx(t)} y1={top} y2={bottom} stroke="var(--chart-grid)" />
             <line x1={xr + sx(t)} x2={xr + sx(t)} y1={top} y2={bottom} stroke="var(--chart-grid)" />
             <text x={xl - sx(t)} y={bottom + 14} textAnchor="middle" {...AXIS_TEXT}>
-              {t}
+              {fmtInt(t)}
             </text>
             <text x={xr + sx(t)} y={bottom + 14} textAnchor="middle" {...AXIS_TEXT}>
-              {t}
+              {fmtInt(t)}
             </text>
           </g>
         ))}
@@ -72,7 +75,7 @@ export function Pyramid({ rows, male, female, yearNow, yearThen }: { rows: Pyram
           0
         </text>
         <text x={w / 2} y={bottom + 30} textAnchor="middle" {...AXIS_TEXT}>
-          % of residents
+          {tr('charts.pyramid.axis')}
         </text>
         {hi !== null && <rect x={0} width={w} y={y(hi)} height={rowH} fill="var(--chart-grid)" rx={3} />}
         {data.map((r, i) => (
@@ -98,11 +101,11 @@ export function Pyramid({ rows, male, female, yearNow, yearThen }: { rows: Pyram
                 y: y(hi),
                 body: (
                   <>
-                    <TipTitle>Age {h.age}</TipTitle>
-                    <TipRow color={male} label={`Male ${yearNow}`} value={pct(h.m)} />
-                    <TipRow color="var(--ink)" mark="outline" label={`Male ${yearThen}`} value={pct(h.m0)} />
-                    <TipRow color={female} label={`Female ${yearNow}`} value={pct(h.f)} />
-                    <TipRow color="var(--ink)" mark="outline" label={`Female ${yearThen}`} value={pct(h.f0)} />
+                    <TipTitle>{tr('charts.pyramid.tipAge', { age: h.age })}</TipTitle>
+                    <TipRow color={male} label={tr('charts.pyramid.tipMale', { year: yearNow })} value={pct(h.m)} />
+                    <TipRow color="var(--ink)" mark="outline" label={tr('charts.pyramid.tipMale', { year: yearThen })} value={pct(h.m0)} />
+                    <TipRow color={female} label={tr('charts.pyramid.tipFemale', { year: yearNow })} value={pct(h.f)} />
+                    <TipRow color="var(--ink)" mark="outline" label={tr('charts.pyramid.tipFemale', { year: yearThen })} value={pct(h.f0)} />
                   </>
                 ),
               }

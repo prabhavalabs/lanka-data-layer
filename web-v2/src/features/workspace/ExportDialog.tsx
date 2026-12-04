@@ -4,6 +4,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Check, ChevronsUpDown, Download, FileImage, FileSpreadsheet, Loader2, MapPinned, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { apiAvailable, type Attribution } from '@/api/http'
 import { LEVELS } from '@/api/workspace'
 import { Button } from '@/components/ui/button'
@@ -13,6 +14,8 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Switch } from '@/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { useLocalizedText } from '@/i18n/localized'
+import { fmtInt } from '@/lib/format'
 import { allLayers, type MapDocument } from '@/lib/map-spec'
 import { cn } from '@/lib/utils'
 import { resolvedFor, shownLayers, useResolved } from './context'
@@ -29,9 +32,12 @@ type Props = {
 }
 
 const offlineNow = (available: boolean | undefined) => available === false
-const LEVEL_GROUP: Record<number, string> = { 1: 'Provinces', 2: 'Districts', 3: 'DS divisions' }
+const LEVEL_GROUP = { 1: 'groups.l1', 2: 'groups.l2', 3: 'groups.l3' } as const
+const areaLabel = (lt: (v: Area['names'] | string) => string, a: Area) => lt(a.names ?? a.name)
 
 export function ExportDialog({ open, onOpenChange, doc, solo, credits, render }: Props) {
+  const { t } = useTranslation('workspace')
+  const lt = useLocalizedText()
   const engine = useQuery({ queryKey: ['api-available'], queryFn: apiAvailable, staleTime: Infinity, enabled: open })
   const areas = useQuery({ queryKey: ['export-areas'], queryFn: listAreas, staleTime: Infinity, enabled: open && engine.data === true })
   const resolution = useResolved(doc)
@@ -69,18 +75,18 @@ export function ExportDialog({ open, onOpenChange, doc, solo, credits, render }:
     setError(null)
     try {
       const files: ExportFile[] = []
-      const shape = area ? await (setBusy(`Fetching the outline of ${area.name}…`), areaShape(area.pcode)) : undefined
+      const shape = area ? await (setBusy(t('export.busy.outline', { name: areaLabel(lt, area) })), areaShape(area.pcode)) : undefined
       if (image) {
-        setBusy(area ? `Framing ${area.name} and drawing the image…` : 'Drawing the image…')
-        const blob = await render(shape ? { shape, mask, name: area!.name } : undefined)
+        setBusy(area ? t('export.busy.framing', { name: areaLabel(lt, area) }) : t('export.busy.drawing'))
+        const blob = await render(shape ? { shape, mask, name: areaLabel(lt, area!) } : undefined)
         if (blob) files.push({ name: `${slug(doc.title)}${area ? `-${slug(area.name)}` : ''}.png`, type: 'image/png', body: new Uint8Array(await blob.arrayBuffer()) })
       }
       for (const { ex, format } of chosen) {
         const source = doc.sources[ex.layer.source]
         const r = resolvedFor(ex.layer.source, resolution)
         if (!source || !r) continue
-        setBusy(`Exporting ${ex.layer.name}…`)
-        files.push(await layerData(ex, source, r, area, format, (done, total) => setBusy(`Exporting ${ex.layer.name}… ${done.toLocaleString('en')} of ${total.toLocaleString('en')}`)))
+        setBusy(t('export.busy.exporting', { name: ex.layer.name }))
+        files.push(await layerData(ex, source, r, area, format, (done, total) => setBusy(t('export.busy.progress', { name: ex.layer.name, done: fmtInt(done), total: fmtInt(total) }))))
       }
       if (!files.length) return
       const base = `${slug(doc.title)}${area ? `-${slug(area.name)}` : ''}`
@@ -112,38 +118,38 @@ export function ExportDialog({ open, onOpenChange, doc, solo, credits, render }:
     <Dialog open={open} onOpenChange={(o) => !busy && onOpenChange(o)}>
       <DialogContent aria-describedby="export-desc" className="top-[9vh] flex max-h-[82vh] max-w-[560px] flex-col overflow-hidden max-md:top-0 max-md:h-[100dvh] max-md:max-h-none max-md:w-screen max-md:max-w-none max-md:rounded-none max-md:border-0">
         <div className="px-5 pt-4 pb-3.5 max-md:pt-[max(16px,env(safe-area-inset-top))]">
-          <DialogTitle className="text-[15px] font-semibold tracking-[-0.015em] text-ink">Export</DialogTitle>
+          <DialogTitle className="text-[15px] font-semibold tracking-[-0.015em] text-ink">{t('export.title')}</DialogTitle>
           <DialogDescription id="export-desc" className="mt-0.5 text-[12.5px] text-ink3">
-            The map as an image and its layers as data, for the whole island or one area.
+            {t('export.description')}
           </DialogDescription>
         </div>
         <div className="scroll-thin min-h-0 flex-1 space-y-5 overflow-y-auto border-t border-line px-5 pt-4 pb-5">
           {/* area */}
           <section>
-            <h3 className="t-label mb-2 tracking-[0.08em] uppercase">Clip to</h3>
+            <h3 className="t-label mb-2 tracking-[0.08em] uppercase">{t('export.clipTo')}</h3>
             <AreaPicker areas={areas.data} loading={areas.isLoading} disabled={offline} value={area} onChange={setArea} />
             <p className="mt-1.5 text-[12px] leading-[1.5] text-ink3">
               {offline
-                ? 'Clipping needs the engine; without it the image is the current view.'
+                ? t('export.hint.offline')
                 : area
-                  ? `Only what lies in ${area.name}: the image is framed on it and cut to its boundary, and each layer keeps the units and features inside it.`
-                  : 'Nothing is clipped: the image is the current view, and each layer exports in full.'}
+                  ? t('export.hint.area', { name: areaLabel(lt, area) })
+                  : t('export.hint.whole')}
             </p>
           </section>
 
           {/* image */}
           <section>
-            <h3 className="t-label mb-2 tracking-[0.08em] uppercase">Image</h3>
+            <h3 className="t-label mb-2 tracking-[0.08em] uppercase">{t('export.image')}</h3>
             <label className="flex min-h-10 cursor-pointer items-center gap-3 rounded-lg border border-line px-3 py-2 hover:bg-bg3/40">
-              <Checkbox checked={image} onCheckedChange={(v) => setImage(v === true)} aria-label="Export the map image" />
+              <Checkbox checked={image} onCheckedChange={(v) => setImage(v === true)} aria-label={t('export.imageAria')} />
               <FileImage className="size-4 shrink-0 text-ink3" />
-              <span className="min-w-0 flex-1 text-[13px] text-ink">Map image</span>
+              <span className="min-w-0 flex-1 text-[13px] text-ink">{t('export.mapImage')}</span>
               <span className="font-mono text-[11px] text-ink3">PNG</span>
             </label>
             {image && area && (
               <div className="mt-2 flex min-h-8 items-center gap-3 pl-1">
                 <label htmlFor="export-mask" className="min-w-0 flex-1 cursor-pointer text-[12.5px] text-ink2">
-                  Cut to the boundary <span className="text-ink3">transparent outside it</span>
+                  {t('export.cut')} <span className="text-ink3">{t('export.cutHint')}</span>
                 </label>
                 <Switch id="export-mask" checked={mask} onCheckedChange={setMask} />
               </div>
@@ -152,8 +158,8 @@ export function ExportDialog({ open, onOpenChange, doc, solo, credits, render }:
 
           {/* data */}
           <section>
-            <h3 className="t-label mb-2 tracking-[0.08em] uppercase">Data</h3>
-            {!rows.length && <p className="text-[12.5px] text-ink3">No data layers are on the map.</p>}
+            <h3 className="t-label mb-2 tracking-[0.08em] uppercase">{t('export.data')}</h3>
+            {!rows.length && <p className="text-[12.5px] text-ink3">{t('export.noLayers')}</p>}
             <div className="space-y-1.5">
               {rows.map((r) => {
                 const on = !!picked[r.layer.id]
@@ -165,19 +171,19 @@ export function ExportDialog({ open, onOpenChange, doc, solo, credits, render }:
                       checked={on}
                       disabled={!can}
                       onCheckedChange={(v) => setPicked((p) => ({ ...p, [r.layer.id]: v === true ? r.formats[0] : null }))}
-                      aria-label={`Export ${r.layer.name}`}
+                      aria-label={t('export.layerAria', { name: r.layer.name })}
                     />
                     <FileSpreadsheet className="size-4 shrink-0 text-ink3" />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[13px] text-ink">{r.layer.name}</span>
-                      {!can && <span className="block truncate text-[11.5px] text-ink3">{offline ? 'Needs the engine' : r.note}</span>}
+                      {!can && <span className="block truncate text-[11.5px] text-ink3">{offline ? t('export.needsEngine') : r.note && t(`export.note.${r.note}`)}</span>}
                     </span>
                     {can && r.formats.length > 1 && (
                       <ToggleGroup
                         type="single"
                         value={fmt}
                         onValueChange={(v) => v && setPicked((p) => ({ ...p, [r.layer.id]: v as DataFormat }))}
-                        aria-label={`Format for ${r.layer.name}`}
+                        aria-label={t('export.formatAria', { name: r.layer.name })}
                         className="h-7 w-[148px] shrink-0"
                       >
                         {r.formats.map((f) => (
@@ -201,14 +207,14 @@ export function ExportDialog({ open, onOpenChange, doc, solo, credits, render }:
         </div>
         <div className="flex items-center gap-3 border-t border-line px-5 py-3 max-md:pb-[max(12px,env(safe-area-inset-bottom))]">
           <span className="min-w-0 flex-1 truncate text-[12px] text-ink3" role="status">
-            {busy ?? (count === 0 ? 'Choose something to export' : count === 1 ? 'One file' : `${count} files, as one zip with their sources and licences`)}
+            {busy ?? (count === 0 ? t('export.status.none') : count === 1 ? t('export.status.one') : t('export.status.many', { n: fmtInt(count) }))}
           </span>
           <Button variant="outline" size="sm" onClick={() => onOpenChange(false)} disabled={!!busy} className="h-8 max-md:h-10">
-            Cancel
+            {t('export.cancel')}
           </Button>
           <Button size="sm" variant="primary" onClick={() => void run()} disabled={!!busy || count === 0} className="h-8 gap-1.5 max-md:h-10">
             {busy ? <Loader2 className="animate-spin" /> : <Download />}
-            Export
+            {t('export.title')}
           </Button>
         </div>
       </DialogContent>
@@ -220,24 +226,26 @@ export function ExportDialog({ open, onOpenChange, doc, solo, credits, render }:
 const attributionLine = (a: Attribution) => [a.text || a.publisher, a.licence, a.licence_url, a.redistribution && `redistribution: ${a.redistribution}`].filter(Boolean).join(' · ')
 
 function AreaPicker({ areas, loading, disabled, value, onChange }: { areas: Area[] | undefined; loading: boolean; disabled: boolean; value: Area | null; onChange: (a: Area | null) => void }) {
+  const { t } = useTranslation('workspace')
+  const lt = useLocalizedText()
   const [open, setOpen] = useState(false)
   const groups = useMemo(() => [1, 2, 3].map((l) => ({ level: l, items: (areas ?? []).filter((a) => a.level === l) })), [areas])
   return (
     <div className="flex items-center gap-2">
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
-          <Button variant="outline" disabled={disabled} className="h-9 min-w-0 flex-1 justify-start gap-2 px-3 text-[13px] font-normal max-md:h-11" aria-label="Area to clip to">
+          <Button variant="outline" disabled={disabled} className="h-9 min-w-0 flex-1 justify-start gap-2 px-3 text-[13px] font-normal max-md:h-11" aria-label={t('export.areaAria')}>
             <MapPinned className="size-4 shrink-0 text-ink3" />
-            <span className="min-w-0 flex-1 truncate text-left">{value ? value.name : 'Whole island, no clipping'}</span>
+            <span className="min-w-0 flex-1 truncate text-left">{value ? areaLabel(lt, value) : t('export.whole')}</span>
             {value && <span className="shrink-0 font-mono text-[11px] text-ink3">{value.pcode}</span>}
             <ChevronsUpDown className="size-3.5 shrink-0 text-ink3" />
           </Button>
         </PopoverTrigger>
         <PopoverContent align="start" className="w-[var(--radix-popover-trigger-width)] p-0">
           <Command>
-            <CommandInput placeholder="Province, district or DS division…" />
+            <CommandInput placeholder={t('export.areaSearch')} />
             <CommandList className="max-h-[300px]">
-              <CommandEmpty>{loading ? 'Loading areas…' : 'No area by that name.'}</CommandEmpty>
+              <CommandEmpty>{loading ? t('export.loadingAreas') : t('export.noArea')}</CommandEmpty>
               <CommandGroup>
                 <CommandItem
                   value="whole island no clipping"
@@ -247,23 +255,23 @@ function AreaPicker({ areas, loading, disabled, value, onChange }: { areas: Area
                   }}
                 >
                   <Check className={cn('size-3.5', value ? 'opacity-0' : 'opacity-100')} />
-                  Whole island, no clipping
+                  {t('export.whole')}
                 </CommandItem>
               </CommandGroup>
               {groups.map((g) =>
                 g.items.length ? (
-                  <CommandGroup key={g.level} heading={LEVEL_GROUP[g.level]}>
+                  <CommandGroup key={g.level} heading={t(`export.${LEVEL_GROUP[g.level as 1 | 2 | 3]}`)}>
                     {g.items.map((a) => (
                       <CommandItem
                         key={a.pcode}
-                        value={`${a.name} ${a.pcode}`}
+                        value={`${a.name} ${a.names?.si ?? ''} ${a.names?.ta ?? ''} ${a.pcode}`}
                         onSelect={() => {
                           onChange(a)
                           setOpen(false)
                         }}
                       >
                         <Check className={cn('size-3.5', value?.pcode === a.pcode ? 'opacity-100' : 'opacity-0')} />
-                        <span className="min-w-0 flex-1 truncate">{a.name}</span>
+                        <span className="min-w-0 flex-1 truncate">{areaLabel(lt, a)}</span>
                         <span className="shrink-0 font-mono text-[11px] text-ink3">{a.pcode}</span>
                       </CommandItem>
                     ))}
@@ -275,7 +283,7 @@ function AreaPicker({ areas, loading, disabled, value, onChange }: { areas: Area
         </PopoverContent>
       </Popover>
       {value && (
-        <Button variant="ghost" size="sm" onClick={() => onChange(null)} aria-label="Clear the area" className="size-9 shrink-0 p-0 max-md:size-11">
+        <Button variant="ghost" size="sm" onClick={() => onChange(null)} aria-label={t('export.clearArea')} className="size-9 shrink-0 p-0 max-md:size-11">
           <X />
         </Button>
       )}

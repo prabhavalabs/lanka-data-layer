@@ -2,6 +2,7 @@
 // inspector and the analysis on the right. On a phone the two docks fold into one bottom sheet.
 import { useQuery } from '@tanstack/react-query'
 import { ChartScatter, Layers, ListTree, LocateFixed, Minus, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Plus, SlidersHorizontal } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { areasQuery, indicatorMapQuery, indicatorsQuery } from '@/api/queries'
 import { PcodePlate } from '@/components/common/bits'
@@ -65,6 +66,7 @@ export type WorkspaceProps = {
 }
 
 export function Workspace({ doc, docActions, initialView, docKey, onView, area, onArea }: WorkspaceProps) {
+  const { t } = useTranslation('workspace')
   const [theme] = useTheme()
   const desktop = useMediaQuery('(min-width: 768px)')
   const reducedMotion = useReducedMotion()
@@ -91,13 +93,13 @@ export function Workspace({ doc, docActions, initialView, docKey, onView, area, 
     const notices = (resolved?.notices ?? []).filter((n) => n.code !== 'PRIVATE_DATA' || Object.values(resolved?.sources ?? {}).some((r) => r.access === 'denied'))
     const sample = allLayers(doc.layers).some((l) => onScreen.has(l.id) && data.get(l.id)?.origin === 'sample')
     const html = [
-      ...notices.map((n) => `<strong>${esc(n.code === 'ESTIMATE' ? 'Estimates' : n.code === 'PRIVATE_DATA' ? 'Not served' : n.code.charAt(0) + n.code.slice(1).toLowerCase().replace(/_/g, ' '))}:</strong> ${esc(n.code === 'PRIVATE_DATA' ? 'Some layers name workspace data this map cannot read; they are drawn from bundled sample data.' : n.text)}`),
-      ...(sample ? ['<strong>Sample data:</strong> layers marked SAMPLE are bundled demonstration data, not served by the engine.'] : []),
+      ...notices.map((n) => `<strong>${esc(n.code === 'ESTIMATE' ? t('attribution.estimates') : n.code === 'PRIVATE_DATA' ? t('attribution.notServed') : n.code.charAt(0) + n.code.slice(1).toLowerCase().replace(/_/g, ' '))}:</strong> ${esc(n.code === 'PRIVATE_DATA' ? t('attribution.privateData') : n.text)}`),
+      ...(sample ? [`<strong>${esc(t('attribution.sampleTitle'))}:</strong> ${esc(t('attribution.sampleText'))}`] : []),
       ...[...new Set((resolved?.attribution ?? []).map((a) => a.text))].map(esc),
     ]
     const plain = [...new Set((resolved?.attribution ?? []).map((a) => a.publisher))]
-    return { html, plain: resolved ? ['Lanka Data Layer', ...plain, ...(sample ? ['includes sample data'] : [])] : ['Lanka Data Layer · sample data'] }
-  }, [resolved, doc.layers, data, onScreen])
+    return { html, plain: resolved ? [t('attribution.brand'), ...plain, ...(sample ? [t('attribution.includesSample')] : [])] : [t('attribution.brandSample')] }
+  }, [resolved, doc.layers, data, onScreen, t])
   useEffect(() => {
     engine.current?.setAttribution(credits.html)
   }, [credits, tick])
@@ -286,8 +288,8 @@ export function Workspace({ doc, docActions, initialView, docKey, onView, area, 
 
         {desktop ? (
           <>
-            <aside aria-label="Layers" data-side="left" data-open={ui.leftOpen} inert={!ui.leftOpen} className="ws-dock glass absolute top-[68px] bottom-4 left-4 z-30 flex flex-col overflow-hidden rounded-2xl" style={{ width: ui.left }}>
-              <div className="ws-grip right-0" onPointerDown={resize('left')} role="separator" aria-orientation="vertical" aria-label="Resize the layers panel" />
+            <aside aria-label={t('dock.layers')} data-side="left" data-open={ui.leftOpen} inert={!ui.leftOpen} className="ws-dock glass absolute top-[68px] bottom-4 left-4 z-30 flex flex-col overflow-hidden rounded-2xl" style={{ width: ui.left }}>
+              <div className="ws-grip right-0" onPointerDown={resize('left')} role="separator" aria-orientation="vertical" aria-label={t('dock.resizeLayers')} />
               <LayersPanel
                 onAdd={openAdd}
                 header={
@@ -295,7 +297,7 @@ export function Workspace({ doc, docActions, initialView, docKey, onView, area, 
                     doc={all}
                     onMaps={openMaps}
                     extra={
-                      <button type="button" onClick={() => setUi((u) => ({ ...u, leftOpen: false }))} aria-label="Hide the layers panel" className="pressable grid size-7 shrink-0 place-items-center rounded-md text-ink3 outline-none [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color-mix(in_oklab,var(--ink)_9%,transparent)] [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink">
+                      <button type="button" onClick={() => setUi((u) => ({ ...u, leftOpen: false }))} aria-label={t('dock.hideLayers')} className="pressable grid size-7 shrink-0 place-items-center rounded-md text-ink3 outline-none [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color-mix(in_oklab,var(--ink)_9%,transparent)] [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink">
                         <PanelLeftClose className="size-4" />
                       </button>
                     }
@@ -303,25 +305,25 @@ export function Workspace({ doc, docActions, initialView, docKey, onView, area, 
                 }
               />
             </aside>
-            <Button variant="glass" size="icon" onClick={() => setUi((u) => ({ ...u, leftOpen: true }))} aria-label="Show the layers panel" inert={ui.leftOpen} className={cn('absolute top-[68px] left-4 z-20 size-10 rounded-xl transition-opacity duration-200', ui.leftOpen ? 'pointer-events-none opacity-0' : 'opacity-100 delay-150')}>
+            <Button variant="glass" size="icon" onClick={() => setUi((u) => ({ ...u, leftOpen: true }))} aria-label={t('dock.showLayers')} inert={ui.leftOpen} className={cn('absolute top-[68px] left-4 z-20 size-10 rounded-xl transition-opacity duration-200', ui.leftOpen ? 'pointer-events-none opacity-0' : 'opacity-100 delay-150')}>
               <PanelLeftOpen />
             </Button>
 
-            <aside aria-label="Inspector and analysis" data-side="right" data-open={rightShown} inert={!rightShown} className="ws-dock glass absolute top-[68px] right-4 bottom-4 z-30 flex flex-col overflow-hidden rounded-2xl" style={{ width: ui.right }}>
-              <div className="ws-grip left-0" onPointerDown={resize('right')} role="separator" aria-orientation="vertical" aria-label="Resize the inspector" />
+            <aside aria-label={t('dock.inspectorAndAnalysis')} data-side="right" data-open={rightShown} inert={!rightShown} className="ws-dock glass absolute top-[68px] right-4 bottom-4 z-30 flex flex-col overflow-hidden rounded-2xl" style={{ width: ui.right }}>
+              <div className="ws-grip left-0" onPointerDown={resize('right')} role="separator" aria-orientation="vertical" aria-label={t('dock.resizeInspector')} />
               <Tabs value={tab} onValueChange={(v) => setTab(v as typeof tab)} className="min-h-0 flex-1 gap-0">
                 <div className="flex items-center gap-1.5 p-2.5">
                   <TabsList className="flex flex-1">
                     <TabsTrigger value="inspect" className="flex-1">
                       <SlidersHorizontal />
-                      Inspect
+                      {t('tabs.inspect')}
                     </TabsTrigger>
                     <TabsTrigger value="relate" className="flex-1">
                       <ChartScatter />
-                      Relate
+                      {t('tabs.relate')}
                     </TabsTrigger>
                   </TabsList>
-                  <Button variant="ghost" size="icon-sm" onClick={() => setUi((u) => ({ ...u, rightOpen: false }))} aria-label="Hide the inspector">
+                  <Button variant="ghost" size="icon-sm" onClick={() => setUi((u) => ({ ...u, rightOpen: false }))} aria-label={t('dock.hideInspector')}>
                     <PanelRightClose />
                   </Button>
                 </div>
@@ -333,7 +335,7 @@ export function Workspace({ doc, docActions, initialView, docKey, onView, area, 
                 </TabsContent>
               </Tabs>
             </aside>
-            <Button variant="glass" size="icon" onClick={() => setUi((u) => ({ ...u, rightOpen: true }))} aria-label="Show the inspector" inert={rightShown || !!areaShown} className={cn('absolute top-[68px] right-4 z-20 size-10 rounded-xl transition-opacity duration-200', rightShown || areaShown ? 'pointer-events-none opacity-0' : 'opacity-100 delay-150')}>
+            <Button variant="glass" size="icon" onClick={() => setUi((u) => ({ ...u, rightOpen: true }))} aria-label={t('dock.showInspector')} inert={rightShown || !!areaShown} className={cn('absolute top-[68px] right-4 z-20 size-10 rounded-xl transition-opacity duration-200', rightShown || areaShown ? 'pointer-events-none opacity-0' : 'opacity-100 delay-150')}>
               <PanelRightOpen />
             </Button>
 
@@ -353,19 +355,19 @@ export function Workspace({ doc, docActions, initialView, docKey, onView, area, 
                   <TabsList className="flex h-11 w-full">
                     <TabsTrigger value="layers" className="flex-1 px-1.5">
                       <Layers />
-                      Layers
+                      {t('tabs.layers')}
                     </TabsTrigger>
                     <TabsTrigger value="inspect" className="flex-1 px-1.5">
                       <SlidersHorizontal />
-                      Inspect
+                      {t('tabs.inspect')}
                     </TabsTrigger>
                     <TabsTrigger value="relate" className="flex-1 px-1.5">
                       <ChartScatter />
-                      Relate
+                      {t('tabs.relate')}
                     </TabsTrigger>
                     <TabsTrigger value="legend" className="flex-1 px-1.5">
                       <ListTree />
-                      Key
+                      {t('tabs.key')}
                     </TabsTrigger>
                   </TabsList>
                 </div>
@@ -390,15 +392,15 @@ export function Workspace({ doc, docActions, initialView, docKey, onView, area, 
         <div className={cn('glass ws-float absolute right-4 z-20 flex flex-col overflow-hidden rounded-xl max-md:top-[68px] max-md:right-3 md:bottom-12', loading && 'after:absolute after:inset-x-0 after:bottom-0 after:h-px after:animate-pulse after:bg-ink2')} style={{ transform: desktop ? 'translateX(calc(-1 * var(--inset-r)))' : undefined }}>
           {desktop && (
             <>
-              <button type="button" onClick={() => engine.current?.zoomIn()} aria-label="Zoom in" className={ctrl}>
+              <button type="button" onClick={() => engine.current?.zoomIn()} aria-label={t('controls.zoomIn')} className={ctrl}>
                 <Plus className="size-4" />
               </button>
-              <button type="button" onClick={() => engine.current?.zoomOut()} aria-label="Zoom out" className={cn(ctrl, 'border-t border-glass-line')}>
+              <button type="button" onClick={() => engine.current?.zoomOut()} aria-label={t('controls.zoomOut')} className={cn(ctrl, 'border-t border-glass-line')}>
                 <Minus className="size-4" />
               </button>
             </>
           )}
-          <button type="button" onClick={() => engine.current?.reset(doc.view)} aria-label="Back to the map's own view" className={cn(ctrl, 'max-md:size-11 md:border-t md:border-glass-line')}>
+          <button type="button" onClick={() => engine.current?.reset(doc.view)} aria-label={t('controls.resetView')} className={cn(ctrl, 'max-md:size-11 md:border-t md:border-glass-line')}>
             <LocateFixed className="size-4" />
           </button>
         </div>

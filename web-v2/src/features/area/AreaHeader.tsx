@@ -1,14 +1,22 @@
 import { ChevronRight, Download, GitCompareArrows, Map as MapIcon } from 'lucide-react'
 import { Fragment } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Link, useNavigate } from 'react-router'
 import type { AreaProfile } from '@/api/types'
 import { LocatorMap } from '@/components/charts/LocatorMap'
 import { PcodePlate } from '@/components/common/bits'
 import { Button } from '@/components/ui/button'
+import { useLang } from '@/i18n'
+import { L } from '@/i18n/localized'
 import { fmtArea, fmtCoord } from '@/lib/format'
 
-export const LEVEL = ['Country', 'Province', 'District', 'DS division', 'GN division'] as const
-export const CHILD_LEVEL = ['Provinces', 'Districts', 'DS divisions', 'GN divisions', 'Sub-units'] as const
+// Level names are UI strings (area:level.*, area:plural.*), looked up by the area's level.
+export const LEVEL_KEYS = ['country', 'province', 'district', 'ds', 'gn'] as const
+/** plural of the area's own level: its siblings (a country's siblings are the provinces) */
+export const SIBLING_KEYS = ['provinces', 'provinces', 'districts', 'ds', 'gn'] as const
+/** plural of the level below: its children */
+export const CHILD_KEYS = ['provinces', 'districts', 'ds', 'gn', 'subunits'] as const
+const NAME_ORDER = ['en', 'si', 'ta'] as const
 
 function download(name: string, mime: string, text: string) {
   const url = URL.createObjectURL(new Blob([text], { type: mime }))
@@ -22,6 +30,12 @@ function download(name: string, mime: string, text: string) {
 export function AreaHeader({ profile }: { profile: AreaProfile }) {
   const { area, breadcrumb, meta, children } = profile
   const navigate = useNavigate()
+  const { t } = useTranslation('area')
+  const lang = useLang()
+  // the area's name in the two other languages, shown quietly under the heading
+  const otherNames = NAME_ORDER.filter((c) => c !== lang)
+    .map((c) => ({ c, text: area.name[c] }))
+    .filter((n) => n.text)
   // [lon, lat]; tolerate antipodal centroids from rings wound the non-d3 way
   const [lon, lat] = area.centroid[1] < 0 ? [area.centroid[0] + 180, -area.centroid[1]] : area.centroid
   const csv = () =>
@@ -40,20 +54,20 @@ export function AreaHeader({ profile }: { profile: AreaProfile }) {
   return (
     <header className="grid grid-cols-1 gap-x-12 gap-y-8 lg:grid-cols-[minmax(0,1fr)_268px]">
       <div className="min-w-0">
-        <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1 font-mono text-[12px] text-ink3">
+        <nav aria-label={t('header.breadcrumb')} className="flex flex-wrap items-center gap-1 font-mono text-[12px] text-ink3">
           <Link to="/explore" className="rounded-sm hover:text-ink">
-            Areas
+            {t('header.areas')}
           </Link>
           {breadcrumb.map((b, i) => (
             <Fragment key={b.pcode}>
               <ChevronRight className="size-3 opacity-60" aria-hidden />
               {i === breadcrumb.length - 1 ? (
                 <span aria-current="page" className="text-ink2">
-                  {b.name.en}
+                  <L v={b.name} marker={false} />
                 </span>
               ) : (
                 <Link to={`/area/${b.pcode}`} className="rounded-sm hover:text-ink">
-                  {b.name.en}
+                  <L v={b.name} marker={false} />
                 </Link>
               )}
             </Fragment>
@@ -61,28 +75,35 @@ export function AreaHeader({ profile }: { profile: AreaProfile }) {
         </nav>
 
         <div className="mt-7 flex items-center gap-3 font-mono text-[11.5px] tracking-[0.06em] text-ink3 uppercase">
-          <span>{LEVEL[area.level]}</span>
+          <span>{t(`level.${LEVEL_KEYS[area.level]}`)}</span>
           <span className="h-px w-8 bg-line2" />
           <span>ADM{area.level}</span>
         </div>
         <div className="mt-2.5 flex flex-wrap items-center gap-x-5 gap-y-3">
-          <h1 className="t-h1">{area.name.en}</h1>
+          <h1 className="t-h1">
+            <L v={area.name} />
+          </h1>
           <PcodePlate code={area.pcode} size="lg" copyable />
         </div>
         <p className="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[1.2rem] text-ink2">
-          <span lang="si">{area.name.si}</span>
-          <span aria-hidden className="text-line2">
-            /
-          </span>
-          <span lang="ta">{area.name.ta}</span>
+          {otherNames.map((n, i) => (
+            <Fragment key={n.c}>
+              {i > 0 && (
+                <span aria-hidden className="text-line2">
+                  /
+                </span>
+              )}
+              <span lang={n.c}>{n.text}</span>
+            </Fragment>
+          ))}
         </p>
 
         <dl className="mt-7 flex flex-wrap gap-x-8 gap-y-3 border-t border-line pt-4 font-mono text-[12.5px]">
           {(
             [
-              ['centroid', fmtCoord(lat, lon)],
-              ['area', `${fmtArea(area.areaKm2 || profile.headline.find((h) => h.id === 'area.land')?.value || 0)} km²`],
-              ['data_version', meta.data_version],
+              [t('header.centroid'), fmtCoord(lat, lon)],
+              [t('header.area'), `${fmtArea(area.areaKm2 || profile.headline.find((h) => h.id === 'area.land')?.value || 0)} km²`],
+              [t('header.dataVersion'), meta.data_version],
             ] as const
           ).map(([k, v]) => (
             <div key={k}>
@@ -96,7 +117,7 @@ export function AreaHeader({ profile }: { profile: AreaProfile }) {
           <Button asChild>
             <Link to={`/explore?area=${area.pcode}`}>
               <MapIcon />
-              Open in map
+              {t('header.openMap')}
             </Link>
           </Button>
           <Button variant="outline" onClick={csv}>
@@ -110,7 +131,7 @@ export function AreaHeader({ profile }: { profile: AreaProfile }) {
           <Button variant="ghost" asChild>
             <Link to={`/explore?area=${area.pcode}&compare=1`}>
               <GitCompareArrows />
-              Compare
+              {t('header.compare')}
             </Link>
           </Button>
         </div>
@@ -118,8 +139,8 @@ export function AreaHeader({ profile }: { profile: AreaProfile }) {
 
       <figure className="surface ticks self-start p-3 shadow-[var(--shadow-sm)] max-lg:mx-auto max-lg:w-full max-lg:max-w-[268px]">
         <figcaption className="flex items-center justify-between px-1 pb-2 font-mono text-[10.5px] text-ink3">
-          <span>LOCATOR</span>
-          <span>click a district</span>
+          <span className="uppercase">{t('header.locator')}</span>
+          <span>{t('header.clickDistrict')}</span>
         </figcaption>
         <div className="hairline-grid overflow-hidden rounded-md border border-line bg-bg">
           <LocatorMap pcode={area.pcode} onPick={(p) => navigate(`/area/${p}`)} graticule />

@@ -16,8 +16,8 @@ export const PRIVACY_REQUEST_URL = `${FORMS}?template=2-privacy-or-takedown.yml`
  */
 export const CONTACT_EMAIL: string | null = null
 
-/** Date of the latest revision of the Terms, Privacy and Licensing text (shown as "Updated"). */
-export const LEGAL_UPDATED = '4 December 2026'
+/** Date of the latest revision of the Terms, Privacy and Licensing text (shown as "Updated"), as an ISO day: format it with fmtDate. */
+export const LEGAL_UPDATED = '2026-12-04'
 
 /** The public gazette archive: one release asset per PDF, each verified by SHA-256. A reference copy, never the official version. */
 export const ARCHIVE_URL = 'https://github.com/lanka-data-layer/archive-gazettes'

@@ -1,5 +1,6 @@
 // The org chart on a phone: the same tree as an indented accordion. No lines, no sideways scroll.
 import { ArrowRight } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import type { StructureInstitution, StructurePortfolio } from '@/api/civic'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
 import { Button } from '@/components/ui/button'
@@ -9,6 +10,7 @@ import { cn } from '@/lib/utils'
 import { PresidentAvatar } from '../../PresidentAvatar'
 import type { MergedTerm } from '../../shared'
 import type { PersonRef } from '@/api/civic'
+import { L } from '@/i18n/localized'
 import { capGroups, countLabel, groupByKind, nameOf } from './model'
 import { KindBar, KindList, NewBadge } from './parts'
 
@@ -37,22 +39,23 @@ export function PhoneTree({
   onEntity: (key: string) => void
   onMinistry: (key: string) => void
 }) {
+  const { t } = useTranslation('govdetail')
   return (
     <div className="min-w-0">
       <div className="flex items-center gap-3">
         {president && <PresidentAvatar person={president} size={40} />}
         <div className="min-w-0">
-          <p className="t-label">President · from the Constitution</p>
-          <p className="truncate text-sm font-semibold text-ink">{president ? president.name : 'Not in the record for this day'}</p>
+          <p className="t-label">{t('orgchart.president')}</p>
+          <p className="truncate text-sm font-semibold text-ink">{president ? <L v={president.name} marker={false} /> : t('orgchart.noPresident')}</p>
         </div>
       </div>
       <div className="mt-2 ml-5 border-l border-line2 pl-4">
         <p className="py-2">
-          <span className="t-label block">Cabinet of Ministers · from the Constitution</span>
+          <span className="t-label block">{t('orgchart.cabinet')}</span>
           <span className="text-sm font-semibold text-ink">
-            <span className="t-num">{fmtInt(total)}</span> {total === 1 ? 'ministry' : 'ministries'}
+            <span className="t-num">{fmtInt(total)}</span> {t('word.ministries', { count: total })}
           </span>
-          {pm && <span className="block text-xs text-ink2">Prime Minister {pm.name}</span>}
+          {pm && <span className="block text-xs text-ink2">{t('orgchart.primeMinister', { name: pm.name })}</span>}
         </p>
         <Accordion type="single" collapsible value={openKey ?? ''} onValueChange={(v) => onOpen(v || null)} className="border-l border-line2 pl-3">
           {ministries.map(({ p, items, dim, fresh }) => {
@@ -62,7 +65,9 @@ export function PhoneTree({
                 <AccordionTrigger className="min-h-11 items-center py-2 hover:no-underline">
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-1.5">
-                      <span className="text-sm font-medium text-ink">{nameOf(p)}</span>
+                      <span className="text-sm font-medium text-ink">
+                        <L v={nameOf(p)} marker={false} />
+                      </span>
                       {fresh && <NewBadge />}
                     </span>
                     <span className="mt-1 flex items-center gap-2">
@@ -91,9 +96,9 @@ export function PhoneTree({
                         </button>
                       )}
                     />
-                    {more > 0 && <p className="mt-2 text-xs text-ink2">+{more} more</p>}
+                    {more > 0 && <p className="mt-2 text-xs text-ink2">{t('orgchart.more', { n: fmtInt(more) })}</p>}
                     <Button type="button" variant="outline" size="sm" onClick={() => onMinistry(p.portfolio_key)} className="mt-3 h-11 self-start">
-                      Open the full list <ArrowRight aria-hidden />
+                      {t('orgchart.openFull')} <ArrowRight aria-hidden />
                     </Button>
                   </div>
                 </AccordionContent>

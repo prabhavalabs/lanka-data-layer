@@ -1,6 +1,8 @@
 // The government laid out from the President down: President, Cabinet, ministries, then (one ministry open at a time) its institutions.
 // Desktop: a tree with drawn connectors, 6 or 4 nodes across so the trunk runs down the centre gutter. Phone: an accordion.
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { Trans, useTranslation } from 'react-i18next'
+import { fmtInt } from '@/lib/format'
 import { Question } from '../shared'
 import { useMediaQuery, useTheme } from '@/lib/hooks'
 import type { StructureInstitution, StructurePortfolio } from '@/api/civic'
@@ -34,6 +36,7 @@ function useFresh(keys: string[]) {
 
 export function OrgChart({ portfolios, all, q, kinds, onMinistry, onEntity, president, primeMinister }: LayoutProps) {
   const [theme] = useTheme()
+  const { t } = useTranslation('govdetail')
   const wide = useMediaQuery('(min-width: 640px)')
   const cols = useMediaQuery('(min-width: 1024px)') ? 6 : 4
   const [openKey, setOpenKey] = useState<string | null>(null)
@@ -110,12 +113,16 @@ export function OrgChart({ portfolios, all, q, kinds, onMinistry, onEntity, pres
     [openKey, onMinistry, toggle],
   )
 
-  const header = (
-    <Question title="How is the government laid out, from the President down?" note="The gazettes say which institutions each minister is in charge of. They do not say how institutions are arranged inside a ministry." />
-  )
+  const header = <Question title={t('orgchart.title')} note={t('orgchart.note')} />
   const count = filtering ? (
     <p role="status" className="mt-4 text-sm text-ink2">
-      <span className="t-num font-semibold text-ink">{portfolios.length}</span> of <span className="t-num">{all.length}</span> {all.length === 1 ? 'ministry matches' : 'ministries match'}
+      <Trans
+        t={t}
+        i18nKey="orgchart.matches"
+        count={all.length}
+        values={{ shown: fmtInt(portfolios.length), all: fmtInt(all.length) }}
+        components={{ 0: <span className="t-num font-semibold text-ink" />, 1: <span className="t-num" /> }}
+      />
     </p>
   ) : null
 
@@ -137,7 +144,7 @@ export function OrgChart({ portfolios, all, q, kinds, onMinistry, onEntity, pres
     <section className="min-w-0">
       {header}
       {count}
-      <div ref={box} role="tree" aria-label="The government, from the President down" className="relative mt-6 flex flex-col items-center">
+      <div ref={box} role="tree" aria-label={t('orgchart.tree')} className="relative mt-6 flex flex-col items-center">
         <Connectors box={box} />
         <PresidentNode term={president} rove={rove} onKey={onKey} />
         <div className="h-10 shrink-0" aria-hidden />
@@ -178,7 +185,7 @@ export function OrgChart({ portfolios, all, q, kinds, onMinistry, onEntity, pres
           })}
         </div>
       </div>
-      <p className="sr-only">Use the arrow keys to move through the chart. Enter opens or closes a ministry. Shift and Enter opens its full list.</p>
+      <p className="sr-only">{t('orgchart.keys')}</p>
     </section>
   )
 }

@@ -1,6 +1,7 @@
 import { queryOptions } from '@tanstack/react-query'
 import generated from '@/data/credits.generated.json'
 import { apiAvailable, getJson } from '@/api/http'
+import { i18n } from '@/i18n'
 
 /* ---------------- what scripts/build-credits.mjs writes ---------------- */
 export type LicenceStatus = 'open' | 'attribution' | 'permission_unclear' | 'restricted'
@@ -62,40 +63,56 @@ export function viewSources(published: PublishedDataset[] | null): SourceView[] 
 }
 
 /* ---------------- licence labels ---------------- */
+// Names and abbreviations stay as they are; the few that are words are keys of the `credits` namespace, resolved when the label is asked for.
 const LABELS: Record<string, string> = {
   'cc-by-4.0': 'CC BY 4.0',
   'cc-by-igo-3.0': 'CC BY 3.0 IGO',
   'cc-by-sa-3.0-igo': 'CC BY-SA 3.0 IGO',
   'cc-by-sa-4.0': 'CC BY-SA 4.0',
   'cc-by-nc-4.0': 'CC BY-NC 4.0',
+  'cc-by-nc-sa-4.0': 'CC BY-NC-SA 4.0',
+  'cc-by-nc-sa-3.0-igo': 'CC BY-NC-SA 3.0 IGO',
   'cc0-1.0': 'CC0 1.0',
   'odbl-1.0': 'ODbL 1.0',
   'cdla-permissive-2.0': 'CDLA Permissive 2.0',
-  'public-domain': 'Public domain',
   'eupl-1.2': 'EUPL 1.2',
   mit: 'MIT',
-  'mit-code': 'code MIT',
-  'lk-gov-unstated': 'No reuse licence stated',
-  'nasa-open-data': 'NASA open data policy',
-  'gdacs-terms': 'GDACS terms of use',
-  'un-terms': 'UN terms of use',
-  'imf-terms': 'IMF copyright and terms',
 }
-const labelOne = (id: string) =>
-  LABELS[id] ??
-  id
-    .replace(/-terms$/, ' terms')
-    .replace(/-licence$/, ' licence')
-    .replace(/-/g, ' ')
-    .replace(/^./, (c) => c.toUpperCase())
+const capitalise = (x: string) => x.replace(/-/g, ' ').replace(/^./, (c) => c.toUpperCase())
+const labelOne = (id: string) => {
+  if (LABELS[id]) return LABELS[id]
+  switch (id) {
+    case 'public-domain':
+      return i18n.t('credits:licenceName.publicDomain')
+    case 'mit-code':
+      return 'code MIT'
+    case 'lk-gov-unstated':
+      return i18n.t('credits:licenceName.unstated')
+    case 'nasa-open-data':
+      return i18n.t('credits:licenceName.nasa')
+    case 'gdacs-terms':
+      return i18n.t('credits:licenceName.gdacs')
+    case 'un-terms':
+      return i18n.t('credits:licenceName.un')
+    case 'imf-terms':
+      return i18n.t('credits:licenceName.imf')
+    case 'gtfs-licence-unstated':
+      return i18n.t('credits:licenceName.gtfs')
+  }
+  if (id.endsWith('-terms')) return i18n.t('credits:licenceName.terms', { name: capitalise(id.replace(/-terms$/, '')) })
+  if (id.endsWith('-licence')) return i18n.t('credits:licenceName.licence', { name: capitalise(id.replace(/-licence$/, '')) })
+  return capitalise(id)
+}
 export const licenceLabel = (id: string) => id.split('+').map(labelOne).join(' + ')
 
-export const STATUS_LABEL: Record<string, { label: string; variant: 'ok' | 'warn' | 'bad' }> = {
-  open: { label: 'Open', variant: 'ok' },
-  attribution: { label: 'Open with attribution', variant: 'ok' },
-  permission_unclear: { label: 'Permission unclear', variant: 'warn' },
-  restricted: { label: 'Restricted: link only', variant: 'bad' },
+/** the label is the `credits:licenceStatus.<status>` key; an unknown status shows as it is */
+export const STATUS_VARIANT: Record<string, 'ok' | 'warn' | 'bad'> = {
+  open: 'ok',
+  attribution: 'ok',
+  permission_unclear: 'warn',
+  restricted: 'bad',
 }
+export const statusLabel = (status: string): string => (status in STATUS_VARIANT ? i18n.t(`credits:licenceStatus.${status as 'open'}`) : status)
 
 /* ---------------- filtering ---------------- */
 export const matches = (q: string, ...fields: (string | null | undefined)[]) => {

@@ -1,13 +1,15 @@
 import { useQuery } from '@tanstack/react-query'
 import { ArrowRight, ArrowUpRight, Landmark as LandmarkIcon, Moon, Search, Ship, Sun, TrainFront, UsersRound } from 'lucide-react'
 import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
+import { Trans, useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 import { landmarksQuery, statsQuery } from '@/api/queries'
 import type { Landmark } from '@/api/types'
 import { Kbd, PcodePlate } from '@/components/common/bits'
 import { useCommandPalette } from '@/components/shell/CommandPalette'
 import { Button } from '@/components/ui/button'
-import { fmtCoord } from '@/lib/format'
+import { fmtCoord, fmtInt } from '@/lib/format'
+import { useNameOrder } from '@/features/landing/names'
 import { useInView, useMediaQuery, useReducedMotion, useTheme, type Theme } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 import type { Focus } from './camera'
@@ -78,6 +80,7 @@ function Backdrop({ dim }: { dim: boolean }) {
  * by scripts/build-poster.mjs (`pnpm poster`), so they carry the same island, landmarks and sea.
  */
 function Poster({ theme }: { theme: Theme }) {
+  const { t } = useTranslation('landing')
   // the same test the camera rig applies to the canvas: the hero is as wide as the window and between 660 and 1080 px tall
   const wide = useSyncExternalStore(
     (cb) => {
@@ -91,7 +94,7 @@ function Poster({ theme }: { theme: Theme }) {
   return (
     <img
       src={`/hero/poster-${theme}-${wide ? 'wide' : 'tall'}.webp`}
-      alt="A relief model of Sri Lanka with its landmarks, ports and shipping lanes"
+      alt={t('hero.posterAlt')}
       decoding="async"
       draggable={false}
       onLoad={() => setLoaded(true)}
@@ -126,26 +129,41 @@ function PinnedCard({ at, tint, children }: { at: CardPlacement; tint: string; c
   )
 }
 
+/** the labels the landmark facts arrive with (English, from the API) and the keys they are translated by */
+const FACT_KEYS: Record<string, 'dsPopulation' | 'treeCover' | 'hospital' | 'annualRain' | 'density' | 'builtUp' | 'elevation' | 'station' | 'harbourArea'> = {
+  'DS population': 'dsPopulation',
+  'Tree cover': 'treeCover',
+  Hospital: 'hospital',
+  'Annual rain': 'annualRain',
+  Density: 'density',
+  'Built-up': 'builtUp',
+  Elevation: 'elevation',
+  Station: 'station',
+  'Harbour area': 'harbourArea',
+}
+
 function LandmarkCard({ lm, at }: { lm: Landmark; at: CardPlacement }) {
+  const { t } = useTranslation('landing')
+  const { main, rest } = useNameOrder(lm.name)
   return (
     <PinnedCard at={at} tint="var(--ink2)">
       <div className="glass w-[236px] rounded-[14px] p-3.5 text-left max-sm:p-3">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <div className="truncate font-mono text-[10.5px] text-ink3">{lm.kind}</div>
-            <div className="mt-0.5 text-[15px] leading-tight font-semibold tracking-[-0.015em] text-ink">{lm.name.en}</div>
+            <div className="truncate font-mono text-[10.5px] text-ink3">{t(`landmark.kind.${lm.id}` as 'landmark.kind.sigiriya', { defaultValue: lm.kind })}</div>
+            <div lang={main.lang} className="mt-0.5 text-[15px] leading-tight font-semibold tracking-[-0.015em] text-ink">{main.text}</div>
           </div>
           <PcodePlate code={lm.pcode} size="sm" />
         </div>
         <div className="mt-1.5 flex flex-wrap gap-x-2 text-[12.5px] leading-snug text-ink2">
-          <span lang="si">{lm.name.si}</span>
+          <span lang={rest[0].lang}>{rest[0].text}</span>
           <span className="text-ink3">·</span>
-          <span lang="ta">{lm.name.ta}</span>
+          <span lang={rest[1].lang}>{rest[1].text}</span>
         </div>
         <dl className="mt-3 grid grid-cols-3 gap-2 border-t border-glass-line pt-2.5 max-sm:mt-2.5 max-sm:pt-2">
           {lm.facts.map((f) => (
             <div key={f.label} className="min-w-0">
-              <dt className="truncate text-[10.5px] text-ink3">{f.label}</dt>
+              <dt className="truncate text-[10.5px] text-ink3">{FACT_KEYS[f.label] ? t(`landmark.fact.${FACT_KEYS[f.label]}`) : f.label}</dt>
               <dd className="t-num mt-0.5 truncate text-[12.5px] font-medium text-ink">{f.value}</dd>
             </div>
           ))}
@@ -161,26 +179,28 @@ function LandmarkCard({ lm, at }: { lm: Landmark; at: CardPlacement }) {
 }
 
 function PortCard({ port, at }: { port: Port; at: CardPlacement }) {
+  const { t } = useTranslation('landing')
+  const { main, rest } = useNameOrder(port.name)
   return (
     <PinnedCard at={at} tint="var(--brand-ink)">
       <div className="glass w-[252px] rounded-[14px] p-3.5 text-left max-sm:p-3">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <div className="truncate font-mono text-[10.5px] text-ink3">Port · {port.role}</div>
-            <div className="mt-0.5 text-[15px] leading-tight font-semibold tracking-[-0.015em] text-ink">{port.name.en}</div>
+            <div className="truncate font-mono text-[10.5px] text-ink3">{t('port.title', { role: t(`port.role.${port.id}` as 'port.role.colombo', { defaultValue: port.role }) })}</div>
+            <div lang={main.lang} className="mt-0.5 text-[15px] leading-tight font-semibold tracking-[-0.015em] text-ink">{main.text}</div>
           </div>
           <PcodePlate code={port.locode} size="sm" />
         </div>
         <div className="mt-1.5 flex flex-wrap gap-x-2 text-[12.5px] leading-snug text-ink2">
-          <span lang="si">{port.name.si}</span>
+          <span lang={rest[0].lang}>{rest[0].text}</span>
           <span className="text-ink3">·</span>
-          <span lang="ta">{port.name.ta}</span>
+          <span lang={rest[1].lang}>{rest[1].text}</span>
         </div>
         <dl className="mt-3 grid grid-cols-3 gap-2 border-t border-glass-line pt-2.5 max-sm:mt-2.5 max-sm:pt-2">
           {[
-            ['In port', String(port.inPort)],
-            ['Arrivals 24 h', String(port.arrivals24h)],
-            ['Draught', port.draught],
+            [t('port.inPort'), fmtInt(port.inPort)],
+            [t('port.arrivals'), fmtInt(port.arrivals24h)],
+            [t('port.draught'), port.draught],
           ].map(([label, value]) => (
             <div key={label} className="min-w-0">
               <dt className="truncate text-[10.5px] text-ink3">{label}</dt>
@@ -190,7 +210,7 @@ function PortCard({ port, at }: { port: Port; at: CardPlacement }) {
         </dl>
         <div className="mt-2.5 flex items-center justify-between font-mono text-[10.5px] text-ink3 max-sm:hidden">
           <span>{fmtCoord(port.lat, port.lon)}</span>
-          <span>mock AIS</span>
+          <span>{t('port.mockAis')}</span>
         </div>
       </div>
     </PinnedCard>
@@ -198,7 +218,8 @@ function PortCard({ port, at }: { port: Port; at: CardPlacement }) {
 }
 
 const TOUR = ['sigiriya', 'lotus-tower', 'temple-tooth', 'ruwanwelisaya', 'sri-pada', 'nallur', 'trinco', 'nine-arch', 'galle-fort']
-const EXAMPLES = ['Colombo', 'LK2127', '10250', '6.93, 79.84']
+/** `colombo` is a place name and follows the language; the rest are codes and coordinates */
+const EXAMPLES = ['colombo', 'LK2127', '10250', '6.93, 79.84']
 /** the pointer has left a landmark: wait this long before the camera goes home, in case it is on its way to the next one */
 const RELEASE_MS = 900
 /** a clicked or tapped landmark holds the camera this long, then lets it go */
@@ -207,6 +228,7 @@ const PIN_MS = 12000
 const TOUR_IDLE_MS = 9000
 
 export function Hero() {
+  const { t } = useTranslation('landing')
   const [theme, setTheme] = useTheme()
   const mood = theme === 'light' ? 'day' : 'night'
   const reduced = useReducedMotion()
@@ -393,14 +415,14 @@ export function Hero() {
   }
 
   const chips: { k: keyof HeroLayers; label: string; Icon: typeof Sun }[] = [
-    { k: 'landmarks', label: 'Landmarks', Icon: LandmarkIcon },
-    { k: 'maritime', label: 'Maritime', Icon: Ship },
-    { k: 'population', label: 'Population', Icon: UsersRound },
-    { k: 'rail', label: 'Rail', Icon: TrainFront },
+    { k: 'landmarks', label: t('hero.layerLandmarks'), Icon: LandmarkIcon },
+    { k: 'maritime', label: t('hero.layerMaritime'), Icon: Ship },
+    { k: 'population', label: t('hero.layerPopulation'), Icon: UsersRound },
+    { k: 'rail', label: t('hero.layerRail'), Icon: TrainFront },
   ]
 
   return (
-    <section ref={ref} className="relative isolate h-[100svh] max-h-[1080px] min-h-[660px] overflow-hidden bg-bg" aria-label="Sri Lanka, live">
+    <section ref={ref} className="relative isolate h-[100svh] max-h-[1080px] min-h-[660px] overflow-hidden bg-bg" aria-label={t('hero.label')}>
       {/* scene */}
       <div className="absolute inset-0">
         <Backdrop dim={ready && !failed} />
@@ -456,17 +478,19 @@ export function Hero() {
                   <span className="absolute size-2 rounded-full bg-ok opacity-60 [animation:pulse-dot_2.4s_ease-in-out_infinite]" />
                   <span className="size-1.5 rounded-full bg-ok" />
                 </span>
-                data_version {stats?.dataVersion ?? '········.·'}
+                {t('hero.dataVersion', { version: stats?.dataVersion ?? '········.·' })}
                 <span className="text-ink3">·</span>
-                {stats?.datasets ?? '··'} datasets
+                {t('hero.datasets', { count: stats?.datasets ?? 2, num: stats ? fmtInt(stats.datasets) : '··' })}
                 <ArrowRight className="size-3" />
               </Link>
               <h1 className="t-display mt-4 [animation-delay:60ms] sm:mt-5">
-                Every Sri Lankan fact has a place, a source and a download.
+                {t('hero.title')}
               </h1>
               <p className="t-lead mt-3.5 max-w-[46ch] [animation-delay:120ms] sm:mt-5">
-                Open geo-data for the whole island, keyed to official p-codes from province to GN division.
-                <span className="hidden sm:inline"> Read it as maps and area profiles, or take it through the API, the MCP server and the <code className="font-mono text-[0.92em] text-ink">lanka</code> CLI.</span>
+                {t('hero.lead')}
+                <span className="hidden sm:inline">
+                  <Trans t={t} i18nKey="hero.leadMore" components={{ code: <code className="font-mono text-[0.92em] text-ink" /> }} />
+                </span>
               </p>
 
               <button
@@ -475,17 +499,17 @@ export function Hero() {
                 className="pressable glass pointer-events-auto mt-5 flex h-12 w-full sm:mt-7 sm:h-[52px] max-w-[520px] items-center gap-3 rounded-[14px] px-4 text-left [animation-delay:180ms] hover:border-[var(--ink3)]"
               >
                 <Search className="size-[18px] shrink-0 text-ink3" />
-                <span className="flex-1 truncate text-[15px] text-ink3">Search a place, p-code or postal code</span>
+                <span className="flex-1 truncate text-[15px] text-ink3">{t('hero.searchPrompt')}</span>
                 <span className="hidden gap-0.5 sm:flex">
                   <Kbd>⌘</Kbd>
                   <Kbd>K</Kbd>
                 </span>
               </button>
               <div className="pointer-events-auto mt-3 hidden flex-wrap items-center gap-1.5 [animation-delay:220ms] sm:flex">
-                <span className="mr-1 text-[12.5px] text-ink3">Try</span>
+                <span className="mr-1 text-[12.5px] text-ink3">{t('hero.try')}</span>
                 {EXAMPLES.map((e) => (
                   <button key={e} type="button" onClick={open} className="pressable rounded-md border border-glass-line bg-[var(--glass)] px-2 py-0.5 font-mono text-[11.5px] text-ink2 backdrop-blur-md hover:text-ink">
-                    {e}
+                    {e === 'colombo' ? t('hero.exampleColombo') : e}
                   </button>
                 ))}
               </div>
@@ -493,12 +517,12 @@ export function Hero() {
               <div className="pointer-events-auto mt-4 flex flex-wrap gap-2.5 [animation-delay:280ms] sm:mt-8 max-sm:[&>a]:h-10 max-sm:[&>a]:px-3.5 max-sm:[&>a]:text-sm max-[389px]:gap-1.5 max-[389px]:[&>a]:gap-1 max-[389px]:[&>a]:px-2.5 max-[389px]:[&>a]:text-[13px] max-[389px]:[&>a]:tracking-[-0.01em]">
                 <Button size="lg" variant="brand" asChild>
                   <Link to="/explore">
-                    Explore the map <ArrowRight />
+                    {t('hero.exploreMap')} <ArrowRight />
                   </Link>
                 </Button>
                 <Button size="lg" variant="glass" asChild>
                   <Link to="/developers">
-                    API, MCP and CLI <ArrowUpRight />
+                    {t('hero.developers')} <ArrowUpRight />
                   </Link>
                 </Button>
               </div>
@@ -508,7 +532,7 @@ export function Hero() {
           {/* instrument readout + layer controls */}
           <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 mx-auto flex max-w-[1320px] items-end justify-between gap-4 px-5 pb-[max(20px,env(safe-area-inset-bottom))] sm:px-8 sm:pb-7">
             <div className="hidden font-mono text-[11px] leading-relaxed text-ink3 md:block">
-              <div>LK · 7.8731°N 80.7718°E · 65,610 km²</div>
+              <div>{t('hero.captionPlace', { coord: fmtCoord(7.8731, 80.7718), area: fmtInt(65610) })}</div>
               {/* the caption answers for whatever is on the island: with the population layer up, it is the legend */}
               {layers.population && !failed ? (
                 <div key="pop" className="[animation:overlay-in_320ms_var(--ease-out)]">
@@ -517,13 +541,13 @@ export function Hero() {
                     <span className="size-[5px] rounded-full bg-current" />
                     <span className="h-[7px] w-px bg-current" />
                   </span>
-                  Population of the largest places. Needle height and ring area follow residents.
+                  {t('hero.captionPopulation')}
                 </div>
               ) : (
-                <div key="base">Real coastline and rivers. Landmarks are enlarged; relief is stylised.</div>
+                <div key="base">{t('hero.captionBase')}</div>
               )}
             </div>
-            <div ref={bar} className="glass pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-[13px] p-1" role="group" aria-label="Hero layers">
+            <div ref={bar} className="glass pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-[13px] p-1" role="group" aria-label={t('hero.layers')}>
               {chips.map(({ k, label, Icon }) => (
                 <button
                   key={k}
@@ -547,10 +571,10 @@ export function Hero() {
                 type="button"
                 onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
                 className="pressable flex h-8 shrink-0 items-center gap-1.5 rounded-[9px] px-2.5 text-[12.5px] font-medium text-ink2 hover:bg-bg4/60 hover:text-ink"
-                aria-label={`Switch to ${mood === 'night' ? 'day' : 'night'}`}
+                aria-label={mood === 'night' ? t('hero.toDay') : t('hero.toNight')}
               >
                 {mood === 'night' ? <Moon className="size-3.5" /> : <Sun className="size-3.5" />}
-                <span className="max-sm:sr-only">{mood === 'night' ? 'Night' : 'Day'}</span>
+                <span className="max-sm:sr-only">{mood === 'night' ? t('hero.night') : t('hero.day')}</span>
               </button>
             </div>
           </div>

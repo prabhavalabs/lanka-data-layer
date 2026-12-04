@@ -1,5 +1,6 @@
 import { GitBranch as Github, Menu, Moon, Search, Sun } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Link, NavLink, useLocation } from 'react-router'
 import { Kbd, Logo } from '@/components/common/bits'
 import { Button } from '@/components/ui/button'
@@ -7,18 +8,21 @@ import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle, SheetTri
 import { useTheme } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 import { useCommandPalette } from './CommandPalette'
+import { LanguageSwitcher } from './LanguageSwitcher'
 
-const LINKS = [
-  { to: '/explore', label: 'Explore' },
-  { to: '/area/LK11', label: 'Areas', match: '/area' },
-  { to: '/data', label: 'Data' },
-  { to: '/government', label: 'Government' },
-  { to: '/developers', label: 'Developers' },
+const LINKS: readonly { to: string; key: 'explore' | 'areas' | 'data' | 'government' | 'developers'; match?: string }[] = [
+  { to: '/explore', key: 'explore' },
+  { to: '/area/LK11', key: 'areas', match: '/area' },
+  { to: '/data', key: 'data' },
+  { to: '/government', key: 'government' },
+  { to: '/developers', key: 'developers' },
 ]
 
 /** Glass top bar. Transparent over the hero, materialises and tightens once the page scrolls. */
 export function TopNav({ overlay = false }: { overlay?: boolean }) {
   const [scrolled, setScrolled] = useState(false)
+  const { t } = useTranslation('shell')
+  const { t: tc } = useTranslation()
   const [theme, setTheme] = useTheme()
   const { open } = useCommandPalette()
   const { pathname } = useLocation()
@@ -47,10 +51,10 @@ export function TopNav({ overlay = false }: { overlay?: boolean }) {
             solid ? 'opacity-100' : 'scale-[0.985] opacity-0',
           )}
         />
-        <Link to="/" className="relative mr-3 rounded-md" aria-label="Lanka Data Layer home">
+        <Link to="/" className="relative mr-3 rounded-md" aria-label={t('nav.homeLabel')}>
           <Logo />
         </Link>
-        <nav className="relative hidden items-center md:flex" aria-label="Primary">
+        <nav className="relative hidden items-center md:flex" aria-label={t('nav.primary')}>
           {LINKS.map((l) => {
             const active = pathname.startsWith(l.match ?? l.to)
             return (
@@ -59,7 +63,7 @@ export function TopNav({ overlay = false }: { overlay?: boolean }) {
                 to={l.to}
                 className={cn('pressable rounded-lg px-3 py-1.5 text-[13.5px] font-medium', active ? 'bg-bg4/70 text-ink' : 'text-ink2 hover:text-ink')}
               >
-                {l.label}
+                {t(`nav.${l.key}`)}
               </NavLink>
             )
           })}
@@ -71,41 +75,43 @@ export function TopNav({ overlay = false }: { overlay?: boolean }) {
             className="pressable hidden h-8 w-[220px] items-center gap-2 rounded-lg border border-glass-line bg-bg3/50 px-2.5 text-[13px] text-ink3 hover:border-line2 hover:text-ink2 lg:flex"
           >
             <Search className="size-3.5" />
-            <span className="flex-1 text-left">Search places, data…</span>
+            <span className="flex-1 text-left">{t('nav.searchPlaceholder')}</span>
             <span className="flex gap-0.5">
               <Kbd>⌘</Kbd>
               <Kbd>K</Kbd>
             </span>
           </button>
-          <Button variant="ghost" size="icon-sm" className="lg:hidden" onClick={open} aria-label="Search">
+          <Button variant="ghost" size="icon-sm" className="lg:hidden" onClick={open} aria-label={t('nav.search')}>
             <Search />
           </Button>
-          <Button variant="ghost" size="icon-sm" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>
+          <LanguageSwitcher />
+          <Button variant="ghost" size="icon-sm" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} aria-label={theme === 'dark' ? tc('theme.toLight') : tc('theme.toDark')}>
             {theme === 'dark' ? <Sun /> : <Moon />}
           </Button>
           <Button variant="ghost" size="icon-sm" asChild className="hidden sm:inline-flex">
-            <a href="https://github.com/prabhavalabs" target="_blank" rel="noreferrer" aria-label="Source on GitHub">
+            <a href="https://github.com/prabhavalabs" target="_blank" rel="noreferrer" aria-label={t('nav.github')}>
               <Github />
             </a>
           </Button>
           <Sheet>
             <SheetTrigger asChild>
-              <Button variant="ghost" size="icon-sm" className="md:hidden" aria-label="Menu">
+              <Button variant="ghost" size="icon-sm" className="md:hidden" aria-label={t('nav.menu')}>
                 <Menu />
               </Button>
             </SheetTrigger>
             <SheetContent side="bottom" aria-describedby={undefined}>
-              <SheetTitle className="px-5 pt-5 font-mono text-xs font-normal text-ink3">Menu</SheetTitle>
-              <SheetDescription className="sr-only">Site navigation</SheetDescription>
+              <SheetTitle className="px-5 pt-5 font-mono text-xs font-normal text-ink3">{t('nav.menu')}</SheetTitle>
+              <SheetDescription className="sr-only">{t('nav.menuDescription')}</SheetDescription>
               <nav className="flex flex-col p-3 pb-5">
-                {[{ to: '/', label: 'Home' }, ...LINKS].map((l) => (
+                {[{ to: '/', key: 'home' as const }, ...LINKS].map((l) => (
                   <SheetClose asChild key={l.to}>
                     <Link to={l.to} className="pressable rounded-xl px-3 py-3 text-[22px] font-semibold tracking-[-0.03em] text-ink active:bg-bg3">
-                      {l.label}
+                      {t(`nav.${l.key}`)}
                     </Link>
                   </SheetClose>
                 ))}
               </nav>
+              <LanguageSwitcher variant="segments" className="pb-[max(16px,env(safe-area-inset-bottom))]" />
             </SheetContent>
           </Sheet>
         </div>

@@ -1,0 +1,17 @@
+import common from './common'
+import shell from './shell'
+import landing from './landing'
+import explore from './explore'
+import workspace from './workspace'
+import catalogue from './catalogue'
+import dataset from './dataset'
+import area from './area'
+import government from './government'
+import govdetail from './govdetail'
+import credits from './credits'
+import terms from './terms'
+import developers from './developers'
+import shared from './shared'
+import inspector from './inspector'
+
+export default { common, shell, landing, explore, workspace, catalogue, dataset, area, government, govdetail, credits, terms, developers, shared, inspector }

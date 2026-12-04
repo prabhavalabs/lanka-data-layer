@@ -5,16 +5,11 @@ import type { Theme } from '@/lib/hooks'
 import { classOf, ramp } from '@/lib/palettes'
 
 export type Level = 1 | 2
-export const LEVEL_NAME: Record<Level, string> = { 1: 'Province', 2: 'District' }
+/** The level's key under `explore:drawer.level.` (the drawer translates it). */
+export const LEVEL_KEY = { 1: 'province', 2: 'district' } as const satisfies Record<Level, string>
 
 /** Selection accent — the only place rose touches the map. */
 export const SELECT_HEX: Record<Theme, string> = { dark: '#d8446b', light: '#c22f5a' }
-
-export function ordinal(n: number): string {
-  const s = ['th', 'st', 'nd', 'rd']
-  const v = n % 100
-  return `${n}${s[(v - 20) % 10] ?? s[v] ?? s[0]}`
-}
 
 /** Short unit suffix set beside a number. */
 export function unitSuffix(unit: string): string {

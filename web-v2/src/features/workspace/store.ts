@@ -5,6 +5,7 @@
 // transform of the document; unchanged subtrees keep their identity, which is what the map engine
 // and the selectors compare.
 import { useSyncExternalStore } from 'react'
+import { i18n } from '@/i18n'
 import {
   ancestorsOf,
   cloneNode,
@@ -102,12 +103,12 @@ export const actions = {
   undo() {
     const last = state.past[state.past.length - 1]
     if (!last || !state.doc) return
-    set({ doc: last.doc, past: state.past.slice(0, -1), future: [state.doc, ...state.future], selected: state.selected && findNode(last.doc.layers, state.selected) ? state.selected : null, said: 'Undone' })
+    set({ doc: last.doc, past: state.past.slice(0, -1), future: [state.doc, ...state.future], selected: state.selected && findNode(last.doc.layers, state.selected) ? state.selected : null, said: i18n.t('workspace:store.undone') })
   },
   redo() {
     const [next, ...rest] = state.future
     if (!next || !state.doc) return
-    set({ doc: next, past: [...state.past, { doc: state.doc, at: Date.now() }], future: rest, said: 'Redone' })
+    set({ doc: next, past: [...state.past, { doc: state.doc, at: Date.now() }], future: rest, said: i18n.t('workspace:store.redone') })
   },
   select(id: string | null) {
     if (id !== state.selected) set({ selected: id })
@@ -120,25 +121,25 @@ export const actions = {
   },
 
   /* ---- nodes ---- */
-  setVisible: (id: string, visible: boolean) => patchNode(id, { visible }, visible ? 'Layer shown' : 'Layer hidden'),
-  setOpacity: (id: string, opacity: number) => patchNode(id, { opacity: Math.round(opacity * 100) / 100 }, `Opacity ${Math.round(opacity * 100)}%`, `opacity:${id}`),
-  setBlend: (id: string, blend: BlendMode) => patchNode(id, { blend }, `Blend mode ${blend}`),
-  rename: (id: string, name: string) => name.trim() && patchNode(id, { name: name.trim() }, 'Renamed', `name:${id}`),
+  setVisible: (id: string, visible: boolean) => patchNode(id, { visible }, visible ? i18n.t('workspace:store.shown') : i18n.t('workspace:store.hidden')),
+  setOpacity: (id: string, opacity: number) => patchNode(id, { opacity: Math.round(opacity * 100) / 100 }, i18n.t('workspace:store.opacity', { value: Math.round(opacity * 100) }), `opacity:${id}`),
+  setBlend: (id: string, blend: BlendMode) => patchNode(id, { blend }, i18n.t('workspace:store.blend', { mode: blend })),
+  rename: (id: string, name: string) => name.trim() && patchNode(id, { name: name.trim() }, i18n.t('workspace:store.renamed'), `name:${id}`),
   toggleLock: (id: string) => {
     const n = state.doc && findNode(state.doc.layers, id)
-    if (n) patchNode(id, { locked: !n.locked }, n.locked ? 'Unlocked' : 'Locked')
+    if (n) patchNode(id, { locked: !n.locked }, n.locked ? i18n.t('workspace:store.unlocked') : i18n.t('workspace:store.locked'))
   },
   toggleCollapsed: (id: string) =>
     edit((d) => layersOf(d, updateNode(d.layers, id, (n) => (isGroup(n) ? { ...n, collapsed: !n.collapsed } : n))), ''),
-  setZoom: (id: string, zoom: [number, number] | undefined) => patchNode(id, { zoom }, 'Zoom range changed', `zoom:${id}`),
-  setLegend: (id: string, legend: Layer['legend']) => patchNode(id, { legend }, 'Legend changed', `legend:${id}`),
-  setFilter: (id: string, filter: Cql | null) => patchNode(id, { filter }, 'Filter changed', `filter:${id}`),
+  setZoom: (id: string, zoom: [number, number] | undefined) => patchNode(id, { zoom }, i18n.t('workspace:store.zoomChanged'), `zoom:${id}`),
+  setLegend: (id: string, legend: Layer['legend']) => patchNode(id, { legend }, i18n.t('workspace:store.legendChanged'), `legend:${id}`),
+  setFilter: (id: string, filter: Cql | null) => patchNode(id, { filter }, i18n.t('workspace:store.filterChanged'), `filter:${id}`),
   /** Replace or patch a layer's style. `key` folds a drag into one undo step. */
   setStyle: (id: string, style: Style | ((s: Style) => Style), key?: string) =>
-    edit((d) => layersOf(d, updateNode(d.layers, id, (n) => (isGroup(n) ? n : { ...n, style: typeof style === 'function' ? style(n.style) : style }))), 'Style changed', key ? `style:${id}:${key}` : undefined),
-  setType: (id: string, type: Layer['type'], style?: Style) => edit((d) => layersOf(d, updateNode(d.layers, id, (n) => (isGroup(n) ? n : { ...n, type, style: style ?? n.style }))), 'Layer type changed'),
+    edit((d) => layersOf(d, updateNode(d.layers, id, (n) => (isGroup(n) ? n : { ...n, style: typeof style === 'function' ? style(n.style) : style }))), i18n.t('workspace:store.styleChanged'), key ? `style:${id}:${key}` : undefined),
+  setType: (id: string, type: Layer['type'], style?: Style) => edit((d) => layersOf(d, updateNode(d.layers, id, (n) => (isGroup(n) ? n : { ...n, type, style: style ?? n.style }))), i18n.t('workspace:store.typeChanged')),
   /** Change a layer's source. A source shared with another layer is forked first, so the other layer is untouched. */
-  setSource(id: string, fn: (s: Source) => Source, said = 'Source changed') {
+  setSource(id: string, fn: (s: Source) => Source, said = i18n.t('workspace:store.sourceChanged')) {
     edit((d) => {
       const layer = layerAt(d, id)
       if (!layer) return d
@@ -156,7 +157,7 @@ export const actions = {
     edit((d) => {
       const [layers, removed] = removeNode(d.layers, id)
       return removed ? pruneSources({ ...d, layers }) : d
-    }, 'Layer removed')
+    }, i18n.t('workspace:store.removed'))
     if (state.selected && state.doc && !findNode(state.doc.layers, state.selected)) set({ selected: null })
     if (state.solo && state.doc && !findNode(state.doc.layers, state.solo)) set({ solo: null })
   },
@@ -175,7 +176,7 @@ export const actions = {
       const parent = parentOf(d.layers, id) ?? null
       const siblings = parent ? parent.children : d.layers
       return { ...d, sources, layers: insertNode(d.layers, parent?.id ?? null, siblings.findIndex((n) => n.id === id) + 1, copy) }
-    }, 'Layer duplicated')
+    }, i18n.t('workspace:store.duplicated'))
     if (made) set({ selected: made })
   },
   /** Wrap a node in a new group, where it stands. */
@@ -189,10 +190,10 @@ export const actions = {
       const siblings = parent ? parent.children : d.layers
       const at = siblings.findIndex((n) => n.id === id)
       const [layers] = removeNode(d.layers, id)
-      const g: Group = { id: uid('g'), type: 'group', name: 'Group', visible: true, opacity: 1, collapsed: false, children: [node] }
+      const g: Group = { id: uid('g'), type: 'group', name: i18n.t('workspace:store.groupName'), visible: true, opacity: 1, collapsed: false, children: [node] }
       made = g.id
       return { ...d, layers: insertNode(layers, parent?.id ?? null, at, g) }
-    }, 'Grouped')
+    }, i18n.t('workspace:store.grouped'))
     if (made) set({ selected: made })
   },
   /**
@@ -219,17 +220,17 @@ export const actions = {
       const g: Group = { id: uid('g'), type: 'group', name: node.name, visible: node.visible, opacity: 1, collapsed: false, children: children.reverse() }
       made = g.id
       return { ...d, layers: insertNode(layers, parent?.id ?? null, at, g) }
-    }, `Split into ${parts.length} layers`)
+    }, i18n.t('workspace:store.split', { count: parts.length }))
     if (made) set({ selected: made })
   },
   addGroup() {
     let made: string | null = null
     edit((d) => {
       if (countGroups(d.layers) >= LIMITS.groups) return d
-      const g: Group = { id: uid('g'), type: 'group', name: 'Group', visible: true, opacity: 1, collapsed: false, children: [] }
+      const g: Group = { id: uid('g'), type: 'group', name: i18n.t('workspace:store.groupName'), visible: true, opacity: 1, collapsed: false, children: [] }
       made = g.id
       return { ...d, layers: [...d.layers, g] }
-    }, 'Group added')
+    }, i18n.t('workspace:store.groupAdded'))
     if (made) set({ selected: made })
   },
   /** Dissolve a group: its children take its place. */
@@ -243,7 +244,7 @@ export const actions = {
       let [layers] = removeNode(d.layers, id)
       g.children.forEach((c, i) => (layers = insertNode(layers, parent?.id ?? null, at + i, c)))
       return { ...d, layers }
-    }, 'Ungrouped')
+    }, i18n.t('workspace:store.ungrouped'))
     set({ selected: null })
   },
   /** Move a node to `index` (document order) inside `parentId` (`null` = top level). Refuses a move into itself or past the nesting limit. */
@@ -266,7 +267,7 @@ export const actions = {
     edit((doc) => {
       const [without, removed] = removeNode(doc.layers, id)
       return removed ? { ...doc, layers: insertNode(without, parentId, at, removed) } : doc
-    }, 'Layer moved')
+    }, i18n.t('workspace:store.moved'))
     return true
   },
   /** Add layers from templates (a catalogue preset, an analysis output) above the selection, or on top. */
@@ -288,14 +289,14 @@ export const actions = {
         first = made.layer.id
       }
       return { ...d, sources, layers }
-    }, templates.length === 1 ? 'Layer added' : `${templates.length} layers added`)
+    }, i18n.t('workspace:store.added', { count: templates.length }))
     if (first) set({ selected: first })
     return first
   },
 
   /* ---- document ---- */
-  setTitle: (title: string) => edit((d) => (title.trim() && title !== d.title ? { ...d, title: title.trim() } : d), 'Map renamed', 'title'),
-  setBasemap: (patch: Partial<MapDocument['basemap']>) => edit((d) => ({ ...d, basemap: { ...d.basemap, ...patch } }), 'Basemap changed'),
+  setTitle: (title: string) => edit((d) => (title.trim() && title !== d.title ? { ...d, title: title.trim() } : d), i18n.t('workspace:store.mapRenamed'), 'title'),
+  setBasemap: (patch: Partial<MapDocument['basemap']>) => edit((d) => ({ ...d, basemap: { ...d.basemap, ...patch } }), i18n.t('workspace:store.basemapChanged')),
   /** The time cursor moves without an undo step: it is a way of looking, not an edit. */
   setCursor(cursor: string) {
     const d = state.doc
@@ -303,8 +304,8 @@ export const actions = {
     const next = { ...d, time: { ...d.time, cursor } }
     set({ doc: next, saved: state.saved === d ? next : state.saved })
   },
-  setTime: (time: MapDocument['time']) => edit((d) => ({ ...d, time }), 'Timeline changed'),
-  setAnalysis: (id: string, req: AnalysisRequest, said = 'Analysis changed') => edit((d) => ({ ...d, analyses: { ...d.analyses, [id]: req } }), said, `analysis:${id}`),
+  setTime: (time: MapDocument['time']) => edit((d) => ({ ...d, time }), i18n.t('workspace:store.timelineChanged')),
+  setAnalysis: (id: string, req: AnalysisRequest, said = i18n.t('workspace:store.analysisChanged')) => edit((d) => ({ ...d, analyses: { ...d.analyses, [id]: req } }), said, `analysis:${id}`),
 }
 export type Actions = typeof actions
 

@@ -1,5 +1,6 @@
 import { ChevronUp, Plus } from 'lucide-react'
 import { useCallback, useEffect, useRef, type ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 import { useSheetDrag } from '@/features/explore/useSheetDrag'
 import { cn } from '@/lib/utils'
 import { useWs } from './store'
@@ -15,6 +16,7 @@ const HALF = 0.56
  * sheet when pulled down from its start. Laid out once and only translated.
  */
 export function WorkspaceSheet({ reducedMotion, onRest, onAdd, snap, children }: { reducedMotion: boolean; onRest: (visible: number) => void; onAdd: () => void; /** bumping this opens the sheet to its middle stop */ snap: number; children: ReactNode }) {
+  const { t } = useTranslation('workspace')
   const title = useWs((s) => s.doc!.title)
   const dirty = useWs((s) => s.doc !== s.saved)
   const sheet = useRef<HTMLElement>(null)
@@ -46,7 +48,7 @@ export function WorkspaceSheet({ reducedMotion, onRest, onAdd, snap, children }:
   return (
     <section
       ref={sheet}
-      aria-label="Map panels"
+      aria-label={t('sheet.panels')}
       {...handlers}
       className="ws-solid glass fixed inset-x-0 bottom-0 z-30 flex h-[88dvh] flex-col rounded-t-[20px] border-x-0 border-b-0 will-change-transform"
       style={{ transform: `translateY(calc(100% - ${SHEET_PEEK}px - env(safe-area-inset-bottom)))` }}
@@ -56,17 +58,17 @@ export function WorkspaceSheet({ reducedMotion, onRest, onAdd, snap, children }:
           <span className="h-1 w-9 rounded-full bg-line2 transition-[background-color,width] duration-200 ease-[var(--ease-out)] [[data-dragging]_&]:w-11 [[data-dragging]_&]:bg-ink3" />
         </div>
         <div className="flex h-[56px] items-center gap-2">
-          <button type="button" onClick={() => snapTo(open ? 0 : 1)} aria-expanded={open} aria-label={open ? 'Collapse the panel' : 'Expand the panel'} className="pressable flex h-11 min-w-0 flex-1 items-center gap-2 rounded-lg pl-1 text-left">
+          <button type="button" onClick={() => snapTo(open ? 0 : 1)} aria-expanded={open} aria-label={open ? t('sheet.collapse') : t('sheet.expand')} className="pressable flex h-11 min-w-0 flex-1 items-center gap-2 rounded-lg pl-1 text-left">
             <ChevronUp className={cn('size-4 shrink-0 text-ink3 transition-transform duration-200 ease-[var(--ease-out)]', open && 'rotate-180')} />
             <span className="min-w-0">
               <span className="block truncate text-[14.5px] leading-tight font-semibold tracking-[-0.015em] text-ink">{title}</span>
               <span className="t-label mt-1 flex items-center gap-1.5">
                 <span className={cn('size-1.5 rounded-full', dirty ? 'bg-warn' : 'bg-ink3')} />
-                {dirty ? 'edited' : 'layers, style and analysis'}
+                {dirty ? t('sheet.edited') : t('sheet.summary')}
               </span>
             </span>
           </button>
-          <button type="button" onClick={onAdd} aria-label="Add layer" className="pressable grid size-11 shrink-0 place-items-center rounded-full border border-line2 bg-bg2/60 text-ink">
+          <button type="button" onClick={onAdd} aria-label={t('sheet.addLayer')} className="pressable grid size-11 shrink-0 place-items-center rounded-full border border-line2 bg-bg2/60 text-ink">
             <Plus className="size-4" />
           </button>
         </div>

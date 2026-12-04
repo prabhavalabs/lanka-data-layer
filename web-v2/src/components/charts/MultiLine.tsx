@@ -3,6 +3,7 @@ import { extent } from 'd3-array'
 import { scaleLinear, scaleTime } from 'd3-scale'
 import { line as d3line } from 'd3-shape'
 import { useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { AXIS_TEXT, ChartTip, TipRow, TipTitle, useMeasure } from './chartKit'
 
 export type LinePt = { t: Date; period: string; y: number | null }
@@ -36,6 +37,7 @@ export function MultiLine({
   zero?: boolean
   ariaLabel: string
 }) {
+  const { t } = useTranslation('dataset')
   const [ref, w] = useMeasure<HTMLDivElement>()
   const [hi, setHi] = useState<number | null>(null)
   const drawn = useMemo(() => series.map((s) => ({ ...s, points: thin(s.points) })), [series])
@@ -126,7 +128,7 @@ export function MultiLine({
                     <TipTitle>{xLabel(at[1])}</TipTitle>
                     {drawn.map((s) => {
                       const p = s.points.find((q) => q.t.getTime() === at[0])
-                      return <TipRow key={s.id} color={s.color} mark="line" label={s.label} value={p && p.y !== null ? yFmt(p.y) : <span className="font-normal text-ink3">no data</span>} />
+                      return <TipRow key={s.id} color={s.color} mark="line" label={s.label} value={p && p.y !== null ? yFmt(p.y) : <span className="font-normal text-ink3">{t('charts.multiLine.noData')}</span>} />
                     })}
                   </>
                 ),

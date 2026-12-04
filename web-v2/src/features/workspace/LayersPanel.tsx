@@ -1,5 +1,6 @@
 import { ArrowDownToLine, ArrowUpToLine, ChevronRight, CircleDot, Copy, Ellipsis, Eye, EyeOff, FolderPlus, GripVertical, Group as GroupIcon, Lock, LockOpen, Map as MapIcon, Pencil, Plus, Redo2, ScanSearch, Trash2, Undo2, Ungroup } from 'lucide-react'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, MenuShortcut } from '@/components/ui/dropdown-menu'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -45,6 +46,7 @@ type RowProps = {
 }
 type ItemKit = { Item: ComponentType<{ children: ReactNode; onSelect?: () => void; disabled?: boolean; destructive?: boolean }>; Separator: ComponentType }
 function RowMenu({ node, kit, onRename, onZoom }: { node: LayerNode; kit: ItemKit; onRename: (id: string) => void; onZoom: (id: string) => void }) {
+  const { t } = useTranslation('inspector')
   const { Item, Separator } = kit
   const group = isGroup(node)
   const top = (toTop: boolean) => {
@@ -57,54 +59,54 @@ function RowMenu({ node, kit, onRename, onZoom }: { node: LayerNode; kit: ItemKi
     <>
       <Item onSelect={() => onRename(node.id)} disabled={node.locked}>
         <Pencil />
-        Rename
+        {t('layers.menu.rename')}
         <MenuShortcut>F2</MenuShortcut>
       </Item>
       <Item onSelect={() => actions.duplicate(node.id)}>
         <Copy />
-        Duplicate
+        {t('layers.menu.duplicate')}
         <MenuShortcut>⌘D</MenuShortcut>
       </Item>
       {!group && (
         <Item onSelect={() => onZoom(node.id)}>
           <ScanSearch />
-          Zoom to layer
+          {t('layers.menu.zoomTo')}
         </Item>
       )}
       <Separator />
       {group ? (
         <Item onSelect={() => actions.ungroup(node.id)} disabled={node.locked}>
           <Ungroup />
-          Ungroup
+          {t('layers.menu.ungroup')}
         </Item>
       ) : (
         <Item onSelect={() => actions.group(node.id)}>
           <GroupIcon />
-          Group
+          {t('layers.menu.group')}
           <MenuShortcut>⌘G</MenuShortcut>
         </Item>
       )}
       <Item onSelect={() => top(true)}>
         <ArrowUpToLine />
-        Bring to front
+        {t('layers.menu.bringFront')}
       </Item>
       <Item onSelect={() => top(false)}>
         <ArrowDownToLine />
-        Send to back
+        {t('layers.menu.sendBack')}
       </Item>
       <Separator />
       <Item onSelect={() => actions.solo(node.id)}>
         <CircleDot />
-        Solo
+        {t('layers.menu.solo')}
       </Item>
       <Item onSelect={() => actions.toggleLock(node.id)}>
         {node.locked ? <LockOpen /> : <Lock />}
-        {node.locked ? 'Unlock' : 'Lock'}
+        {node.locked ? t('layers.menu.unlock') : t('layers.menu.lock')}
       </Item>
       <Separator />
       <Item onSelect={() => actions.remove(node.id)} disabled={node.locked} destructive>
         <Trash2 />
-        Delete
+        {t('layers.menu.delete')}
         <MenuShortcut>⌫</MenuShortcut>
       </Item>
     </>
@@ -114,6 +116,7 @@ const DROPDOWN: ItemKit = { Item: DropdownMenuItem, Separator: DropdownMenuSepar
 const CONTEXT: ItemKit = { Item: ContextMenuItem, Separator: ContextMenuSeparator }
 
 const LayerRow = memo(function LayerRow({ row, sample, failed, reach, selected, solo, muted, renaming, dragging, into, focusable, scheme, touch, onRename, onZoom, onReach }: RowProps) {
+  const { t } = useTranslation('inspector')
   const { node, depth, hidden, lockedBy } = row
   const group = isGroup(node)
   const blend = !group && node.blend !== 'normal' ? BLEND_MODES.find((b) => b.id === node.blend)?.tag : null
@@ -137,7 +140,7 @@ const LayerRow = memo(function LayerRow({ row, sample, failed, reach, selected, 
           aria-level={depth + 1}
           aria-selected={selected}
           aria-expanded={group ? !node.collapsed : undefined}
-          aria-label={`${node.name}, ${group ? 'group' : LAYER_TYPE_LABEL[node.type]}${node.visible ? '' : ', hidden'}${node.locked ? ', locked' : ''}`}
+          aria-label={`${t('layers.row.aria', { name: node.name, kind: group ? t('layers.row.group') : LAYER_TYPE_LABEL[node.type] })}${node.visible ? '' : t('layers.row.ariaHidden')}${node.locked ? t('layers.row.ariaLocked') : ''}`}
           tabIndex={focusable ? 0 : -1}
           data-row={node.id}
           data-selected={selected}
@@ -152,7 +155,7 @@ const LayerRow = memo(function LayerRow({ row, sample, failed, reach, selected, 
             </span>
           )}
           {group ? (
-            <button type="button" tabIndex={-1} onClick={() => actions.toggleCollapsed(node.id)} aria-label={node.collapsed ? 'Expand group' : 'Collapse group'} className={cn('grid size-5 shrink-0 place-items-center rounded text-ink3 max-md:size-8', HOVER)}>
+            <button type="button" tabIndex={-1} onClick={() => actions.toggleCollapsed(node.id)} aria-label={node.collapsed ? t('layers.row.expandGroup') : t('layers.row.collapseGroup')} className={cn('grid size-5 shrink-0 place-items-center rounded text-ink3 max-md:size-8', HOVER)}>
               <ChevronRight className={cn('size-3.5 transition-transform duration-150 ease-[var(--ease-out)]', !node.collapsed && 'rotate-90')} />
             </button>
           ) : (
@@ -164,7 +167,7 @@ const LayerRow = memo(function LayerRow({ row, sample, failed, reach, selected, 
             <input
               ref={input}
               defaultValue={node.name}
-              aria-label="Layer name"
+              aria-label={t('layers.row.layerName')}
               data-sheet-nodrag
               onBlur={commit}
               onKeyDown={(e) => {
@@ -181,7 +184,7 @@ const LayerRow = memo(function LayerRow({ row, sample, failed, reach, selected, 
             <>
               {failed && (
                 <span title={failed} className="shrink-0 rounded-[4px] border border-bad/50 px-1 font-mono text-[9px] leading-[14px] tracking-[0.04em] text-bad">
-                  FAILED
+                  {t('layers.row.failed')}
                 </span>
               )}
               {far && !failed && (
@@ -194,18 +197,18 @@ const LayerRow = memo(function LayerRow({ row, sample, failed, reach, selected, 
                         e.stopPropagation()
                         onReach(reach)
                       }}
-                      aria-label={`Not drawn at this zoom. Zoom in to ${zoomLabel(reach)} to see ${node.name}`}
+                      aria-label={t('layers.row.farAria', { zoom: zoomLabel(reach), name: node.name })}
                       className="pressable shrink-0 rounded-[4px] border border-warn/50 px-1 font-mono text-[9px] leading-[14px] tracking-[0.04em] text-warn hover:bg-warn/10"
                     >
-                      Z{zoomLabel(reach)}+
+                      {t('layers.row.farBadge', { zoom: zoomLabel(reach) })}
                     </button>
                   </TooltipTrigger>
-                  <TooltipContent>Drawn from zoom {zoomLabel(reach)}. Click to zoom in.</TooltipContent>
+                  <TooltipContent>{t('layers.row.farTip', { zoom: zoomLabel(reach) })}</TooltipContent>
                 </Tooltip>
               )}
               {sample && !failed && (
-                <span title="Sample data: the engine does not serve this source" className="shrink-0 rounded-[4px] border border-dashed border-line2 px-1 font-mono text-[9px] leading-[14px] tracking-[0.04em] text-ink3">
-                  SAMPLE
+                <span title={t('layers.row.sampleTip')} className="shrink-0 rounded-[4px] border border-dashed border-line2 px-1 font-mono text-[9px] leading-[14px] tracking-[0.04em] text-ink3">
+                  {t('layers.row.sample')}
                 </span>
               )}
               {blend && <span className="shrink-0 rounded-[4px] border border-line2 px-1 font-mono text-[9px] leading-[14px] tracking-[0.04em] text-ink3">{blend}</span>}
@@ -215,13 +218,13 @@ const LayerRow = memo(function LayerRow({ row, sample, failed, reach, selected, 
                   <>
                     <Tooltip>
                       <TooltipTrigger asChild>
-                        <button type="button" tabIndex={-1} data-on={solo} onClick={() => actions.solo(node.id)} aria-label={solo ? 'Stop soloing' : 'Solo: show only this'} aria-pressed={solo} className={cn(iconBtn, 'ws-row-act', solo && 'text-brand-ink')}>
+                        <button type="button" tabIndex={-1} data-on={solo} onClick={() => actions.solo(node.id)} aria-label={solo ? t('layers.row.stopSolo') : t('layers.row.soloAria')} aria-pressed={solo} className={cn(iconBtn, 'ws-row-act', solo && 'text-brand-ink')}>
                           <CircleDot />
                         </button>
                       </TooltipTrigger>
-                      <TooltipContent>{solo ? 'Stop soloing' : 'Solo'}</TooltipContent>
+                      <TooltipContent>{solo ? t('layers.row.stopSolo') : t('layers.row.solo')}</TooltipContent>
                     </Tooltip>
-                    <button type="button" tabIndex={-1} data-on={!!node.locked} onClick={() => actions.toggleLock(node.id)} aria-label={node.locked ? 'Unlock' : 'Lock'} aria-pressed={!!node.locked} className={cn(iconBtn, 'ws-row-act', (node.locked || lockedBy) && 'text-ink2')}>
+                    <button type="button" tabIndex={-1} data-on={!!node.locked} onClick={() => actions.toggleLock(node.id)} aria-label={node.locked ? t('layers.row.unlock') : t('layers.row.lock')} aria-pressed={!!node.locked} className={cn(iconBtn, 'ws-row-act', (node.locked || lockedBy) && 'text-ink2')}>
                       {node.locked || lockedBy ? <Lock /> : <LockOpen />}
                     </button>
                   </>
@@ -229,7 +232,7 @@ const LayerRow = memo(function LayerRow({ row, sample, failed, reach, selected, 
                 {touch && (node.locked || lockedBy) && <Lock className="mr-1 size-3.5 text-ink3" />}
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <button type="button" tabIndex={-1} aria-label={`More actions for ${node.name}`} className={cn(iconBtn, 'ws-row-act data-[state=open]:!opacity-100')}>
+                    <button type="button" tabIndex={-1} aria-label={t('layers.row.moreActions', { name: node.name })} className={cn(iconBtn, 'ws-row-act data-[state=open]:!opacity-100')}>
                       <Ellipsis />
                     </button>
                   </DropdownMenuTrigger>
@@ -241,7 +244,7 @@ const LayerRow = memo(function LayerRow({ row, sample, failed, reach, selected, 
                   type="button"
                   tabIndex={-1}
                   onClick={(e) => (e.altKey ? actions.solo(node.id) : actions.setVisible(node.id, !node.visible))}
-                  aria-label={node.visible ? 'Hide' : 'Show'}
+                  aria-label={node.visible ? t('layers.row.hide') : t('layers.row.show')}
                   aria-pressed={node.visible}
                   className={cn(iconBtn, node.visible ? (hidden ? 'text-ink3/60' : 'text-ink2') : 'text-ink3/70')}
                 >
@@ -263,6 +266,7 @@ const LayerRow = memo(function LayerRow({ row, sample, failed, reach, selected, 
 type Drop = { parentId: string | null; index: number; y: number; depth: number; into: string | null }
 
 function LayerTree({ onAdd }: { onAdd: () => void }) {
+  const { t } = useTranslation('inspector')
   const layers = useWs((s) => s.doc!.layers)
   const selected = useWs((s) => s.selected)
   const solo = useWs((s) => s.solo)
@@ -419,7 +423,7 @@ function LayerTree({ onAdd }: { onAdd: () => void }) {
       ok = actions.move(row.node.id, outer?.id ?? null, up ? at + 1 : at)
     } else ok = false
     if (ok) {
-      actions.say(`${row.node.name} moved ${up ? 'up' : 'down'}`)
+      actions.say(t(up ? 'layers.tree.movedUp' : 'layers.tree.movedDown', { name: row.node.name }))
       focusRow(row.node.id)
     }
   }
@@ -485,10 +489,10 @@ function LayerTree({ onAdd }: { onAdd: () => void }) {
   if (rows.length === 0)
     return (
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 pb-8 text-center">
-        <p className="text-[13px] leading-[1.5] text-ink2">This map has no layers yet. Add a dataset, an indicator or a grid from the catalogue.</p>
+        <p className="text-[13px] leading-[1.5] text-ink2">{t('layers.tree.empty')}</p>
         <Button variant="outline" size="sm" onClick={onAdd}>
           <Plus />
-          Add layer
+          {t('layers.tree.add')}
         </Button>
       </div>
     )
@@ -496,7 +500,7 @@ function LayerTree({ onAdd }: { onAdd: () => void }) {
     <div
       ref={list}
       role="tree"
-      aria-label="Layers, top to bottom"
+      aria-label={t('layers.tree.aria')}
       data-reordering={drag ? '' : undefined}
       onPointerDown={onPointerDown}
       onKeyDown={onKeyDown}
@@ -538,6 +542,7 @@ function LayerTree({ onAdd }: { onAdd: () => void }) {
 
 /* ---------------- blend and opacity of the selection ---------------- */
 function SelectionBar() {
+  const { t } = useTranslation('inspector')
   const selected = useWs((s) => s.selected)
   const node = useNode(selected)
   const { engine } = useWorkspace()
@@ -553,13 +558,13 @@ function SelectionBar() {
       {group || !node ? (
         <Tooltip>
           <TooltipTrigger asChild>
-            <span className="flex h-8 w-[104px] shrink-0 items-center rounded-lg border border-line bg-bg3/40 px-2.5 text-[12.5px] text-ink3 max-md:h-10">{group ? 'Group' : 'Normal'}</span>
+            <span className="flex h-8 w-[104px] shrink-0 items-center rounded-lg border border-line bg-bg3/40 px-2.5 text-[12.5px] text-ink3 max-md:h-10">{group ? t('layers.selection.group') : t('layers.selection.normal')}</span>
           </TooltipTrigger>
-          {group && <TooltipContent>A group is composited as one image; blend its layers individually</TooltipContent>}
+          {group && <TooltipContent>{t('layers.selection.groupTip')}</TooltipContent>}
         </Tooltip>
       ) : (
         <Select value={node.blend} onValueChange={(v) => actions.setBlend(node.id, v as BlendMode)} disabled={locked}>
-          <SelectTrigger aria-label="Blend mode" className="h-8 w-[104px] shrink-0 px-2.5 text-[12.5px] max-md:h-10">
+          <SelectTrigger aria-label={t('layers.selection.blendAria')} className="h-8 w-[104px] shrink-0 px-2.5 text-[12.5px] max-md:h-10">
             <SelectValue />
           </SelectTrigger>
           <SelectContent className="min-w-[236px]">
@@ -578,7 +583,7 @@ function SelectionBar() {
         step={1}
         value={[pct]}
         disabled={locked}
-        aria-label="Opacity"
+        aria-label={t('layers.selection.opacityAria')}
         onValueChange={([v]) => {
           if (!node) return
           dragging.current = true
@@ -600,15 +605,16 @@ function SelectionBar() {
 }
 
 /* ---------------- the basemap, pinned under the stack ---------------- */
-const BASEMAPS: { id: BasemapStyle; label: string }[] = [
-  { id: 'ldl-auto', label: 'Auto' },
-  { id: 'ldl-light', label: 'Light' },
-  { id: 'ldl-dark', label: 'Dark' },
-  { id: 'none', label: 'None' },
-]
+const BASEMAPS = [
+  { id: 'ldl-auto', key: 'auto', sum: 'sumAuto' },
+  { id: 'ldl-light', key: 'light', sum: 'sumLight' },
+  { id: 'ldl-dark', key: 'dark', sum: 'sumDark' },
+  { id: 'none', key: 'none', sum: 'sumNone' },
+] as const satisfies readonly { id: BasemapStyle; key: string; sum: string }[]
 function BasemapRow() {
+  const { t } = useTranslation('inspector')
   const basemap = useWs((s) => s.doc!.basemap)
-  const style = BASEMAPS.find((b) => b.id === basemap.style)?.label ?? 'Auto'
+  const style = t(`layers.basemap.${(BASEMAPS.find((b) => b.id === basemap.style) ?? BASEMAPS[0]).sum}`)
   const set = (patch: Partial<MapDocument['basemap']>) => actions.setBasemap(patch)
   return (
     <Popover>
@@ -617,32 +623,32 @@ function BasemapRow() {
           <span className="grid size-5 shrink-0 place-items-center text-ink3">
             <MapIcon className="size-4" strokeWidth={1.6} />
           </span>
-          <span className="text-[13px] text-ink2">Basemap</span>
+          <span className="text-[13px] text-ink2">{t('layers.basemap.title')}</span>
           <span className="t-label ml-auto truncate">
-            {style.toLowerCase()} · labels {basemap.labels === 'top' ? 'on top' : basemap.labels === 'bottom' ? 'under data' : 'off'}
+            {t('layers.basemap.summary', { style, labels: basemap.labels === 'top' ? t('layers.basemap.sumTop') : basemap.labels === 'bottom' ? t('layers.basemap.sumBottom') : t('layers.basemap.sumOff') })}
           </span>
         </button>
       </PopoverTrigger>
       <PopoverContent side="top" align="start" className="w-[296px] p-3.5">
-        <div className="t-label mb-2 tracking-[0.08em] uppercase">Style</div>
-        <ToggleGroup type="single" value={basemap.style} onValueChange={(v) => v && set({ style: v as BasemapStyle })} aria-label="Basemap style" className="flex h-9 w-full">
+        <div className="t-label mb-2 tracking-[0.08em] uppercase">{t('layers.basemap.style')}</div>
+        <ToggleGroup type="single" value={basemap.style} onValueChange={(v) => v && set({ style: v as BasemapStyle })} aria-label={t('layers.basemap.styleAria')} className="flex h-9 w-full">
           {BASEMAPS.map((b) => (
             <ToggleGroupItem key={b.id} value={b.id}>
-              {b.label}
+              {t(`layers.basemap.${b.key}`)}
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
-        <p className="mt-2 text-[12px] leading-[1.45] text-ink3">Auto follows the app theme. Data colours follow the basemap, so a ramp reads the same on either.</p>
-        <div className="t-label mt-4 mb-2 tracking-[0.08em] uppercase">Place and road names</div>
-        <ToggleGroup type="single" value={basemap.labels} onValueChange={(v) => v && set({ labels: v as MapDocument['basemap']['labels'] })} aria-label="Basemap labels" className="flex h-9 w-full">
-          <ToggleGroupItem value="top">On top</ToggleGroupItem>
-          <ToggleGroupItem value="bottom">Under data</ToggleGroupItem>
-          <ToggleGroupItem value="off">Off</ToggleGroupItem>
+        <p className="mt-2 text-[12px] leading-[1.45] text-ink3">{t('layers.basemap.styleNote')}</p>
+        <div className="t-label mt-4 mb-2 tracking-[0.08em] uppercase">{t('layers.basemap.names')}</div>
+        <ToggleGroup type="single" value={basemap.labels} onValueChange={(v) => v && set({ labels: v as MapDocument['basemap']['labels'] })} aria-label={t('layers.basemap.labelsAria')} className="flex h-9 w-full">
+          <ToggleGroupItem value="top">{t('layers.basemap.top')}</ToggleGroupItem>
+          <ToggleGroupItem value="bottom">{t('layers.basemap.bottom')}</ToggleGroupItem>
+          <ToggleGroupItem value="off">{t('layers.basemap.off')}</ToggleGroupItem>
         </ToggleGroup>
         <label htmlFor="ws-coast" className="mt-4 flex cursor-pointer items-center gap-3">
           <span className="min-w-0 flex-1">
-            <span className="block text-[13px] text-ink">Cut areas at the coastline</span>
-            <span className="mt-0.5 block text-[12px] leading-[1.4] text-ink3">Draws the basemap's water over the area layers at the bottom of the stack.</span>
+            <span className="block text-[13px] text-ink">{t('layers.basemap.coast')}</span>
+            <span className="mt-0.5 block text-[12px] leading-[1.4] text-ink3">{t('layers.basemap.coastNote')}</span>
           </span>
           <Switch id="ws-coast" checked={basemap['x-coast'] !== false} onCheckedChange={(v) => set({ 'x-coast': v })} />
         </label>
@@ -653,6 +659,7 @@ function BasemapRow() {
 
 /* ---------------- the panel ---------------- */
 export function LayersPanel({ header, onAdd }: { header: ReactNode; onAdd: () => void }) {
+  const { t } = useTranslation('inspector')
   const count = useWs((s) => (s.doc ? rowsOf(s.doc.layers).length : 0))
   const canUndo = useWs((s) => s.past.length > 0)
   const canRedo = useWs((s) => s.future.length > 0)
@@ -663,36 +670,36 @@ export function LayersPanel({ header, onAdd }: { header: ReactNode; onAdd: () =>
     <div className="flex flex-col md:min-h-0 md:flex-1">
       {header}
       <div className="flex items-center gap-0.5 border-t border-glass-line pt-2 pr-2 pb-1.5 pl-3.5">
-        <h2 className="t-label tracking-[0.08em] uppercase">Layers</h2>
+        <h2 className="t-label tracking-[0.08em] uppercase">{t('layers.panel.title')}</h2>
         <span className="t-label t-num ml-1.5 text-ink2">{count}</span>
         <span className="ml-auto flex items-center">
           <Tooltip>
             <TooltipTrigger asChild>
-              <button type="button" onClick={actions.undo} disabled={!canUndo} aria-label="Undo" className={cn(iconBtn, 'disabled:pointer-events-none disabled:opacity-35')}>
+              <button type="button" onClick={actions.undo} disabled={!canUndo} aria-label={t('layers.panel.undo')} className={cn(iconBtn, 'disabled:pointer-events-none disabled:opacity-35')}>
                 <Undo2 />
               </button>
             </TooltipTrigger>
-            <TooltipContent>Undo · ⌘Z</TooltipContent>
+            <TooltipContent>{t('layers.panel.undoTip')}</TooltipContent>
           </Tooltip>
           <Tooltip>
             <TooltipTrigger asChild>
-              <button type="button" onClick={actions.redo} disabled={!canRedo} aria-label="Redo" className={cn(iconBtn, 'disabled:pointer-events-none disabled:opacity-35')}>
+              <button type="button" onClick={actions.redo} disabled={!canRedo} aria-label={t('layers.panel.redo')} className={cn(iconBtn, 'disabled:pointer-events-none disabled:opacity-35')}>
                 <Redo2 />
               </button>
             </TooltipTrigger>
-            <TooltipContent>Redo · ⇧⌘Z</TooltipContent>
+            <TooltipContent>{t('layers.panel.redoTip')}</TooltipContent>
           </Tooltip>
           <Tooltip>
             <TooltipTrigger asChild>
-              <button type="button" onClick={actions.addGroup} aria-label="New group" className={iconBtn}>
+              <button type="button" onClick={actions.addGroup} aria-label={t('layers.panel.newGroup')} className={iconBtn}>
                 <FolderPlus />
               </button>
             </TooltipTrigger>
-            <TooltipContent>New group</TooltipContent>
+            <TooltipContent>{t('layers.panel.newGroup')}</TooltipContent>
           </Tooltip>
           <Button variant="outline" size="sm" onClick={onAdd} className="ml-1.5 h-7 gap-1 rounded-md px-2 text-[12.5px] max-md:h-9 max-md:px-3">
             <Plus className="!size-3.5" />
-            Add
+            {t('layers.panel.add')}
           </Button>
         </span>
       </div>
@@ -700,9 +707,9 @@ export function LayersPanel({ header, onAdd }: { header: ReactNode; onAdd: () =>
       {solo && (
         <div className="ws-fade mx-3 mb-2 flex items-center gap-2 rounded-lg bg-brand-soft py-1 pr-1 pl-2.5 text-[12px] text-ink">
           <CircleDot className="size-3.5 shrink-0 text-brand-ink" />
-          <span className="min-w-0 flex-1 truncate">Showing only “{soloName}”</span>
+          <span className="min-w-0 flex-1 truncate">{t('layers.panel.soloing', { name: soloName })}</span>
           <button type="button" onClick={() => actions.solo(null)} className={cn('pressable h-6 shrink-0 rounded-md px-2 text-[12px] font-medium text-ink2 max-md:h-8', HOVER)}>
-            Show all
+            {t('layers.panel.showAll')}
           </button>
         </div>
       )}

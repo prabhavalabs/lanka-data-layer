@@ -1,0 +1,73 @@
+// catalogue strings (English source). Add keys here first; si and ta must mirror them.
+const catalogue = {
+  hero: {
+    eyebrow: 'Data catalogue',
+    title: 'Every dataset, with its licence and its limits.',
+    lead_one: '{{n}} dataset keyed to official p-codes or the canonical grid. Each one states where it came from, what you may do with it, and what it cannot tell you.',
+    lead_other: '{{n}} datasets keyed to official p-codes or the canonical grid. Each one states where it came from, what you may do with it, and what it cannot tell you.',
+    rowsHeld: 'Rows held',
+    indicators: 'Indicators',
+    freshSources: 'Fresh sources',
+    freshOf: '{{fresh}} of {{total}}',
+  },
+  facets: {
+    theme: 'Theme',
+    licence: 'Licence status',
+    level: 'Geography',
+    publisher: 'Publisher type',
+    format: 'Format',
+  },
+  levels: {
+    Grid: 'Grid',
+    Point: 'Point',
+    Line: 'Line',
+    Polygon: 'Polygon',
+  },
+  publishers: {
+    government: 'Government',
+    multilateral: 'Multilateral',
+    community: 'Community',
+    research: 'Research',
+    derived: 'Derived by us',
+  },
+  row: { rows: 'Rows', updated: 'Updated' },
+  card: { rows_one: '{{n}} row', rows_other: '{{n}} rows' },
+  toolbar: {
+    filterPlaceholder: 'Filter by name, publisher or id',
+    filterLabel: 'Filter datasets',
+    filters: 'Filters',
+    filtersCount: 'Filters · {{count}}',
+    filtersTitle: 'Filters',
+    filtersDescription: 'Narrow the dataset list',
+    layout: 'Layout',
+    list: 'List',
+    grid: 'Grid',
+    sort: 'Sort',
+    sortUpdated: 'Recently updated',
+    sortTitle: 'Name',
+    sortRows: 'Most rows',
+  },
+  summary: {
+    loading: 'Loading…',
+    paged: '{{from}}–{{to}} of {{total}} datasets',
+    pagedOfAll: '{{from}}–{{to}} of {{total}} datasets ({{all}} in all)',
+    count: '{{shown}} of {{all}} datasets',
+    sparklines: 'Sparklines',
+    sparklinesNote: 'Trend sparklines are illustrative: per-dataset API read counts are not served yet',
+    removeFilter: 'Remove filter {{name}}',
+    clearAll: 'Clear all',
+  },
+  empty: {
+    title: 'No dataset matches those filters.',
+    hint: 'We may simply not hold it yet. Clear a filter, or check the roadmap.',
+    clear: 'Clear filters',
+  },
+  pager: {
+    label: 'Pages',
+    previous: 'Previous page',
+    next: 'Next page',
+    range: '{{from}}–{{to}} of {{total}}',
+  },
+}
+
+export default catalogue

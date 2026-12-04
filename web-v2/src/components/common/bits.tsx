@@ -1,5 +1,6 @@
 import { CircleAlert, CircleCheck, CircleHelp, Copy, Check } from 'lucide-react'
 import type { CSSProperties, ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 import type { LicenceStatus } from '@/api/types'
 import { useCopy, useInView } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
@@ -31,6 +32,7 @@ export function Logo({ className, withWord = true }: { className?: string; withW
 /** P-code "plate": the stable identifier of a unit, set in mono, copyable. */
 export function PcodePlate({ code, size = 'md', className, copyable = false }: { code: string; size?: 'sm' | 'md' | 'lg'; className?: string; copyable?: boolean }) {
   const [copied, copy] = useCopy()
+  const { t } = useTranslation('dataset')
   const cls = cn(
     't-num inline-flex items-center gap-1.5 rounded-[7px] border border-line2 bg-bg3 font-mono font-medium tracking-[0.04em] text-ink shadow-[inset_0_1px_0_var(--glass-hi)]',
     size === 'sm' && 'h-[22px] px-1.5 text-[11px]',
@@ -46,35 +48,40 @@ export function PcodePlate({ code, size = 'md', className, copyable = false }: {
   )
   if (!copyable) return <span className={cls}>{inner}</span>
   return (
-    <button type="button" onClick={() => copy(code)} className={cn(cls, 'pressable hover:border-ink3/60')} aria-label={`Copy p-code ${code}`}>
+    <button type="button" onClick={() => copy(code)} className={cn(cls, 'pressable hover:border-ink3/60')} aria-label={t('pcode.copyLabel', { code })}>
       {inner}
       {copied ? <Check className="size-3.5 text-ok" /> : <Copy className="size-3.5 text-ink3" />}
     </button>
   )
 }
 
-const LIGHT: Record<LicenceStatus, { label: string; cls: string; Icon: typeof CircleCheck }> = {
-  open: { label: 'Open', cls: 'text-ok bg-ok-soft', Icon: CircleCheck },
-  attribution: { label: 'Open with attribution', cls: 'text-ok bg-ok-soft', Icon: CircleCheck },
-  unclear: { label: 'Permission unclear', cls: 'text-warn bg-warn-soft', Icon: CircleHelp },
+const LIGHT: Record<LicenceStatus, { cls: string; Icon: typeof CircleCheck }> = {
+  open: { cls: 'text-ok bg-ok-soft', Icon: CircleCheck },
+  attribution: { cls: 'text-ok bg-ok-soft', Icon: CircleCheck },
+  unclear: { cls: 'text-warn bg-warn-soft', Icon: CircleHelp },
 }
-/** Licence status light: icon + text, never colour alone. */
+/** Labels the API layer writes in English when there is no licence name to show: these are UI text, so they are translated. */
+const STATED: Record<string, 'noneStated' | 'notRecorded'> = { 'No stated licence': 'noneStated', 'Not recorded': 'notRecorded' }
+/** Licence status light: icon + text, never colour alone. A licence name such as "CC BY 4.0" is shown as it is. */
 export function LicenceLight({ status, label, className }: { status: LicenceStatus; label?: string; className?: string }) {
+  const { t } = useTranslation('dataset')
   const l = LIGHT[status]
+  const shown = label && STATED[label] ? t(`licence.${STATED[label]}`) : label && label !== 'Open' ? label : t(`licence.${status}`)
   return (
     <span className={cn('inline-flex items-center gap-1.5 rounded-full py-0.5 pr-2 pl-1.5 text-[11.5px] font-medium whitespace-nowrap', l.cls, className)}>
       <l.Icon className="size-3.5" />
-      {label ?? l.label}
+      {shown}
     </span>
   )
 }
 
 export function FreshnessDot({ state }: { state: 'fresh' | 'due' | 'stale' }) {
-  const map = { fresh: ['bg-ok', 'Fresh'], due: ['bg-warn', 'Refresh due'], stale: ['bg-bad', 'Stale'] } as const
+  const { t } = useTranslation('dataset')
+  const dot = { fresh: 'bg-ok', due: 'bg-warn', stale: 'bg-bad' } as const
   return (
     <span className="inline-flex items-center gap-1.5 text-xs text-ink2">
-      <span className={cn('size-1.5 rounded-full', map[state][0])} />
-      {map[state][1]}
+      <span className={cn('size-1.5 rounded-full', dot[state])} />
+      {t(`freshness.${state}`)}
       {state === 'stale' && <CircleAlert className="size-3 text-bad" />}
     </span>
   )
@@ -107,10 +114,11 @@ export function Kbd({ children, className }: { children: ReactNode; className?: 
 }
 
 /** Marks values that are bundled sample data, not (yet) served by the live API. Quiet by design: dashed outline, mono, muted. */
-export function SampleMark({ className, title = 'Illustrative values: the live API does not serve this yet' }: { className?: string; title?: string }) {
+export function SampleMark({ className, title }: { className?: string; title?: string }) {
+  const { t } = useTranslation('dataset')
   return (
-    <span title={title} className={cn('inline-flex h-[18px] items-center rounded-full border border-dashed border-line2 px-1.5 align-middle font-mono text-[10px] leading-none font-normal tracking-[0.02em] whitespace-nowrap text-ink3', className)}>
-      sample data
+    <span title={title ?? t('sample.defaultTitle')} className={cn('inline-flex h-[18px] items-center rounded-full border border-dashed border-line2 px-1.5 align-middle font-mono text-[10px] leading-none font-normal tracking-[0.02em] whitespace-nowrap text-ink3', className)}>
+      {t('sample.mark')}
     </span>
   )
 }

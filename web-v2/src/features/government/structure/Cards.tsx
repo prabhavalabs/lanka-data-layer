@@ -1,6 +1,8 @@
 // Ministry cards: one per ministry, in the gazette's order, on one grid so every row lines up and the last row is full.
+import { useTranslation } from 'react-i18next'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useTheme } from '@/lib/hooks'
+import { fmtInt } from '@/lib/format'
 import { Question } from '../shared'
 import { MinistryCard } from './MinistryCard'
 import type { LayoutProps } from './types'
@@ -27,8 +29,9 @@ function place(i: number, n: number): { card: string; list: string } {
 }
 
 export function CardsSkeleton({ n = 6 }: { n?: number }) {
+  const { t } = useTranslation('govdetail')
   return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-busy aria-label="Loading the ministries">
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-busy aria-label={t('cards.loading')}>
       {Array.from({ length: n }, (_, i) => (
         <Skeleton key={i} className="h-[332px] rounded-xl" />
       ))}
@@ -37,13 +40,14 @@ export function CardsSkeleton({ n = 6 }: { n?: number }) {
 }
 
 export function Cards({ portfolios, all, q, onEntity, onMinistry }: LayoutProps) {
+  const { t } = useTranslation('govdetail')
   const [theme] = useTheme()
   const byKey = new Map(all.map((p) => [p.portfolio_key, p]))
   const n = portfolios.length
   return (
     <section aria-labelledby="gov-cards-q" className="flex flex-col gap-4">
-      <Question id="gov-cards-q" title="What is each minister in charge of?" note="One card per ministry, in the gazette's order. Open a card for the full list, its functions and its laws." />
-      <div className="grid grid-cols-1 gap-x-4 gap-y-4 sm:grid-cols-2 lg:grid-cols-6" role="list" aria-label={`${n} ${n === 1 ? 'ministry' : 'ministries'}`}>
+      <Question id="gov-cards-q" title={t('cards.title')} note={t('cards.note')} />
+      <div className="grid grid-cols-1 gap-x-4 gap-y-4 sm:grid-cols-2 lg:grid-cols-6" role="list" aria-label={t('count.ministries', { count: n, n: fmtInt(n) })}>
         {portfolios.map((p, i) => {
           const { card, list } = place(i, n)
           return <MinistryCard key={`${p.doc_id}-${p.seq}`} p={p} full={byKey.get(p.portfolio_key) ?? p} q={q} theme={theme} onEntity={onEntity} onMinistry={onMinistry} className={card} listClassName={list} />

@@ -1,18 +1,20 @@
 import { useQuery } from '@tanstack/react-query'
 import { ArrowUpRight, Check, ChevronRight, CircleHelp, Copy, Download, Minus, Plus, TriangleAlert } from 'lucide-react'
 import type { ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Link, useParams } from 'react-router'
 import { datasetQuery, themesQuery } from '@/api/queries'
 import { datasetMetaQuery, levelsOf } from '@/api/real/series'
 import { realCatalogue, REAL_INDICATORS } from '@/api/real/registry'
-import { isSample, type DatasetDetail } from '@/api/types'
+import { isSample, type DatasetDetail, type ThemeId } from '@/api/types'
 import { FreshnessDot, LicenceLight, SampleMark } from '@/components/common/bits'
 import { CodeBlock } from '@/components/common/CodeBlock'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { DatasetChart } from '@/features/dataset-chart/DatasetChart'
-import { fmtInt } from '@/lib/format'
+import { fmtDay } from '@/features/dataset-chart/format'
+import { fmtInt, fmtNum } from '@/lib/format'
 import { useCopy } from '@/lib/hooks'
 import { API, DOWNLOADS } from '@/lib/site'
 import { cn } from '@/lib/utils'
@@ -39,27 +41,31 @@ function snippets(d: DatasetDetail) {
 }
 
 function Cite({ text }: { text: string }) {
+  const { t } = useTranslation('dataset')
   const [copied, copy] = useCopy()
   return (
     <div className="surface p-4">
       <div className="flex items-center justify-between">
-        <span className="t-label">Cite as</span>
+        <span className="t-label">{t('page.citeAs')}</span>
         <button type="button" onClick={() => copy(text)} className="pressable inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[12px] text-ink2 hover:bg-bg3 hover:text-ink">
           {copied ? <Check className="size-3.5 text-ok" /> : <Copy className="size-3.5" />}
-          {copied ? 'Copied' : 'Copy'}
+          {copied ? t('actions.copied') : t('actions.copy')}
         </button>
       </div>
-      <p className="mt-2 text-[13px] leading-relaxed text-ink2">{text}</p>
+      <p lang="en" className="mt-2 text-[13px] leading-relaxed text-ink2">
+        {text}
+      </p>
     </div>
   )
 }
 
 /** The chart block: only for datasets the engine holds statistics for (not places, boundaries or the bundled samples). */
 function ChartBlock({ id, mapHref, sample }: { id: string; mapHref?: string; sample: boolean }) {
+  const { t } = useTranslation('dataset')
   const { data, isError } = useQuery(datasetMetaQuery(id))
   if (isError || (data && !data.indicators.some((i) => levelsOf(i).length > 0))) return null
   return (
-    <Block id="chart" title="The data at a glance" kicker="from the live API">
+    <Block id="chart" title={t('page.chartTitle')} kicker={t('page.chartKicker')}>
       <DatasetChart datasetId={id} mapHref={mapHref} sample={sample} />
     </Block>
   )
@@ -68,6 +74,7 @@ function ChartBlock({ id, mapHref, sample }: { id: string; mapHref?: string; sam
 const MAPPABLE = new Set([...realCatalogue('light').map((c) => c.dataset ?? c.id), ...REAL_INDICATORS.map((m) => m.dataset)])
 
 export default function DatasetPage() {
+  const { t } = useTranslation('dataset')
   const { id = '' } = useParams()
   const { data: d, isPending } = useQuery(datasetQuery(id))
   // drawable when the map catalogue has it, or the map knows one of its indicators
@@ -87,23 +94,23 @@ export default function DatasetPage() {
 
   const s = snippets(d)
   const stats: [string, ReactNode][] = [
-    ['Rows', fmtInt(d.rows)],
-    ['Indicators', d.indicators ? fmtInt(d.indicators) : 'None'],
-    ['Vintage', d.vintage],
-    ['Refresh', d.cadence],
-    ['Updated', d.updated],
-    ['Bundle size', <span key="size" className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">{`${d.sizeMb.toFixed(1)} MB`}{isSample(d.sample, 'sizeMb') && <SampleMark />}</span>],
+    [t('page.stats.rows'), fmtInt(d.rows)],
+    [t('page.stats.indicators'), d.indicators ? fmtInt(d.indicators) : t('page.stats.none')],
+    [t('page.stats.vintage'), d.vintage],
+    [t('page.stats.refresh'), d.cadence],
+    [t('page.stats.updated'), fmtDay(d.updated) || '—'],
+    [t('page.stats.size'), <span key="size" className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">{`${fmtNum(d.sizeMb, 1, 1)} MB`}{isSample(d.sample, 'sizeMb') && <SampleMark />}</span>],
   ]
 
   return (
     <article className="mx-auto max-w-[1240px] px-5 pt-28 pb-24 sm:px-8 sm:pt-32">
-      <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 font-mono text-[12px] text-ink3">
+      <nav aria-label={t('page.breadcrumb')} className="flex flex-wrap items-center gap-1.5 font-mono text-[12px] text-ink3">
         <Link to="/data" className="hover:text-ink">
-          Data
+          {t('page.data')}
         </Link>
         <ChevronRight className="size-3" />
         <Link to={`/data?theme=${d.theme}`} className="hover:text-ink">
-          {themes.find((t) => t.id === d.theme)?.label ?? d.theme}
+          {t(`theme.${d.theme as ThemeId}`, { defaultValue: themes.find((x) => x.id === d.theme)?.label ?? d.theme })}
         </Link>
         <ChevronRight className="size-3" />
         <span className="text-ink2">{d.id}</span>
@@ -111,32 +118,36 @@ export default function DatasetPage() {
 
       <header className="mt-6 grid grid-cols-1 gap-8 lg:grid-cols-[1fr_auto] lg:items-end">
         <div>
-          <h1 className="t-h1 max-w-[20ch]">{d.title}</h1>
-          <p className="t-lead mt-5 max-w-[62ch]">{d.summary}</p>
+          <h1 lang="en" className="t-h1 max-w-[20ch]">
+            {d.title}
+          </h1>
+          <p lang="en" className="t-lead mt-5 max-w-[62ch]">
+            {d.summary}
+          </p>
           <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-2 text-[13px] text-ink2">
             <LicenceLight status={d.licence.status} label={d.licence.label} />
             <FreshnessDot state={d.freshness} />
             <span className="text-line2">·</span>
-            <span>{d.publisher}</span>
-            {isSample(d.sample, '*') && <SampleMark title="Every value on this page is illustrative: the live API is not reachable or does not hold this dataset" />}
+            <span lang="en">{d.publisher}</span>
+            {isSample(d.sample, '*') && <SampleMark title={t('page.sampleAll')} />}
           </div>
         </div>
         <div className="flex flex-wrap gap-2.5">
           <Button size="lg" asChild>
             <a href="#downloads">
-              <Download /> Download
+              <Download /> {t('page.download')}
             </a>
           </Button>
           {mappable ? (
             <Button size="lg" variant="outline" asChild>
               {/* a new tab, so the page stays where it was; the map opens with this dataset's layers in it */}
               <a href={`/explore?dataset=${encodeURIComponent(d.id)}`} target="_blank" rel="noopener">
-                View on the map <ArrowUpRight />
+                {t('page.viewMap')} <ArrowUpRight />
               </a>
             </Button>
           ) : (
-            <Button size="lg" variant="outline" disabled title="This dataset has no map layer yet: its tables are below and in the API">
-              No map layer yet
+            <Button size="lg" variant="outline" disabled title={t('page.noMapTitle')}>
+              {t('page.noMap')}
             </Button>
           )}
         </div>
@@ -159,11 +170,11 @@ export default function DatasetPage() {
             <Tabs defaultValue="preview">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <TabsList>
-                  <TabsTrigger value="preview">Preview</TabsTrigger>
-                  <TabsTrigger value="schema">Columns</TabsTrigger>
+                  <TabsTrigger value="preview">{t('page.tabPreview')}</TabsTrigger>
+                  <TabsTrigger value="schema">{t('page.tabColumns')}</TabsTrigger>
                 </TabsList>
                 <span className="t-label inline-flex flex-wrap items-center gap-2">
-                  {d.previewNote ?? `first 10 of ${fmtInt(d.rows)} rows · Colombo district`}
+                  {d.previewNote ?? t('page.previewNote', { rows: fmtInt(d.rows) })}
                   {isSample(d.sample, 'preview') && <SampleMark />}
                 </span>
               </div>
@@ -184,7 +195,7 @@ export default function DatasetPage() {
                         <tr key={i} className="border-b border-line last:border-0 hover:bg-bg3/50">
                           {r.map((cell, j) => (
                             <td key={j} className={cn('t-num px-3.5 py-2 whitespace-nowrap', typeof cell === 'number' ? 'text-right text-ink' : 'font-mono text-[12px] text-ink2')}>
-                              {typeof cell === 'number' ? cell.toLocaleString('en') : cell}
+                              {typeof cell === 'number' ? fmtNum(cell, 3) : cell}
                             </td>
                           ))}
                         </tr>
@@ -207,11 +218,13 @@ export default function DatasetPage() {
             </Tabs>
           </section>
 
-          <Block id="contains" title="What it contains">
-            <p className="max-w-[68ch] text-[15px] leading-relaxed text-ink2">{d.description}</p>
+          <Block id="contains" title={t('page.contains')}>
+            <p lang="en" className="max-w-[68ch] text-[15px] leading-relaxed text-ink2">
+              {d.description}
+            </p>
             <ul className="mt-5 grid grid-cols-1 gap-x-8 gap-y-2.5 sm:grid-cols-2">
               {d.contains.map((c) => (
-                <li key={c} className="grid grid-cols-[14px_1fr] gap-2.5 text-[14px] text-ink2">
+                <li key={c} lang="en" className="grid grid-cols-[14px_1fr] gap-2.5 text-[14px] text-ink2">
                   <span className="mt-[9px] h-px w-3.5 bg-ink3" />
                   {c}
                 </li>
@@ -219,10 +232,10 @@ export default function DatasetPage() {
             </ul>
           </Block>
 
-          <Block id="method" title="How it is made">
+          <Block id="method" title={t('page.method')}>
             <ol className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-2">
               {d.method.map((m, i) => (
-                <li key={m} className="grid grid-cols-[26px_1fr] gap-2 bg-bg2 p-4 text-[14px] leading-relaxed text-ink2">
+                <li key={m} lang="en" className="grid grid-cols-[26px_1fr] gap-2 bg-bg2 p-4 text-[14px] leading-relaxed text-ink2">
                   <span className="t-num font-mono text-[11.5px] text-ink3">0{i + 1}</span>
                   {m}
                 </li>
@@ -230,14 +243,14 @@ export default function DatasetPage() {
             </ol>
           </Block>
 
-          <Block id="limits" title="What it cannot tell you">
+          <Block id="limits" title={t('page.limits')}>
             <div className="rounded-xl border border-[color-mix(in_oklab,var(--warn)_35%,var(--line))] bg-warn-soft p-5">
               <div className="flex items-center gap-2 text-[13px] font-medium text-warn">
-                <TriangleAlert className="size-4" /> Read before you use it
+                <TriangleAlert className="size-4" /> {t('page.readFirst')}
               </div>
               <ul className="mt-3.5 space-y-3">
                 {d.limits.map((l) => (
-                  <li key={l} className="grid grid-cols-[14px_1fr] gap-2.5 text-[14.5px] leading-relaxed text-ink">
+                  <li key={l} lang="en" className="grid grid-cols-[14px_1fr] gap-2.5 text-[14.5px] leading-relaxed text-ink">
                     <span className="mt-[10px] h-px w-3.5 bg-warn" />
                     {l}
                   </li>
@@ -246,7 +259,7 @@ export default function DatasetPage() {
             </div>
           </Block>
 
-          <Block id="sources" title="Sources" kicker={`${d.sources.length} documents`}>
+          <Block id="sources" title={t('page.sources')} kicker={t('page.sourcesKicker', { count: d.sources.length, n: fmtInt(d.sources.length) })}>
             <ol className="space-y-3">
               {d.sources.map((src) => (
                 <li key={src.n} className="surface grid grid-cols-[28px_1fr] gap-x-3 p-4">
@@ -258,7 +271,7 @@ export default function DatasetPage() {
                     <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[12.5px] text-ink2">
                       <span>{src.publisher}</span>
                       <LicenceLight status={src.status} label={src.licence} />
-                      {src.retrieved && <span className="text-ink3">retrieved {src.retrieved}</span>}
+                      {src.retrieved && <span className="text-ink3">{t('page.retrieved', { date: fmtDay(src.retrieved) })}</span>}
                     </div>
                     {src.sha256 && <div className="mt-2 truncate font-mono text-[11px] text-ink3">sha256 {src.sha256}</div>}
                   </div>
@@ -269,32 +282,34 @@ export default function DatasetPage() {
               <div className="mt-4 flex gap-2.5 rounded-xl border border-[color-mix(in_oklab,var(--warn)_35%,var(--line))] bg-warn-soft px-4 py-3 text-[13px] leading-relaxed text-ink">
                 <CircleHelp className="mt-0.5 size-4 shrink-0 text-warn" />
                 <p>
-                  The publisher states no reuse licence. We republish this data with attribution in the public interest while we ask for written permission.{' '}
-                  <Link to="/terms#takedown" className="font-medium whitespace-nowrap text-warn hover:underline">
-                    Rights holder? Request removal
+                  {t('page.unclearNote')}{' '}
+                  <Link to="/terms#takedown" className="font-medium text-warn hover:underline">
+                    {t('page.requestRemoval')}
                   </Link>
                 </p>
               </div>
             ) : (
               <p className="mt-3 text-xs text-ink3">
-                Reuse under each source’s licence, with credit to the publisher.{' '}
+                {t('page.reuseNote')}{' '}
                 <Link to="/terms#licensing" className="link-draw text-ink2 hover:text-ink">
-                  Licensing and removal requests
+                  {t('page.licensingLink')}
                 </Link>
               </p>
             )}
           </Block>
 
-          <Block id="versions" title="Version history" kicker="row-level diffs">
+          <Block id="versions" title={t('page.versions')} kicker={t('page.versionsKicker')}>
             <div className="overflow-hidden rounded-xl border border-line bg-bg2">
               {d.versions.map((v, i) => (
                 <div key={v.dsv} className="grid grid-cols-1 items-center gap-x-4 gap-y-1 border-b border-line px-4 py-3 last:border-0 sm:grid-cols-[176px_92px_1fr_auto]">
                   <code className="flex items-center gap-2 text-[12.5px] text-ink">
                     {v.dsv}
-                    {i === 0 && <Badge variant="brand">current</Badge>}
+                    {i === 0 && <Badge variant="brand">{t('page.currentBadge')}</Badge>}
                   </code>
-                  <span className="t-num text-[12.5px] text-ink3">{v.date}</span>
-                  <span className="text-[13.5px] text-ink2">{v.note}</span>
+                  <span className="t-num text-[12.5px] text-ink3">{fmtDay(v.date)}</span>
+                  <span lang="en" className="text-[13.5px] text-ink2">
+                    {v.note}
+                  </span>
                   <span className="t-num flex gap-3 font-mono text-[11.5px]">
                     <span className="inline-flex items-center gap-0.5 text-ok">
                       <Plus className="size-3" />
@@ -309,17 +324,17 @@ export default function DatasetPage() {
                 </div>
               ))}
             </div>
-            <p className="mt-2.5 text-xs text-ink3">Added, changed and removed rows against the previous version. Each diff is itself a download.</p>
+            <p className="mt-2.5 text-xs text-ink3">{t('page.versionsNote')}</p>
           </Block>
         </div>
 
         <aside className="space-y-6 lg:sticky lg:top-24 lg:self-start">
           <div id="downloads" className="surface scroll-mt-28 overflow-hidden">
             <div className="flex items-center justify-between border-b border-line px-4 py-3">
-              <h2 className="text-[14px] font-semibold">Downloads</h2>
+              <h2 className="text-[14px] font-semibold">{t('page.downloads')}</h2>
               <span className="t-label inline-flex items-center gap-2">
-                {isSample(d.sample, 'downloads') && <SampleMark title="File names and sizes are placeholders: downloads are not served by the live API yet" />}
-                v {d.dataVersion ?? '20261118.1'}
+                {isSample(d.sample, 'downloads') && <SampleMark title={t('page.downloadsSampleTitle')} />}
+                {t('page.release', { version: d.dataVersion ?? '20261118.1' })}
               </span>
             </div>
             <ul>
@@ -334,7 +349,7 @@ export default function DatasetPage() {
                 </li>
               ))}
             </ul>
-            <p className="border-t border-line px-4 py-2.5 text-[11.5px] leading-relaxed text-ink3">Checksummed and immutable per release. {d.licence.status === 'unclear' ? 'Not part of the open bundle: the publisher states no licence.' : 'Included in the open bundle.'}</p>
+            <p className="border-t border-line px-4 py-2.5 text-[11.5px] leading-relaxed text-ink3">{t('page.checksummed')} {d.licence.status === 'unclear' ? t('page.notInBundle') : t('page.inBundle')}</p>
           </div>
 
           <Tabs defaultValue="api">
@@ -361,7 +376,7 @@ export default function DatasetPage() {
           <Cite text={d.citation} />
 
           <div>
-            <div className="t-label mb-2.5">Used in</div>
+            <div className="t-label mb-2.5">{t('page.usedIn')}</div>
             <ul className="space-y-1.5">
               {d.usedIn.map((u) => (
                 <li key={u.href}>

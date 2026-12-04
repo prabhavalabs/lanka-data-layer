@@ -1,17 +1,19 @@
 import { useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 
 export const SECTIONS = [
-  { id: 'people', label: 'People' },
-  { id: 'access', label: 'Access' },
-  { id: 'land', label: 'Land' },
-  { id: 'climate', label: 'Climate' },
-  { id: 'elections', label: 'Elections' },
-  { id: 'sub-units', label: 'Sub-units' },
+  { id: 'people', label: 'people' },
+  { id: 'access', label: 'access' },
+  { id: 'land', label: 'land' },
+  { id: 'climate', label: 'climate' },
+  { id: 'elections', label: 'elections' },
+  { id: 'sub-units', label: 'subunits' },
 ] as const
 
 /** Sticky side rail with scroll-spy (desktop only). */
 export function SectionNav() {
+  const { t } = useTranslation('area')
   const [active, setActive] = useState<string>(SECTIONS[0].id)
   useEffect(() => {
     const els = SECTIONS.map((s) => document.getElementById(s.id)).filter((e): e is HTMLElement => !!e)
@@ -25,8 +27,8 @@ export function SectionNav() {
     return () => io.disconnect()
   }, [])
   return (
-    <nav aria-label="On this page" className="sticky top-24 hidden self-start lg:block">
-      <div className="t-label mb-3 pl-3.5">On this page</div>
+    <nav aria-label={t('nav.onThisPage')} className="sticky top-24 hidden self-start lg:block">
+      <div className="t-label mb-3 pl-3.5">{t('nav.onThisPage')}</div>
       <ol className="border-l border-line">
         {SECTIONS.map((s, i) => {
           const on = active === s.id
@@ -41,7 +43,7 @@ export function SectionNav() {
                 )}
               >
                 <span className={cn('t-num font-mono text-[10.5px]', on ? 'text-brand-ink' : 'text-ink3')}>{String(i + 1).padStart(2, '0')}</span>
-                {s.label}
+                {t(`nav.${s.label}`)}
               </a>
             </li>
           )

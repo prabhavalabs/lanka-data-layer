@@ -28,6 +28,7 @@ import type { Theme } from '@/lib/hooks'
 import { isGroup, isTimeBound, type Layer, type LayerNode, type MapDocument, type Source, type TimeConfig } from '@/lib/map-spec'
 import { paperColor, toneColor } from '@/lib/palettes'
 import type { Grid } from '@/mocks/synth'
+import { currentLang } from '@/i18n'
 import { compileLayer, type Compiled, type Env, type LegendModel, type MlLayer, type MlSource, type Tip } from './compile'
 import { Compositor, isoId } from './compositor'
 
@@ -338,7 +339,7 @@ export class MapEngine {
       live.add(node.id)
       const source = s.sources[node.source]
       const data = s.data.get(node.id)
-      const inputs = [node.style, node.filter, node.type, node.name, node.blend, source, data, env.scheme, isTimeBound(source) ? env.time?.cursor : '', env.glyphs, node.style['x-relief'] ? s.relief.get(1) : node.type === 'hillshade' ? s.relief.get(node.style.exaggeration ?? 1) : null]
+      const inputs = [node.style, node.filter, node.type, node.name, node.blend, source, data, env.scheme, currentLang(), isTimeBound(source) ? env.time?.cursor : '', env.glyphs, node.style['x-relief'] ? s.relief.get(1) : node.type === 'hillshade' ? s.relief.get(node.style.exaggeration ?? 1) : null]
       let c = this.compiled.get(node.id)
       if (!c || c.inputs.some((v, i) => v !== inputs[i])) {
         c = { inputs, out: compileLayer(node, source, data, env) }

@@ -259,7 +259,7 @@ const num = (v: number | null | undefined): v is number => typeof v === 'number'
 const pick = (a: RawArea, id: string) => a.indicators.find((i) => i.indicator_id === id)
 const obsOf = (i: AreaInd | undefined, dims = '') => i?.values.find((v) => v.dims === dims)
 /** A figure the engine completed from the units below (ADM1 census counts from the districts) says so, quietly. */
-const basisOf = (i: AreaInd | undefined): Headline['basis'] => (i?.completed_from ? { label: 'computed', hint: 'Summed from the districts: the census publishes this table by district and DS division' } : undefined)
+const basisOf = (i: AreaInd | undefined): Headline['basis'] => (i?.completed_from ? { kind: 'computed', label: 'computed', hint: 'Summed from the districts: the census publishes this table by district and DS division' } : undefined)
 
 const tri = (r: RawRef, fb?: Area): Area['name'] => ({ en: r.name_en, si: r.name_si ?? fb?.name.si ?? '', ta: r.name_ta ?? fb?.name.ta ?? '' })
 
@@ -454,7 +454,7 @@ export async function areaProfile(pcodeRaw: string): Promise<AreaProfile> {
   // density from the census where it counts the unit; a GN division has no census count, so its density is WorldPop's model
   const censusDen = a.indicators.find((i) => i.indicator_id === 'derived.per_km2')?.values.find((v) => v.dims.endsWith('census24.pop_total'))
   const denObs = censusDen ?? obsOf(pick(a, 'pop.grid_density'))
-  const denBasis: Headline['basis'] = !censusDen && denObs ? { label: 'modelled (WorldPop)', hint: 'WorldPop 2025, 100 m constrained population grid, summed over the unit and divided by its area' } : undefined
+  const denBasis: Headline['basis'] = !censusDen && denObs ? { kind: 'modelled', label: 'modelled (WorldPop)', hint: 'WorldPop 2025, 100 m constrained population grid, summed over the unit and divided by its area' } : undefined
   const areaObs = obsOf(pick(a, 'admin.area_km2'))
   const sexObs = obsOf(pick(a, 'census24.sex_ratio'))
   const status = (o: Obs): Headline['status'] => (o.status === 'normal' ? 'final' : 'provisional')
@@ -503,15 +503,15 @@ export async function areaProfile(pcodeRaw: string): Promise<AreaProfile> {
   let neighbours = base.neighbours
   if (baseCode !== a.pcode) {
     const siblings = parent ? await orNull(once(`area|${parent.pcode}`, () => getJson<RawArea>(`/v2/areas/${parent.pcode}`))) : null
-    neighbours = (siblings?.children ?? []).filter((c) => c.pcode !== a.pcode).slice(0, 5).map((c) => ({ pcode: c.pcode, name: c.name_en }))
+    neighbours = (siblings?.children ?? []).filter((c) => c.pcode !== a.pcode).slice(0, 5).map((c) => ({ pcode: c.pcode, name: tri(c, mock.byCode.get(c.pcode)) }))
     sample.push('neighbours')
   }
   const postalBase = db.hash(a.pcode) % 70000
-  const postal = (children.length ? children : base.children).slice(0, 8).map((c, i) => ({ code: String(postalBase + 10000 + i * 30).padStart(5, '0'), name: c.name.en }))
+  const postal = (children.length ? children : base.children).slice(0, 8).map((c, i) => ({ code: String(postalBase + 10000 + i * 30).padStart(5, '0'), name: c.name }))
 
   if (!ranks) sample.push('ranks')
   if (!climate) sample.push('climate')
-  if (sample.length > 0) meta.completeness = { status: 'partial', note: 'Sections marked “sample data” show illustrative values: the live API does not serve them yet.' }
+  if (sample.length > 0) meta.completeness = { status: 'partial' } // the page words the note itself (area:appendix.noteSample), so it can be translated
 
   return {
     area,

@@ -300,9 +300,9 @@ export async function areaProfile(pcodeRaw: string): Promise<AreaProfile> {
     .map((s) => ({ s, d: Math.hypot(s.centroid[0] - area.centroid[0], s.centroid[1] - area.centroid[1]) }))
     .sort((a, b) => a.d - b.d)
     .slice(0, 5)
-    .map(({ s }) => ({ pcode: s.pcode, name: s.name.en }))
+    .map(({ s }) => ({ pcode: s.pcode, name: s.name }))
 
-  const postal = children.slice(0, 8).map((c, i) => ({ code: String(Math.floor(hash(pcode) % 70000) + 10000 + i * 30).padStart(5, '0'), name: c.name.en }))
+  const postal = children.slice(0, 8).map((c, i) => ({ code: String(Math.floor(hash(pcode) % 70000) + 10000 + i * 30).padStart(5, '0'), name: c.name }))
 
   return {
     area,

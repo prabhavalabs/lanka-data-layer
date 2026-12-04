@@ -1,5 +1,6 @@
 // The president row: neutral grey bands (never a party colour) with a sticky chip, a face and a name, that stays at the left edge of the visible part of its band.
 import type { ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 import type { Instrument } from '@/api/civic'
 import { PresidentAvatar } from '../PresidentAvatar'
 import { PresidentCard } from '../PresidentCard'
@@ -39,6 +40,7 @@ export function bandsOf(terms: MergedTerm[], scale: Scale): Band[] {
 }
 
 export function EraBands({ terms, instruments, scale, geo, mode, onPresident, onShowTerm, onCompareTerm }: EraBandsProps) {
+  const { t } = useTranslation('government')
   const bands = bandsOf(terms, scale)
   if (!bands.length) return <div aria-hidden className="absolute inset-x-0 top-0 bg-bg3/55" style={{ height: geo.axis }} />
   return (
@@ -47,15 +49,15 @@ export function EraBands({ terms, instruments, scale, geo, mode, onPresident, on
         const { term } = b
         const chip = chipFor(b.w)
         const acting = term.basis === 'acting' && !term.acting_from
-        const range = `${fmtDay(term.from)} to ${term.to ? fmtDay(term.to) : 'today'}`
-        const label = `${acting ? 'Acting ' : ''}President ${term.name}, ${range}`
+        const range = t('timeline.span', { from: fmtDay(term.from), to: fmtDay(term.to) })
+        const label = t('timeline.band', { office: acting ? t('office.acting') : t('office.president'), name: term.name, range })
         const face = <PresidentAvatar person={term} size={28} />
         const body: ReactNode = (
           <>
             {face}
             {(chip === 'name' || chip === 'short') && (
               <span className="min-w-0 truncate text-xs font-semibold text-ink">
-                {acting && <span className="font-normal text-ink2">Acting </span>}
+                {acting && <span className="font-normal text-ink2">{t('timeline.acting')} </span>}
                 {chip === 'name' ? term.name : term.short_name}
               </span>
             )}

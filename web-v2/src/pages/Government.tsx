@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { ChevronLeft, ChevronRight, Landmark } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { diffQuery, earliestOf, erasQuery, instrumentsQuery, isApplied, lineageQuery, presidentsQuery, structureQuery } from '@/api/civic'
 import { ApiError } from '@/api/http'
 import { SampleMark } from '@/components/common/bits'
@@ -20,12 +21,14 @@ import { useGovState } from '@/features/government/state'
 import { CardsSkeleton } from '@/features/government/structure/Cards'
 import { StructureView } from '@/features/government/Structure'
 import { Timeline } from '@/features/government/timeline/Timeline'
+import { useLang } from '@/i18n'
 import { useReducedMotion } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 
 function BodySkeleton({ h }: { h: string }) {
+  const { t } = useTranslation('government')
   return (
-    <div className="flex flex-col gap-3" aria-busy aria-label="Loading">
+    <div className="flex flex-col gap-3" aria-busy aria-label={t('loading')}>
       <Skeleton className="h-6 w-[min(520px,90%)]" />
       <Skeleton className="h-4 w-[min(320px,70%)]" />
       <Skeleton className={`${h} w-full`} />
@@ -34,11 +37,12 @@ function BodySkeleton({ h }: { h: string }) {
 }
 
 function Failure({ error, retry }: { error: unknown; retry: () => void }) {
+  const { t } = useTranslation('government')
   return (
-    <StateBox title="The record could not be loaded" tone="bad">
-      <p>{error instanceof Error ? error.message : 'Something went wrong.'}</p>
+    <StateBox title={t('page.failure.title')} tone="bad">
+      <p>{error instanceof Error ? error.message : t('page.failure.fallback')}</p>
       <Button variant="outline" size="sm" className="mt-3" onClick={retry}>
-        Try again
+        {t('tryAgain')}
       </Button>
     </StateBox>
   )
@@ -59,6 +63,8 @@ function useOnScreen<T extends Element>() {
 }
 
 export default function GovernmentPage() {
+  const { t } = useTranslation('government')
+  const lang = useLang()
   const { at, today, view, layout, zoom, from: rawFrom, to: rawTo, m, e: entity, am: amendment, set } = useGovState()
   const compare = view === 'compare'
 
@@ -152,10 +158,11 @@ export default function GovernmentPage() {
     <article className="mx-auto max-w-[1240px] px-5 pt-28 pb-24 sm:px-8 sm:pt-32">
       <header>
         <p className="t-label inline-flex items-center gap-2">
-          <Landmark className="size-3.5" aria-hidden /> Civic record
-          {sample && <SampleMark title="The live API does not serve this yet: these are bundled sample values, based on the real gazettes" />}
+          <Landmark className="size-3.5" aria-hidden /> {t('page.eyebrow')}
+          {sample && <SampleMark title={t('page.sample')} />}
         </p>
-        <h1 className="t-h1 mt-3 max-w-[18ch]">Government</h1>
+        <h1 className="t-h1 mt-3 max-w-[18ch]">{t('page.title')}</h1>
+        {lang !== 'en' && <p className="mt-3 max-w-[62ch] text-xs text-ink3">{t('page.englishNames')}</p>}
         <EraReadout
           at={at}
           today={today}
@@ -177,9 +184,9 @@ export default function GovernmentPage() {
         />
       </header>
 
-      <section ref={timelineRef} className="mt-8" aria-label="Timeline of gazettes">
+      <section ref={timelineRef} className="mt-8" aria-label={t('page.timeline.label')}>
         {instruments.isPending ? (
-          <Skeleton className="h-[172px] w-full rounded-2xl" aria-busy aria-label="Loading the timeline" />
+          <Skeleton className="h-[172px] w-full rounded-2xl" aria-busy aria-label={t('page.timeline.loading')} />
         ) : instruments.isError ? (
           <Failure error={instruments.error} retry={() => void instruments.refetch()} />
         ) : list && list.length ? (
@@ -201,7 +208,7 @@ export default function GovernmentPage() {
             presidentsFailed={presidents.isError}
           />
         ) : (
-          <StateBox title="No gazettes in the record yet">Nothing has been read from the gazettes so far. Please check again later.</StateBox>
+          <StateBox title={t('page.empty.title')}>{t('page.empty.body')}</StateBox>
         )}
       </section>
 
@@ -210,14 +217,14 @@ export default function GovernmentPage() {
         {stuck && <div aria-hidden className="pointer-events-none fixed inset-x-0 top-0 z-[19] h-[calc(var(--nav-h)+28px)] bg-linear-to-b from-bg from-70% to-transparent" />}
         <div className={cn('sticky top-[calc(var(--nav-h)+16px)] z-20 -mx-2 flex items-center justify-between gap-3 rounded-xl px-2 py-2 transition-[background-color,border-color,box-shadow] duration-150', stuck ? 'glass bg-[color-mix(in_oklab,var(--bg)_92%,transparent)]!' : 'border border-transparent')}>
           <TabsList className="h-11 w-full grid-cols-3 max-sm:grid sm:h-10 sm:w-fit">
-            <TabsTrigger value="date" className="px-2 text-[13px] sm:px-4 sm:text-sm">
-              On this date
+            <TabsTrigger value="date" className="px-2 text-[13px] max-sm:leading-tight max-sm:whitespace-normal sm:px-4 sm:text-sm">
+              {t('page.tabs.date')}
             </TabsTrigger>
-            <TabsTrigger value="compare" className="px-2 text-[13px] sm:px-4 sm:text-sm">
-              What changed
+            <TabsTrigger value="compare" className="px-2 text-[13px] max-sm:leading-tight max-sm:whitespace-normal sm:px-4 sm:text-sm">
+              {t('page.tabs.compare')}
             </TabsTrigger>
-            <TabsTrigger value="time" className="px-2 text-[13px] sm:px-4 sm:text-sm">
-              Over time
+            <TabsTrigger value="time" className="px-2 text-[13px] max-sm:leading-tight max-sm:whitespace-normal sm:px-4 sm:text-sm">
+              {t('page.tabs.time')}
             </TabsTrigger>
           </TabsList>
           {view !== 'time' && (
@@ -228,16 +235,16 @@ export default function GovernmentPage() {
             >
               {compare ? (
                 <Button variant="outline" size="sm" className="t-num h-9" onClick={() => document.getElementById('compare-pickers')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>
-                  A {fmtDay(from)} → B {fmtDay(to)}
+                  {t('page.bar.compare', { from: fmtDay(from), to: fmtDay(to) })}
                 </Button>
               ) : (
                 <>
                   {term && <PresidentAvatar person={term} size={20} />}
-                  <Button variant="ghost" size="icon-sm" className="size-9" onClick={() => stepGazette(-1)} aria-label="Previous gazette">
+                  <Button variant="ghost" size="icon-sm" className="size-9" onClick={() => stepGazette(-1)} aria-label={t('page.bar.prev')}>
                     <ChevronLeft />
                   </Button>
                   <span className="t-num min-w-[6.5rem] text-center text-sm font-semibold text-ink">{fmtDay(at)}</span>
-                  <Button variant="ghost" size="icon-sm" className="size-9" onClick={() => stepGazette(1)} aria-label="Next gazette">
+                  <Button variant="ghost" size="icon-sm" className="size-9" onClick={() => stepGazette(1)} aria-label={t('page.bar.next')}>
                     <ChevronRight />
                   </Button>
                 </>
@@ -252,12 +259,12 @@ export default function GovernmentPage() {
               layout === 'cards' ? <CardsSkeleton /> : <BodySkeleton h="h-96" />
             ) : structure.isError ? (
               noSchedule ? (
-                <StateBox title={`The record starts on ${first ? fmtDay(first) : 'the first gazette'}`}>
-                  Nothing in the record says who was in charge of what on {fmtDay(at)}.
+                <StateBox title={first ? t('page.before.title', { date: fmtDay(first) }) : t('page.before.titleNoDate')}>
+                  {t('page.before.body', { date: fmtDay(at) })}
                   {first && (
                     <div className="mt-3">
                       <Button variant="outline" size="sm" onClick={() => set({ at: first })}>
-                        Go to {fmtDay(first)}
+                        {t('goTo', { date: fmtDay(first) })}
                       </Button>
                     </div>
                   )}
@@ -266,7 +273,7 @@ export default function GovernmentPage() {
                 <Failure error={structure.error} retry={() => void structure.refetch()} />
               )
             ) : structure.data.data.portfolios.length === 0 ? (
-              <StateBox title="This gazette lists no ministries">We have the gazette but have not read its lists yet.</StateBox>
+              <StateBox title={t('page.noMinistries.title')}>{t('page.noMinistries.body')}</StateBox>
             ) : (
               <StructureView
                 s={structure.data.data}
@@ -294,12 +301,12 @@ export default function GovernmentPage() {
                   </div>
                 )}
                 {!from || !to ? (
-                  <StateBox title="Two lists are needed to compare">Only one gazette has been read so far, so there is nothing to compare it with yet.</StateBox>
+                  <StateBox title={t('page.compare.needTwo.title')}>{t('page.compare.needTwo.body')}</StateBox>
                 ) : diff.isPending ? (
                   <BodySkeleton h="h-80" />
                 ) : diff.isError ? (
                   diff.error instanceof ApiError && diff.error.status === 404 ? (
-                    <StateBox title="No list was in force on one of these days">The record starts on {first ? fmtDay(first) : 'the first full list'}. Choose two days on or after it.</StateBox>
+                    <StateBox title={t('page.compare.noList.title')}>{first ? t('page.compare.noList.body', { date: fmtDay(first) }) : t('page.compare.noList.bodyNoDate')}</StateBox>
                   ) : (
                     <Failure error={diff.error} retry={() => void diff.refetch()} />
                   )

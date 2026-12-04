@@ -2,13 +2,14 @@
 // controls on the right, 32 px rows on a pointer and 44 px under a finger.
 import { ArrowLeftRight, Check, ChevronDown } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Slider } from '@/components/ui/slider'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { Theme } from '@/lib/hooks'
-import { rampLabel, rampStops, SEQ_RAMPS, toneColor, TONES } from '@/lib/palettes'
+import { rampLabel, rampStops, SEQ_RAMPS, toneColor, TONES, type Tone } from '@/lib/palettes'
 import { cn } from '@/lib/utils'
 
 export function Section({ title, aside, children, defaultOpen = true, flush = false }: { title: string; aside?: ReactNode; children: ReactNode; defaultOpen?: boolean; flush?: boolean }) {
@@ -41,7 +42,7 @@ export function Field({ label, hint, children, stack = false, htmlFor }: { label
     )
   return (
     <div className={cn(stack ? 'space-y-1.5' : 'flex min-h-8 items-center gap-3 max-md:min-h-11')}>
-      <span className={cn('shrink-0 text-[12.5px] text-ink2', !stack && 'w-[84px] truncate')}>
+      <span className={cn('shrink-0 text-[12.5px] text-ink2', !stack && 'min-w-[84px] max-w-[44%] truncate')}>
         {label}
         {hint && <span className="ml-1.5 text-ink3">{hint}</span>}
       </span>
@@ -108,13 +109,14 @@ export function Picker<T extends string>({ value, onChange, options, label, clas
 export const rampCss = (stops: string[]) => `linear-gradient(to right, ${stops.join(', ')})`
 /** Ramp chooser: the ramps as they will draw on this map, and a reverse switch. */
 export function RampPicker({ value, reverse, scheme, onChange, onReverse, diverging = false }: { value: string; reverse: boolean; scheme: Theme; onChange: (ramp: string) => void; onReverse: (r: boolean) => void; diverging?: boolean }) {
+  const { t } = useTranslation('inspector')
   const [open, setOpen] = useState(false)
   const ramps = [...SEQ_RAMPS.map((r) => r.name as string), ...(diverging ? ['ldl.div.blue-orange'] : [])]
   return (
     <div className="flex w-full items-center gap-1.5">
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
-          <button type="button" aria-label={`Colour ramp: ${rampLabel(value)}`} className="pressable flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg border border-line2 bg-bg2/60 pr-2 pl-1.5 outline-none max-md:h-10 [@media(hover:hover)_and_(pointer:fine)]:hover:border-ink3/60">
+          <button type="button" aria-label={t('ramp.pick', { name: rampLabel(value) })} className="pressable flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg border border-line2 bg-bg2/60 pr-2 pl-1.5 outline-none max-md:h-10 [@media(hover:hover)_and_(pointer:fine)]:hover:border-ink3/60">
             <span className="h-4 min-w-0 flex-1 rounded-[4px]" style={{ background: rampCss(rampStops(value, scheme, reverse)) }} />
             <span className="shrink-0 text-[12.5px] text-ink">{rampLabel(value)}</span>
             <ChevronDown className="size-3.5 shrink-0 text-ink3" />
@@ -132,7 +134,7 @@ export function RampPicker({ value, reverse, scheme, onChange, onReverse, diverg
               className="pressable flex h-9 w-full items-center gap-2.5 rounded-lg px-2 outline-none max-md:h-11 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-bg4"
             >
               <span className="h-4 flex-1 rounded-[4px]" style={{ background: rampCss(rampStops(r, scheme, reverse)) }} />
-              <span className="w-[74px] text-left text-[12.5px] text-ink2">{rampLabel(r)}</span>
+              <span className="min-w-[74px] text-left text-[12.5px] text-ink2">{rampLabel(r)}</span>
               <Check className={cn('size-3.5 text-ink', r !== value && 'opacity-0')} />
             </button>
           ))}
@@ -140,11 +142,11 @@ export function RampPicker({ value, reverse, scheme, onChange, onReverse, diverg
       </Popover>
       <Tooltip>
         <TooltipTrigger asChild>
-          <button type="button" onClick={() => onReverse(!reverse)} aria-label="Reverse the ramp" aria-pressed={reverse} className={cn('pressable grid size-8 shrink-0 place-items-center rounded-lg border border-line2 text-ink3 outline-none max-md:size-10', reverse ? 'bg-bg4 text-ink' : 'bg-bg2/60 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink')}>
+          <button type="button" onClick={() => onReverse(!reverse)} aria-label={t('ramp.reverseAria')} aria-pressed={reverse} className={cn('pressable grid size-8 shrink-0 place-items-center rounded-lg border border-line2 text-ink3 outline-none max-md:size-10', reverse ? 'bg-bg4 text-ink' : 'bg-bg2/60 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink')}>
             <ArrowLeftRight className="size-3.5" />
           </button>
         </TooltipTrigger>
-        <TooltipContent>Reverse</TooltipContent>
+        <TooltipContent>{t('ramp.reverse')}</TooltipContent>
       </Tooltip>
     </div>
   )
@@ -152,6 +154,7 @@ export function RampPicker({ value, reverse, scheme, onChange, onReverse, diverg
 
 /** Named tones for a single colour: they follow the basemap's scheme, so a line never vanishes on a theme change. */
 export function TonePicker({ value, scheme, onChange, label, extra = [] }: { value: string | undefined; scheme: Theme; onChange: (tone: string) => void; label: string; extra?: string[] }) {
+  const { t: tt } = useTranslation('inspector')
   const current = value?.replace('ldl.tone.', '')
   return (
     // spread edge to edge, so the swatches line up with the segmented controls above and below them
@@ -163,13 +166,13 @@ export function TonePicker({ value, scheme, onChange, label, extra = [] }: { val
               type="button"
               role="radio"
               aria-checked={current === t}
-              aria-label={t}
+              aria-label={tt(`tone.${t as Tone | 'paper'}`)}
               onClick={() => onChange(`ldl.tone.${t}`)}
               className={cn('pressable grid size-6 place-items-center rounded-full outline-none max-md:size-9', current === t ? 'ring-2 ring-ink ring-offset-2 ring-offset-bg2' : 'ring-1 ring-[color-mix(in_oklab,var(--ink)_18%,transparent)] ring-inset')}
               style={{ background: toneColor(t, scheme) }}
             />
           </TooltipTrigger>
-          <TooltipContent className="capitalize">{t}</TooltipContent>
+          <TooltipContent className="capitalize">{tt(`tone.${t as Tone | 'paper'}`)}</TooltipContent>
         </Tooltip>
       ))}
     </div>

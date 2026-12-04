@@ -2,17 +2,20 @@
 // segment has a legend item with an icon, a word and the number.
 import { Minus, Plus, ArrowRight, Equal } from 'lucide-react'
 import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { i18n } from '@/i18n'
+import { fmtInt } from '@/lib/format'
 import { useMeasure } from '@/components/charts/chartKit'
 import { Button } from '@/components/ui/button'
 import type { Theme } from '@/lib/hooks'
 import { categorical } from '@/lib/palettes'
 import { cn } from '@/lib/utils'
 
+// i18n-used: govdetail:change.word.
+// i18n-used: govdetail:change.sentence.
 export type ChangeKey = 'stayed' | 'moved' | 'added' | 'removed'
 export type ChangeCounts = Record<ChangeKey, number>
 
-const WORD: Record<ChangeKey, string> = { stayed: 'stayed', moved: 'moved', added: 'added', removed: 'removed' }
-const TITLE: Record<ChangeKey, string> = { stayed: 'Stayed', moved: 'Moved', added: 'Added', removed: 'Removed' }
 const ICON = { stayed: Equal, moved: ArrowRight, added: Plus, removed: Minus }
 
 /** a segment narrower than this has no label inside it */
@@ -22,8 +25,8 @@ const SEG_MIN = 6
 
 /** The sentence that names the bar for assistive tech. */
 export function barSentence(c: ChangeCounts, showStayed: boolean) {
-  const parts = [`${c.moved} moved`, `${c.added} added`, `${c.removed} removed`]
-  return `${showStayed ? `${c.stayed} stayed. ` : ''}${parts.join(', ')}.`
+  const keys: ChangeKey[] = showStayed ? ['stayed', 'moved', 'added', 'removed'] : ['moved', 'added', 'removed']
+  return `${keys.map((k) => i18n.t(`govdetail:change.sentence.${k}`, { n: fmtInt(c[k]) })).join(', ')}.`
 }
 
 export function ChangeBar({
@@ -39,6 +42,7 @@ export function ChangeBar({
   /** a legend item for moved, added or removed scrolls to its section and opens it */
   onReveal: (k: Exclude<ChangeKey, 'stayed'>) => void
 }) {
+  const { t } = useTranslation('govdetail')
   const [ref, width] = useMeasure<HTMLDivElement>(600)
   const [hot, setHot] = useState<ChangeKey | null>(null)
   const keys = (['stayed', 'moved', 'added', 'removed'] as ChangeKey[]).filter((k) => (k === 'stayed' ? showStayed : true))
@@ -54,7 +58,8 @@ export function ChangeBar({
       <div ref={ref} role="img" aria-label={barSentence(counts, showStayed)} className="flex h-10 gap-0.5 overflow-hidden rounded-lg">
         {shown.map((k) => {
           const w = px(k)
-          const label = w >= 96 ? (k === 'added' || k === 'removed' ? `${k === 'added' ? '+' : '−'}${counts[k]} ${WORD[k]}` : `${counts[k]} ${WORD[k]}`) : w >= LABEL_MIN ? `${k === 'added' ? '+' : k === 'removed' ? '−' : ''}${counts[k]}` : ''
+          const num = fmtInt(counts[k])
+          const label = w >= 96 ? (k === 'added' || k === 'removed' ? `${k === 'added' ? '+' : '−'}${num} ${t(`change.word.${k}`)}` : `${num} ${t(`change.word.${k}`)}`) : w >= LABEL_MIN ? `${k === 'added' ? '+' : k === 'removed' ? '−' : ''}${num}` : ''
           return (
             <div
               key={k}
@@ -75,8 +80,8 @@ export function ChangeBar({
           const body = (
             <>
               <Icon className="size-3.5" aria-hidden style={k === 'moved' ? { color: categorical(theme)[3] } : undefined} />
-              <span>{TITLE[k]}</span>
-              <span className="t-num font-semibold">{counts[k]}</span>
+              <span>{t(`change.title.${k}`)}</span>
+              <span className="t-num font-semibold">{fmtInt(counts[k])}</span>
             </>
           )
           const lit = hot === k
@@ -92,7 +97,7 @@ export function ChangeBar({
                   onClick={() => onReveal(k)}
                   onPointerEnter={() => setHot(k)}
                   onPointerLeave={() => setHot(null)}
-                  aria-label={`${TITLE[k]} ${counts[k]}: show the list`}
+                  aria-label={t('change.reveal', { title: t(`change.title.${k}`), n: fmtInt(counts[k]) })}
                   className={cn('h-8 gap-1.5 px-2 font-normal', lit ? 'text-ink' : 'text-ink2')}
                 >
                   {body}

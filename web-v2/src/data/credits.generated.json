@@ -3211,6 +3211,13 @@
    "scope": "library"
   },
   {
+   "name": "i18next",
+   "version": "27.2.2",
+   "license": "MIT",
+   "homepage": "https://www.i18next.com",
+   "scope": "library"
+  },
+  {
    "name": "lucide-react",
    "version": "1.77.0",
    "license": "ISC",
@@ -3250,6 +3257,13 @@
    "version": "19.2.8",
    "license": "MIT",
    "homepage": "https://react.dev/",
+   "scope": "library"
+  },
+  {
+   "name": "react-i18next",
+   "version": "18.0.3",
+   "license": "MIT",
+   "homepage": "https://github.com/i18next/react-i18next",
    "scope": "library"
   },
   {

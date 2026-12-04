@@ -4,7 +4,9 @@
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { dimCombosQuery, dimsKey, datasetMetaQuery, frameQuery, levelsOf, NATIONAL, seriesQuery, unitsQuery, type DimCombos, type Frame, type RawIndicator, type RawSeries } from '@/api/real/series'
-import { fillPeriods, medianOf, TOTALS, type Ranked } from './format'
+import { useLang } from '@/i18n'
+import { pickLocalized, unitNames } from '@/i18n/localized'
+import { fillPeriods, medianOf, td, TOTALS, type Ranked } from './format'
 
 export type ChartView = 'ranking' | 'trend' | 'spread' | 'makeup' | 'number'
 export const MAX_COMPARE = 5
@@ -60,7 +62,10 @@ export function useDatasetSeries(datasetId: string, initial: { indicator?: strin
 
   /* ------- units and periods ------- */
   const unitsQ = useQuery(unitsQuery(level))
-  const names = useMemo(() => new Map((unitsQ.data ?? []).map((u) => [u.pcode, u.name_en])), [unitsQ.data])
+  // names follow the reader's language (English where no translation exists)
+  const lang = useLang()
+  const sriLanka = td('chart.sriLanka')
+  const names = useMemo(() => new Map((unitsQ.data ?? []).map((u) => [u.pcode, pickLocalized(unitNames(u), lang).text])), [unitsQ.data, lang])
   const periodGeos = level === 0 ? [NATIONAL] : (unitsQ.data ?? []).slice(0, 25).map((u) => u.pcode)
   const periodsQ = useQuery(seriesQuery(ind?.id ?? '', periodGeos, dimStr, !!ind && dimsReady))
   const periods = useMemo(() => [...new Set((periodsQ.data ?? []).flatMap((s) => s.points.filter((p) => p.value !== null).map((p) => p.period)))].sort(), [periodsQ.data])
@@ -105,7 +110,7 @@ export function useDatasetSeries(datasetId: string, initial: { indicator?: strin
   const natQ = useQuery(frameQuery(ind?.id ?? '', 0, dimStr, period, wantFrame && level > 0 && hasNational))
   const pick = (f: Frame | undefined) => f?.columns.find((c) => dimsKey(c.dims ?? {}) === dimStr) ?? f?.columns[0]
   const col = pick(frameQ.data)
-  const rows: Ranked[] = useMemo(() => (frameQ.data && col ? frameQ.data.codes.map((c, i) => ({ pcode: c, name: c === NATIONAL ? 'Sri Lanka' : (names.get(c) ?? c), value: col.values[i] ?? null })) : []), [frameQ.data, col, names])
+  const rows: Ranked[] = useMemo(() => (frameQ.data && col ? frameQ.data.codes.map((c, i) => ({ pcode: c, name: c === NATIONAL ? sriLanka : (names.get(c) ?? c), value: col.values[i] ?? null })) : []), [frameQ.data, col, names, sriLanka])
   const sorted = useMemo(() => [...rows].sort((a, b) => (a.value === null ? 1 : b.value === null ? -1 : b.value - a.value)), [rows])
   const national = level === 0 ? (rows[0]?.value ?? null) : (pick(natQ.data)?.values[0] ?? null)
   const values = useMemo(() => rows.flatMap((r) => (r.value === null ? [] : [r.value])), [rows])
@@ -125,8 +130,8 @@ export function useDatasetSeries(datasetId: string, initial: { indicator?: strin
   const trend = useMemo(() => {
     const ser: RawSeries[] = trendQ.data ?? []
     const axis = fillPeriods([...new Set(ser.flatMap((s) => s.points.map((p) => p.period)))].sort(), ind?.period_type ?? '')
-    return { axis, series: ser.map((s) => ({ ...s, name: s.geo === NATIONAL ? 'Sri Lanka' : (names.get(s.geo) ?? s.name), byPeriod: new Map(s.points.map((p) => [p.period, p])) })) }
-  }, [trendQ.data, names, ind?.period_type])
+    return { axis, series: ser.map((s) => ({ ...s, name: s.geo === NATIONAL ? sriLanka : (names.get(s.geo) ?? s.name), byPeriod: new Map(s.points.map((p) => [p.period, p])) })) }
+  }, [trendQ.data, names, sriLanka, ind?.period_type])
 
   /* ------- composition: the split dimension's values, for the national figure and the picked units ------- */
   const partial = useMemo(() => dimsKey(Object.fromEntries(Object.entries(dims).filter(([k]) => k !== splitDim))), [dims, splitDim])
@@ -146,7 +151,7 @@ export function useDatasetSeries(datasetId: string, initial: { indicator?: strin
     }
     const out: Makeup[] = []
     if (hasNational) {
-      const n = build(makeNatQ.data, NATIONAL, 'Sri Lanka')
+      const n = build(makeNatQ.data, NATIONAL, sriLanka)
       if (n) out.push(n)
     }
     const ids = selected.length ? selected : !hasNational && sorted[0] ? [sorted[0].pcode] : []
@@ -155,7 +160,7 @@ export function useDatasetSeries(datasetId: string, initial: { indicator?: strin
       if (u) out.push(u)
     }
     return out
-  }, [splitDim, hasNational, makeNatQ.data, makeUnitsQ.data, selected, sorted, names])
+  }, [splitDim, hasNational, makeNatQ.data, makeUnitsQ.data, selected, sorted, names, sriLanka])
 
   const sources = frameQ.data?.sources ?? natQ.data?.sources ?? makeNatQ.data?.sources ?? []
   const dataVersion = frameQ.data?.dataVersion ?? meta.data?.dataVersion ?? null

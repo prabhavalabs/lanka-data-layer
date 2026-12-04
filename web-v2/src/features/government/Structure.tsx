@@ -1,12 +1,13 @@
 // The ministries in force on a date: where the list comes from, the toolbar (search, kinds, layout), the answers to a search, and one of three layouts.
 import { TriangleAlert } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { gazetteNumber, KINDS, shortOf, type EntityKind, type PersonRef, type Structure } from '@/api/civic'
 import { SampleMark } from '@/components/common/bits'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { useTheme } from '@/lib/hooks'
-import { fmtInt } from '@/lib/format'
+import { fmtInt, fmtList } from '@/lib/format'
 import { fmtDay, GazetteStamp, StateBox, type MergedTerm } from './shared'
 import type { Layout } from './state'
 import { Cards } from './structure/Cards'
@@ -16,14 +17,11 @@ import { Sizes } from './structure/Sizes'
 import { Toolbar } from './structure/Toolbar'
 import type { LayoutProps } from './structure/types'
 
-const listAnd = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}` : (xs[0] ?? ''))
-
 function AmendmentLine({ docId, effective, action, onAmendment }: { docId: string; effective: string; action: string; onAmendment: (docId: string) => void }) {
+  const { t } = useTranslation('govdetail')
   return (
     <li className="flex flex-wrap items-center gap-x-2 gap-y-1">
-      <span>
-        Gazette {gazetteNumber(docId)}, {fmtDay(effective)}
-      </span>
+      <span>{t('structure.gazetteDate', { number: gazetteNumber(docId), date: fmtDay(effective) })}</span>
       <Button type="button" variant="ghost" size="sm" onClick={() => onAmendment(docId)} className="h-7 px-2 text-xs font-medium text-brand-ink">
         {action}
       </Button>
@@ -54,6 +52,7 @@ export type StructureViewProps = {
 
 export function StructureView({ s, sample, at, layout, onLayout, onMinistry, onEntity, onAmendment, president, primeMinister }: StructureViewProps) {
   const [theme] = useTheme()
+  const { t } = useTranslation('govdetail')
   const [q, setQ] = useState('')
   const [kinds, setKinds] = useState<EntityKind[]>([])
   const needle = q.trim().toLowerCase()
@@ -76,22 +75,20 @@ export function StructureView({ s, sample, at, layout, onLayout, onMinistry, onE
       <div className="flex flex-col gap-2 text-sm text-ink2">
         <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
           {base.length > 1 ? (
-            <span>
-              Built from gazettes {listAnd(base.map((c) => gazetteNumber(c.doc_id)))}. Each one names the ministers just appointed; together they make one cabinet from {fmtDay(base[0].effective_from)}.
-            </span>
+            <span>{t('structure.builtFrom', { list: fmtList(base.map((c) => gazetteNumber(c.doc_id))), date: fmtDay(base[0].effective_from) })}</span>
           ) : (
-            <span>Full list of {fmtDay(base[0].effective_from)}, in Gazette {gazetteNumber(base[0].doc_id)}.</span>
+            <span>{t('structure.fullList', { date: fmtDay(base[0].effective_from), number: gazetteNumber(base[0].doc_id) })}</span>
           )}
           {base.map((c) => (
             <GazetteStamp key={c.doc_id} docId={c.doc_id} />
           ))}
-          {amended.length > 0 && <span>Changed {amended.length === 1 ? 'once' : `${amended.length} times`} since, and those changes are included below.</span>}
+          {amended.length > 0 && <span>{t('structure.changedSince', { count: amended.length, n: fmtInt(amended.length) })}</span>}
           {sample && <SampleMark />}
         </p>
         {amended.length > 0 && (
           <ul className="flex flex-col gap-0.5">
             {amended.map((a) => (
-              <AmendmentLine key={a.doc_id} docId={a.doc_id} effective={a.effective_from} action="What changed" onAmendment={onAmendment} />
+              <AmendmentLine key={a.doc_id} docId={a.doc_id} effective={a.effective_from} action={t('structure.whatChanged')} onAmendment={onAmendment} />
             ))}
           </ul>
         )}
@@ -101,13 +98,13 @@ export function StructureView({ s, sample, at, layout, onLayout, onMinistry, onE
         <Alert id="later-changes" role="status" className="border-warn/30 bg-warn-soft text-ink2">
           <TriangleAlert className="text-warn" aria-hidden />
           <AlertTitle className="line-clamp-none font-medium text-ink">
-            {s.amendments_since.length === 1 ? '1 later change is' : `${fmtInt(s.amendments_since.length)} later changes are`} in force but not in these lists yet
+            {t('structure.later', { count: s.amendments_since.length, n: fmtInt(s.amendments_since.length) })}
           </AlertTitle>
           <AlertDescription>
-            <p>We have the gazette, but could not apply it safely. The lists below do not include it.</p>
+            <p>{t('structure.laterBody')}</p>
             <ul className="mt-1 flex flex-col gap-0.5 text-ink2">
               {s.amendments_since.map((a) => (
-                <AmendmentLine key={a.doc_id} docId={a.doc_id} effective={a.effective_from} action="What it changes" onAmendment={onAmendment} />
+                <AmendmentLine key={a.doc_id} docId={a.doc_id} effective={a.effective_from} action={t('structure.whatItChanges')} onAmendment={onAmendment} />
               ))}
             </ul>
           </AlertDescription>
@@ -121,8 +118,8 @@ export function StructureView({ s, sample, at, layout, onLayout, onMinistry, onE
       {shown.length > 0 ? (
         <Layouts layout={layout} props={layoutProps} />
       ) : needle.length < 2 ? (
-        <StateBox title="No ministry matches these filters">
-          <p>Try fewer filters.</p>
+        <StateBox title={t('structure.noMatchTitle')}>
+          <p>{t('structure.noMatchHint')}</p>
           <div className="mt-3">
             <Button
               type="button"
@@ -133,7 +130,7 @@ export function StructureView({ s, sample, at, layout, onLayout, onMinistry, onE
                 setQ('')
               }}
             >
-              Clear filters
+              {t('structure.clearFilters')}
             </Button>
           </div>
         </StateBox>

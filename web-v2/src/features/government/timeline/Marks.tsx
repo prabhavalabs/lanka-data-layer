@@ -1,8 +1,10 @@
 // The gazettes themselves: full lists in the upper lane; changes in the lower lane (a count per quarter at "All years", one tick each otherwise).
 // Every mark is a real button with a tooltip; together they are one tab stop (roving tabindex).
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useTranslation } from 'react-i18next'
 import { gazetteNumber, type Instrument } from '@/api/civic'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { i18n, useLang } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { fmtDay, markState, MARK_LABEL, type MarkState } from '../shared'
 import type { Zoom } from '../state'
@@ -38,7 +40,7 @@ export type MarksProps = {
   hint: string
 }
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+const countOf = (key: 'ministries' | 'institutions' | 'changes', n: number) => i18n.t(`government:count.${key}`, { count: n })
 
 /** Quarters with at least one change, with the ids of the changes that fall in each. */
 export function quartersOf(instruments: Instrument[]): Quarter[] {
@@ -58,6 +60,8 @@ export function quartersOf(instruments: Instrument[]): Quarter[] {
 export const markIds = (instruments: Instrument[], zoom: Zoom) => (zoom === 'all' ? [...instruments.filter((i) => i.kind !== 'amendment').map((i) => i.doc_id), ...quartersOf(instruments).map((q) => `q:${q.key}`)] : instruments.map((i) => i.doc_id))
 
 export function Marks({ instruments, scale, geo, zoom, only, shown, roving, onRoving, onSelect, onQuarter, presidentOf, hint, pins }: MarksProps) {
+  const { t } = useTranslation('government')
+  const lang = useLang()
   const host = useRef<HTMLDivElement | null>(null)
   /** the mark under the pointer or focus: its neighbours' numbers step aside so two never overprint */
   const [hot, setHot] = useState<string | null>(null)
@@ -110,7 +114,7 @@ export function Marks({ instruments, scale, geo, zoom, only, shown, roving, onRo
       }
     }
     return { items: [...full, ...chg].sort((a, b) => a.x - b.x || (a.lane === 'full' ? -1 : 1)), drawn, current }
-  }, [instruments, scale, wide, shown, pins])
+  }, [instruments, scale, wide, shown, pins, lang])
 
   const hotX = items.find((m) => m.id === hot)?.x
   const active = items.find((m) => m.id === roving) ?? items.find((m) => m.inst?.effective_from === shown) ?? items[0]
@@ -143,7 +147,7 @@ export function Marks({ instruments, scale, geo, zoom, only, shown, roving, onRo
         if (m.q) {
           const q = m.q
           const total = q.ids.length
-          const label = `${q.label}: ${plural(total, 'change')}, ${q.applied.length} applied. Click to zoom in.`
+          const label = t('timeline.quarterAria', { label: q.label, changes: countOf('changes', total), applied: q.applied.length })
           const cap = geo.chg - 6
           const k = Math.min(UNIT, cap / total)
           const hA = q.applied.length * k
@@ -170,17 +174,17 @@ export function Marks({ instruments, scale, geo, zoom, only, shown, roving, onRo
               </TooltipTrigger>
               <TooltipContent>
                 <p className="font-semibold">{q.label}</p>
-                <p>
-                  {plural(total, 'change')}, {q.applied.length} applied
-                </p>
-                <p className="text-ink3">Click to zoom in</p>
+                <p>{t('timeline.changesApplied', { changes: countOf('changes', total), applied: q.applied.length })}</p>
+                <p className="text-ink3">{t('timeline.zoomInHint')}</p>
               </TooltipContent>
             </Tooltip>
           )
         }
         const i = m.inst!
         const state = m.state!
-        const label = `Gazette ${i.number}, ${MARK_LABEL[state]}, ${fmtDay(i.effective_from)}${i.head_of_state ? `, President ${i.head_of_state}` : ''}`
+        const label = i.head_of_state
+          ? t('timeline.markLabelPresident', { number: i.number, state: MARK_LABEL[state], date: fmtDay(i.effective_from), name: i.head_of_state })
+          : t('timeline.markLabel', { number: i.number, state: MARK_LABEL[state], date: fmtDay(i.effective_from) })
         const isFull = m.lane === 'full'
         const dim = only !== null && only !== state
         const selected = i.effective_from === shown
@@ -231,21 +235,24 @@ export function Marks({ instruments, scale, geo, zoom, only, shown, roving, onRo
               </button>
             </TooltipTrigger>
             <TooltipContent>
-              <p className="font-semibold">
-                Gazette {i.number} · {MARK_LABEL[state]}
-              </p>
+              <p className="font-semibold">{t('timeline.markTitle', { number: i.number, state: MARK_LABEL[state] })}</p>
               <p className="text-ink2">
-                {fmtDay(i.effective_from)}
-                {amends && i.kind === 'amendment' ? ` · changes Gazette ${amends}` : pres ? ` · ${pres}` : ''}
+                {amends && i.kind === 'amendment'
+                  ? t('timeline.markAmends', { date: fmtDay(i.effective_from), amended: amends })
+                  : pres
+                    ? t('timeline.markPres', { date: fmtDay(i.effective_from), president: pres })
+                    : fmtDay(i.effective_from)}
               </p>
               {i.kind === 'amendment' && pres && <p className="text-ink2">{pres}</p>}
               {i.kind !== 'amendment' && state !== 'unread' && (
-                <p>
-                  {plural(i.portfolios, 'ministry', 'ministries')} · {plural(i.institutions, 'institution')}
-                </p>
+                <p>{t('countPair', { ministries: countOf('ministries', i.portfolios), institutions: countOf('institutions', i.institutions) })}</p>
               )}
               {i.kind === 'amendment' && typeof i.changes === 'number' && (
-                <p>{state === 'applied' ? `${plural(i.changes, 'change')}, ${i.changes_applied ?? i.changes} applied` : `${plural(i.changes, 'change')} read, ${i.changes_applied ?? 0} could be applied`}</p>
+                <p>
+                  {state === 'applied'
+                    ? t('timeline.changesApplied', { changes: countOf('changes', i.changes), applied: i.changes_applied ?? i.changes })
+                    : t('timeline.changesRead', { changes: countOf('changes', i.changes), applied: i.changes_applied ?? 0 })}
+                </p>
               )}
               <p className="text-ink3">{hint}</p>
             </TooltipContent>

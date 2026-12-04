@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { BookOpen, Database, LineChart, Map as MapIcon, MapPin, Moon, Scale, Sun, Terminal } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import { searchQuery } from '@/api/queries'
@@ -13,9 +14,10 @@ const Ctx = createContext<{ open: () => void }>({ open: () => {} })
 export const useCommandPalette = () => useContext(Ctx)
 
 const ICON = { area: MapPin, dataset: Database, indicator: LineChart, place: MapPin } as const
-const GROUP = { area: 'Areas', dataset: 'Datasets', indicator: 'Indicators', place: 'Places' } as const
 
 export function CommandPaletteProvider({ children }: { children: ReactNode }) {
+  const { t } = useTranslation('shell')
+  const { t: tc } = useTranslation()
   const [open, setOpen] = useState(false)
   const [q, setQ] = useState('')
   const navigate = useNavigate()
@@ -56,16 +58,16 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
       <Dialog open={open} onOpenChange={setOpen}>
         {/* Opened by keyboard hundreds of times a day: no enter/exit animation. */}
         <DialogContent showClose={false} className="top-[12vh] max-w-[620px] overflow-hidden p-0 !animate-none" aria-describedby={undefined}>
-          <DialogTitle className="sr-only">Search Lanka Data Layer</DialogTitle>
-          <DialogDescription className="sr-only">Find areas, datasets, indicators and places</DialogDescription>
+          <DialogTitle className="sr-only">{t('palette.title')}</DialogTitle>
+          <DialogDescription className="sr-only">{t('palette.description')}</DialogDescription>
           <Command shouldFilter={false} loop>
-            <CommandInput value={q} onValueChange={setQ} placeholder="Search a place, p-code, postal code, dataset…" />
+            <CommandInput value={q} onValueChange={setQ} placeholder={t('palette.placeholder')} />
             <CommandList>
-              <CommandEmpty>Nothing held under “{q}”. Try a district, a p-code such as LK11, or a dataset name.</CommandEmpty>
+              <CommandEmpty>{t('palette.empty', { q })}</CommandEmpty>
               {groups.map(([kind, items]) => {
                 const Icon = ICON[kind]
                 return (
-                  <CommandGroup key={kind} heading={GROUP[kind]}>
+                  <CommandGroup key={kind} heading={t(`palette.groups.${kind}`)}>
                     {items.map((h) => (
                       <CommandItem key={h.kind + h.id} value={h.kind + h.id} onSelect={() => go(h.href)}>
                         <Icon />
@@ -80,21 +82,21 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
                 )
               })}
               {!q && (
-                <CommandGroup heading="Go to">
+                <CommandGroup heading={t('palette.goTo')}>
                   <CommandItem value="go-explore" onSelect={() => go('/explore')}>
-                    <MapIcon /> Explore map
+                    <MapIcon /> {t('palette.exploreMap')}
                   </CommandItem>
                   <CommandItem value="go-data" onSelect={() => go('/data')}>
-                    <Database /> Data catalogue
+                    <Database /> {t('palette.dataCatalogue')}
                   </CommandItem>
                   <CommandItem value="go-dev" onSelect={() => go('/developers')}>
-                    <Terminal /> Developers: REST, MCP, CLI
+                    <Terminal /> {t('palette.developers')}
                   </CommandItem>
-                  <CommandItem value="go-credits credits sources licences terms privacy" onSelect={() => go('/credits')}>
-                    <Scale /> Credits and sources
+                  <CommandItem value={`go-credits ${t('palette.creditsKeywords')}`} onSelect={() => go('/credits')}>
+                    <Scale /> {t('palette.credits')}
                   </CommandItem>
                   <CommandItem value="go-area" onSelect={() => go('/area/LK11')}>
-                    <BookOpen /> Area profile: Colombo
+                    <BookOpen /> {t('palette.areaColombo')}
                   </CommandItem>
                   <CommandItem
                     value="toggle-theme"
@@ -103,15 +105,15 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
                       setOpen(false)
                     }}
                   >
-                    {theme === 'dark' ? <Sun /> : <Moon />} Switch to {theme === 'dark' ? 'light' : 'dark'} theme
+                    {theme === 'dark' ? <Sun /> : <Moon />} {theme === 'dark' ? tc('theme.toLight') : tc('theme.toDark')}
                   </CommandItem>
                 </CommandGroup>
               )}
             </CommandList>
             <div className="flex items-center gap-4 border-t border-line px-4 py-2 font-mono text-[11px] text-ink3">
-              <span>↑↓ navigate</span>
-              <span>↵ open</span>
-              <span>esc close</span>
+              <span>{t('palette.hintNavigate')}</span>
+              <span>{t('palette.hintOpen')}</span>
+              <span>{t('palette.hintClose')}</span>
               <span className="ml-auto">resolve_place · search_catalog</span>
             </div>
           </Command>

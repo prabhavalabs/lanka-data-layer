@@ -1,28 +1,35 @@
 import { ArrowRight, Bot, Braces, Download, Terminal } from 'lucide-react'
 import { Fragment, type ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 import { Eyebrow, Reveal } from '@/components/common/bits'
 import { CodeBlock } from '@/components/common/CodeBlock'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { McpConnect } from '@/features/mcp/McpConnect'
+import { fmtNum } from '@/lib/format'
 import { CLI_COMMANDS, CLI_INSTALL, CLI_SESSION, DUCKDB, MCP_CALL, MCP_RESULT, REST_ENDPOINTS, REST_REQUEST, REST_RESPONSE } from '@/lib/snippets'
 import { SITE_HOST } from '@/lib/site'
 import { cn } from '@/lib/utils'
 
 const NAV = [
-  { id: 'rest', label: 'REST API', Icon: Braces },
-  { id: 'mcp', label: 'MCP server', Icon: Bot },
-  { id: 'cli', label: 'lanka CLI', Icon: Terminal },
-  { id: 'bulk', label: 'Bulk files', Icon: Download },
-]
+  { id: 'rest', Icon: Braces },
+  { id: 'mcp', Icon: Bot },
+  { id: 'cli', Icon: Terminal },
+  { id: 'bulk', Icon: Download },
+] as const
+
+// the order of REST_ENDPOINTS and CLI_COMMANDS in src/lib/snippets.ts: their description column is prose, translated by position
+const REST_KEYS = ['catalog', 'area', 'series', 'map', 'compare', 'point', 'reach', 'provenance', 'query', 'status'] as const
+const CLI_KEYS = ['pull', 'lookup', 'reverse', 'geocode', 'area', 'series', 'zonal', 'sql', 'prov', 'mcp'] as const
 
 function Part({ id, n, title, lead, children }: { id: string; n: string; title: string; lead: ReactNode; children: ReactNode }) {
+  const { t } = useTranslation('developers')
   return (
     <section id={id} className="scroll-mt-28 border-t border-line py-16 sm:py-20">
       <Reveal className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_1.4fr] lg:gap-14">
         <div>
-          <Eyebrow n={n}>{id === 'bulk' ? 'downloads' : id}</Eyebrow>
+          <Eyebrow n={n}>{id === 'bulk' ? t('eyebrowBulk') : id}</Eyebrow>
           <h2 className="t-h2 mt-4">{title}</h2>
         </div>
         <p className="t-lead max-w-[58ch] lg:pt-9">{lead}</p>
@@ -64,30 +71,29 @@ function RefTable({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
 const Method = ({ m }: { m: string }) => <span className={cn('inline-block w-10 font-mono text-[11px] font-medium', m === 'GET' ? 'text-ok' : 'text-warn')}>{m}</span>
 
 export default function Developers() {
+  const { t } = useTranslation('developers')
   return (
     <div className="mx-auto max-w-[1240px] px-5 pt-28 pb-10 sm:px-8 sm:pt-32">
       <header className="grid grid-cols-1 gap-10 pb-14 lg:grid-cols-[1.15fr_1fr] lg:items-end">
         <div>
-          <Eyebrow>Developers</Eyebrow>
-          <h1 className="t-h1 mt-5">Read-only, anonymous, and the same data everywhere.</h1>
-          <p className="t-lead mt-5 max-w-[54ch]">
-            A REST API with OpenAPI, an MCP server for models, and a CLI that works offline. No key and no account for anything that reads. Every response says where its numbers came from.
-          </p>
+          <Eyebrow>{t('header.eyebrow')}</Eyebrow>
+          <h1 className="t-h1 mt-5">{t('header.title')}</h1>
+          <p className="t-lead mt-5 max-w-[54ch]">{t('header.lead')}</p>
           <div className="mt-7 flex flex-wrap gap-2">
-            {NAV.map(({ id, label, Icon }) => (
+            {NAV.map(({ id, Icon }) => (
               <a key={id} href={`#${id}`} className="pressable inline-flex h-9 items-center gap-2 rounded-lg border border-line2 bg-bg2 px-3 text-[13px] font-medium text-ink2 hover:border-ink3 hover:text-ink">
                 <Icon className="size-3.5" />
-                {label}
+                {t(`nav.${id}`)}
               </a>
             ))}
           </div>
         </div>
         <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-line bg-line">
           {[
-            ['Base URL', `${SITE_HOST}/v2`],
-            ['MCP endpoint', `${SITE_HOST}/mcp`],
-            ['Rate limit', '10 req/s, burst 40'],
-            ['Hosting', 'Self-hosted, Rust + Postgres'],
+            [t('header.baseUrl'), `${SITE_HOST}/v2`],
+            [t('header.mcpEndpoint'), `${SITE_HOST}/mcp`],
+            [t('header.rateLimit'), t('header.rateLimitValue')],
+            [t('header.hosting'), t('header.hostingValue')],
           ].map(([k, v]) => (
             <div key={k} className="bg-bg2 p-4">
               <dt className="text-[12px] text-ink3">{k}</dt>
@@ -105,17 +111,17 @@ export default function Developers() {
         </dl>
       </header>
 
-      <Part id="rest" n="01" title="REST API v2" lead="One envelope for every response: success, payload and meta. meta carries the data version, the sources, the licence status and a completeness note, plus ready-made links to the next useful call.">
+      <Part id="rest" n="01" title={t('rest.title')} lead={t('rest.lead')}>
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-[0.8fr_1.2fr]">
           <div className="space-y-4">
-            <CodeBlock title="request" code={REST_REQUEST} />
+            <CodeBlock title={t('rest.requestTitle')} code={REST_REQUEST} />
             <RefTable
-              head={['', 'Endpoint']}
-              rows={REST_ENDPOINTS.map(([m, path, purpose]) => [
+              head={['', t('rest.endpointHead')]}
+              rows={REST_ENDPOINTS.map(([m, path, purpose], i) => [
                 <Method key="m" m={m} />,
                 <span key="p" className="whitespace-normal">
                   <code className="text-[12.5px] break-all text-ink">{path}</code>
-                  <span className="mt-0.5 block text-[12.5px] text-ink3">{purpose}</span>
+                  <span className="mt-0.5 block text-[12.5px] text-ink3">{REST_KEYS[i] ? t(`rest.purpose.${REST_KEYS[i]}`) : purpose}</span>
                 </span>,
               ])}
             />
@@ -124,42 +130,42 @@ export default function Developers() {
         </div>
       </Part>
 
-      <Part id="mcp" n="02" title="MCP server" lead="Connect Claude Code, Codex, Cursor, VS Code or any MCP client and ask about Sri Lanka in plain words: find data, profile an area, compare and rank units, relate two indicators, and get a link that opens the result as a map here. Streamable HTTP with no sign-in, or stdio with lanka mcp.">
+      <Part id="mcp" n="02" title={t('mcp.title')} lead={t('mcp.lead')}>
         <McpConnect />
         <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
           <CodeBlock title="tools/call" code={MCP_CALL} lang="json" />
-          <CodeBlock title="result" code={MCP_RESULT} lang="json" />
+          <CodeBlock title={t('mcp.resultTitle')} code={MCP_RESULT} lang="json" />
         </div>
         <div className="mt-4 flex flex-wrap gap-2">
-          {['readOnlyHint', 'idempotentHint', 'no destructive tools', '500 rows · 256 KB cap'].map((t) => (
-            <Badge key={t} variant="mono">
-              {t}
+          {['readOnlyHint', 'idempotentHint', t('mcp.noDestructive'), t('mcp.cap')].map((label) => (
+            <Badge key={label} variant="mono">
+              {label}
             </Badge>
           ))}
         </div>
       </Part>
 
-      <Part id="cli" n="03" title="The lanka CLI" lead="One binary, offline first. It reads the artifacts you pulled, so it is fast and works without a connection. geocode-csv is the reason most people install it: official p-codes on a spreadsheet of coordinates, in seconds.">
+      <Part id="cli" n="03" title={t('cli.title')} lead={t('cli.lead')}>
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1.15fr_0.85fr]">
           <CodeBlock title="zsh" code={CLI_SESSION} />
           <div className="space-y-4">
-            <CodeBlock title="install" code={CLI_INSTALL} />
+            <CodeBlock title={t('cli.installTitle')} code={CLI_INSTALL} />
             <div className="surface p-5">
-              <div className="t-num text-[34px] leading-none font-semibold tracking-[-0.04em]">1.34 M</div>
-              <div className="mt-2 text-[13.5px] text-ink2">rows per second through geocode-csv on a laptop. It is one array read per row.</div>
+              <div className="t-num text-[34px] leading-none font-semibold tracking-[-0.04em]">{fmtNum(1.34, 2)} M</div>
+              <div className="mt-2 text-[13.5px] text-ink2">{t('cli.speed', { value: `${fmtNum(1.34, 2)} M` })}</div>
             </div>
           </div>
         </div>
         <div className="mt-4">
-          <RefTable head={['Command', 'What it does']} rows={CLI_COMMANDS.map(([cmd, what]) => [<code key="c" className="text-[12.5px] text-ink">{cmd}</code>, what])} />
+          <RefTable head={[t('cli.commandHead'), t('cli.whatHead')]} rows={CLI_COMMANDS.map(([cmd, what], i) => [<code key="c" className="text-[12.5px] text-ink">{cmd}</code>, CLI_KEYS[i] ? t(`cli.what.${CLI_KEYS[i]}`) : what])} />
         </div>
       </Part>
 
-      <Part id="bulk" n="04" title="Bulk files" lead="Every release is a set of immutable, checksummed files: SQLite, Parquet, GeoParquet, PMTiles and cloud-optimised GeoTIFF. Query them in place or take the lot.">
+      <Part id="bulk" n="04" title={t('bulk.title')} lead={t('bulk.lead')}>
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <CodeBlock title="duckdb" code={DUCKDB} lang="sql" />
           <CodeBlock
-            title="release layout"
+            title={t('bulk.layoutTitle')}
             lang="text"
             code={`/releases/20261118.1/manifest.json
 /releases/20261118.1/lanka-open.sqlite
@@ -174,11 +180,11 @@ export default function Developers() {
         <div className="mt-8 flex flex-wrap gap-2.5">
           <Button asChild>
             <Link to="/data">
-              Browse datasets <ArrowRight />
+              {t('bulk.browse')} <ArrowRight />
             </Link>
           </Button>
           <Button variant="outline" asChild>
-            <Link to="/explore">Open the map</Link>
+            <Link to="/explore">{t('bulk.openMap')}</Link>
           </Button>
         </div>
       </Part>

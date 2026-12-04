@@ -1,4 +1,6 @@
 // Plain helpers for the org chart: grouping institutions by kind, capping the focus panel, and placing nodes in the grid.
+import { i18n } from '@/i18n'
+import { fmtInt } from '@/lib/format'
 import { KINDS, shortOf, type EntityKind, type StructureInstitution, type StructurePortfolio } from '@/api/civic'
 
 export const nameOf = (p: Pick<StructurePortfolio, 'title' | 'short_title'>) => shortOf(p)
@@ -27,7 +29,7 @@ export function capGroups(groups: KindGroup[], cap = MAX_NAMES): { groups: KindG
   return { groups: out, more: Math.max(0, groups.reduce((n, g) => n + g.total, 0) - cap) }
 }
 
-export const countLabel = (n: number) => `${n} ${n === 1 ? 'institution' : 'institutions'}`
+export const countLabel = (n: number) => i18n.t('govdetail:count.institutions', { count: n, n: fmtInt(n) })
 
 /**
  * The 1-based grid column of item `i` in a row of `k` ministries, for a grid of `cols` nodes (an even number) with the trunk in the gutter

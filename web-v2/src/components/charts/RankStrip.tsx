@@ -1,5 +1,6 @@
 import { scaleLinear } from 'd3-scale'
 import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { AXIS_TEXT, ChartTip, TipRow, TipTitle, useMeasure } from './chartKit'
 
 export type StripPoint = { pcode: string; name: string; value: number }
@@ -26,6 +27,7 @@ export function RankStrip({
   label: string
   onPick?: (pcode: string) => void
 }) {
+  const { t } = useTranslation('dataset')
   const [ref, w] = useMeasure<HTMLDivElement>(300)
   const [hi, setHi] = useState<number | null>(null)
   const height = 66
@@ -48,7 +50,7 @@ export function RankStrip({
         width="100%"
         height={height}
         role="img"
-        aria-label={`${label}: this unit ${fmt(value)}, national ${fmt(national)}, range ${fmt(lo)} to ${fmt(hiV)} across ${points.length} units`}
+        aria-label={t('charts.strip.aria', { label, value: fmt(value), national: fmt(national), from: fmt(lo), to: fmt(hiV), count: points.length })}
         className={onPick ? 'block cursor-pointer touch-pan-y' : 'block touch-pan-y'}
         onPointerMove={(e) => {
           const b = e.currentTarget.getBoundingClientRect()
@@ -70,7 +72,7 @@ export function RankStrip({
           <>
             <line x1={nx} x2={nx} y1={cy - 11} y2={cy + 11} stroke="var(--ink2)" strokeWidth={1.25} />
             <text x={edge(nx)} y={12} textAnchor={anchor(nx)} {...AXIS_TEXT} fill="var(--ink2)">
-              national {fmt(national)}
+              {t('charts.strip.national', { value: fmt(national) })}
             </text>
           </>
         )}
@@ -108,7 +110,7 @@ export function RankStrip({
                       {h.name} <span className="ml-1 font-mono text-[10.5px] font-normal text-ink3">{h.pcode}</span>
                     </TipTitle>
                     <TipRow mark="none" label={label} value={fmt(h.value)} />
-                    {onPick && h.pcode !== current && <div className="mt-1 text-[11px] text-ink3">Click to open</div>}
+                    {onPick && h.pcode !== current && <div className="mt-1 text-[11px] text-ink3">{t('charts.strip.click')}</div>}
                   </>
                 ),
               }

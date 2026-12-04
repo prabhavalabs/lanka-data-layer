@@ -1,10 +1,12 @@
 // Small pieces the desktop chart and the phone list share: the kind bar, the grouped name list, the "New" badge.
 import type { ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 import { KINDS, type StructureInstitution } from '@/api/civic'
 import { Badge } from '@/components/ui/badge'
 import type { Theme } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
-import { KIND_PLAIN, KindDot, kindFill, Mark } from '../../shared'
+import { KindDot, kindFill, Mark } from '../../shared'
+import { kindName } from '../kinds'
 import type { KindGroup } from './model'
 
 /** A 4px stacked bar of an institution list by kind. Decorative: the count beside it says the number. */
@@ -20,9 +22,10 @@ export function KindBar({ items, theme, className }: { items: StructureInstituti
 }
 
 export function NewBadge() {
+  const { t } = useTranslation('govdetail')
   return (
     <Badge variant="brand" className="pointer-events-none h-4 rounded px-1 text-[10px] font-semibold text-brand-ink animate-in fade-in-0">
-      New
+      {t('orgchart.fresh')}
     </Badge>
   )
 }
@@ -52,6 +55,7 @@ export function KindList({
 }
 
 function KindSection({ group, theme, q, renderName, listClassName }: { group: KindGroup; theme: Theme; q: string; renderName: (i: StructureInstitution, label: ReactNode) => ReactNode; listClassName?: string }) {
+  useTranslation('govdetail') // re-render on a language switch: kindName reads the active language
   return (
     <>
       <div aria-hidden className="t-label relative mt-3 break-after-avoid pl-3.5 first:mt-0">
@@ -59,7 +63,7 @@ function KindSection({ group, theme, q, renderName, listClassName }: { group: Ki
           <KindDot kind={group.kind} theme={theme} />
         </span>
         <span className="t-num">
-          {KIND_PLAIN[group.kind]} {group.total}
+          {kindName(group.kind)} {group.total}
         </span>
       </div>
       <div className={cn('pl-2.5', listClassName)}>{group.items.map((i) => renderName(i, <Mark text={i.text} q={q} />))}</div>

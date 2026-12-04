@@ -1,5 +1,6 @@
 // The strip itself: left gutter with the lane names, then a pannable region holding bands, axis, marks and handles.
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from 'react'
+import { useTranslation } from 'react-i18next'
 import type { Instrument } from '@/api/civic'
 import { PanArea } from '@/components/ui/pan-area'
 import { cn } from '@/lib/utils'
@@ -68,6 +69,7 @@ function Axis({ scale, geo, zoom }: { scale: Scale; geo: Geo; zoom: Zoom }) {
 }
 
 export function Track(p: TrackProps) {
+  const { t } = useTranslation('government')
   const { scale, geo, mode, viewportRef } = p
   const content = useRef<HTMLDivElement | null>(null)
   const click = (e: MouseEvent<HTMLDivElement>) => {
@@ -104,15 +106,15 @@ export function Track(p: TrackProps) {
 
   return (
     <div className="surface flex overflow-hidden" style={{ height: geo.height + 2 }}>
-      <div aria-hidden className="relative hidden w-[76px] shrink-0 border-r border-line bg-bg2 sm:block">
-        {lane(geo.faces, geo.full, 'Full lists')}
-        {lane(geo.faces + geo.full, geo.chg, 'Changes')}
+      <div aria-hidden className="relative hidden w-[96px] shrink-0 border-r border-line bg-bg2 sm:block">
+        {lane(geo.faces, geo.full, t('timeline.lanes.full'))}
+        {lane(geo.faces + geo.full, geo.chg, t('timeline.lanes.changes'))}
       </div>
-      <PanArea label="Timeline of gazettes, 2010 to today. Drag sideways to see more." className="min-w-0 flex-1" viewportRef={viewportRef}>
+      <PanArea label={t('timeline.pan')} className="min-w-0 flex-1" viewportRef={viewportRef}>
         <div
           ref={content}
           role="group"
-          aria-label="Timeline of gazettes from 2010 to today. Choose a mark, or move the date handle."
+          aria-label={t('timeline.label')}
           className="relative select-none"
           style={{ width: scale.width, height: geo.height }}
           onClick={click}
@@ -141,7 +143,7 @@ export function Track(p: TrackProps) {
             <div className="pointer-events-none absolute inset-x-0 z-[3] flex" style={{ top: geo.faces + 8 }}>
               <button
                 type="button"
-                aria-label={`Show Gazette ${current.number}, the list in force, on the timeline`}
+                aria-label={t('timeline.showCurrent', { number: current.number })}
                 onClick={() => p.onReveal(current.effective_from)}
                 className={cn('pointer-events-auto sticky h-6 rounded-md border border-line bg-bg2 px-1.5 font-mono text-[11px] whitespace-nowrap text-ink2 hover:border-line2 hover:text-brand-ink', away === 'r' && 'ml-auto')}
                 style={away === 'l' ? { left: 'calc(var(--fade-l, 0px) + 8px)' } : { right: 'calc(var(--fade-r, 0px) + 8px)' }}
@@ -155,7 +157,7 @@ export function Track(p: TrackProps) {
               iso={p.at}
               scale={scale}
               geo={geo}
-              ariaLabel="Date shown below"
+              ariaLabel={t('timeline.handles.date')}
               side={scale.x(p.at) > scale.width - 90 ? 'left' : 'right'}
               viewport={viewportRef}
               content={content}
@@ -171,7 +173,7 @@ export function Track(p: TrackProps) {
                 scale={scale}
                 geo={geo}
                 letter="A"
-                ariaLabel="Compare from"
+                ariaLabel={t('timeline.handles.from')}
                 side={xa <= xb ? 'left' : 'right'}
                 viewport={viewportRef}
                 content={content}
@@ -185,7 +187,7 @@ export function Track(p: TrackProps) {
                 scale={scale}
                 geo={geo}
                 letter="B"
-                ariaLabel="Compare to"
+                ariaLabel={t('timeline.handles.to')}
                 side={xa <= xb ? 'right' : 'left'}
                 viewport={viewportRef}
                 content={content}

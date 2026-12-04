@@ -1,5 +1,6 @@
 // Export and share: all client-side (10 §6.4). The image is the map as drawn, with its title, its
 // legend and its attribution composited into the bitmap, so a shared picture cannot lose them.
+import { i18n } from '@/i18n'
 import { encodeDocument, type MapDocument } from '@/lib/map-spec'
 import { hexToRgb } from '@/lib/palettes'
 import type { LegendModel } from './engine/compile'
@@ -28,7 +29,7 @@ export async function shareLink(doc: MapDocument): Promise<string> {
 }
 
 type Entry = { title: string; model: LegendModel }
-const FONT = '"Geist Variable", system-ui, sans-serif'
+const FONT = '"Geist Variable", "Noto Sans Sinhala", "Noto Sans Tamil", system-ui, sans-serif'
 const MONO = '"Geist Mono Variable", ui-monospace, monospace'
 
 function drawLegend(ctx: CanvasRenderingContext2D, e: Entry, x: number, y: number, w: number, ink: string, ink3: string): number {
@@ -140,7 +141,7 @@ export async function renderPng(engine: MapEngine, doc: MapDocument, entries: En
 
   const ink = dark ? '#e8edf2' : '#14181c', ink3 = dark ? '#9aa7b4' : '#515c66'
   const [r, g, b] = hexToRgb(dark ? '#0e1217' : '#ffffff')
-  if (area) credits = [`Clipped to ${area.name}`, ...credits]
+  if (area) credits = [i18n.t('workspace:export.clippedTo', { name: area.name }), ...credits]
 
   // the caption's size, measured before the canvas is made: a clipped map gets a band of that height below it
   const shown = entries.filter((e) => e.model.kind !== 'relief').slice(0, 4)

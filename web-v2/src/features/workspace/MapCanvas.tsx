@@ -1,5 +1,6 @@
 import type { PaddingOptions, StyleSpecification } from 'maplibre-gl'
 import { useEffect, useRef, type RefObject } from 'react'
+import { useTranslation } from 'react-i18next'
 import type { LayerData } from '@/api/workspace'
 import type { Theme } from '@/lib/hooks'
 import type { MapDocument } from '@/lib/map-spec'
@@ -28,6 +29,7 @@ type Props = {
 
 /** The MapLibre canvas. All drawing is the engine's; this component only feeds it. */
 export function MapCanvas(p: Props) {
+  const { t } = useTranslation('workspace')
   const container = useRef<HTMLDivElement | null>(null)
   const latest = useRef(p)
   latest.current = p
@@ -83,7 +85,7 @@ export function MapCanvas(p: Props) {
   // MapLibre forces position:relative on its container, so the sizing lives on a wrapper
   return (
     <div className="ws-map absolute inset-0">
-      <div ref={container} className="size-full" role="application" aria-label={`Map: ${doc.title}`} />
+      <div ref={container} className="size-full" role="application" aria-label={t('canvas.label', { title: doc.title })} />
     </div>
   )
 }

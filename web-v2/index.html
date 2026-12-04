@@ -13,6 +13,8 @@
         var t = localStorage.getItem('ldl-theme');
         if (!t) t = /^\/(explore)?$/.test(location.pathname) ? 'dark' : 'light';
         document.documentElement.className = t;
+        var l = new URLSearchParams(location.search).get('lang') || localStorage.getItem('ldl.lang');
+        if (l === 'si' || l === 'ta') document.documentElement.lang = l;
       } catch (e) {}
     </script>
   </head>

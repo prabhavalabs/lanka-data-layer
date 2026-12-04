@@ -2,6 +2,7 @@ import { extent } from 'd3-array'
 import { scaleLinear } from 'd3-scale'
 import { line as d3line } from 'd3-shape'
 import { useState, type ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 import { AXIS_TEXT, ChartTip, TipRow, TipTitle, useMeasure } from './chartKit'
 
 export type LinePoint = { x: number; y: number }
@@ -19,7 +20,7 @@ export function LineChart({
   zero = false,
   dots = true,
   modelledFrom,
-  modelledNote = 'modelled',
+  modelledNote,
   ariaLabel,
 }: {
   data: LinePoint[]
@@ -39,6 +40,8 @@ export function LineChart({
   modelledNote?: string
   ariaLabel: string
 }) {
+  const { t } = useTranslation('dataset')
+  const note = modelledNote ?? t('charts.line.modelled')
   const [ref, w] = useMeasure<HTMLDivElement>()
   const [hi, setHi] = useState<number | null>(null)
   const m = { l: 40, r: 14, t: 22, b: 22 }
@@ -105,7 +108,7 @@ export function LineChart({
         {h && <circle cx={sx(h.x)} cy={sy(h.y)} r={5} fill={isModel(h) ? 'var(--bg2)' : color} stroke={isModel(h) ? color : 'var(--bg2)'} strokeWidth={2} />}
         {modelledFrom !== undefined && dashed.length > 1 && (
           <text x={sx(dashed[dashed.length - 1].x)} y={sy(dashed[dashed.length - 1].y) - 10} textAnchor="end" {...AXIS_TEXT} fill="var(--ink2)">
-            {modelledNote}
+            {note}
           </text>
         )}
       </svg>
@@ -120,7 +123,7 @@ export function LineChart({
                   <>
                     <TipTitle>
                       {xFmt(h.x)}
-                      {isModel(h) && <span className="ml-1.5 font-normal text-ink3">{modelledNote}</span>}
+                      {isModel(h) && <span className="ml-1.5 font-normal text-ink3">{note}</span>}
                     </TipTitle>
                     <TipRow color={color} mark="line" label={label} value={yFmt(h.y)} />
                   </>

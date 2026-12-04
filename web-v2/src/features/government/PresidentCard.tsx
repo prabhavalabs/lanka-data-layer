@@ -1,13 +1,14 @@
 // The card that opens from a president's name or face: a HoverCard on hover and focus, the same content in a Popover on click or tap.
 import { ExternalLink } from 'lucide-react'
 import { useState, type ReactElement } from 'react'
+import { Trans, useTranslation } from 'react-i18next'
 import type { Instrument } from '@/api/civic'
 import { Button } from '@/components/ui/button'
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { PresidentAvatar } from './PresidentAvatar'
 import { fmtDay, GazetteStamp, type MergedTerm } from './shared'
-import { plural, recordStart, termCompare, termStats } from './overtime/stats'
+import { recordStart, termCompare, termStats } from './overtime/stats'
 
 export type PresidentCardProps = {
   term: MergedTerm
@@ -20,9 +21,10 @@ export type PresidentCardProps = {
   children: ReactElement
 }
 
-const OFFICE = (t: MergedTerm) => (t.basis === 'acting' ? 'Acting President' : 'President')
+const T = <span className="t-num" />
 
 function Body({ term, instruments, onShowTerm, onCompareTerm, close }: Omit<PresidentCardProps, 'children'> & { close?: () => void }) {
+  const { t } = useTranslation('government')
   const stats = termStats(term, instruments)
   const start = recordStart(instruments)
   const outside = term.to !== null && start !== null && term.to <= start
@@ -36,7 +38,7 @@ function Body({ term, instruments, onShowTerm, onCompareTerm, close }: Omit<Pres
         <div className="min-w-0">
           <p className="text-[15px] leading-snug font-semibold text-ink">{term.name}</p>
           <p className="mt-1 text-xs leading-snug text-ink2">
-            {OFFICE(term)}, <span className="t-num">{fmtDay(term.from)}</span> to <span className="t-num">{term.to ? fmtDay(term.to) : 'today'}</span>
+            <Trans t={t} i18nKey="president.span" values={{ office: term.basis === 'acting' ? t('office.acting') : t('office.president'), from: fmtDay(term.from), to: fmtDay(term.to) }} components={{ 1: T }} />
           </p>
           {term.evidence && (
             <div className="mt-1.5">
@@ -47,16 +49,20 @@ function Body({ term, instruments, onShowTerm, onCompareTerm, close }: Omit<Pres
       </div>
       {term.basis !== 'acting' && term.acting_from && (
         <p className="text-xs text-ink2">
-          Acting President <span className="t-num">{fmtDay(term.acting_from)}</span> to <span className="t-num">{fmtDay(term.acting_to)}</span>.
+          <Trans t={t} i18nKey="president.acting" values={{ from: fmtDay(term.acting_from), to: fmtDay(term.acting_to) }} components={{ 1: T }} />
         </p>
       )}
       <p className="text-xs text-ink2">
         {outside || stats.gazettes === 0 ? (
-          'No gazette in the record yet for this term.'
+          t('president.noGazettes')
         ) : (
-          <>
-            <span className="t-num font-semibold text-ink">{stats.gazettes}</span> {stats.gazettes === 1 ? 'gazette' : 'gazettes'} in this term: {plural(stats.fullLists, 'full list')}, {plural(stats.changes, 'change')}
-          </>
+          <Trans
+            t={t}
+            i18nKey="president.stats"
+            count={stats.gazettes}
+            values={{ lists: t('count.fullLists', { count: stats.fullLists }), changes: t('count.changes', { count: stats.changes }) }}
+            components={{ 1: <span className="t-num font-semibold text-ink" /> }}
+          />
         )}
       </p>
       <div className="grid grid-cols-1 gap-2">
@@ -70,7 +76,7 @@ function Body({ term, instruments, onShowTerm, onCompareTerm, close }: Omit<Pres
             close?.()
           }}
         >
-          Show this term
+          {t('president.show')}
         </Button>
         <Button
           variant="outline"
@@ -82,13 +88,13 @@ function Body({ term, instruments, onShowTerm, onCompareTerm, close }: Omit<Pres
             close?.()
           }}
         >
-          What changed in this term
+          {t('president.compare')}
         </Button>
       </div>
       <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-ink3">
         {portrait ? (
           <>
-            <span>Photo:</span>
+            <span>{t('president.photo')}</span>
             <span>{artist}</span>
             <span aria-hidden>·</span>
             {portrait.licence_url ? (
@@ -99,15 +105,15 @@ function Body({ term, instruments, onShowTerm, onCompareTerm, close }: Omit<Pres
               <span>{portrait.licence}</span>
             )}
             <span aria-hidden>·</span>
-            <span>cropped, shown in greyscale</span>
+            <span>{t('president.cropped')}</span>
             {portrait.source_url && (
-              <a href={portrait.source_url} target="_blank" rel="noreferrer" aria-label={`Photo source for ${term.name} (opens in a new tab)`} className="inline-flex text-ink3 hover:text-brand-ink">
+              <a href={portrait.source_url} target="_blank" rel="noreferrer" aria-label={t('president.source', { name: term.name })} className="inline-flex text-ink3 hover:text-brand-ink">
                 <ExternalLink className="size-3" aria-hidden />
               </a>
             )}
           </>
         ) : (
-          'No licensed photo yet.'
+          t('credit.none')
         )}
       </p>
     </div>

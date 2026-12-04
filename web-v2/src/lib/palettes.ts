@@ -1,6 +1,7 @@
 // Data colour system. Rose is the brand accent and is never used for data.
 // One sequential ramp per indicator family, light -> dark. On the dark
 // surface the ramp is mirrored so that "more" is always the higher-contrast end.
+import { i18n } from '@/i18n'
 import type { Theme } from './hooks'
 
 export type RampId = 'people' | 'access' | 'water' | 'vegetation' | 'built'
@@ -50,15 +51,16 @@ export const classOf = (v: number, breaks: number[]) => {
    ramps, resolved per colour scheme of the basemap they are drawn on.
    ------------------------------------------------------------------ */
 export type RampName = `ldl.seq.${'violet' | 'teal' | 'blue' | 'green' | 'orange'}` | 'ldl.div.blue-orange' | 'ldl.cat.default'
-export const SEQ_RAMPS: { name: RampName; label: string; id: RampId }[] = [
-  { name: 'ldl.seq.blue', label: 'Blue', id: 'water' },
-  { name: 'ldl.seq.teal', label: 'Teal', id: 'access' },
-  { name: 'ldl.seq.green', label: 'Green', id: 'vegetation' },
-  { name: 'ldl.seq.orange', label: 'Orange', id: 'built' },
-  { name: 'ldl.seq.violet', label: 'Violet', id: 'people' },
+// labels are getters, so they follow the language at the moment they are read
+export const SEQ_RAMPS: { name: RampName; readonly label: string; id: RampId }[] = [
+  { name: 'ldl.seq.blue', get label() { return i18n.t('inspector:ramp.blue') }, id: 'water' },
+  { name: 'ldl.seq.teal', get label() { return i18n.t('inspector:ramp.teal') }, id: 'access' },
+  { name: 'ldl.seq.green', get label() { return i18n.t('inspector:ramp.green') }, id: 'vegetation' },
+  { name: 'ldl.seq.orange', get label() { return i18n.t('inspector:ramp.orange') }, id: 'built' },
+  { name: 'ldl.seq.violet', get label() { return i18n.t('inspector:ramp.violet') }, id: 'people' },
 ]
 export const RAMP_OF: Record<RampId, RampName> = { people: 'ldl.seq.violet', access: 'ldl.seq.teal', water: 'ldl.seq.blue', vegetation: 'ldl.seq.green', built: 'ldl.seq.orange' }
-export const rampLabel = (name: string) => (name === 'ldl.div.blue-orange' ? 'Blue–orange' : (SEQ_RAMPS.find((r) => r.name === name)?.label ?? 'Blue'))
+export const rampLabel = (name: string) => (name === 'ldl.div.blue-orange' ? i18n.t('inspector:ramp.blueOrange') : (SEQ_RAMPS.find((r) => r.name === name)?.label ?? i18n.t('inspector:ramp.blue')))
 
 type RGB = [number, number, number]
 export const hexToRgb = (hex: string): RGB => {
@@ -90,10 +92,10 @@ export function rampClasses(name: string, theme: Theme, n: number, reverse = fal
 
 /* Bivariate 3×3 palettes. Index = y * 3 + x, both low → high. Built by mixing two inks into a neutral ground:
    subtractive on a light map (both high = darkest), additive on a dark one (both high = lightest). */
-export const BIVARIATE: { name: string; label: string; x: [string, string]; y: [string, string]; ground: [string, string] }[] = [
-  { name: 'ldl.biv.blue-orange', label: 'Blue × orange', x: ['#2f6fc4', '#4a94f5'], y: ['#d9741a', '#f29a3c'], ground: ['#ecece9', '#2b333e'] },
-  { name: 'ldl.biv.teal-violet', label: 'Teal × violet', x: ['#14897b', '#2fb8a4'], y: ['#6a4bc9', '#9478f0'], ground: ['#ecece9', '#2b333e'] },
-  { name: 'ldl.biv.green-blue', label: 'Green × blue', x: ['#3f8a2f', '#62b84e'], y: ['#2e62bd', '#4f8cf0'], ground: ['#ecece9', '#2b333e'] },
+export const BIVARIATE: { name: string; readonly label: string; x: [string, string]; y: [string, string]; ground: [string, string] }[] = [
+  { name: 'ldl.biv.blue-orange', get label() { return i18n.t('inspector:bivPalette.blueOrange') }, x: ['#2f6fc4', '#4a94f5'], y: ['#d9741a', '#f29a3c'], ground: ['#ecece9', '#2b333e'] },
+  { name: 'ldl.biv.teal-violet', get label() { return i18n.t('inspector:bivPalette.tealViolet') }, x: ['#14897b', '#2fb8a4'], y: ['#6a4bc9', '#9478f0'], ground: ['#ecece9', '#2b333e'] },
+  { name: 'ldl.biv.green-blue', get label() { return i18n.t('inspector:bivPalette.greenBlue') }, x: ['#3f8a2f', '#62b84e'], y: ['#2e62bd', '#4f8cf0'], ground: ['#ecece9', '#2b333e'] },
 ]
 export function bivariateColors(name: string, theme: Theme): string[] {
   const p = BIVARIATE.find((b) => b.name === name) ?? BIVARIATE[0]

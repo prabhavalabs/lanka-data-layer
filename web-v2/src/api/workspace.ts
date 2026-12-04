@@ -5,6 +5,7 @@
 // engine does not serve — the synthetic property sample, the drive-time surface — and every source when
 // the engine cannot be reached, loads the bundled sample data instead, marked `origin: 'sample'`.
 import { keepPreviousData, queryOptions } from '@tanstack/react-query'
+import { currentLang, i18n } from '@/i18n'
 import { ApiError, apiAvailable, getJson } from './http'
 import { adminLevels, adminTiles, engineSource, loadResolved, resolvedKey, resolveKey, resolveSources, servable, type Resolved, type ResolvedSource } from './real/layers'
 import { outputs as engineOutputs, planAnalysis, runAnalysisOnEngine, toEngine, type EngineRequest } from './real/analysis'
@@ -127,7 +128,7 @@ async function engineOutput(req: EngineRequest, output: string): Promise<LayerDa
   const columns =
     output === 'bivariate'
       ? [col('x', d?.x.label ?? 'x', d?.x.unit ?? '', d?.breaks.x), col('y', d?.y.label ?? 'y', d?.y.unit ?? '', d?.breaks.y)]
-      : [col('residual', `Residual (${d?.y.transform === 'log' ? 'log ' : ''}${d?.y.label.toLowerCase() ?? 'y'})`, ''), col('fitted', 'Fitted', ''), col('cooks', 'Cook’s distance', '')]
+      : [col('residual', i18n.t(d?.y.transform === 'log' ? 'inspector:data.residualLog' : 'inspector:data.residual', { what: d?.y.label.toLowerCase() ?? 'y' }), ''), col('fitted', i18n.t('inspector:data.fitted'), ''), col('cooks', i18n.t('inspector:data.cooks'), '')]
   return {
     kind: 'frame',
     origin: 'api',
@@ -151,9 +152,9 @@ async function analysisOutput(result: AnalysisResult, output: string): Promise<L
     return {
       kind: 'features', geometry: 'point', collection: d.points, title: 'ring', class: 'synthetic',
       fields: [
-        { id: 'ring', label: 'Position', kind: 'category', categories: groups.slice(0, -1).map((g) => g.id) },
-        { id: 'price_per_perch', label: 'Asking price', kind: 'number', unit: 'LKR/perch', domain: [100_000, 12_000_000] },
-        { id: 'depth_m', label: 'Flood depth', kind: 'number', unit: 'm', domain: [0, 4] },
+        { id: 'ring', label: i18n.t('inspector:data.position'), kind: 'category', categories: groups.slice(0, -1).map((g) => g.id) },
+        { id: 'price_per_perch', label: i18n.t('inspector:data.askingPrice'), kind: 'number', unit: 'LKR/perch', domain: [100_000, 12_000_000] },
+        { id: 'depth_m', label: i18n.t('inspector:data.floodDepth'), kind: 'number', unit: 'm', domain: [0, 4] },
       ],
     } satisfies FeaturesPayload
   }
@@ -168,8 +169,8 @@ async function analysisOutput(result: AnalysisResult, output: string): Promise<L
       kind: 'features', geometry: 'polygon', title: 'name', class: 'estimated',
       collection: { type: 'FeatureCollection', features: idx.map((i, k) => ({ ...u.features[i], properties: { ...u.features[i].properties, L: +d.local.L[k].toFixed(3), p_fdr: +d.local.pFdr[k].toFixed(4), cluster: d.local.cluster[k] } })) },
       fields: [
-        { id: 'cluster', label: 'Cluster', kind: 'category', categories: ['HH', 'HL', 'LH', 'LL'] },
-        { id: 'p_fdr', label: 'Adjusted p', kind: 'number', domain: [0, 1] },
+        { id: 'cluster', label: i18n.t('inspector:data.cluster'), kind: 'category', categories: ['HH', 'HL', 'LH', 'LL'] },
+        { id: 'p_fdr', label: i18n.t('inspector:data.adjustedP'), kind: 'number', domain: [0, 1] },
       ],
     } satisfies FeaturesPayload
   const col = (id: string, v: typeof d.x, values: number[]) => ({ id, indicator: v.indicator, period: '2026', unit: v.unit, label: v.label, class: 'estimated' as const, values })
@@ -235,10 +236,11 @@ export function layerDataQuery(source: Source | undefined, doc: Pick<MapDocument
     const engine = engineRequest(req, doc.sources)
     const resolved = req ? resolveRequest(req, doc.sources) : null
     if (engine) {
-      key.push('analysis', 'engine', JSON.stringify(engine), source.output)
+      // the output's field labels are in the reader's language, so the language is part of the key
+      key.push('analysis', 'engine', JSON.stringify(engine), source.output, currentLang())
       return queryOptions({ queryKey: key, queryFn: () => engineOutput(engine, source.output), enabled: true, staleTime: Infinity, gcTime: 10 * 60 * 1000, placeholderData: keepPreviousData, retry: false })
     }
-    key.push('analysis', resolved ? JSON.stringify({ ...resolved, result: undefined }) : null, source.output)
+    key.push('analysis', resolved ? JSON.stringify({ ...resolved, result: undefined }) : null, source.output, currentLang())
     load = async () => ({ ...(await analysisOutput(await runAnalysis(resolved as RelateRequest | GroupCompareRequest), source.output)), origin: 'sample' as const })
   }
   const sample = async () => ({ ...(await load()), origin: 'sample' as const })
