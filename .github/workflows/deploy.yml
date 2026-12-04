@@ -159,6 +159,9 @@ jobs:
         env:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          # deploy exactly the commit whose images this run built: origin/main
+          # may already be ahead, and its images may not exist yet
+          DEPLOY_SHA: ${{ github.sha }}
         run: |
           mkdir -p ~/.ssh
           printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
@@ -167,7 +170,7 @@ jobs:
           # the server pulls the images the `images` job pushed (it compiles
           # nothing); keep the connection alive through the quiet stretches
           ssh -i ~/.ssh/deploy_key -o ServerAliveInterval=30 -o ServerAliveCountMax=120 \
-            "root@$DEPLOY_HOST" 'bash /opt/lanka-data-layer/infra/deploy.sh main'
+            "root@$DEPLOY_HOST" "bash /opt/lanka-data-layer/infra/deploy.sh $DEPLOY_SHA"
       - name: Verify public health (v1)
         run: curl -fsS --retry 10 --retry-delay 3 https://lanka-data-layer.prabhavalabs.com/v1/health
       # Set the repository variable V2_ENABLED=true once the vhost has been
