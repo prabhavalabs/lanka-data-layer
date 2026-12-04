@@ -154,6 +154,7 @@ pub async fn discover(pool: &PgPool, store: &dyn BlobStore) -> Result<Vec<Candid
          LEFT JOIN docs.files f ON f.doc_id = d.doc_id AND f.lang = 'en'
          LEFT JOIN civic.instruments i ON i.doc_id = d.doc_id
          WHERE d.withdrawn_at IS NULL
+           AND d.collection = 'lk-gazette-extraordinary'
            AND d.title ->> 'en' ~* '(subjects|duties|functions|assignment|ministries|amend)'
          ORDER BY d.issued_on, d.doc_id",
     )

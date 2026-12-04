@@ -6,6 +6,7 @@
 //! |---|---|
 //! | [`action`] | resolve the Next.js server-action id from the site's own JavaScript (pure parsing) |
 //! | [`rsc`] | parse the React Server Components response of the listing call (pure) |
+//! | [`weekly`] | the weekly (ordinary) gazette: issue dates, one page per issue, one document per section (13 §1.6) |
 //! | [`record`] | normalised record, `meta_hash`, `doc_id` derivation, the stop and withdrawal rules (pure) |
 //! | [`harvest`] | listing modes `incremental` and `sweep`, upserts, revisions, `docs.harvests` |
 //! | [`files`] | downloads into the store, text layer and OCR through the sandbox, `docs.search` |
@@ -33,6 +34,7 @@ pub mod readthrough;
 pub mod record;
 pub mod rsc;
 pub mod textmirror;
+pub mod weekly;
 
 use std::time::Duration;
 

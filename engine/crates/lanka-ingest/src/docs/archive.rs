@@ -15,6 +15,8 @@
 //! | `LANKA_ARCHIVE_REPO` | `owner/name` (default [`super::mirror::DEFAULT_REPO`]) |
 //! | `LANKA_ARCHIVE_DIR` | local clone of the repository (default `<store>/../archive-gazettes`) |
 //! | `LANKA_ARCHIVE_COLLECTION` | collection id (default `lk-gazette-extraordinary`) |
+//! | `LANKA_ARCHIVE_EXTRA` | more collections to archive the same way, each with its own repository: `lk-gazette-weekly=owner/archive-gazettes-weekly,lk-acts=owner/archive-acts` (default: none). A repository is never shared between collections (`metadata/` is per collection) |
+//! | `LANKA_ARCHIVE_EXTRA_DIR` | parent directory of the clones of the extra repositories (default `<store>/..`; a clone is `<parent>/<repository name>`) |
 //! | `LANKA_ARCHIVE_SOURCES_REPO` | `owner/name` of the dataset source files (default [`crate::srcarchive::DEFAULT_REPO`]) |
 //! | `LANKA_ARCHIVE_SOURCES_DIR` | local clone of that repository (default `<store>/../archive-sources`) |
 
@@ -43,6 +45,8 @@ pub struct ArchiveConfig {
     pub repo: String,
     pub dir: PathBuf,
     pub collection: String,
+    /// More collections archived the same way: `(collection, owner/name, local clone)`.
+    pub extra: Vec<(String, String, PathBuf)>,
     pub autoprune: bool,
     /// The repository of the dataset source files and its local clone.
     pub sources_repo: String,
@@ -62,7 +66,13 @@ impl ArchiveConfig {
             return None;
         }
         let var = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+        let extra_parent =
+            var("LANKA_ARCHIVE_EXTRA_DIR").map_or_else(|| store_root.join(".."), PathBuf::from);
         Some(Self {
+            extra: parse_extra(
+                var("LANKA_ARCHIVE_EXTRA").as_deref().unwrap_or_default(),
+                &extra_parent,
+            ),
             token: token.trim().to_owned(),
             repo: var("LANKA_ARCHIVE_REPO").unwrap_or_else(|| DEFAULT_REPO.to_owned()),
             dir: var("LANKA_ARCHIVE_DIR").map_or_else(
@@ -82,6 +92,45 @@ impl ArchiveConfig {
     }
 }
 
+/// `lk-gazette-weekly=owner/archive-gazettes-weekly,lk-acts=owner/archive-acts`:
+/// the extra collections with their repositories. An entry without a valid
+/// `collection=owner/name` is ignored (the job logs it), so a typo cannot push a
+/// collection into another collection's repository.
+#[must_use]
+pub fn parse_extra(spec: &str, parent: &Path) -> Vec<(String, String, PathBuf)> {
+    let mut out: Vec<(String, String, PathBuf)> = Vec::new();
+    for part in spec.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        let Some((collection, repo)) = part.split_once('=') else {
+            tracing::warn!(
+                entry = part,
+                "LANKA_ARCHIVE_EXTRA: expected collection=owner/name"
+            );
+            continue;
+        };
+        let (collection, repo) = (collection.trim(), repo.trim());
+        let name = repo
+            .split_once('/')
+            .map(|(_, n)| n)
+            .filter(|n| !n.is_empty() && !n.contains('/'));
+        let (Some(name), false) = (name, collection.is_empty()) else {
+            tracing::warn!(
+                entry = part,
+                "LANKA_ARCHIVE_EXTRA: expected collection=owner/name"
+            );
+            continue;
+        };
+        if out.iter().any(|(c, r, _)| c == collection || r == repo) {
+            tracing::warn!(
+                entry = part,
+                "LANKA_ARCHIVE_EXTRA: a collection or repository listed twice"
+            );
+            continue;
+        }
+        out.push((collection.to_owned(), repo.to_owned(), parent.join(name)));
+    }
+    out
+}
+
 /// The time of day the scheduler enqueues the job; `None` when the job is off.
 #[must_use]
 pub fn schedule_from_env() -> Option<NaiveTime> {
@@ -98,19 +147,30 @@ pub fn schedule_from_env() -> Option<NaiveTime> {
 /// Extracts proven per run (each proof reruns a connector's extraction).
 const PROVE_PER_RUN: usize = 5;
 
-/// Incremental harvest, fetch and text of the new files, mirror of the PDFs and
-/// text, mirror of the dataset source files, optional prune of what GitHub now
-/// holds. `env` is needed only to prove and prune extracts.
-pub async fn run_job(
+/// What one collection's run reports: the JSON, how many PDFs failed to
+/// mirror, and the first error.
+struct CollectionRun {
+    out: Value,
+    failed: usize,
+    first_error: Option<String>,
+}
+
+/// The steps of one collection: incremental harvest, fetch and text of the new
+/// files, kinds and excerpts, mirror of the PDFs and text to its repository,
+/// optional prune of what GitHub now holds.
+async fn run_collection(
     pool: &PgPool,
     store: &dyn BlobStore,
     cfg: &ArchiveConfig,
     env: Option<&Env<'_>>,
-) -> Result<Value> {
+    collection: &str,
+    repo: &str,
+    dir: &Path,
+) -> Result<CollectionRun> {
     let h = harvest::run(
         pool,
         store,
-        &cfg.collection,
+        collection,
         &Options {
             mode: Some(Mode::Incremental),
             ..Options::default()
@@ -122,7 +182,7 @@ pub async fn run_job(
     let t = harvest::run(
         pool,
         store,
-        &cfg.collection,
+        collection,
         &Options {
             mode: Some(Mode::Text),
             ..Options::default()
@@ -143,7 +203,7 @@ pub async fn run_job(
                     pool,
                     store,
                     &rules,
-                    &cfg.collection,
+                    collection,
                     &excerpts::Options::default(),
                 )
                 .await
@@ -153,10 +213,10 @@ pub async fn run_job(
         None => None,
     };
 
-    let mut opts = MirrorOptions::new(&cfg.dir);
-    opts.github_repo.clone_from(&cfg.repo);
+    let mut opts = MirrorOptions::new(dir);
+    opts.github_repo = repo.to_owned();
     opts.token = Some(cfg.token.clone());
-    let m = mirror::run(pool, store, &cfg.collection, &opts)
+    let m = mirror::run(pool, store, collection, &opts)
         .await
         .context("mirror")?;
 
@@ -169,7 +229,7 @@ pub async fn run_job(
             });
         }
         Some(Err(e)) => {
-            tracing::warn!(error = %format!("{e:#}"), "search excerpts failed");
+            tracing::warn!(error = %format!("{e:#}"), collection, "search excerpts failed");
             out["excerpts"] = json!({ "error": format!("{e:#}") });
         }
         None => {}
@@ -192,7 +252,7 @@ pub async fn run_job(
             let p = prune::run(
                 pool,
                 store,
-                &cfg.collection,
+                collection,
                 &PruneOptions {
                     skip_pdf: months.is_empty(),
                     months: if months.is_empty() {
@@ -209,6 +269,56 @@ pub async fn run_job(
             out["prune"] = serde_json::to_value(&p)?;
         }
     }
+    Ok(CollectionRun {
+        out,
+        failed: m.failed,
+        first_error: m.errors.first().cloned(),
+    })
+}
+
+/// Incremental harvest, fetch and text of the new files, mirror of the PDFs and
+/// text, mirror of the dataset source files, optional prune of what GitHub now
+/// holds. `env` is needed only to prove and prune extracts. The configured
+/// extra collections (weekly gazettes, acts, bills) run after the primary one,
+/// each to its own repository; a failure of one is reported and fails the job
+/// at the end, but never stops the others.
+pub async fn run_job(
+    pool: &PgPool,
+    store: &dyn BlobStore,
+    cfg: &ArchiveConfig,
+    env: Option<&Env<'_>>,
+) -> Result<Value> {
+    let primary =
+        run_collection(pool, store, cfg, env, &cfg.collection, &cfg.repo, &cfg.dir).await?;
+    let mut out = primary.out;
+    let (m_failed, m_first_error) = (primary.failed, primary.first_error);
+
+    let mut extra_errors: Vec<String> = Vec::new();
+    let mut extra_failed = 0usize;
+    if !cfg.extra.is_empty() {
+        out["collections"] = json!({});
+    }
+    for (collection, repo, dir) in &cfg.extra {
+        match run_collection(pool, store, cfg, env, collection, repo, dir).await {
+            Ok(r) => {
+                extra_failed += r.failed;
+                if r.failed > 0 {
+                    extra_errors.push(format!(
+                        "{collection}: {} PDFs failed ({})",
+                        r.failed,
+                        r.first_error.as_deref().unwrap_or("")
+                    ));
+                }
+                out["collections"][collection] = r.out;
+            }
+            Err(e) => {
+                let msg = format!("{e:#}");
+                tracing::warn!(error = %msg, collection, "archive of an extra collection failed");
+                out["collections"][collection] = json!({ "error": msg });
+                extra_errors.push(format!("{collection}: {msg}"));
+            }
+        }
+    }
 
     // dataset source files after the ingests, only where the licence allows it
     let mut sopts = SourcesOptions::new(&cfg.sources_dir);
@@ -221,10 +331,9 @@ pub async fn run_job(
             let msg = format!("{e:#}");
             out["sources"] = json!({ "error": msg });
             anyhow::ensure!(
-                m.failed == 0,
-                "mirror: {} PDFs failed ({}); sources mirror failed: {msg}",
-                m.failed,
-                m.errors.first().map_or("", String::as_str)
+                m_failed == 0,
+                "mirror: {m_failed} PDFs failed ({}); sources mirror failed: {msg}",
+                m_first_error.as_deref().unwrap_or("")
             );
             anyhow::bail!("sources mirror: {msg}");
         }
@@ -255,14 +364,19 @@ pub async fn run_job(
         }
     }
     anyhow::ensure!(
-        m.failed == 0 && s.failed == 0,
-        "mirror: {} PDFs and {} source files failed ({})",
-        m.failed,
+        m_failed == 0 && s.failed == 0 && extra_errors.is_empty(),
+        "mirror: {} PDFs and {} source files failed ({}){}",
+        m_failed + extra_failed,
         s.failed,
-        m.errors
-            .first()
-            .or(s.errors.first())
-            .map_or("", String::as_str)
+        m_first_error
+            .as_deref()
+            .or(s.errors.first().map(String::as_str))
+            .unwrap_or(""),
+        if extra_errors.is_empty() {
+            String::new()
+        } else {
+            format!("; extra collections: {}", extra_errors.join("; "))
+        }
     );
     Ok(out)
 }
@@ -270,6 +384,37 @@ pub async fn run_job(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extra_collections_each_get_their_own_repository() {
+        let parent = Path::new("/srv/lanka");
+        let x = parse_extra(
+            "lk-gazette-weekly=lanka-data-layer/archive-gazettes-weekly, lk-acts=lanka-data-layer/archive-acts",
+            parent,
+        );
+        assert_eq!(
+            x,
+            vec![
+                (
+                    "lk-gazette-weekly".to_owned(),
+                    "lanka-data-layer/archive-gazettes-weekly".to_owned(),
+                    PathBuf::from("/srv/lanka/archive-gazettes-weekly")
+                ),
+                (
+                    "lk-acts".to_owned(),
+                    "lanka-data-layer/archive-acts".to_owned(),
+                    PathBuf::from("/srv/lanka/archive-acts")
+                ),
+            ]
+        );
+        // typos are dropped, never guessed; a repository serves one collection
+        assert!(parse_extra("", parent).is_empty());
+        assert!(parse_extra("lk-acts", parent).is_empty());
+        assert!(parse_extra("lk-acts=archive-acts", parent).is_empty());
+        assert!(parse_extra("=a/b", parent).is_empty());
+        let dup = parse_extra("lk-acts=a/x,lk-bills=a/x,lk-acts=a/y", parent);
+        assert_eq!(dup.len(), 1);
+    }
 
     #[test]
     fn flags_read_as_booleans() {

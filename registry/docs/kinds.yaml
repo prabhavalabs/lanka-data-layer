@@ -15,6 +15,10 @@
 # a gazette whose title says too little (a bare "Notice"): when the first
 # characters of any of its files match, the gazette is moved into that kind,
 # never out of it, and only into a kind with `body_searchable: false`.
+#
+# `from_listing: true` marks the kinds of the acts, bills and weekly gazette
+# collections (see below): their kind is fixed when the listing creates the
+# row, and the title patterns and the safety net never apply to them.
 version: 1
 kinds:
   - key: designation_lists
@@ -86,6 +90,66 @@ kinds:
     body_searchable: true
     title:
       - '\b(regulations?|orders?|rules|ordinance|proclamations?|by-?laws?|directions?|determination|notification|notify)\b'
+  # ── fixed by the listing (13 §1.6) ───────────────────────────────────────
+  # Acts, bills and the sections of the weekly gazette have a kind their
+  # collection's listing fixes when the row is created: it never matches a
+  # title, takes no pattern, and the body safety net does not apply to it.
+  # `body_searchable` here must equal the code's decision
+  # (`lanka_core::docs_search::is_body_searchable`, `weekly_section_kind`);
+  # the engine refuses a file that disagrees.
+  #
+  # Acts and bills are public law: searchable by body.
+  - key: act
+    label: Act of Parliament
+    body_searchable: true
+    from_listing: true
+  - key: bill
+    label: Bill
+    body_searchable: true
+    from_listing: true
+  # The weekly gazette, one document per section of an issue. Searchable by
+  # body: Part I Section (I) General (proclamations, appointments, government
+  # notifications, orders) and Part IV(A) Provincial Councils (governors'
+  # proclamations, provincial statutes, by-laws).
+  - key: weekly_general
+    label: 'Weekly gazette: general notifications'
+    body_searchable: true
+    from_listing: true
+  - key: weekly_provincial
+    label: 'Weekly gazette: provincial councils'
+    body_searchable: true
+    from_listing: true
+  # Title only: these sections name private people and are found by their
+  # date and section, never by body text. Part IV(B) local government mixes
+  # by-laws and budgets with tenders, vacancies and exam results; Section
+  # (IIA)/(IIB) are advertising; Section (III) trade marks and patents name
+  # applicants; Part II is court, probate and insolvency notices; Part III is
+  # land notices. A section id the engine does not know (parts V and VI, a new
+  # one) is `weekly_other` and starts closed.
+  - key: weekly_local
+    label: 'Weekly gazette: local government'
+    body_searchable: false
+    from_listing: true
+  - key: weekly_advertising
+    label: 'Weekly gazette: advertising'
+    body_searchable: false
+    from_listing: true
+  - key: weekly_trade_marks
+    label: 'Weekly gazette: trade marks and patents'
+    body_searchable: false
+    from_listing: true
+  - key: weekly_legal
+    label: 'Weekly gazette: legal notices'
+    body_searchable: false
+    from_listing: true
+  - key: weekly_lands
+    label: 'Weekly gazette: lands'
+    body_searchable: false
+    from_listing: true
+  - key: weekly_other
+    label: 'Weekly gazette: other sections'
+    body_searchable: false
+    from_listing: true
   - key: other
     label: Other notices
     body_searchable: true

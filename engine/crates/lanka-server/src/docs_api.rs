@@ -1,16 +1,17 @@
-//! Gazette search and alerts (13 §1.5).
+//! Gazette search and alerts (13 §1.5, 13 §1.6).
 //!
 //! | Route | Payload |
 //! |---|---|
-//! | `GET /v2/gazettes` | ranked gazettes with snippet segments, places, file links and facets by kind, year and language |
-//! | `GET /v2/gazettes/{doc_id}` | one gazette: every file with its SHA-256, and the start of its text unless it is title-only |
-//! | `GET /v2/gazettes/meta` | counts of the archive: kinds, and how much text of each language is searchable |
+//! | `GET /v2/gazettes` | ranked documents with snippet segments, places, file links and facets by type, kind, year and language; `type=` picks extraordinary gazettes (default), weekly gazettes, acts and bills |
+//! | `GET /v2/gazettes/{doc_id}` | one document (any type): every file with its SHA-256, and the start of its text unless it is title-only; an act and its bill link each other |
+//! | `GET /v2/gazettes/meta` | counts of the archive: types, kinds, and how much text of each language is searchable |
 //! | `GET /v2/gazettes/feed.atom` | the latest 50 matches as an Atom 1.0 feed (`?format=rss`: RSS 2.0), for alerts without accounts |
 //! | `GET /v2/qr.svg` | a QR code of one of our own feed links |
 //!
-//! Gazettes of the categories that carry private personal data (land
-//! acquisition, land title settlement, designation lists) are found by title,
-//! number, date and place only, never by body text (the published Terms).
+//! Documents of the categories that carry private personal data (land
+//! acquisition, land title settlement, designation lists, and most sections
+//! of the weekly gazette) are found by title, number, date and place only,
+//! never by body text (the published Terms).
 //! Nothing here stores or logs who asks: a feed is a plain cacheable GET.
 
 use std::fmt::Write as _;
@@ -178,12 +179,26 @@ async fn search(
     )
 }
 
+#[derive(Debug, Deserialize, IntoParams)]
+pub struct MetaParams {
+    /// Comma list of `extraordinary` (the default), `weekly`, `act`, `bill`, or
+    /// `all`: the types the figures are about. `types` in the answer always
+    /// lists every type.
+    #[serde(rename = "type", alias = "types")]
+    pub doc_type: Option<String>,
+}
+
 /// What the archive holds: gazettes by kind (and which kinds are title only),
 /// the newest gazette, and for each language how many PDFs have searchable text.
-#[utoipa::path(get, path = "/v2/gazettes/meta", tag = "gazettes",
-    responses((status = 200, body = Envelope<GazetteMeta>)))]
-async fn gazette_meta(State(st): State<AppState>, headers: HeaderMap) -> ApiResult {
-    let m = docs_search::meta(&st.pool)
+#[utoipa::path(get, path = "/v2/gazettes/meta", tag = "gazettes", params(MetaParams),
+    responses((status = 200, body = Envelope<GazetteMeta>), (status = 400, body = ErrorBody)))]
+async fn gazette_meta(
+    State(st): State<AppState>,
+    Query(p): Query<MetaParams>,
+    headers: HeaderMap,
+) -> ApiResult {
+    let types = docs_search::parse_types(p.doc_type.as_deref(), &[]).map_err(|e| fail(&st, e))?;
+    let m = docs_search::meta(&st.pool, &types)
         .await
         .map_err(|e| fail(&st, e))?;
     respond(
@@ -195,15 +210,16 @@ async fn gazette_meta(State(st): State<AppState>, headers: HeaderMap) -> ApiResu
     )
 }
 
-/// One gazette by id (`gze-2412-08`) or number (`2412/08`, `2412-08`; a slash
-/// must be sent as `%2F`).
+/// One document by id (`gze-2412-08`, `gzw-2026-11-27-s1`, `act-2026-28`,
+/// `bill-2026-092`) or, for an extraordinary gazette, by number (`2412/08`,
+/// `2412-08`; a slash must be sent as `%2F`).
 ///
 /// Every file with its pages, size, SHA-256 and links, and for a gazette that
 /// is not title-only the start of its text (about 1,500 characters, plain
 /// text) per language. A title-only gazette (`restricted`) has no excerpt and
 /// no body text here, as everywhere else (13 §1.5).
 #[utoipa::path(get, path = "/v2/gazettes/{doc_id}", tag = "gazettes",
-    params(("doc_id" = String, Path, description = "`gze-2412-08`, or `2412/08` / `2412-08`")),
+    params(("doc_id" = String, Path, description = "`gze-2412-08`, `gzw-2026-11-27-s1`, `act-2026-28`, `bill-2026-092`, or `2412/08` / `2412-08`")),
     responses((status = 200, body = Envelope<GazetteDetail>), (status = 404, description = "no such gazette", body = ErrorBody)))]
 async fn gazette_one(
     State(st): State<AppState>,
@@ -216,7 +232,7 @@ async fn gazette_one(
     let Some(g) = found else {
         return Err(ApiError::new(
             StatusCode::NOT_FOUND,
-            "no such gazette: use an id like gze-2412-08, or a number like 2412/08",
+            "no such document: use an id like gze-2412-08, gzw-2026-11-27-s1, act-2026-28 or bill-2026-092, or a gazette number like 2412/08",
         )
         .with_version(st.catalog().data_version.clone()));
     };
@@ -233,6 +249,9 @@ async fn gazette_one(
 pub struct FeedParams {
     /// As for `/v2/gazettes`.
     pub q: Option<String>,
+    /// `extraordinary` (default), `weekly`, `act`, `bill` or `all`.
+    #[serde(rename = "type", alias = "types")]
+    pub doc_type: Option<String>,
     #[serde(alias = "number")]
     pub no: Option<String>,
     pub from: Option<String>,
@@ -338,6 +357,22 @@ fn feed_title(p: &FeedParams) -> String {
         .filter(|k| !k.is_empty())
         .map(|k| kind_label(k).to_owned())
         .collect();
+    // the document types followed (`type=weekly,act`), named like the site names them
+    let kinds: Vec<String> = p
+        .doc_type
+        .iter()
+        .flat_map(|t| t.split(','))
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(|t| match t {
+            "extraordinary" => "extraordinary gazettes".to_owned(),
+            "weekly" => "weekly gazettes".to_owned(),
+            "act" => "acts".to_owned(),
+            "bill" => "bills".to_owned(),
+            other => other.to_owned(),
+        })
+        .chain(kinds)
+        .collect();
     let mut head: Vec<String> = Vec::new();
     if let Some(w) = words {
         head.push(w.to_owned());
@@ -372,7 +407,7 @@ fn atom(
     x.push_str("<feed xmlns=\"http://www.w3.org/2005/Atom\" xml:lang=\"en\">\n");
     let _ = writeln!(x, "  <id>{}</id>", xml(id));
     let _ = writeln!(x, "  <title>{}</title>", xml(title));
-    x.push_str("  <subtitle>The latest 50 matches of the archive of extraordinary gazettes. Official texts of a legislative or administrative nature; Lanka Data Layer.</subtitle>\n");
+    x.push_str("  <subtitle>The latest 50 matches of the archive of gazettes, acts and bills. Official texts of a legislative or administrative nature; Lanka Data Layer.</subtitle>\n");
     let _ = writeln!(
         x,
         "  <updated>{}</updated>",
@@ -451,7 +486,7 @@ fn rss(
     x.push_str("<rss version=\"2.0\" xmlns:atom=\"http://www.w3.org/2005/Atom\">\n<channel>\n");
     let _ = writeln!(x, "  <title>{}</title>", xml(title));
     let _ = writeln!(x, "  <link>{}</link>", xml(site_href));
-    x.push_str("  <description>The latest 50 matches of the archive of extraordinary gazettes (Lanka Data Layer).</description>\n");
+    x.push_str("  <description>The latest 50 matches of the archive of gazettes, acts and bills (Lanka Data Layer).</description>\n");
     x.push_str("  <language>en</language>\n");
     let _ = writeln!(
         x,
@@ -554,6 +589,7 @@ async fn feed(
         from: p.from.clone(),
         to: p.to.clone(),
         kind: p.kind.clone(),
+        doc_type: p.doc_type.clone(),
         place: p.place.clone(),
         lang: p.lang.clone(),
         sort: None,
@@ -581,6 +617,7 @@ async fn feed(
         ("to", &p.to),
         ("in", &p.lang),
         ("kind", &p.kind),
+        ("type", &p.doc_type),
         ("place", &p.place),
     ] {
         if let Some(v) = v
@@ -607,6 +644,7 @@ async fn feed(
     for (k, v) in [
         ("q", &p.q),
         ("kind", &p.kind),
+        ("type", &p.doc_type),
         ("place", &p.place),
         ("in", &p.lang),
         ("no", &p.no),
@@ -1314,6 +1352,7 @@ mod tests {
     fn hit(id: &str, with_url: bool, restricted: bool) -> Gazette {
         Gazette {
             doc_id: id.to_owned(),
+            doc_type: "extraordinary".to_owned(),
             number: Some("2412/08".to_owned()),
             issued_on: NaiveDate::from_ymd_opt(2024, 12, 5).expect("date"),
             title: GazetteTitle {
@@ -1439,6 +1478,7 @@ mod tests {
             from: None,
             to: None,
             kind: Some(kind.to_owned()),
+            doc_type: None,
             place: None,
             lang: None,
             format: None,
@@ -1493,5 +1533,341 @@ mod tests {
         }
         let svg = qr_svg("https://lanka.example/v2/gazettes/feed.atom?q=health").expect("svg");
         assert!(svg.contains("<svg") && svg.contains("</svg>"));
+    }
+
+    /// The weekly gazette, acts and bills in the search (13 §1.6): the type
+    /// filter, its default, the privacy rule of the weekly sections, the number
+    /// form of an act, and the link between an act and its bill.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn weekly_gazettes_acts_and_bills_in_the_search() {
+        let Ok(admin_url) = std::env::var("LANKA_TEST_DATABASE_URL") else {
+            eprintln!("skipping: LANKA_TEST_DATABASE_URL not set");
+            return;
+        };
+        let db = format!("lanka_it_laws_{}", std::process::id());
+        let mut admin = PgConnection::connect(&admin_url).await.expect("admin");
+        let drop = format!("DROP DATABASE IF EXISTS {db} WITH (FORCE)");
+        admin
+            .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(drop.clone())))
+            .await
+            .expect("drop");
+        admin
+            .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+                "CREATE DATABASE {db}"
+            ))))
+            .await
+            .expect("create");
+        let base = admin_url
+            .rsplit_once('/')
+            .map_or(admin_url.as_str(), |(b, _)| b);
+        let url = format!("{base}/{db}");
+        let result = tokio::spawn(run_laws(url)).await;
+        admin
+            .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(drop)))
+            .await
+            .expect("drop");
+        if let Err(e) = result {
+            std::panic::resume_unwind(e.into_panic());
+        }
+    }
+
+    async fn run_laws(url: String) {
+        let pool = lanka_core::db::connect(&url, lanka_core::db::PoolRole::Ingest)
+            .await
+            .expect("pool");
+        lanka_core::db::migrate(&pool).await.expect("migrate");
+        let q = |s: &'static str| sqlx::query(s);
+        // (doc_id, collection, number, sub, date, title, kind, body_searchable)
+        type Seed = (
+            &'static str,
+            &'static str,
+            Option<&'static str>,
+            Option<&'static str>,
+            &'static str,
+            &'static str,
+            &'static str,
+            bool,
+        );
+        let docs: [Seed; 7] = [
+            (
+                "gze-2412-08",
+                "lk-gazette-extraordinary",
+                Some("2412"),
+                Some("08"),
+                "2024-12-05",
+                "Ministry of Health - Appointment of the Secretary",
+                "appointments",
+                true,
+            ),
+            (
+                "act-2026-28",
+                "lk-acts",
+                Some("28"),
+                Some("2026"),
+                "2026-11-05",
+                "Trusts (Amendment)",
+                "act",
+                true,
+            ),
+            (
+                "bill-2026-092",
+                "lk-bills",
+                Some("92"),
+                Some("2026"),
+                "2026-10-01",
+                "Trusts (Amendment) - GS",
+                "bill",
+                true,
+            ),
+            (
+                "bill-2020-005",
+                "lk-bills",
+                Some("5"),
+                Some("2020"),
+                "2020-02-01",
+                "Trusts (Amendment) - Bill",
+                "bill",
+                true,
+            ),
+            (
+                "gzw-2026-11-27-s1",
+                "lk-gazette-weekly",
+                None,
+                None,
+                "2026-11-27",
+                "Weekly Gazette of 27 November 2026 - Part I, Section (I): General",
+                "weekly_general",
+                true,
+            ),
+            (
+                "gzw-2026-11-27-s5",
+                "lk-gazette-weekly",
+                None,
+                None,
+                "2026-11-27",
+                "Weekly Gazette of 27 November 2026 - Part II: Legal",
+                "weekly_legal",
+                false,
+            ),
+            (
+                "gzw-2026-11-27-s2",
+                "lk-gazette-weekly",
+                None,
+                None,
+                "2026-11-27",
+                "Weekly Gazette of 27 November 2026 - Part I, Section (IIA): Advertising",
+                "weekly_advertising",
+                false,
+            ),
+        ];
+        for (id, col, num, sub, date, title, kind, open) in docs {
+            q("INSERT INTO docs.documents (doc_id, collection, number, sub_number, issued_on, title, upstream_id, meta_hash,
+                                           kind, body_searchable, place_codes)
+               VALUES ($1, $2, $3, $4, $5::date, jsonb_build_object('en', $6::text, 'si', null, 'ta', null),
+                       $1, 'h', $7, $8, '{}')")
+                .bind(id).bind(col).bind(num).bind(sub).bind(date).bind(title).bind(kind).bind(open)
+                .execute(&pool).await.expect("document");
+            q("INSERT INTO docs.files (doc_id, lang, upstream_path, status, pages, bytes, text_status, sha256)
+               VALUES ($1, 'en', 'p/x.pdf', 'ok', 2, 1000, 'text', 'abc')")
+                .bind(id).execute(&pool).await.expect("file");
+        }
+        q("UPDATE docs.files SET search_excerpt = 'An Act to amend the Trusts Ordinance. Trustees of a public trust.', excerpt_sha256 = 'x' WHERE doc_id = 'act-2026-28'")
+            .execute(&pool).await.expect("excerpt");
+        q("UPDATE docs.files SET search_excerpt = 'Appointment of the Chairman of the Public Utilities Commission.', excerpt_sha256 = 'x' WHERE doc_id = 'gzw-2026-11-27-s1'")
+            .execute(&pool).await.expect("excerpt");
+        q("INSERT INTO docs.search (doc_id, lang, tsv) VALUES
+             ('act-2026-28', 'en', to_tsvector('simple', 'An Act to amend the Trusts Ordinance. Trustees of a public trust. Beneficiary')),
+             ('gzw-2026-11-27-s1', 'en', to_tsvector('simple', 'Appointment of the Chairman of the Public Utilities Commission. Budget'))")
+            .execute(&pool).await.expect("index");
+        // the body text of title-only sections must not matter even if it leaked into the index
+        q("INSERT INTO docs.search (doc_id, lang, tsv) VALUES
+             ('gzw-2026-11-27-s5', 'en', to_tsvector('simple', 'Testamentary action: the estate of Mr Perera of Galle')),
+             ('gzw-2026-11-27-s2', 'en', to_tsvector('simple', 'Wanted: a driver. Mrs Silva, Kandy'))")
+            .execute(&pool).await.expect("leak");
+
+        let app = crate::router(state(pool.clone()));
+        let get_ok = |uri: &'static str| {
+            let app = app.clone();
+            async move {
+                let (status, _, body) = get(&app, uri, &[]).await;
+                assert_eq!(
+                    status,
+                    StatusCode::OK,
+                    "{uri}: {}",
+                    String::from_utf8_lossy(&body)
+                );
+                json(&body)["payload"].clone()
+            }
+        };
+        let ids = |p: &serde_json::Value| -> Vec<String> {
+            let mut v: Vec<String> = p["items"]
+                .as_array()
+                .expect("items")
+                .iter()
+                .map(|i| i["doc_id"].as_str().expect("id").to_owned())
+                .collect();
+            v.sort();
+            v
+        };
+
+        // the default is unchanged: the extraordinary gazettes only
+        let p = get_ok("/v2/gazettes").await;
+        assert_eq!(ids(&p), ["gze-2412-08"]);
+        assert_eq!(p["items"][0]["type"], "extraordinary");
+        assert_eq!(p["facets"]["type"][0]["id"], "extraordinary");
+        // one type
+        let p = get_ok("/v2/gazettes?type=act").await;
+        assert_eq!(ids(&p), ["act-2026-28"]);
+        assert_eq!(p["items"][0]["type"], "act");
+        assert_eq!(p["items"][0]["number"], "28/2026");
+        assert_eq!(p["items"][0]["restricted"], false);
+        let p = get_ok("/v2/gazettes?type=bill&sort=old").await;
+        assert_eq!(ids(&p), ["bill-2020-005", "bill-2026-092"]);
+        // every type, with its facet
+        let p = get_ok("/v2/gazettes?type=all").await;
+        assert_eq!(p["total"], 7);
+        let facet: std::collections::BTreeMap<String, i64> = p["facets"]["type"]
+            .as_array()
+            .expect("facet")
+            .iter()
+            .map(|f| {
+                (
+                    f["id"].as_str().expect("id").to_owned(),
+                    f["count"].as_i64().expect("n"),
+                )
+            })
+            .collect();
+        assert_eq!(
+            facet,
+            [("act", 1), ("bill", 2), ("extraordinary", 1), ("weekly", 3)]
+                .into_iter()
+                .map(|(k, n)| (k.to_owned(), n))
+                .collect()
+        );
+        // kinds name their type when `type` is not given
+        let p = get_ok("/v2/gazettes?kind=bill").await;
+        assert_eq!(ids(&p), ["bill-2020-005", "bill-2026-092"]);
+        // a type that does not exist is a 400
+        let (status, _, _) = get(&app, "/v2/gazettes?type=laws", &[]).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        // words: in the body of an act; a section that is open by body
+        let p = get_ok("/v2/gazettes?type=act&q=beneficiary").await;
+        assert_eq!(ids(&p), ["act-2026-28"]);
+        assert_eq!(p["items"][0]["matched_in"], "body");
+        let p = get_ok("/v2/gazettes?type=weekly&q=budget").await;
+        assert_eq!(ids(&p), ["gzw-2026-11-27-s1"]);
+        assert_eq!(p["items"][0]["kind"], "weekly_general");
+        assert_eq!(p["items"][0]["number"], serde_json::Value::Null);
+        assert_eq!(p["items"][0]["restricted"], false);
+        // the privacy rule: names in a legal notice or an advertisement find nothing
+        for uri in [
+            "/v2/gazettes?type=all&q=perera",
+            "/v2/gazettes?type=weekly&q=silva",
+            "/v2/gazettes?type=weekly&q=driver",
+        ] {
+            let p = get_ok(uri).await;
+            assert_eq!(p["total"], 0, "{uri}: {p}");
+        }
+        // … but the section is found by its title, and has no snippet
+        let p = get_ok("/v2/gazettes?type=weekly&q=legal").await;
+        assert_eq!(ids(&p), ["gzw-2026-11-27-s5"]);
+        assert_eq!(p["items"][0]["restricted"], true);
+        assert_eq!(p["items"][0]["restricted_reason"], "private_data");
+        assert!(p["items"][0]["snippet"].is_null());
+        assert!(p["restricted_in_scope"].as_i64().expect("n") >= 2, "{p}");
+        // dates: the issue of a week
+        let p = get_ok("/v2/gazettes?type=weekly&from=2026-11-27&to=2026-11-27").await;
+        assert_eq!(p["total"], 3);
+
+        // an act's number is number/year
+        let p = get_ok("/v2/gazettes?type=all&no=28/2026").await;
+        assert_eq!(ids(&p), ["act-2026-28"]);
+        assert_eq!(p["exact"]["doc_id"], "act-2026-28");
+        let p = get_ok("/v2/gazettes?type=bill&q=092/2026").await;
+        assert_eq!(ids(&p), ["bill-2026-092"]);
+        assert_eq!(p["detected"]["number"], "092/2026");
+
+        // one document: any type, by id
+        let p = get_ok("/v2/gazettes/act-2026-28").await;
+        assert_eq!(
+            (p["type"].clone(), p["kind"].clone()),
+            ("act".into(), "act".into())
+        );
+        assert_eq!(p["restricted"], false);
+        assert!(
+            p["files"][0]["excerpt"]
+                .as_str()
+                .is_some_and(|e| e.contains("Trusts")),
+            "{p}"
+        );
+        // an act and its bill link each other: the nearest earlier bill of the same title,
+        // not the bill of 2020 (more than two years before) and not another title
+        let related: Vec<(String, String)> = p["related"]
+            .as_array()
+            .expect("related")
+            .iter()
+            .map(|r| {
+                (
+                    r["rel"].as_str().expect("rel").to_owned(),
+                    r["doc_id"].as_str().unwrap_or("").to_owned(),
+                )
+            })
+            .collect();
+        assert_eq!(related, [("bill".to_owned(), "bill-2026-092".to_owned())]);
+        assert_eq!(p["related"][0]["href"], "/gazettes?doc=bill-2026-092");
+        let p = get_ok("/v2/gazettes/bill-2026-092").await;
+        assert_eq!(p["type"], "bill");
+        assert_eq!(p["related"][0]["rel"], "act");
+        assert_eq!(p["related"][0]["doc_id"], "act-2026-28");
+        let p = get_ok("/v2/gazettes/bill-2020-005").await;
+        assert_eq!(p["related"].as_array().expect("related").len(), 0);
+        // a weekly section: its excerpt only when it may be searched by body
+        let p = get_ok("/v2/gazettes/gzw-2026-11-27-s1").await;
+        assert_eq!(p["type"], "weekly");
+        assert!(p["files"][0]["excerpt"].as_str().is_some());
+        let p = get_ok("/v2/gazettes/gzw-2026-11-27-s5").await;
+        assert_eq!(p["restricted"], true);
+        assert!(p["files"][0]["excerpt"].is_null());
+        // the extraordinary number forms keep working, and only for extraordinary gazettes
+        let p = get_ok("/v2/gazettes/2412%2F08").await;
+        assert_eq!(p["doc_id"], "gze-2412-08");
+        let (status, _, _) = get(&app, "/v2/gazettes/28%2F2026", &[]).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        // the meta: the types asked for, and every type with its count
+        let p = get_ok("/v2/gazettes/meta").await;
+        assert_eq!(p["types_searched"], serde_json::json!(["extraordinary"]));
+        assert_eq!(p["total"], 1);
+        assert_eq!(p["types"].as_array().expect("types").len(), 4);
+        let p = get_ok("/v2/gazettes/meta?type=weekly").await;
+        assert_eq!(p["total"], 3);
+        let kinds: Vec<(String, bool)> = p["kinds"]
+            .as_array()
+            .expect("kinds")
+            .iter()
+            .map(|k| {
+                (
+                    k["id"].as_str().expect("id").to_owned(),
+                    k["restricted"].as_bool().expect("b"),
+                )
+            })
+            .collect();
+        assert!(
+            kinds.iter().all(|(k, _)| k.starts_with("weekly_")),
+            "{kinds:?}"
+        );
+        assert!(kinds.contains(&("weekly_legal".to_owned(), true)));
+        assert!(kinds.contains(&("weekly_general".to_owned(), false)));
+
+        // a feed follows a type
+        let host = [("host", "api.example")];
+        let (_, _, body) = get(&app, "/v2/gazettes/feed.atom?type=weekly", &host).await;
+        let atom = String::from_utf8(body).expect("utf8");
+        assert!(
+            atom.contains("gzw-2026-11-27-s1") && !atom.contains("gze-2412-08"),
+            "{atom}"
+        );
+        assert!(atom.contains("weekly gazettes"), "{atom}");
     }
 }

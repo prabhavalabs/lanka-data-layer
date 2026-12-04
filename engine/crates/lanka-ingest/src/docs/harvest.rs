@@ -38,9 +38,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 
-use super::record::{self, DocRecord, Kind, Sighting};
+use super::record::{self, DocRecord, IdScheme, Kind, Sighting};
 use super::rsc::{ListPage, RawRecord, parse_listing};
-use super::{DocsError, action, files};
+use super::{DocsError, action, files, weekly};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -112,6 +112,53 @@ pub struct CollectionCfg {
     pub file_concurrency: usize,
     #[serde(default = "d_ocr_cap")]
     pub ocr_page_cap: usize,
+    /// How the collection is listed (default `table`).
+    #[serde(default)]
+    pub driver: Driver,
+    /// How the `doc_id` is built from the listed number (default `number`).
+    #[serde(default)]
+    pub id_scheme: IdScheme,
+    /// Width the number of a `yearFirst` id is zero-padded to.
+    #[serde(default)]
+    pub number_pad: usize,
+    /// The kind every document of the collection has, fixed by the listing
+    /// (`act`, `bill`); absent for extraordinary gazettes (kind from the
+    /// title) and weekly gazettes (kind from the section).
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// Weekly gazette: the page of one issue, `…?date=YYYY-MM-DD`.
+    #[serde(default)]
+    pub issue_page_url: Option<String>,
+    /// Weekly gazette: pause between two issue pages.
+    #[serde(default = "d_issue_delay")]
+    pub issue_delay_ms: u64,
+}
+
+/// How a collection is listed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Driver {
+    /// A paged table behind the site's `TableDataAction` (extraordinary
+    /// gazettes, acts, bills).
+    #[default]
+    Table,
+    /// The weekly gazette: a list of issue dates and one page per issue
+    /// ([`super::weekly`]).
+    Weekly,
+}
+
+impl CollectionCfg {
+    /// Whether the kind of a document is fixed when the listing creates it
+    /// (acts, bills, the sections of the weekly gazette) and not derived from
+    /// its title.
+    #[must_use]
+    pub fn kind_from_listing(&self) -> bool {
+        self.driver == Driver::Weekly || self.kind.is_some()
+    }
+}
+
+fn d_issue_delay() -> u64 {
+    1000
 }
 
 fn d_page_size() -> usize {
@@ -131,6 +178,19 @@ fn d_ocr_cap() -> usize {
 pub struct Collection {
     pub id: String,
     pub cfg: CollectionCfg,
+}
+
+impl Collection {
+    /// One listed record in the shape the tables store, with this collection's id scheme and fixed kind.
+    pub fn normalise(&self, raw: &RawRecord) -> Result<DocRecord> {
+        record::normalise_as(
+            raw,
+            &self.cfg.doc_prefix,
+            self.cfg.id_scheme,
+            self.cfg.number_pad,
+            self.cfg.kind.as_deref(),
+        )
+    }
 }
 
 pub async fn load_collection(pool: &PgPool, id: &str) -> Result<Collection> {
@@ -215,11 +275,20 @@ pub async fn upsert_record(
     };
     match sighting.kind {
         Kind::New => {
+            // A kind the listing fixes (act, bill, a weekly section) is stored with the row, with
+            // the body-search flag of the privacy rule (13 §1.5, 13 §1.6): a title-only section
+            // is never indexed, not even before `lanka docs excerpts` has run. Otherwise the kind
+            // stays NULL (not classified, so title-only) until the excerpts step derives it.
+            let body_searchable = rec
+                .kind
+                .as_deref()
+                .is_some_and(lanka_core::docs_search::is_body_searchable);
             sqlx::query(
                 "INSERT INTO docs.documents
                    (doc_id, collection, number, sub_number, issued_on, title, keywords,
-                    upstream_id, upstream_updated_at, meta_hash, first_seen_at, last_seen_at)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)",
+                    upstream_id, upstream_updated_at, meta_hash, first_seen_at, last_seen_at,
+                    kind, body_searchable)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $12, $13)",
             )
             .bind(&doc_id)
             .bind(collection)
@@ -232,6 +301,8 @@ pub async fn upsert_record(
             .bind(rec.upstream_updated_at)
             .bind(&rec.meta_hash)
             .bind(seen_at)
+            .bind(rec.kind.as_deref())
+            .bind(body_searchable)
             .execute(&mut *conn)
             .await
             .with_context(|| format!("inserting {doc_id}"))?;
@@ -649,6 +720,9 @@ async fn list(
     started: DateTime<Utc>,
     report: &mut Report,
 ) -> Result<()> {
+    if col.cfg.driver == Driver::Weekly {
+        return weekly::list(pool, col, opts, mode, started, report).await;
+    }
     let mut lister = Lister::new(col)?;
     // A small --limit asks for a small page: the upstream is slow per record.
     let page_size = opts
@@ -683,7 +757,7 @@ async fn list(
             if remaining == Some(0) {
                 break;
             }
-            let rec = match record::normalise(raw, &col.cfg.doc_prefix) {
+            let rec = match col.normalise(raw) {
                 Ok(r) => r,
                 Err(e) => {
                     tracing::warn!(id = raw.id, error = %e, "listed record skipped");
@@ -786,7 +860,7 @@ async fn store_found(
     let mut tx = pool.begin().await?;
     for raw in records {
         seen.insert(raw.id.clone());
-        let rec = match record::normalise(raw, &col.cfg.doc_prefix) {
+        let rec = match col.normalise(raw) {
             Ok(r) => r,
             Err(e) => {
                 tracing::warn!(id = raw.id, error = %e, "searched record skipped");
@@ -819,12 +893,19 @@ async fn confirm_withdrawals(
     started: DateTime<Utc>,
     report: &mut Report,
 ) -> Result<()> {
+    // What a search is asked for: a gazette's number (`2412`), an act's or bill's number with its
+    // year (`28/2026`, which a bare `28` would match a hundred other records for).
     let candidates: Vec<(String, Option<String>, String)> = sqlx::query_as(
-        "SELECT doc_id, number, upstream_id FROM docs.documents
+        "SELECT doc_id,
+                CASE WHEN $3 AND number IS NOT NULL AND sub_number IS NOT NULL
+                     THEN number || '/' || sub_number ELSE number END,
+                upstream_id
+           FROM docs.documents
           WHERE collection = $1 AND withdrawn_at IS NULL AND last_seen_at < $2",
     )
     .bind(&col.id)
     .bind(started)
+    .bind(col.cfg.id_scheme == IdScheme::YearFirst)
     .fetch_all(pool)
     .await?;
     if candidates.is_empty() {
@@ -864,6 +945,12 @@ async fn fill_gaps(
     opts: &Options,
     report: &mut Report,
 ) -> Result<()> {
+    if col.cfg.driver != Driver::Table || col.cfg.id_scheme != IdScheme::Number {
+        bail!(
+            "--mode gaps searches consecutive gazette numbers: it only applies to the extraordinary gazettes, not to {}",
+            col.id
+        );
+    }
     let (lo, hi): (Option<i32>, Option<i32>) = sqlx::query_as(
         "SELECT min(number::int), max(number::int) FROM docs.documents
           WHERE collection = $1 AND number ~ '^[0-9]{1,6}$'",
@@ -890,7 +977,7 @@ async fn fill_gaps(
     Ok(())
 }
 
-async fn persist_action_id(pool: &PgPool, collection: &str, id: Option<&str>) {
+pub(super) async fn persist_action_id(pool: &PgPool, collection: &str, id: Option<&str>) {
     let Some(id) = id else { return };
     let res = sqlx::query(
         "UPDATE docs.collections SET harvest = jsonb_set(harvest, '{actionId}', to_jsonb($2::text)) WHERE id = $1",

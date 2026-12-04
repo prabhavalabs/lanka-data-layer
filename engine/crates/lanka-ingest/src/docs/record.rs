@@ -35,6 +35,37 @@ pub struct DocRecord {
     pub record: Value,
     /// sha256 of [`canonical_json`] of `record`.
     pub meta_hash: String,
+    /// The kind the listing itself fixes (an act, a bill, a section of the
+    /// weekly gazette); `None` for a collection whose kind is derived from the
+    /// title (`registry/docs/kinds.yaml`).
+    pub kind: Option<String>,
+}
+
+/// How a collection builds the readable `doc_id` from the listed number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum IdScheme {
+    /// `gze` + `2412/08` -> `gze-2412-08`: number first, as the gazettes are cited.
+    #[default]
+    Number,
+    /// `act` + `28/2026` -> `act-2026-28`: the year first (the part after the
+    /// slash), the number zero-padded, so the ids sort by year and number.
+    YearFirst,
+}
+
+/// The `doc_id` of `act`/`bill` style numbers: `act-2026-28`, `bill-2026-092`.
+/// `number_text` is `28/2026`; `pad` the width the number is zero-padded to.
+#[must_use]
+pub fn doc_id_year_first(prefix: &str, number_text: &str, pad: usize) -> String {
+    let t = number_text.trim().to_lowercase();
+    match t.split_once('/') {
+        Some((n, y)) => {
+            let n = n.trim().trim_start_matches('0');
+            let n = if n.is_empty() { "0" } else { n };
+            format!("{prefix}-{}-{n:0>pad$}", y.trim())
+        }
+        None => doc_id_base(prefix, &t),
+    }
 }
 
 #[must_use]
@@ -144,9 +175,21 @@ fn parse_ts(s: &str) -> Option<DateTime<Utc>> {
         .map(|d| d.with_timezone(&Utc))
 }
 
-/// Normalises one listing record: trimmed text, a stable shape, the files
-/// sorted by language, and its hash.
+/// Normalises one listing record of the extraordinary gazettes: trimmed text,
+/// a stable shape, the files sorted by language, and its hash.
 pub fn normalise(raw: &RawRecord, prefix: &str) -> Result<DocRecord> {
+    normalise_as(raw, prefix, IdScheme::Number, 0, None)
+}
+
+/// [`normalise`] for any listed collection: `scheme` and `pad` build the
+/// `doc_id`, `kind` is the kind the collection fixes (acts, bills).
+pub fn normalise_as(
+    raw: &RawRecord,
+    prefix: &str,
+    scheme: IdScheme,
+    pad: usize,
+    kind: Option<&str>,
+) -> Result<DocRecord> {
     if raw.id.trim().is_empty() {
         bail!("record without an id");
     }
@@ -167,6 +210,19 @@ pub fn normalise(raw: &RawRecord, prefix: &str) -> Result<DocRecord> {
                 }
             }),
         ),
+    };
+    // an act's or a bill's number is printed with padding by the site (`092/2026`): the stored
+    // number is the number (`92`), the year is the sub number
+    let number = match (scheme, number) {
+        (IdScheme::YearFirst, Some(n)) => {
+            let t = n.trim_start_matches('0');
+            Some(if t.is_empty() {
+                "0".to_owned()
+            } else {
+                t.to_owned()
+            })
+        }
+        (_, n) => n,
     };
     let base_text = text
         .clone()
@@ -239,7 +295,10 @@ pub fn normalise(raw: &RawRecord, prefix: &str) -> Result<DocRecord> {
         upstream_id: raw.id.trim().to_owned(),
         number,
         sub_number,
-        doc_id_base: doc_id_base(prefix, &base_text),
+        doc_id_base: match scheme {
+            IdScheme::Number => doc_id_base(prefix, &base_text),
+            IdScheme::YearFirst => doc_id_year_first(prefix, &base_text, pad),
+        },
         issued_on,
         title,
         keywords,
@@ -247,6 +306,7 @@ pub fn normalise(raw: &RawRecord, prefix: &str) -> Result<DocRecord> {
         files,
         record,
         meta_hash,
+        kind: kind.map(str::to_owned),
     })
 }
 
@@ -345,6 +405,61 @@ mod tests {
             ]
         );
         assert_eq!(doc_id_base("gze", " 2515/04A "), "gze-2515-04a");
+    }
+
+    const ACTS: &str = include_str!("../../tests/fixtures/docs/acts_p1.txt");
+    const BILLS: &str = include_str!("../../tests/fixtures/docs/bills_p1.txt");
+
+    #[test]
+    fn acts_and_bills_have_year_first_ids_and_a_fixed_kind() {
+        let acts: Vec<DocRecord> = parse_listing(ACTS)
+            .expect("parse")
+            .expect("frame")
+            .records
+            .iter()
+            .map(|r| normalise_as(r, "act", IdScheme::YearFirst, 2, Some("act")).expect("act"))
+            .collect();
+        let a = &acts[0];
+        assert_eq!(a.doc_id_base, "act-2026-28");
+        assert_eq!(
+            (a.number.as_deref(), a.sub_number.as_deref()),
+            (Some("28"), Some("2026"))
+        );
+        assert_eq!(a.title["en"], "Trusts (Amendment)");
+        assert_eq!(a.kind.as_deref(), Some("act"));
+        assert_eq!(a.issued_on.to_string(), "2026-11-05");
+        assert_eq!(
+            a.files.iter().map(|f| f.lang).collect::<Vec<_>>(),
+            ["en", "si", "ta"]
+        );
+        assert!(a.files.iter().all(|f| f.path.starts_with("act-content/")));
+        // the year sorts first, the number is padded: 2026-09 before 2026-28
+        assert_eq!(doc_id_year_first("act", "9/2026", 2), "act-2026-09");
+        assert_eq!(doc_id_year_first("act", "1/1980", 2), "act-1980-01");
+        assert_eq!(doc_id_year_first("bill", "092/2026", 3), "bill-2026-092");
+        assert_eq!(doc_id_year_first("bill", "5/2026", 3), "bill-2026-005");
+
+        let bills: Vec<DocRecord> = parse_listing(BILLS)
+            .expect("parse")
+            .expect("frame")
+            .records
+            .iter()
+            .map(|r| normalise_as(r, "bill", IdScheme::YearFirst, 3, Some("bill")).expect("bill"))
+            .collect();
+        let b = &bills[0];
+        assert_eq!(b.doc_id_base, "bill-2026-092");
+        // the printed 092 is stored as the number 92
+        assert_eq!(
+            (b.number.as_deref(), b.sub_number.as_deref()),
+            (Some("92"), Some("2026"))
+        );
+        assert_eq!(b.title["en"], "Welfare Benefits (Amendment) - GS");
+        assert_eq!(b.kind.as_deref(), Some("bill"));
+        assert!(b.files.iter().all(|f| f.path.starts_with("bill-content/")));
+        // the gazette normaliser is untouched: number first, no fixed kind
+        let g = fixture();
+        assert_eq!(g[0].doc_id_base, "gze-2515-04");
+        assert_eq!(g[0].kind, None);
     }
 
     #[test]

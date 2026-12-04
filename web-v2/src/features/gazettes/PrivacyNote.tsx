@@ -18,6 +18,7 @@ export function WhyButton({ className }: { className?: string }) {
       <PopoverContent className="w-[min(380px,calc(100vw-24px))] space-y-2.5 text-[13.5px] leading-relaxed text-ink2">
         <p className="text-[14px] font-semibold text-ink">{t('privacy.title')}</p>
         <p>{t('privacy.reason')}</p>
+        <p>{t('privacy.weekly')}</p>
         <p>{t('privacy.way')}</p>
         <p className="flex flex-wrap gap-x-4 gap-y-1.5 pt-1">
           <Link to="/terms#privacy" className="link-draw text-ink">

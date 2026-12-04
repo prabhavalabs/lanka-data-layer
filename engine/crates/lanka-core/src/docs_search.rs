@@ -30,7 +30,10 @@ use utoipa::{IntoParams, ToSchema};
 
 use crate::error::{CoreError, CoreResult};
 
-/// The gazette kinds, in the order of `registry/docs/kinds.yaml`.
+/// The document kinds, in the order of `registry/docs/kinds.yaml`: the
+/// extraordinary gazette kinds (derived from the title), `act` and `bill` (a
+/// fixed kind of their collections) and the sections of the weekly gazette
+/// (fixed by the listing, 13 §1.6).
 pub const KINDS: &[&str] = &[
     "land_acquisition",
     "land_title_settlement",
@@ -38,17 +41,60 @@ pub const KINDS: &[&str] = &[
     "elections",
     "appointments",
     "regulations",
+    "act",
+    "bill",
+    "weekly_general",
+    "weekly_provincial",
+    "weekly_local",
+    "weekly_advertising",
+    "weekly_trade_marks",
+    "weekly_legal",
+    "weekly_lands",
+    "weekly_other",
     "other",
 ];
 
-/// Whether gazettes of this kind may be searched by body text. The kinds with
-/// private personal data are title, number, date and place only.
+/// The kinds that are never searched by body text: they carry personal data
+/// of private people (owners of land, listed persons, parties to court cases,
+/// advertisers, applicants). The database refuses `body_searchable = true`
+/// for exactly these (migration 0026, `documents_private_kinds_title_only`).
+pub const TITLE_ONLY_KINDS: &[&str] = &[
+    "land_acquisition",
+    "land_title_settlement",
+    "designation_lists",
+    "weekly_local",
+    "weekly_advertising",
+    "weekly_trade_marks",
+    "weekly_legal",
+    "weekly_lands",
+    "weekly_other",
+];
+
+/// Whether documents of this kind may be searched by body text. The kinds in
+/// [`TITLE_ONLY_KINDS`] are title, number, date and place only; acts and bills
+/// are public law and searchable.
 #[must_use]
 pub fn is_body_searchable(kind: &str) -> bool {
-    !matches!(
-        kind,
-        "land_acquisition" | "land_title_settlement" | "designation_lists"
-    )
+    !TITLE_ONLY_KINDS.contains(&kind)
+}
+
+/// The kind of a section of the weekly gazette, by the site's own
+/// `sectionId`. Only Section (I) General and Part IV(A) Provincial Councils
+/// are searchable by body text; every other section (and any section this
+/// table does not know) is title-only. A new section id therefore starts
+/// closed.
+#[must_use]
+pub fn weekly_section_kind(section_id: i64) -> &'static str {
+    match section_id {
+        1 => "weekly_general",
+        2 | 3 => "weekly_advertising",
+        4 => "weekly_trade_marks",
+        5 => "weekly_legal",
+        6 => "weekly_lands",
+        7 => "weekly_provincial",
+        8 => "weekly_local",
+        _ => "weekly_other",
+    }
 }
 
 /// English label of a kind.
@@ -61,7 +107,75 @@ pub fn kind_label(kind: &str) -> &'static str {
         "elections" => "Elections",
         "appointments" => "Appointments and ministerial functions",
         "regulations" => "Regulations, rules and orders",
+        "act" => "Act of Parliament",
+        "bill" => "Bill",
+        "weekly_general" => "Weekly gazette: general notifications",
+        "weekly_provincial" => "Weekly gazette: provincial councils",
+        "weekly_local" => "Weekly gazette: local government",
+        "weekly_advertising" => "Weekly gazette: advertising",
+        "weekly_trade_marks" => "Weekly gazette: trade marks and patents",
+        "weekly_legal" => "Weekly gazette: legal notices",
+        "weekly_lands" => "Weekly gazette: lands",
+        "weekly_other" => "Weekly gazette: other sections",
         _ => "Other notices",
+    }
+}
+
+/// The type of a document: which of the four collections it is in. The
+/// search takes `type=extraordinary,weekly,act,bill` (or `all`); without it a
+/// search covers the extraordinary gazettes only, as it always did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DocType {
+    Extraordinary,
+    Weekly,
+    Act,
+    Bill,
+}
+
+impl DocType {
+    pub const ALL: [Self; 4] = [Self::Extraordinary, Self::Weekly, Self::Act, Self::Bill];
+
+    /// `extraordinary`, `weekly`, `act` or `bill`.
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Extraordinary => "extraordinary",
+            Self::Weekly => "weekly",
+            Self::Act => "act",
+            Self::Bill => "bill",
+        }
+    }
+
+    /// The `docs.collections.id` of the type.
+    #[must_use]
+    pub const fn collection(self) -> &'static str {
+        match self {
+            Self::Extraordinary => "lk-gazette-extraordinary",
+            Self::Weekly => "lk-gazette-weekly",
+            Self::Act => "lk-acts",
+            Self::Bill => "lk-bills",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.key() == s)
+    }
+
+    #[must_use]
+    pub fn of_collection(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.collection() == id)
+    }
+
+    /// The type a kind belongs to.
+    #[must_use]
+    pub fn of_kind(kind: &str) -> Self {
+        match kind {
+            "act" => Self::Act,
+            "bill" => Self::Bill,
+            k if k.starts_with("weekly_") => Self::Weekly,
+            _ => Self::Extraordinary,
+        }
     }
 }
 
@@ -94,8 +208,15 @@ pub struct SearchParams {
     /// Issued on or before this date (YYYY-MM-DD).
     pub to: Option<String>,
     /// Comma list of kinds: `land_acquisition`, `land_title_settlement`,
-    /// `designation_lists`, `elections`, `appointments`, `regulations`, `other`.
+    /// `designation_lists`, `elections`, `appointments`, `regulations`, `act`,
+    /// `bill`, the `weekly_*` sections, `other`.
     pub kind: Option<String>,
+    /// Comma list of document types: `extraordinary` (the default), `weekly`,
+    /// `act`, `bill`; or `all`. Without it, a search that names kinds covers
+    /// the types of those kinds, and any other search the extraordinary
+    /// gazettes only.
+    #[serde(rename = "type", alias = "types")]
+    pub doc_type: Option<String>,
     /// A p-code (`LK21`) or a place name in English, Sinhala or Tamil.
     pub place: Option<String>,
     /// Language of the text to search: `en`, `si` or `ta`.
@@ -133,6 +254,8 @@ pub struct Search {
     pub to: Option<NaiveDate>,
     pub lang: Option<&'static str>,
     pub kinds: Vec<&'static str>,
+    /// The types searched (at least one).
+    pub types: Vec<DocType>,
     pub place: Option<String>,
     pub sort: Sort,
     pub offset: i64,
@@ -168,7 +291,9 @@ fn date(name: &str, v: Option<&str>) -> CoreResult<Option<NaiveDate>> {
     }
 }
 
-/// `2412/08`, `2412-08`, `gze-2412-08`, `2412`, `241`: a gazette number.
+/// `2412/08`, `2412-08`, `gze-2412-08`, `2412`, `241`: a gazette number; and
+/// `28/2026`, `092/2026` (a number of 1 to 3 digits and a four-digit year): an
+/// act or a bill. Leading zeros of the number are not significant.
 fn parse_number(raw: &str) -> Option<NumberFilter> {
     let s = raw.trim().to_ascii_lowercase();
     let s = s.strip_prefix("gze-").unwrap_or(&s).trim();
@@ -182,8 +307,12 @@ fn parse_number(raw: &str) -> Option<NumberFilter> {
     if !digits(num, 5) {
         return None;
     }
+    let num = match num.trim_start_matches('0') {
+        "" => "0",
+        n => n,
+    };
     let sub = match sub {
-        Some(x) if digits(x, 3) => Some(x.to_owned()),
+        Some(x) if digits(x, 3) || (digits(x, 4) && num.len() <= 3) => Some(x.to_owned()),
         Some(_) => return None,
         None => None,
     };
@@ -278,6 +407,7 @@ pub fn validate(p: &SearchParams) -> CoreResult<Search> {
             }
         }
     }
+    let types = parse_types(p.doc_type.as_deref(), &kinds)?;
     let mut place = clean_opt(p.place.as_deref());
     let mut detected_place = None;
     // a bare p-code in the words is a place search
@@ -351,12 +481,55 @@ pub fn validate(p: &SearchParams) -> CoreResult<Search> {
         to,
         lang,
         kinds,
+        types,
         place,
         sort,
         offset,
         limit,
         page: p.page,
     })
+}
+
+/// `type=weekly,act`, `type=all`; none given: the types of the kinds asked
+/// for, else the extraordinary gazettes (what a search always covered).
+pub fn parse_types(raw: Option<&str>, kinds: &[&str]) -> CoreResult<Vec<DocType>> {
+    let mut types: Vec<DocType> = Vec::new();
+    for t in clean_opt(raw).iter().flat_map(|s| s.split(',')) {
+        let t = t.trim().to_ascii_lowercase();
+        if t.is_empty() {
+            continue;
+        }
+        if t == "all" {
+            return Ok(DocType::ALL.to_vec());
+        }
+        match DocType::parse(&t) {
+            Some(x) => {
+                if !types.contains(&x) {
+                    types.push(x);
+                }
+            }
+            None => {
+                return bad(format!(
+                    "type: expected a comma list of extraordinary, weekly, act, bill (or all), got {t:?}"
+                ));
+            }
+        }
+    }
+    if types.is_empty() {
+        types = kinds.iter().map(|k| DocType::of_kind(k)).collect();
+        types.sort();
+        types.dedup();
+    }
+    if types.is_empty() {
+        types.push(DocType::Extraordinary);
+    }
+    types.sort();
+    Ok(types)
+}
+
+/// The collection ids of a search's types.
+fn collections(types: &[DocType]) -> Vec<&'static str> {
+    types.iter().map(|t| t.collection()).collect()
 }
 
 /// `(pages, pages_capped)` of `total` results in pages of `limit`: at least
@@ -558,6 +731,7 @@ pub struct CitedBy {
 #[derive(Debug, Clone, Deserialize)]
 struct RawHit {
     doc_id: String,
+    collection: Option<String>,
     number: Option<String>,
     sub_number: Option<String>,
     issued_on: NaiveDate,
@@ -605,7 +779,11 @@ pub struct GazetteTitle {
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct Gazette {
     pub doc_id: String,
-    /// `2412/08`
+    /// `extraordinary`, `weekly`, `act` or `bill`.
+    #[serde(rename = "type")]
+    pub doc_type: String,
+    /// `2412/08` (a gazette), `28/2026` (an act or a bill: number and year);
+    /// null for a section of the weekly gazette (it is named by its date).
     pub number: Option<String>,
     pub issued_on: NaiveDate,
     pub title: GazetteTitle,
@@ -648,6 +826,10 @@ pub struct Facets {
     pub kind: Vec<FacetCount>,
     pub year: Vec<FacetCount>,
     pub language: Vec<FacetCount>,
+    /// Matches per document type (`extraordinary`, `weekly`, `act`, `bill`)
+    /// among the types searched.
+    #[serde(rename = "type")]
+    pub doc_type: Vec<FacetCount>,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -692,6 +874,7 @@ struct Row {
     years: Json<Vec<FacetCount>>,
     kinds: Json<Vec<FacetCount>>,
     languages: Json<Vec<FacetCount>>,
+    types: Json<Vec<FacetCount>>,
     hits: Json<Vec<RawHit>>,
 }
 
@@ -851,10 +1034,10 @@ fn build_sql(s: &Search, has_place: bool, ranked: bool) -> String {
     };
     format!(
         "WITH cand AS MATERIALIZED (
-           SELECT d.doc_id, d.issued_on, d.kind, d.body_searchable, {th_col} AS th,
+           SELECT d.doc_id, d.collection, d.issued_on, d.kind, d.body_searchable, {th_col} AS th,
                   ({score})::float8 AS score
              FROM docs.documents d{join}
-            WHERE d.collection = $12::text AND d.withdrawn_at IS NULL
+            WHERE d.collection = ANY($12::text[]) AND d.withdrawn_at IS NULL
               AND ($2::text IS NULL OR d.number = $2::text)
               AND ($3::text IS NULL OR ltrim(d.sub_number, '0') = ltrim($3::text, '0'))
               AND ($4::text IS NULL OR d.number LIKE $4::text)
@@ -884,9 +1067,11 @@ fn build_sql(s: &Search, has_place: bool, ranked: bool) -> String {
                 (SELECT coalesce(jsonb_agg(jsonb_build_object('id', lang, 'count', n) ORDER BY lang), '[]'::jsonb)
                    FROM (SELECT f.lang, count(*) AS n FROM docs.files f
                           WHERE f.status = 'ok' AND f.doc_id IN (SELECT doc_id FROM cand) GROUP BY 1) a) AS languages,
+                (SELECT coalesce(jsonb_agg(jsonb_build_object('id', t, 'count', n) ORDER BY n DESC, t), '[]'::jsonb)
+                   FROM (SELECT collection AS t, count(*) AS n FROM cand GROUP BY 1) a) AS types,
                 (SELECT coalesce(jsonb_agg(h.j ORDER BY h.ord), '[]'::jsonb) FROM (
                    SELECT p.ord, jsonb_build_object(
-                      'doc_id', p.doc_id, 'number', d.number, 'sub_number', d.sub_number,
+                      'doc_id', p.doc_id, 'collection', d.collection, 'number', d.number, 'sub_number', d.sub_number,
                       'issued_on', p.issued_on, 'title', d.title, 'kind', p.kind,
                       'body_searchable', p.body_searchable, 'score', p.score, 'th', p.th,
                       'places', d.places,
@@ -924,7 +1109,7 @@ async fn restricted_in_scope(pool: &PgPool, s: &Search) -> CoreResult<i64> {
     let kinds: Option<Vec<&str>> = (!s.kinds.is_empty()).then(|| s.kinds.clone());
     Ok(sqlx::query_scalar(
         "SELECT count(*) FROM docs.documents d
-          WHERE d.collection = $1 AND d.withdrawn_at IS NULL AND NOT d.body_searchable
+          WHERE d.collection = ANY($1::text[]) AND d.withdrawn_at IS NULL AND NOT d.body_searchable
             AND ($2::text IS NULL OR d.number = $2::text)
             AND ($3::text IS NULL OR ltrim(d.sub_number, '0') = ltrim($3::text, '0'))
             AND ($4::text IS NULL OR d.number LIKE $4::text)
@@ -934,7 +1119,7 @@ async fn restricted_in_scope(pool: &PgPool, s: &Search) -> CoreResult<i64> {
             AND ($8::text IS NULL OR EXISTS (SELECT 1 FROM docs.files f WHERE f.doc_id = d.doc_id
                                               AND f.lang = $8::text AND f.status = 'ok'))",
     )
-    .bind(COLLECTION)
+    .bind(collections(&s.types))
     .bind(num)
     .bind(sub)
     .bind(like)
@@ -960,6 +1145,11 @@ fn script_of(q: Option<&str>) -> &'static str {
 }
 
 fn gazette(h: RawHit, s: &Search, has_place: bool) -> Gazette {
+    let doc_type = h
+        .collection
+        .as_deref()
+        .and_then(DocType::of_collection)
+        .unwrap_or(DocType::Extraordinary);
     let kind = h.kind.clone().unwrap_or_else(|| "other".to_owned());
     let restricted = !h.body_searchable;
     let en = title_of(&h.title, "en");
@@ -1033,6 +1223,7 @@ fn gazette(h: RawHit, s: &Search, has_place: bool) -> Gazette {
         kind,
         restricted,
         withdrawn: false,
+        doc_type: doc_type.key().to_owned(),
         places: h.places.unwrap_or_default(),
         number,
         issued_on: h.issued_on,
@@ -1121,7 +1312,7 @@ pub async fn search(pool: &PgPool, scheme: &str, s: &Search, feed: bool) -> Core
         .bind(pq.as_deref())
         .bind(limit)
         .bind(offset)
-        .bind(COLLECTION)
+        .bind(collections(&s.types))
         .bind(sort)
         .bind(opts)
         .bind(&codes)
@@ -1173,6 +1364,18 @@ pub async fn search(pool: &PgPool, scheme: &str, s: &Search, feed: bool) -> Core
             kind: row.kinds.0,
             year: row.years.0,
             language: row.languages.0,
+            doc_type: row
+                .types
+                .0
+                .into_iter()
+                .filter_map(|f| {
+                    let t = DocType::of_collection(f.id.as_str()?)?;
+                    Some(FacetCount {
+                        id: serde_json::Value::String(t.key().to_owned()),
+                        count: f.count,
+                    })
+                })
+                .collect(),
         },
         place,
     })
@@ -1195,17 +1398,27 @@ pub struct GazetteFileDetail {
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct RelatedGazette {
-    /// `cited_by`
+    /// `cited_by` (a civic instrument uses the gazette), or `bill` / `act`
+    /// (the bill an act came from, the act a bill became: matched by title
+    /// and date, see 13 §1.6).
     pub rel: String,
+    /// `civic_instrument`, `bill` or `act`.
     #[serde(rename = "type")]
     pub kind: String,
     pub href: String,
+    /// What the link is to, for a bill or an act: `Trusts (Amendment) - GS`.
+    pub label: Option<String>,
+    /// The linked document's `doc_id`.
+    pub doc_id: Option<String>,
 }
 
 /// One gazette with its files in full (`GET /v2/gazettes/{doc_id}`).
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct GazetteDetail {
     pub doc_id: String,
+    /// `extraordinary`, `weekly`, `act` or `bill`.
+    #[serde(rename = "type")]
+    pub doc_type: String,
     pub number: Option<String>,
     pub issued_on: NaiveDate,
     pub title: GazetteTitle,
@@ -1224,11 +1437,19 @@ pub struct GazetteDetail {
     pub related: Vec<RelatedGazette>,
 }
 
-/// `gze-2412-08`, `2412/08` or `2412-08`: the doc id and the number parts.
+/// The id prefixes of the four collections.
+const DOC_PREFIXES: [&str; 4] = ["gze-", "gzw-", "act-", "bill-"];
+
+/// `gze-2412-08`, `2412/08` or `2412-08` (an extraordinary gazette), or the id
+/// of any document (`gzw-2026-11-27-s1`, `act-2026-28`, `bill-2026-092`): the
+/// doc id and the number parts.
 fn parse_doc_ref(raw: &str) -> Option<(String, Option<(String, String)>)> {
     let t = raw.trim().to_ascii_lowercase();
     if t.is_empty() || t.chars().count() > 40 {
         return None;
+    }
+    if DOC_PREFIXES[1..].iter().any(|p| t.starts_with(p)) {
+        return Some((t, None));
     }
     let bare = t.strip_prefix("gze-").unwrap_or(&t);
     let mut parts = bare.split(['/', '-']);
@@ -1270,7 +1491,7 @@ pub async fn get_gazette(pool: &PgPool, raw: &str) -> CoreResult<Option<GazetteD
     };
     let row: Option<DetailRow> = sqlx::query_as(
         "SELECT jsonb_build_object(
-                  'doc_id', d.doc_id, 'number', d.number, 'sub_number', d.sub_number,
+                  'doc_id', d.doc_id, 'collection', d.collection, 'number', d.number, 'sub_number', d.sub_number,
                   'issued_on', d.issued_on, 'title', d.title, 'kind', d.kind,
                   'body_searchable', d.body_searchable, 'score', 0, 'th', false,
                   'places', d.places,
@@ -1295,8 +1516,9 @@ pub async fn get_gazette(pool: &PgPool, raw: &str) -> CoreResult<Option<GazetteD
                             'excerpt', CASE WHEN d.body_searchable THEN f.search_excerpt END)), '[]'::jsonb)
                    FROM docs.files f WHERE f.doc_id = d.doc_id) AS excerpts
            FROM docs.documents d
-          WHERE d.collection = $1 AND d.withdrawn_at IS NULL
-            AND (d.doc_id = $2 OR (d.number = $3::text AND ltrim(d.sub_number, '0') = ltrim($4::text, '0')))
+          WHERE d.withdrawn_at IS NULL
+            AND (d.doc_id = $2
+                 OR (d.collection = $1 AND d.number = $3::text AND ltrim(d.sub_number, '0') = ltrim($4::text, '0')))
           ORDER BY (d.doc_id = $2) DESC, d.doc_id
           LIMIT 1",
     )
@@ -1319,6 +1541,7 @@ pub async fn get_gazette(pool: &PgPool, raw: &str) -> CoreResult<Option<GazetteD
         to: None,
         lang: None,
         kinds: Vec::new(),
+        types: Vec::new(),
         place: None,
         sort: Sort::New,
         offset: 0,
@@ -1346,16 +1569,20 @@ pub async fn get_gazette(pool: &PgPool, raw: &str) -> CoreResult<Option<GazetteD
             }
         })
         .collect();
-    let related = g
+    let mut related: Vec<RelatedGazette> = g
         .cited_by
         .iter()
         .map(|c| RelatedGazette {
             rel: "cited_by".to_owned(),
             kind: c.kind.clone(),
             href: c.href.clone(),
+            label: None,
+            doc_id: None,
         })
         .collect();
+    related.extend(law_links(pool, &g.doc_id, &g.doc_type).await?);
     Ok(Some(GazetteDetail {
+        doc_type: g.doc_type.clone(),
         doc_id: g.doc_id,
         number: g.number,
         issued_on: g.issued_on,
@@ -1375,6 +1602,84 @@ pub async fn get_gazette(pool: &PgPool, raw: &str) -> CoreResult<Option<GazetteD
     }))
 }
 
+/// The title of an act or a bill without the mark the Bills carry (`- GS`,
+/// `- Bill`, `(Bill)`), lower-cased, white space collapsed: what an act and its
+/// bill have in common.
+const NORM_TITLE: &str = "regexp_replace(regexp_replace(lower(trim(regexp_replace(coalesce(x.title ->> 'en', ''), '\\s+', ' ', 'g'))), '\\s*[-–]\\s*(gs|pmb|bill)\\s*$', ''), '\\s*\\(bill\\)\\s*$', '')";
+
+#[derive(sqlx::FromRow)]
+struct LawLink {
+    doc_id: String,
+    title: Option<String>,
+    number: Option<String>,
+    sub_number: Option<String>,
+}
+
+/// Act and bill of one law (`GET /v2/gazettes/{doc_id}`): the bill an act was
+/// passed from and the act a bill became. Matched by the title without the
+/// Bills' mark, with the bill dated on or before the act and at most two years
+/// before it, nearest first; the nearest match is the link, so a title that
+/// comes back every year (`Appropriation`) links to the bill of that year.
+/// A heuristic, and said so in the API (`rel` is `bill` or `act`; the match is
+/// by title). Empty for any other type.
+async fn law_links(pool: &PgPool, doc_id: &str, doc_type: &str) -> CoreResult<Vec<RelatedGazette>> {
+    let (other_collection, rel) = match doc_type {
+        "act" => (DocType::Bill.collection(), "bill"),
+        "bill" => (DocType::Act.collection(), "act"),
+        _ => return Ok(Vec::new()),
+    };
+    // the bill is dated on or before the act, at most two years before it
+    let dir = "bill_date <= act_date AND act_date - bill_date <= 731";
+    let sql = format!(
+        "WITH me AS (SELECT x.doc_id, x.issued_on, {NORM_TITLE} AS t
+                       FROM docs.documents x WHERE x.doc_id = $1),
+              cand AS (SELECT x.doc_id, x.title ->> 'en' AS title, x.number, x.sub_number,
+                              CASE WHEN $3 = 'bill' THEN x.issued_on ELSE me.issued_on END AS bill_date,
+                              CASE WHEN $3 = 'bill' THEN me.issued_on ELSE x.issued_on END AS act_date,
+                              abs(x.issued_on - me.issued_on) AS gap
+                         FROM docs.documents x, me
+                        WHERE x.collection = $2 AND x.withdrawn_at IS NULL
+                          AND {NORM_TITLE} = me.t AND me.t <> '')
+         SELECT doc_id, title, number, sub_number FROM cand WHERE {dir} ORDER BY gap, doc_id LIMIT 1"
+    );
+    let rows: Vec<LawLink> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(doc_id)
+        .bind(other_collection)
+        .bind(rel)
+        .persistent(false)
+        .fetch_all(pool)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |LawLink {
+                 doc_id: id,
+                 title,
+                 number,
+                 sub_number: sub,
+             }| {
+                let num = match (number, sub) {
+                    (Some(n), Some(s)) => Some(format!("{n}/{s}")),
+                    (Some(n), None) => Some(n),
+                    _ => None,
+                };
+                let name = title.map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "));
+                RelatedGazette {
+                    rel: rel.to_owned(),
+                    kind: rel.to_owned(),
+                    href: format!("/gazettes?doc={id}"),
+                    label: match (name, num) {
+                        (Some(n), Some(x)) => Some(format!("{n} ({x})")),
+                        (Some(n), None) => Some(n),
+                        (None, x) => x,
+                    },
+                    doc_id: Some(id),
+                }
+            },
+        )
+        .collect())
+}
+
 /// Plain text: control characters become spaces, runs of white space one space.
 fn clean_excerpt(s: &str) -> String {
     s.chars()
@@ -1391,6 +1696,9 @@ fn clean_excerpt(s: &str) -> String {
 pub struct KindMeta {
     pub id: String,
     pub label: String,
+    /// The document type the kind belongs to.
+    #[serde(rename = "type")]
+    pub doc_type: String,
     pub count: i64,
     /// title, number, date and place only.
     pub restricted: bool,
@@ -1415,7 +1723,23 @@ pub struct TextCoverage {
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct TypeMeta {
+    /// `extraordinary`, `weekly`, `act` or `bill`.
+    pub id: String,
+    /// Documents of the type in the archive (not withdrawn).
+    pub count: i64,
+    /// Newest issue date of the type.
+    pub newest: Option<NaiveDate>,
+    /// Oldest issue date of the type.
+    pub from: Option<NaiveDate>,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct GazetteMeta {
+    /// The types the figures below are about (the `type` asked for).
+    pub types_searched: Vec<String>,
+    /// Every type with its own count and dates, whatever `type` asked for.
+    pub types: Vec<TypeMeta>,
     pub total: i64,
     pub from: Option<NaiveDate>,
     pub newest: Option<NaiveDate>,
@@ -1441,20 +1765,40 @@ struct MetaRow {
     files: i64,
 }
 
-/// Counts of the archive for the search page: kinds, text coverage per language.
-pub async fn meta(pool: &PgPool) -> CoreResult<GazetteMeta> {
+/// Counts of the archive for the search page: kinds, text coverage per language,
+/// for the given types (`[Extraordinary]` is what the page always showed).
+pub async fn meta(pool: &PgPool, types: &[DocType]) -> CoreResult<GazetteMeta> {
+    let per_type: Vec<(String, i64, Option<NaiveDate>, Option<NaiveDate>)> = sqlx::query_as(
+        "SELECT collection, count(*), max(issued_on), min(issued_on) FROM docs.documents
+          WHERE withdrawn_at IS NULL GROUP BY 1",
+    )
+    .persistent(false)
+    .fetch_all(pool)
+    .await?;
+    let types_meta: Vec<TypeMeta> = DocType::ALL
+        .iter()
+        .map(|t| {
+            let row = per_type.iter().find(|(c, ..)| c == t.collection());
+            TypeMeta {
+                id: t.key().to_owned(),
+                count: row.map_or(0, |r| r.1),
+                newest: row.and_then(|r| r.2),
+                from: row.and_then(|r| r.3),
+            }
+        })
+        .collect();
     let r: MetaRow = sqlx::query_as(
         "SELECT dd.total, dd.first, dd.newest, dd.updated_at, dd.restricted_total,
                 (SELECT coalesce(jsonb_agg(jsonb_build_array(k, n)), '[]'::jsonb)
                    FROM (SELECT d.kind AS k, count(*) AS n FROM docs.documents d
-                          WHERE d.collection = $1 AND d.withdrawn_at IS NULL GROUP BY 1) a) AS kinds,
+                          WHERE d.collection = ANY($1::text[]) AND d.withdrawn_at IS NULL GROUP BY 1) a) AS kinds,
                 coalesce(c.coverage, '[]'::jsonb) AS coverage,
                 coalesce(c.mirrored, 0)::bigint AS mirrored_files,
                 coalesce(c.files, 0)::bigint AS files
            FROM (SELECT count(*) AS total, min(issued_on) AS first, max(issued_on) AS newest,
                         max(first_seen_at) AS updated_at,
                         count(*) FILTER (WHERE NOT body_searchable) AS restricted_total
-                   FROM docs.documents WHERE collection = $1 AND withdrawn_at IS NULL) dd
+                   FROM docs.documents WHERE collection = ANY($1::text[]) AND withdrawn_at IS NULL) dd
            LEFT JOIN (
              SELECT jsonb_agg(jsonb_build_array(lang, jsonb_build_object(
                       'files', open_files, 'searchable', searchable, 'restricted_files', restricted_files))) AS coverage,
@@ -1465,10 +1809,10 @@ pub async fn meta(pool: &PgPool) -> CoreResult<GazetteMeta> {
                             count(*) FILTER (WHERE NOT d.body_searchable) AS restricted_files,
                             count(*) FILTER (WHERE f.mirror_verified_at IS NOT NULL) AS mirrored
                        FROM docs.files f JOIN docs.documents d USING (doc_id)
-                      WHERE f.status = 'ok' AND d.collection = $1 AND d.withdrawn_at IS NULL
+                      WHERE f.status = 'ok' AND d.collection = ANY($1::text[]) AND d.withdrawn_at IS NULL
                       GROUP BY f.lang) per_lang) c ON true",
     )
-    .bind(COLLECTION)
+    .bind(collections(types))
     .persistent(false)
     .fetch_one(pool)
     .await?;
@@ -1486,9 +1830,11 @@ pub async fn meta(pool: &PgPool) -> CoreResult<GazetteMeta> {
     };
     let mut kinds: Vec<KindMeta> = KINDS
         .iter()
+        .filter(|k| types.contains(&DocType::of_kind(k)))
         .map(|k| KindMeta {
             id: (*k).to_owned(),
             label: kind_label(k).to_owned(),
+            doc_type: DocType::of_kind(k).key().to_owned(),
             count: r
                 .kinds
                 .0
@@ -1501,6 +1847,8 @@ pub async fn meta(pool: &PgPool) -> CoreResult<GazetteMeta> {
         .collect();
     kinds.sort_by_key(|k| std::cmp::Reverse(k.count));
     Ok(GazetteMeta {
+        types_searched: types.iter().map(|t| t.key().to_owned()).collect(),
+        types: types_meta,
         total: r.total,
         from: r.first,
         newest: r.newest,
@@ -1677,15 +2025,122 @@ mod tests {
 
     #[test]
     fn only_the_private_kinds_are_title_only() {
-        for k in KINDS {
-            assert_eq!(
-                is_body_searchable(k),
-                !matches!(
-                    *k,
-                    "land_acquisition" | "land_title_settlement" | "designation_lists"
-                )
-            );
+        // the extraordinary gazettes: land and designation notices
+        for k in [
+            "land_acquisition",
+            "land_title_settlement",
+            "designation_lists",
+        ] {
+            assert!(!is_body_searchable(k), "{k}");
         }
+        for k in ["elections", "appointments", "regulations", "other"] {
+            assert!(is_body_searchable(k), "{k}");
+        }
+        // acts and bills are public law
+        assert!(is_body_searchable("act") && is_body_searchable("bill"));
+        // the weekly gazette: only General and the provincial councils are searchable
+        let open: Vec<&str> = KINDS
+            .iter()
+            .copied()
+            .filter(|k| k.starts_with("weekly_") && is_body_searchable(k))
+            .collect();
+        assert_eq!(open, ["weekly_general", "weekly_provincial"]);
+        // every title-only kind is a known kind, and nothing else is title-only
+        for k in TITLE_ONLY_KINDS {
+            assert!(KINDS.contains(k), "{k}");
+        }
+        for k in KINDS {
+            assert_eq!(is_body_searchable(k), !TITLE_ONLY_KINDS.contains(k), "{k}");
+        }
+    }
+
+    #[test]
+    fn a_weekly_section_starts_closed_unless_it_is_known_to_be_public() {
+        let kind = |id| weekly_section_kind(id);
+        assert_eq!(kind(1), "weekly_general");
+        assert_eq!(
+            (kind(2), kind(3)),
+            ("weekly_advertising", "weekly_advertising")
+        );
+        assert_eq!(kind(4), "weekly_trade_marks");
+        assert_eq!((kind(5), kind(6)), ("weekly_legal", "weekly_lands"));
+        assert_eq!((kind(7), kind(8)), ("weekly_provincial", "weekly_local"));
+        // a section id the table does not know (parts V and VI, a new one)
+        for id in [0, 9, 10, 11, 99, -1] {
+            assert_eq!(kind(id), "weekly_other");
+            assert!(!is_body_searchable(kind(id)));
+        }
+        for id in 1..=12 {
+            assert!(KINDS.contains(&kind(id)));
+            assert_eq!(DocType::of_kind(kind(id)), DocType::Weekly);
+        }
+    }
+
+    #[test]
+    fn types_are_parsed_and_default_to_the_extraordinary_gazettes() {
+        let t = |x: Option<&str>, k: &[&str]| parse_types(x, k).expect("valid");
+        assert_eq!(t(None, &[]), [DocType::Extraordinary]);
+        assert_eq!(t(Some(""), &[]), [DocType::Extraordinary]);
+        assert_eq!(t(Some("all"), &[]), DocType::ALL);
+        assert_eq!(
+            t(Some("bill, act,bill"), &[]),
+            [DocType::Act, DocType::Bill]
+        );
+        // kinds without a type: the types of those kinds
+        assert_eq!(
+            t(None, &["weekly_legal", "act"]),
+            [DocType::Weekly, DocType::Act]
+        );
+        assert_eq!(t(None, &["elections"]), [DocType::Extraordinary]);
+        // an explicit type wins over the kinds
+        assert_eq!(t(Some("bill"), &["act"]), [DocType::Bill]);
+        assert!(matches!(
+            parse_types(Some("laws"), &[]),
+            Err(CoreError::BadRequest(_))
+        ));
+        assert_eq!(
+            p(|x| x.doc_type = Some("weekly".into()))
+                .expect("valid")
+                .types,
+            [DocType::Weekly]
+        );
+        assert_eq!(p(|_| {}).expect("valid").types, [DocType::Extraordinary]);
+        for t in DocType::ALL {
+            assert_eq!(DocType::parse(t.key()), Some(t));
+            assert_eq!(DocType::of_collection(t.collection()), Some(t));
+        }
+    }
+
+    #[test]
+    fn act_and_bill_numbers_have_a_year() {
+        let n = parse_number("28/2026").expect("act");
+        assert_eq!(
+            (n.exact.as_deref(), n.sub.as_deref()),
+            (Some("28"), Some("2026"))
+        );
+        // leading zeros of the number are not significant: the site prints 092/2026
+        let n = parse_number("092/2026").expect("bill");
+        assert_eq!(
+            (n.exact.as_deref(), n.sub.as_deref()),
+            (Some("92"), Some("2026"))
+        );
+        // a four-digit sub number only follows a short number: a range of years is words
+        assert!(parse_number("2020-2024").is_none());
+        assert!(parse_number("2412/08").is_some());
+        let s = p(|x| x.q = Some("5/2026".into())).expect("valid");
+        assert!(s.q.is_none() && s.number.is_some());
+    }
+
+    #[test]
+    fn a_document_reference_is_an_id_or_an_extraordinary_gazette_number() {
+        let id = |r: &str| parse_doc_ref(r).map(|x| x.0);
+        assert_eq!(
+            id("gzw-2026-11-27-s1").as_deref(),
+            Some("gzw-2026-11-27-s1")
+        );
+        assert_eq!(id("ACT-2026-28").as_deref(), Some("act-2026-28"));
+        assert_eq!(id("bill-2026-092").as_deref(), Some("bill-2026-092"));
+        assert_eq!(id("2412/08").as_deref(), Some("gze-2412-08"));
     }
 
     #[test]

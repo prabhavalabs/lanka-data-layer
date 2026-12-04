@@ -7,11 +7,15 @@
 //! `registry/docs/kinds.yaml`.
 //!
 //! The kinds that carry private personal data (land acquisition, land title
-//! settlement, designation lists) are never searchable by body text: their
-//! documents get `body_searchable = false` and no excerpt, and a body safety
-//! net moves a gazette with a vague title into such a kind when its first
-//! characters say so. Everything is idempotent: a file is done when
-//! `excerpt_sha256 = text_sha256`, a document when `kind IS NOT NULL`.
+//! settlement, designation lists, and most sections of the weekly gazette)
+//! are never searchable by body text: their documents get
+//! `body_searchable = false` and no excerpt, and a body safety net moves an
+//! extraordinary gazette with a vague title into such a kind when its first
+//! characters say so. Acts, bills and the sections of the weekly gazette have
+//! the kind their listing fixed (13 §1.6): it is read back, never derived from
+//! the title, and the safety net does not apply to them (the text of an Act
+//! may well say "Land Acquisition"). Everything is idempotent: a file is done
+//! when `excerpt_sha256 = text_sha256`, a document when `kind IS NOT NULL`.
 //! `--all` recomputes everything (after the rules changed).
 
 use std::collections::BTreeMap;
@@ -51,6 +55,10 @@ struct KindSpec {
     key: String,
     label: String,
     body_searchable: bool,
+    /// The kind is fixed by the collection's listing (acts, bills, the sections
+    /// of the weekly gazette): it never matches a title and has no patterns.
+    #[serde(default)]
+    from_listing: bool,
     #[serde(default)]
     title: Vec<String>,
     #[serde(default)]
@@ -63,6 +71,8 @@ pub struct Kind {
     pub key: String,
     pub label: String,
     pub body_searchable: bool,
+    /// Fixed by the collection's listing, never derived from a title.
+    pub from_listing: bool,
     title: Vec<Regex>,
     body: Vec<Regex>,
 }
@@ -101,11 +111,17 @@ impl KindRules {
                 KINDS.join(", ")
             );
             ensure!(
-                k.body_searchable || !k.title.is_empty() || !k.body.is_empty(),
+                k.from_listing || k.body_searchable || !k.title.is_empty() || !k.body.is_empty(),
                 "kinds.yaml: {:?} has no pattern",
                 k.key
             );
+            ensure!(
+                !k.from_listing || (k.title.is_empty() && k.body.is_empty()),
+                "kinds.yaml: {:?} is fixed by the listing and takes no pattern",
+                k.key
+            );
             kinds.push(Kind {
+                from_listing: k.from_listing,
                 title: k.title.iter().map(|p| compile(p)).collect::<Result<_>>()?,
                 body: k.body.iter().map(|p| compile(p)).collect::<Result<_>>()?,
                 key: k.key,
@@ -146,6 +162,7 @@ impl KindRules {
         let t = collapse(title);
         self.kinds
             .iter()
+            .filter(|k| !k.from_listing)
             .find(|k| k.title.iter().any(|r| r.is_match(&t)))
             .unwrap_or_else(|| self.kinds.last().expect("checked: `other` exists"))
     }
@@ -156,7 +173,7 @@ impl KindRules {
     pub fn promote(&self, excerpt: &str) -> Option<&Kind> {
         self.kinds
             .iter()
-            .filter(|k| !k.body_searchable)
+            .filter(|k| !k.body_searchable && !k.from_listing)
             .find(|k| k.body.iter().any(|r| r.is_match(excerpt)))
     }
 
@@ -362,6 +379,8 @@ pub struct KindCount {
 struct DocRow {
     doc_id: String,
     title: String,
+    /// The kind stored by the listing (acts, bills, weekly sections).
+    kind: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -388,6 +407,18 @@ struct DocOutcome {
     reindex: Vec<(String, String)>,
 }
 
+/// The kind a document of a collection whose listing fixes the kind has: the
+/// collection's own (`act`, `bill`), else the one stored with the row, and a
+/// row without one (it should not exist) is a title-only weekly section.
+fn listed_kind<'a>(rules: &'a KindRules, cfg_kind: Option<&str>, stored: Option<&str>) -> &'a Kind {
+    cfg_kind
+        .or(stored)
+        .and_then(|k| rules.get(k))
+        .filter(|k| k.from_listing)
+        .or_else(|| rules.get("weekly_other"))
+        .expect("kinds.yaml has weekly_other (checked at load)")
+}
+
 async fn process(
     pool: &PgPool,
     store: &dyn BlobStore,
@@ -395,8 +426,12 @@ async fn process(
     index: &PlaceIndex,
     doc: &DocRow,
     all: bool,
+    listed: Option<&Option<String>>,
 ) -> Result<DocOutcome> {
-    let base = rules.classify(&doc.title);
+    let base = match listed {
+        Some(cfg_kind) => listed_kind(rules, cfg_kind.as_deref(), doc.kind.as_deref()),
+        None => rules.classify(&doc.title),
+    };
     let (places, place_codes) = gazette_places::render(&index.derive(&doc.title));
     let files: Vec<FileRow> = sqlx::query_as(
         "SELECT lang, text_sha256, excerpt_sha256, search_excerpt FROM docs.files
@@ -462,8 +497,10 @@ async fn process(
                 p.excerpt
             }
         };
-        // the safety net looks at the heading of every file, the new ones and the kept ones
-        if let Some(e) = &ex
+        // the safety net looks at the heading of every file, the new ones and the kept ones; a
+        // kind the listing fixed (an Act that is about land acquisition) is not moved
+        if listed.is_none()
+            && let Some(e) = &ex
             && let Some(k) = rules.promote(e)
         {
             out.kind.clone_from(&k.key);
@@ -540,8 +577,12 @@ pub async fn run(
     collection: &str,
     opts: &Options,
 ) -> Result<Report> {
+    let cfg = super::harvest::load_collection(pool, collection).await?.cfg;
+    // acts, bills and weekly sections: the listing fixed the kind (`Some(the collection's own kind)`)
+    let listed: Option<Option<String>> = cfg.kind_from_listing().then(|| cfg.kind.clone());
     let docs: Vec<DocRow> = sqlx::query_as(
-        "SELECT d.doc_id, coalesce(nullif(d.title ->> 'en', ''), d.title ->> 'si', d.title ->> 'ta', '') AS title
+        "SELECT d.doc_id, coalesce(nullif(d.title ->> 'en', ''), d.title ->> 'si', d.title ->> 'ta', '') AS title,
+                d.kind
            FROM docs.documents d
           WHERE d.collection = $1
             AND ($2 OR d.kind IS NULL OR d.place_codes IS NULL
@@ -565,9 +606,10 @@ pub async fn run(
         .await
         .context("loading the admin units")?;
     let index = &index;
+    let listed = &listed;
     let mut stream = futures::stream::iter(docs)
         .map(|d| async move {
-            let r = process(pool, store, rules, index, &d, all).await;
+            let r = process(pool, store, rules, index, &d, all, listed.as_ref()).await;
             (d, r)
         })
         .buffer_unordered(opts.concurrency.max(1));
@@ -776,6 +818,70 @@ mod tests {
     }
 
     #[test]
+    fn the_kinds_the_listing_fixes_never_match_a_title() {
+        let r = rules();
+        // an Act about land is public law: its title does not make it a land notice
+        for t in [
+            "Land Acquisition (Amendment)",
+            "Weekly Gazette of 27 November 2026 - Part III: Lands",
+            "Trusts (Amendment) - Bill",
+        ] {
+            let k = r.classify(t);
+            assert!(!k.from_listing, "{t}: {}", k.key);
+        }
+        for key in [
+            "act",
+            "bill",
+            "weekly_general",
+            "weekly_provincial",
+            "weekly_local",
+            "weekly_advertising",
+            "weekly_trade_marks",
+            "weekly_legal",
+            "weekly_lands",
+            "weekly_other",
+        ] {
+            let k = r.get(key).expect(key);
+            assert!(k.from_listing, "{key}");
+            assert_eq!(
+                k.body_searchable,
+                lanka_core::docs_search::is_body_searchable(key),
+                "{key}"
+            );
+        }
+        // and the body safety net does not reach them
+        assert!(
+            r.promote("An Act to amend the Land Acquisition Act")
+                .map(|k| k.from_listing)
+                != Some(true)
+        );
+        // a kind read back from the listing, never from the title; an unknown one is closed
+        assert_eq!(listed_kind(&r, Some("act"), None).key, "act");
+        assert_eq!(
+            listed_kind(&r, None, Some("weekly_general")).key,
+            "weekly_general"
+        );
+        assert_eq!(
+            listed_kind(&r, None, Some("weekly_legal")).key,
+            "weekly_legal"
+        );
+        assert_eq!(listed_kind(&r, None, None).key, "weekly_other");
+        assert_eq!(listed_kind(&r, None, Some("elections")).key, "weekly_other");
+        assert!(!listed_kind(&r, None, None).body_searchable);
+    }
+
+    #[test]
+    fn a_listing_kind_with_patterns_is_refused() {
+        let bad = RULES.replacen(
+            "key: weekly_legal\n    label: 'Weekly gazette: legal notices'\n    body_searchable: false\n    from_listing: true\n",
+            "key: weekly_legal\n    label: 'Weekly gazette: legal notices'\n    body_searchable: false\n    from_listing: true\n    title: ['probate']\n",
+            1,
+        );
+        assert_ne!(bad, RULES);
+        assert!(KindRules::from_yaml(&bad).is_err());
+    }
+
+    #[test]
     fn a_vague_title_is_promoted_by_the_heading() {
         let r = rules();
         assert_eq!(
@@ -792,11 +898,7 @@ mod tests {
 
     #[test]
     fn the_rules_file_cannot_relax_the_privacy_rule() {
-        for key in [
-            "land_acquisition",
-            "land_title_settlement",
-            "designation_lists",
-        ] {
+        for key in lanka_core::docs_search::TITLE_ONLY_KINDS {
             let from = format!("key: {key}\n");
             let at = RULES.find(&from).expect("kind") + from.len();
             let (head, tail) = RULES.split_at(at);

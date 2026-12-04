@@ -17,7 +17,8 @@ const file = (id: string, lang: FileLang, pages: number, bytes: number, host: 'g
   href: `/v2/documents/${id}/${lang}.pdf`,
 })
 
-type Row = Omit<Gazette, 'doc_id' | 'languages' | 'matched_in' | 'snippet' | 'cited_by' | 'withdrawn' | 'untitled' | 'kind_label' | 'restricted' | 'restricted_reason' | 'title' | 'places'> & {
+type Row = Omit<Gazette, 'type' | 'number' | 'doc_id' | 'languages' | 'matched_in' | 'snippet' | 'cited_by' | 'withdrawn' | 'untitled' | 'kind_label' | 'restricted' | 'restricted_reason' | 'title' | 'places'> & {
+  number: string
   title: string
   places?: Gazette['places']
   body?: string
@@ -53,6 +54,7 @@ const DATA: Gazette[] = ROWS.map((r): Gazette => {
   const restricted = r.kind === 'land_acquisition' || r.kind === 'land_title_settlement'
   return {
     doc_id: id,
+    type: 'extraordinary',
     number: r.number,
     issued_on: r.issued_on,
     title: { en: r.title || r.number, si: null, ta: null },
@@ -90,7 +92,9 @@ const search = async (p: Record<string, string | number | undefined>): Promise<S
   const kinds = p.kind ? String(p.kind).split(',') : []
   const place = norm(String(p.place ?? ''))
   let rows = DATA.filter((g) => {
-    if (no && !g.number.includes(no) && g.doc_id !== no) return false
+    if (no && !g.number?.includes(no) && g.doc_id !== no) return false
+    // the sample holds extraordinary gazettes only
+    if (p.type && p.type !== 'all' && p.type !== 'extraordinary') return false
     if (p.from && g.issued_on < String(p.from)) return false
     if (p.to && g.issued_on > String(p.to)) return false
     if (kinds.length && !kinds.includes(g.kind)) return false
@@ -129,12 +133,19 @@ const search = async (p: Record<string, string | number | undefined>): Promise<S
     pages_capped: false,
     page_size: limit,
     next_cursor: offset + limit < rows.length ? `m${offset + limit}` : null,
-    facets: { kind: count('kind'), year: [...new Set(rows.map((g) => Number(g.issued_on.slice(0, 4))))].map((id) => ({ id, count: rows.filter((g) => g.issued_on.startsWith(String(id))).length })), language: [] },
+    facets: { kind: count('kind'), year: [...new Set(rows.map((g) => Number(g.issued_on.slice(0, 4))))].map((id) => ({ id, count: rows.filter((g) => g.issued_on.startsWith(String(id))).length })), language: [], type: rows.length ? [{ id: 'extraordinary', count: rows.length }] : [] },
     place: null,
   }
 }
 
 const meta = (): GazetteMeta => ({
+  types_searched: ['extraordinary'],
+  types: [
+    { id: 'extraordinary', count: 39576, newest: '2026-12-03', from: '2010-01-01' },
+    { id: 'weekly', count: 0, newest: null, from: null },
+    { id: 'act', count: 0, newest: null, from: null },
+    { id: 'bill', count: 0, newest: null, from: null },
+  ],
   total: 39576,
   from: '2010-01-01',
   newest: '2026-12-03',

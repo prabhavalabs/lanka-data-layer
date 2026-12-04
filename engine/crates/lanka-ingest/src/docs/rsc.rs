@@ -8,15 +8,22 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-/// One gazette as the site lists it.
+/// One gazette (or act, or bill) as the site lists it.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RawRecord {
     pub id: String,
-    #[serde(deserialize_with = "text_or_number")]
+    // acts and bills list the same fields as `actNo`/`billNo` (number), `actSubNo`/`billSubNo`
+    // (the year) and `actNoText`/`billNoText` (`28/2026`)
+    #[serde(deserialize_with = "text_or_number", alias = "actNo", alias = "billNo")]
     pub gazette_no: Option<String>,
-    #[serde(deserialize_with = "text_or_number")]
+    #[serde(
+        deserialize_with = "text_or_number",
+        alias = "actSubNo",
+        alias = "billSubNo"
+    )]
     pub gazette_sub_no: Option<String>,
+    #[serde(alias = "actNoText", alias = "billNoText")]
     pub gazette_no_text: Option<String>,
     /// `2026-11-16T00:00:00.000Z`
     pub date: Option<String>,
@@ -45,10 +52,23 @@ pub struct RawContent {
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Pagination {
+    #[serde(deserialize_with = "int_or_text")]
     pub total: Option<i64>,
+    // the acts and bills listings send `page` and `limit` as text (`"1"`, `"200"`)
+    #[serde(deserialize_with = "int_or_text")]
     pub page: Option<i64>,
+    #[serde(deserialize_with = "int_or_text")]
     pub limit: Option<i64>,
+    #[serde(deserialize_with = "int_or_text")]
     pub total_pages: Option<i64>,
+}
+
+fn int_or_text<'de, D: Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
+    Ok(match Option::<Value>::deserialize(d)? {
+        Some(Value::Number(n)) => n.as_i64(),
+        Some(Value::String(s)) => s.trim().parse().ok(),
+        _ => None,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -75,7 +95,7 @@ fn text_or_number<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::
 
 /// One row of an RSC payload.
 #[derive(Debug, Clone, PartialEq)]
-enum Row {
+pub(super) enum Row {
     /// `<id>:<json>\n`
     Json(Value),
     /// `<id>:T<hex byte length>,<text>`: a long string sent on its own,
@@ -86,7 +106,7 @@ enum Row {
 
 /// Split an RSC payload into rows. Lines that are not `<id>:…` (an HTML
 /// error page, "Server action not found.") are skipped.
-fn rows(body: &[u8]) -> Vec<(String, Row)> {
+pub(super) fn rows(body: &[u8]) -> Vec<(String, Row)> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < body.len() {
@@ -233,6 +253,34 @@ mod tests {
         );
         assert!(r.keywords_english.is_none());
         assert_eq!(page.records[0].contents.len(), 1);
+    }
+
+    /// The acts and bills listings use `actNo*` / `billNo*` names and send the
+    /// page and the limit as text (live site, 2026-12-04).
+    #[test]
+    fn acts_and_bills_are_listed_in_the_same_shape() {
+        let acts = parse_listing(include_str!("../../tests/fixtures/docs/acts_p1.txt"))
+            .expect("parse")
+            .expect("a data frame");
+        assert_eq!(acts.records.len(), 3);
+        assert_eq!(acts.pagination.total, Some(1741));
+        assert_eq!(acts.pagination.page, Some(1));
+        assert_eq!(acts.pagination.limit, Some(3));
+        let a = &acts.records[0];
+        assert_eq!(a.gazette_no.as_deref(), Some("28"));
+        assert_eq!(a.gazette_sub_no.as_deref(), Some("2026"));
+        assert_eq!(a.gazette_no_text.as_deref(), Some("28/2026"));
+        assert_eq!(a.description_english.as_deref(), Some("Trusts (Amendment)"));
+        assert_eq!(a.contents.len(), 3);
+        let bills = parse_listing(include_str!("../../tests/fixtures/docs/bills_p1.txt"))
+            .expect("parse")
+            .expect("a data frame");
+        assert_eq!(
+            bills.records[0].gazette_no_text.as_deref(),
+            Some("092/2026")
+        );
+        assert_eq!(bills.records[0].gazette_no.as_deref(), Some("92"));
+        assert_eq!(bills.pagination.total, Some(1527));
     }
 
     #[test]

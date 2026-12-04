@@ -2,13 +2,15 @@ import { useTranslation } from 'react-i18next'
 import type { Gazette } from '@/api/gazettes'
 import { Badge } from '@/components/ui/badge'
 import { intlLocale } from '@/i18n'
-import { L, useLocalizedText } from '@/i18n/localized'
+import { useLocalizedText } from '@/i18n/localized'
 import { fmtDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { FileLinks } from './FileLinks'
 import { useKindLabel } from './kinds'
 import { WhyButton } from './PrivacyNote'
 import { Snippet } from './Snippet'
+import { useTypeName } from './TypeTabs'
+import { DocTitle, useDocTitle } from './titles'
 
 const weekday = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString(intlLocale(), { weekday: 'short', timeZone: 'UTC' })
 
@@ -28,12 +30,17 @@ export type RowProps = {
   onOpen: (docId: string) => void
   /** a heading above the row (the exact-number hit) */
   lead?: string
+  /** name the type (a search over every type: an extraordinary gazette is told apart from an Act); the other types always are */
+  showType?: boolean
   className?: string
 }
 
-export function ResultRow({ g, words, isNew, onOpen, lead, className }: RowProps) {
+export function ResultRow({ g, words, isNew, onOpen, lead, showType, className }: RowProps) {
   const { t } = useTranslation('gazettes')
   const kindLabel = useKindLabel()
+  const typeName = useTypeName()
+  const docTitle = useDocTitle()
+  const name = g.number ?? docTitle(g) ?? g.title.en ?? g.doc_id
   const text = useLocalizedText()
   const sp = snippetPage(g)
   const places = g.places.map((p) => text({ en: p.name, si: p.name_si, ta: p.name_ta }))
@@ -54,7 +61,7 @@ export function ResultRow({ g, words, isNew, onOpen, lead, className }: RowProps
                   {t('row.untitled', { number: g.number })} <span className="font-normal text-ink2">{t('row.untitledNote')}</span>
                 </>
               ) : (
-                <L v={g.title} />
+                <DocTitle g={g} />
               )}
             </button>
             {isNew && (
@@ -105,10 +112,12 @@ export function ResultRow({ g, words, isNew, onOpen, lead, className }: RowProps
         </div>
 
         <div className="flex flex-wrap items-center gap-2 md:flex-col md:items-end md:gap-1.5 md:text-right">
-          <span className="t-num inline-flex items-center gap-1.5 font-mono text-[13px] font-medium text-ink">{g.number}</span>
-          <Badge variant="outline">{kindLabel(g.kind, g.kind_label)}</Badge>
+          {g.number && <span className="t-num inline-flex items-center gap-1.5 font-mono text-[13px] font-medium text-ink">{g.number}</span>}
+          {(showType || g.type !== 'extraordinary') && <Badge variant="brand">{typeName(g.type)}</Badge>}
+          {/* an Act and a Bill have one kind, which the type badge already says */}
+          {g.type !== 'act' && g.type !== 'bill' && <Badge variant="outline">{kindLabel(g.kind, g.kind_label)}</Badge>}
           {g.restricted && <Badge variant="neutral">{t('row.titleOnlyBadge')}</Badge>}
-          <button type="button" onClick={() => onOpen(g.doc_id)} className="pressable inline-flex min-h-11 items-center rounded-md px-2 text-[13px] text-brand-ink hover:underline sm:min-h-8 md:mt-1" aria-label={t('row.detailsFor', { number: g.number })}>
+          <button type="button" onClick={() => onOpen(g.doc_id)} className="pressable inline-flex min-h-11 items-center rounded-md px-2 text-[13px] text-brand-ink hover:underline sm:min-h-8 md:mt-1" aria-label={t('row.detailsFor', { name })}>
             {t('row.details')}
           </button>
         </div>

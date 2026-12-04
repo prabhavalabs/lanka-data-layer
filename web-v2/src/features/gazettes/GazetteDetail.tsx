@@ -5,13 +5,15 @@ import { FILE_LANGS, type Gazette, type GazetteFileFull, type GazetteFull, useGa
 import { SampleMark } from '@/components/common/bits'
 import { Badge } from '@/components/ui/badge'
 import { DetailModal } from '@/components/ui/dialog'
-import { L, useLocalizedText } from '@/i18n/localized'
+import { useLocalizedText } from '@/i18n/localized'
 import { fmtDate } from '@/lib/format'
 import { useCopy, useLast } from '@/lib/hooks'
 import { CORRECTION_URL, GOVERNMENT_PRINTER_URL } from '@/lib/legal'
 import { FileLinks, NATIVE, useSize } from './FileLinks'
 import { useKindLabel } from './kinds'
 import { WhyButton } from './PrivacyNote'
+import { useTypeName } from './TypeTabs'
+import { DocTitle } from './titles'
 
 const shortSha = (h: string) => ({ head: h.slice(0, 10), tail: h.slice(-6) })
 
@@ -94,10 +96,36 @@ function Facts({ g }: { g: GazetteFull }) {
   )
 }
 
-/** The gazette opened from a result (`?doc=`): its facts and its files. No text viewer: the PDF opens elsewhere. */
-export function GazetteDetail({ docId, known, onClose }: { docId: string; known?: Gazette; onClose: () => void }) {
+/** The Bill an Act came from and the Act a Bill became: matched by title and date, so each says so and opens the other. */
+function Related({ g, onOpen }: { g: GazetteFull; onOpen: (docId: string) => void }) {
+  const { t } = useTranslation('gazettes')
+  const links = (g.related ?? []).filter((r) => (r.rel === 'bill' || r.rel === 'act') && r.doc_id)
+  if (links.length === 0) return null
+  return (
+    <section aria-labelledby="gz-detail-related">
+      <h3 id="gz-detail-related" className="t-label mb-2">
+        {t('detail.related')}
+      </h3>
+      <ul className="space-y-1.5 text-[13.5px]">
+        {links.map((r) => (
+          <li key={r.doc_id}>
+            <span className="text-ink3">{r.rel === 'bill' ? t('detail.relatedBill') : t('detail.relatedAct')}</span>{' '}
+            <button type="button" onClick={() => onOpen(r.doc_id!)} className="link-draw pressable text-left text-ink">
+              {r.label || r.doc_id}
+            </button>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2 text-[12.5px] leading-relaxed text-ink3">{t('detail.relatedNote')}</p>
+    </section>
+  )
+}
+
+/** The document opened from a result (`?doc=`): its facts and its files. No text viewer: the PDF opens elsewhere. */
+export function GazetteDetail({ docId, known, onClose, onOpen }: { docId: string; known?: Gazette; onClose: () => void; onOpen: (docId: string) => void }) {
   const { t } = useTranslation('gazettes')
   const kindLabel = useKindLabel()
+  const typeName = useTypeName()
   const text = useLocalizedText()
   // the gazette stays on screen while the modal fades out
   const id = useLast(docId) ?? ''
@@ -113,7 +141,7 @@ export function GazetteDetail({ docId, known, onClose }: { docId: string; known?
       open={!!docId}
       onOpenChange={(o) => !o && onClose()}
       size="lg"
-      title={g ? g.untitled ? t('row.untitled', { number: g.number }) : <L v={g.title} /> : missing ? t('detail.missing', { id }) : t('detail.loading')}
+      title={g ? g.untitled ? t('row.untitled', { number: g.number }) : <DocTitle g={g} /> : missing ? t('detail.missing', { id }) : t('detail.loading')}
       description={t('detail.description')}
       bodyClassName="space-y-5 pt-1"
       footer={
@@ -139,8 +167,16 @@ export function GazetteDetail({ docId, known, onClose }: { docId: string; known?
       {g && (
         <>
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-5 gap-y-2.5 text-[13.5px]">
-            <dt className="text-ink3">{t('detail.number')}</dt>
-            <dd className="t-num font-mono font-medium text-ink">{g.number}</dd>
+            <dt className="text-ink3">{t('detail.type')}</dt>
+            <dd>
+              <Badge variant="brand">{typeName(g.type)}</Badge>
+            </dd>
+            {g.number && (
+              <>
+                <dt className="text-ink3">{t('detail.number')}</dt>
+                <dd className="t-num font-mono font-medium text-ink">{g.number}</dd>
+              </>
+            )}
             <dt className="text-ink3">{t('detail.issued')}</dt>
             <dd className="t-num text-ink">{fmtDate(g.issued_on, 'long')}</dd>
             <dt className="text-ink3">{t('detail.kind')}</dt>
@@ -161,6 +197,7 @@ export function GazetteDetail({ docId, known, onClose }: { docId: string; known?
               {t('detail.restricted')} <WhyButton />
             </p>
           )}
+          {full && <Related g={full} onOpen={onOpen} />}
           <section aria-labelledby="gz-detail-files">
             <h3 id="gz-detail-files" className="t-label mb-2">
               {t('detail.files')}

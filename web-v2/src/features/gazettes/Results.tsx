@@ -58,12 +58,18 @@ export function Results({ s, query, meta, isNew, seen, chips, onOpen, onFollow }
   const heading = useMemo(() => {
     if (!first) return ''
     const n = fmtInt(first.total)
+    // "gazettes" for the gazettes, "documents" once Acts and Bills are in the search (the `context` picks `results.*_doc`)
+    // i18n-used: gazettes:results.about_doc
+    // i18n-used: gazettes:results.words_doc
+    // i18n-used: gazettes:results.number_doc
+    // i18n-used: gazettes:results.filtered_doc
+    const context = s.search.type === 'extraordinary' || s.search.type === 'weekly' ? undefined : 'doc'
     if (!s.searching) return t('results.newest')
-    if (first.total_is_estimate) return t('results.about', { count: first.total, n })
-    if (words) return t('results.words', { count: first.total, n, q: s.search.q.trim() })
-    if (s.search.no) return t('results.number', { count: first.total, n, no: s.search.no })
-    return t('results.filtered', { count: first.total, n })
-  }, [first, s.searching, s.search.q, s.search.no, words, t])
+    if (first.total_is_estimate) return t('results.about', { count: first.total, n, context })
+    if (words) return t('results.words', { count: first.total, n, q: s.search.q.trim(), context })
+    if (s.search.no) return t('results.number', { count: first.total, n, no: s.search.no, context })
+    return t('results.filtered', { count: first.total, n, context })
+  }, [first, s.searching, s.search.q, s.search.no, s.search.type, words, t])
 
   /* ---------- the non-result states ---------- */
   if (s.invertedDates) return <StateBox title={t('date.inverted')} tone="bad" />
@@ -200,16 +206,23 @@ export function Results({ s, query, meta, isNew, seen, chips, onOpen, onFollow }
                   </span>
                 </li>
               )}
-              <li>{t('empty.land')}</li>
-              <li>{t('empty.notHere')}</li>
+              {s.search.type === 'extraordinary' && <li>{t('empty.land')}</li>}
+              {s.search.type !== 'all' && (
+                <li>
+                  {t('empty.notHere')}{' '}
+                  <button type="button" onClick={() => s.set({ type: 'all', kind: [] }, { push: true })} className="link-draw pressable text-ink">
+                    {t('empty.allTypes')}
+                  </button>
+                </li>
+              )}
             </ul>
           )}
         </div>
       ) : (
         <ol className="mt-4">
-          {first.exact && <ResultRow g={first.exact} words={words} isNew={isNew(first.exact.issued_on)} onOpen={onOpen} lead={t('results.exact', { number: first.exact.number })} className="border-t-0 pt-3" />}
+          {first.exact && <ResultRow g={first.exact} words={words} isNew={isNew(first.exact.issued_on)} onOpen={onOpen} showType={s.search.type === 'all'} lead={t('results.exact', { number: first.exact.number ?? '' })} className="border-t-0 pt-3" />}
           {items.map((g) => (
-            <ResultRow key={g.doc_id} g={g} words={words} isNew={isNew(g.issued_on)} onOpen={onOpen} />
+            <ResultRow key={g.doc_id} g={g} words={words} showType={s.search.type === 'all'} isNew={isNew(g.issued_on)} onOpen={onOpen} />
           ))}
         </ol>
       )}

@@ -339,7 +339,7 @@ This resets the checkout to that commit, pulls `ghcr.io/prabhavalabs/lanka*:<12-
 
 ### 9.7 The archive token
 
-The daily `maintenance` job (harvest, text, mirror to GitHub, optional prune) runs only while `LANKA_ARCHIVE_GITHUB_TOKEN` is set. The worker image carries `git` and `gh` for it, and commits to the archive clone under `/store/archive-gazettes` as `Lanka Data Layer archive`. The token needs write access to `lanka-data-layer/archive-gazettes` and nothing else.
+The daily `maintenance` job (harvest, text, mirror to GitHub, optional prune) runs only while `LANKA_ARCHIVE_GITHUB_TOKEN` is set. The worker image carries `git` and `gh` for it, and commits to the archive clone under `/store/archive-gazettes` as `Lanka Data Layer archive`. The token needs write access to `lanka-data-layer/archive-gazettes` and nothing else, plus one repository for each extra collection named in `LANKA_ARCHIVE_EXTRA` (weekly gazettes, acts, bills; 13 §1.6).
 
 ```bash
 infra/v2/set-archive-token.sh          # prompts, hidden; stores it in /etc/lanka/v2.env; recreates the worker
