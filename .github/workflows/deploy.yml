@@ -24,11 +24,41 @@ jobs:
         run: pnpm -r test
       - name: Build npm packages
         run: pnpm --filter ./packages/admin --filter ./packages/postal --filter ./packages/electoral --filter ./packages/census run build
-      - name: Build web bundle
+      - name: Build web bundle (v1)
         run: pnpm --filter @lanka-data-layer/web run build
+      # web-v2 replaces the v1 site at the main domain: type-check, then the
+      # production build (it runs scripts/build-credits.mjs first).
+      - name: Lint web-v2
+        run: pnpm --filter @lanka-data-layer/web-v2 run lint
+      - name: Build web-v2
+        run: pnpm --filter @lanka-data-layer/web-v2 run build
+
+  # The engine is compiled on the server at deploy time, so a broken build
+  # must be caught here. Format and clippy (-D warnings) cover the whole
+  # workspace without a database; the cargo cache keeps it to a couple of
+  # minutes after the first run. The test suite is NOT run here: it needs
+  # Postgres and is slower; the deploy compiles the release binary anyway.
+  engine:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust (the version the Dockerfile builds with)
+        run: |
+          rustup toolchain install 1.94 --profile minimal --component rustfmt,clippy
+          rustup default 1.94
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   deploy:
-    needs: test
+    needs: [test, engine]
     runs-on: ubuntu-latest
     environment: production
     steps:
@@ -41,6 +71,17 @@ jobs:
           printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
           ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts 2>/dev/null
-          ssh -i ~/.ssh/deploy_key "root@$DEPLOY_HOST" 'bash /opt/lanka-data-layer/infra/deploy.sh main'
-      - name: Verify public health
+          # the first v2 deploy compiles the engine on the server: allow time,
+          # and keep the connection alive through the silent stretches
+          ssh -i ~/.ssh/deploy_key -o ServerAliveInterval=30 -o ServerAliveCountMax=120 \
+            "root@$DEPLOY_HOST" 'bash /opt/lanka-data-layer/infra/deploy.sh main'
+      - name: Verify public health (v1)
         run: curl -fsS --retry 10 --retry-delay 3 https://lanka-data-layer.prabhavalabs.com/v1/health
+      # Set the repository variable V2_ENABLED=true once the vhost has been
+      # swapped (07-operations.md section 9). Before that /v2/ is not routed
+      # to the engine, so there is nothing to check.
+      - name: Verify public health (v2)
+        if: vars.V2_ENABLED == 'true'
+        run: |
+          curl -fsS --retry 10 --retry-delay 3 https://lanka-data-layer.prabhavalabs.com/v2/health | tee /dev/stderr | grep -Eq '"status" *: *"ok"'
+          curl -fsS https://lanka-data-layer.prabhavalabs.com/ | grep -q '<div id="root">'

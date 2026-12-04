@@ -2,7 +2,7 @@
 
 ## 1. Deployment topology
 
-One host, Docker Compose, every port on `127.0.0.1`, host nginx + certbot as the only public listener. **No Cloudflare**: DNS points straight at the VPS; TLS terminates in nginx; DDoS posture is rate limits + cache + Hetzner's network-level protection.
+One host, Docker Compose, every port on `127.0.0.1`, host nginx + certbot as the only public listener. Cloudflare (orange cloud) sits in front of the production host; TLS terminates in nginx (certbot); the real client address comes from `CF-Connecting-IP`; DDoS posture is Cloudflare + rate limits + cache. The production specifics, including the memory budget on the shared host, are in [section 9](#9-production-runbook-the-shared-vps).
 
 ```yaml
 # infra/v2/docker-compose.yml (target shape; `db` exists today)
@@ -216,3 +216,139 @@ Branching and commits follow the repository rules (base `develop`, `main` = prod
 | Fork test | build a release for a toy second country profile (`country/zz-test/`: 3 levels, 20 units, a 0.01° grid, two datasets) in CI — proves no `LK` assumptions leak into the engine | `engine/tests/fork/` |
 | Load | `oha` scenarios against a fixture release | `bench` workflow |
 | Security | fuzz targets (`cargo fuzz`) for the period parser, dims parser, locator parser, connector-spec selectors and the PMTiles reader; a corpus of malformed PDFs/XLSX/zips through the sandbox asserting clean failure within limits | `engine/fuzz/` |
+
+## 9. Production runbook (the shared VPS)
+
+The v2 stack runs on the Hetzner VPS it shares with about 20 other projects (15 GB RAM, 8 vCPU, about 55 GB of free disk, Ubuntu 24.04, host nginx, Cloudflare in front). Everything below is written for that: small memory limits, ports on `127.0.0.1` only, nothing installed on the host beyond files in `/etc/nginx` and `/etc/lanka`.
+
+### 9.1 What lives where
+
+| Thing | Where |
+|---|---|
+| Checkout (deploys reset it to `origin/main`) | `/opt/lanka-data-layer` |
+| v1 API container, static v1 bundle | `127.0.0.1:8600`, `web-dist/` (v1 stays reachable at `/v1/`) |
+| v2 web app (static) | `/opt/lanka-data-layer/web-v2-dist`, served at `/` |
+| v2 engine, blue / green | `127.0.0.1:8601` / `:8611`; the active colour is in `/etc/lanka/serve-colour` |
+| Database (PostGIS 18) | container `lanka-v2-db`, `127.0.0.1:55432`, volume `lanka_v2_pgdata` |
+| Secrets and settings | `/etc/lanka/v2.env` (root, 0600) |
+| Blob store (no gazette PDFs) | `/srv/lanka/store` (uid 10001) |
+| Images | `lanka:<sha>`, `lanka-worker:<sha>`, `lanka-tools:<sha>`; the newest 3 of each are kept |
+| nginx pieces | `conf.d/lanka-v2-http.conf`, `snippets/lanka-v2-{headers,locations,csp}.conf`, `lanka-v2-upstream.conf`, proxy cache `/var/cache/nginx/lanka-v2` (2 GB cap) |
+
+The public vhost (`infra/v2/nginx/lanka-data-layer.vhost.conf`) serves the v2 web app at `/`, the engine at `/v2/`, `/app/`, `/dl/` and `/mcp`, and the v1 API at `/v1/` and `/v1/tiles/` unchanged. `/v2/`, `/app/`, `/dl/` and `/mcp` answer with `X-Robots-Tag: noindex, nofollow` (the privacy page promises it). The page carries a Content-Security-Policy that allows only its own origin, the OpenFreeMap tile host and WebAssembly; the hash of the one inline script is computed from the built `index.html` on every deploy (`infra/v2/nginx/csp.mjs`).
+
+### 9.2 Memory budget
+
+Hard container limits (`infra/v2/docker-compose.prod.yml`); typical use is far below them.
+
+| Container | Limit | Notes |
+|---|---|---|
+| `db` | 3 GB, 4 CPUs | `shared_buffers` 1 GB, `effective_cache_size` 3 GB, `maintenance_work_mem` 256 MB, `work_mem` 16 MB, 60 connections (`postgres/postgresql.prod.conf`, loaded last through `include_if_exists`) |
+| `serve` / `serve-green` | 768 MB, 2 CPUs each | two run for the minute a switch overlaps |
+| `worker` | 2 GB, 3 CPUs | `LANKA_WORKER_SLOTS=2` |
+| `tools` | 1.5 GB, 2 CPUs | no network |
+
+Worst case 7.3 GB (8.1 GB during a switch); typically 2 to 3 GB resident plus page cache. The first image build compiles the engine on the host (`CARGO_BUILD_JOBS=3`, a few GB of RAM for the final link) and is the one heavy moment.
+
+### 9.3 First deploy
+
+On the Mac, with the local database up:
+
+1. Finish the gazette mirror (`lanka docs mirror`) so the PDFs are on GitHub. Anything not verified there is not copied to the server (`sync-store.sh` prints how many).
+2. `infra/v2/backup.sh pg`, then copy the newest dump and its checksum: `rsync -avP /Volumes/externalSSD/lanka-data/backups/pg/<ts>.dump{,.sha256} vps:/root/`.
+3. `infra/v2/sync-store.sh --dry-run`, then `infra/v2/sync-store.sh` (about 7.4 GB; `--lean` about 5.7 GB).
+
+On the server, as root, once this change is merged (the merge itself deploys v1 as before and publishes `web-v2-dist`; v2 is skipped while `/etc/lanka/v2.env` is missing):
+
+```bash
+cd /opt/lanka-data-layer && git fetch origin && git reset --hard origin/main
+infra/v2/bootstrap.sh --dump /root/<ts>.dump     # env, store dir, db, migrate, restore, migrate
+bash infra/deploy.sh main                         # nginx files, images, migrate, blue/green, worker
+infra/v2/compose.sh ps                            # db, serve or serve-green, worker, tools all healthy
+curl -fsS http://127.0.0.1:8611/v2/health         # green is the first colour; 8601 on the next deploy
+```
+
+Then swap the vhost (9.4), set the repository variable `V2_ENABLED=true` (the workflow then also checks `/v2/health` and the shell), and add the archive token (9.7).
+
+### 9.4 Swapping the live vhost
+
+The TLS lines in the template are copied from the live file and certbot keeps managing them. Do this only after the first deploy has installed the nginx pieces.
+
+```bash
+cd /opt/lanka-data-layer
+V=/etc/nginx/sites-available/lanka-data-layer
+BAK=/root/lanka-data-layer.vhost.$(date -u +%Y%m%dT%H%M%SZ).bak
+cp -p "$V" "$BAK"                                   # 1. back up the live vhost
+# 2. the certbot lines must be identical (no output = identical)
+diff <(grep -E '^\s+(listen|ssl_|include|return).*Certbot' "$V") \
+     <(grep -E '^\s+(listen|ssl_|include|return).*Certbot' infra/v2/nginx/lanka-data-layer.vhost.conf)
+install -m 0644 infra/v2/nginx/lanka-data-layer.vhost.conf "$V"   # 3. swap
+nginx -t && systemctl reload nginx                  # 4. test, then reload (nginx -t failing changes nothing live)
+curl -fsS https://lanka-data-layer.prabhavalabs.com/v1/health && \
+curl -fsS https://lanka-data-layer.prabhavalabs.com/v2/health && \
+curl -fsSI https://lanka-data-layer.prabhavalabs.com/ | grep -i content-security-policy
+```
+
+If `nginx -t` fails, restore at once; nothing has been reloaded yet:
+
+```bash
+cp -p "$BAK" "$V" && nginx -t && systemctl reload nginx     # rollback
+```
+
+The same command rolls back a swap that loaded but misbehaves; v1 keeps working through either. Cloudflare is in front (orange cloud): purge its cache for `/` after the swap if the old site still shows. `certbot renew --dry-run` confirms certbot still manages the file.
+
+### 9.5 Routine deploys
+
+Every merge to `main` runs `.github/workflows/deploy.yml`: web tests and builds, web-v2 lint and build, `cargo fmt --check` and clippy for the engine (the engine's tests need Postgres and are not run there), then `infra/deploy.sh main` over SSH. The script:
+
+1. resets the checkout to `origin/main`;
+2. builds both web bundles in a throwaway node container and publishes `web-dist/` and `web-v2-dist/`;
+3. rebuilds the v1 API and checks `/v1/health`;
+4. when `/etc/lanka/v2.env` exists: installs the nginx pieces (reloading nginx only after `nginx -t` passes, restoring the old files if it fails), builds `lanka`, `lanka-worker` and `lanka-tools` tagged with the commit (BuildKit cache; an existing tag is reused), then `infra/v2/deploy.sh local`: database up, `lanka db migrate`, new colour started and health-checked, nginx upstream switched, old colour stopped, tools and worker recreated (the worker re-queues what it was running);
+5. keeps the newest 3 images of each repository.
+
+Without the env file the v2 steps are skipped and the deploy is the v1 deploy it always was.
+
+### 9.6 Rollback
+
+Migrations are forward-only and compatible with the previous binary for one release, so a rollback is a redeploy of an earlier commit. The images of the last three deploys are still on the host, so it takes about a minute:
+
+```bash
+cd /opt/lanka-data-layer && bash infra/deploy.sh <sha>     # short or full sha of the commit to return to
+```
+
+This resets the checkout to that commit, rebuilds the web bundles from it and does the blue/green switch to the images already tagged with that sha. The next merge to `main` deploys `main` again. Only the vhost is not part of this (9.4 has its own rollback). A database that must go back is a restore (section 6), not a deploy.
+
+### 9.7 The archive token
+
+The daily `maintenance` job (harvest, text, mirror to GitHub, optional prune) runs only while `LANKA_ARCHIVE_GITHUB_TOKEN` is set. The worker image carries `git` and `gh` for it, and commits to the archive clone under `/store/archive-gazettes` as `Lanka Data Layer archive`. The token needs write access to `lanka-data-layer/archive-gazettes` and nothing else.
+
+```bash
+infra/v2/set-archive-token.sh          # prompts, hidden; stores it in /etc/lanka/v2.env; recreates the worker
+infra/v2/set-archive-token.sh --clear  # job off again
+```
+
+`LANKA_ARCHIVE_AUTOPRUNE=1` in the env file (then `infra/v2/compose.sh up -d worker`) deletes a PDF's local copy once GitHub has verified it; the server therefore never accumulates the PDFs. `LANKA_ARCHIVE_AT` (UTC, default 01:30) moves the run. The job's result is in `/v2/status` and the worker log.
+
+### 9.8 Logs and status
+
+| What | How |
+|---|---|
+| Engine, worker, tools | JSON on stdout: `infra/v2/compose.sh logs -f --tail 200 serve serve-green worker tools` (Docker json-file, 20 MB x 5 per container) |
+| Database | `docker logs lanka-v2-db` (slow queries over 250 ms, checkpoints, autovacuum) |
+| nginx | `/var/log/nginx/access.log` and `error.log` (the host's, shared) |
+| Deploy | the GitHub Actions run log; nothing is kept on the host |
+| Platform state | `curl -s http://127.0.0.1:8601/v2/status` (or `:8611`), the endpoint the owner's monitor polls |
+
+### 9.9 Files
+
+| File | Purpose |
+|---|---|
+| `infra/deploy.sh` | the whole deploy (v1 and v2) |
+| `infra/v2/deploy.sh` | blue/green switch for v2 only (`local` uses images built on the host) |
+| `infra/v2/compose.sh` | `docker compose` with the right files and env file |
+| `infra/v2/bootstrap.sh` | one-time server preparation, with an optional dump restore |
+| `infra/v2/sync-store.sh` | Mac to server copy of the part of the store the server needs |
+| `infra/v2/set-archive-token.sh` | archive job on or off |
+| `infra/v2/docker-compose.prod.yml`, `postgres/postgresql.prod.conf` | memory and CPU limits, small PostgreSQL |
+| `infra/v2/nginx/` | vhost, http-level config, locations, headers, CSP generator, and the nginx tests (`test/run.sh`, `test/vhost.sh`) |

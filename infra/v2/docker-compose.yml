@@ -14,6 +14,9 @@
 #   serve-green  the blue/green twin used by infra/v2/deploy.sh (profile green)
 #   worker       `lanka worker` as lanka_ingest: scheduler tick + job executor
 #
+# Production on the shared VPS adds docker-compose.prod.yml (memory and CPU
+# limits, a smaller PostgreSQL); `infra/v2/compose.sh` picks the files.
+#
 # The v1 stack (infra/docker-compose.yml: Hono api + lanka.sqlite) keeps
 # running untouched beside this until /v2 reaches parity.
 name: lanka-v2
@@ -23,6 +26,7 @@ x-lanka: &lanka
   build:
     context: ../../engine
     dockerfile: ../infra/v2/Dockerfile
+    target: serve
     args:
       GIT_REV: ${LANKA_GIT_REV:-unknown}
   user: "10001:10001"
@@ -103,6 +107,8 @@ services:
       LANKA_API_PASSWORD: ${LANKA_API_PASSWORD:?set LANKA_API_PASSWORD}
       LANKA_INGEST_PASSWORD: ${LANKA_INGEST_PASSWORD:?set LANKA_INGEST_PASSWORD}
       LANKA_RECIPE_PASSWORD: ${LANKA_RECIPE_PASSWORD:-}
+      LANKA_APP_PASSWORD: ${LANKA_APP_PASSWORD:-}
+      LANKA_ANALYSIS_PASSWORD: ${LANKA_ANALYSIS_PASSWORD:-}
     volumes:
       - ${LANKA_REPO_DIR:-../..}/registry:/app/registry:ro
       - ${LANKA_REPO_DIR:-../..}/country:/app/country:ro
@@ -123,6 +129,15 @@ services:
 
   worker:
     <<: *lanka
+    # Its own image: the same binary on a slim Debian with git and gh, which
+    # the daily archive job needs (Dockerfile target `worker`).
+    image: ${LANKA_WORKER_IMAGE:-lanka-worker:dev}
+    build:
+      context: ../../engine
+      dockerfile: ../infra/v2/Dockerfile
+      target: worker
+      args:
+        GIT_REV: ${LANKA_GIT_REV:-unknown}
     command: ["worker"]
     environment:
       DATABASE_URL: postgres://lanka_ingest:${LANKA_INGEST_PASSWORD:?set LANKA_INGEST_PASSWORD}@db:5432/${POSTGRES_DB:-lanka}
@@ -139,6 +154,12 @@ services:
       LANKA_ARCHIVE_AUTOPRUNE: ${LANKA_ARCHIVE_AUTOPRUNE:-0}
       LANKA_ARCHIVE_AT: ${LANKA_ARCHIVE_AT:-01:30}
       LANKA_ARCHIVE_DIR: /store/archive-gazettes
+      LANKA_ARCHIVE_COLLECTION: ${LANKA_ARCHIVE_COLLECTION:-lk-gazette-extraordinary}
+      # the mirror commits to the archive clone; git needs an identity
+      GIT_AUTHOR_NAME: ${LANKA_ARCHIVE_GIT_NAME:-Lanka Data Layer archive}
+      GIT_AUTHOR_EMAIL: ${LANKA_ARCHIVE_GIT_EMAIL:-archive@lanka-data-layer.prabhavalabs.com}
+      GIT_COMMITTER_NAME: ${LANKA_ARCHIVE_GIT_NAME:-Lanka Data Layer archive}
+      GIT_COMMITTER_EMAIL: ${LANKA_ARCHIVE_GIT_EMAIL:-archive@lanka-data-layer.prabhavalabs.com}
       LANKA_WORKER_GRACE: "50"
       # Documents go through the tools sidecar only (ADR 0009).
       LANKA_EXTRACTD_SOCKET: /run/lanka/extractd.sock
@@ -150,7 +171,8 @@ services:
       - ${LANKA_REPO_DIR:-../..}/country:/app/country:ro
       - ${LANKA_INPUTS_HOST:-/srv/lanka/inputs}:/inputs:ro
     tmpfs:
-      - /tmp:size=512m
+      # HOME for git and gh (config, credential helper state) lives here too
+      - /tmp:size=512m,uid=10001,gid=10001,mode=0700
     # SIGTERM → running jobs get LANKA_WORKER_GRACE seconds, then re-queue.
     stop_grace_period: 60s
     depends_on:
