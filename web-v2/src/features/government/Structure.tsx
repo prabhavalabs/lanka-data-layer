@@ -1,97 +1,26 @@
-// The ministries in force on a date: one card each, with the institutions in the minister's charge.
+// The ministries in force on a date: the toolbar (search, kinds, layout) and one of three layouts. Wave 1 (agent C) rebuilds the toolbar.
 import { useQuery } from '@tanstack/react-query'
-import { ChevronDown, Search, TriangleAlert, X } from 'lucide-react'
+import { LayoutDashboard, LayoutGrid, Network, Search, TriangleAlert, X } from 'lucide-react'
 import { useId, useMemo, useState } from 'react'
-import { entitySearchQuery, gazetteNumber, KINDS, shortOf, type EntityKind, type Structure, type StructurePortfolio } from '@/api/civic'
+import { entitySearchQuery, gazetteNumber, KINDS, shortOf, type EntityKind, type PersonRef, type Structure } from '@/api/civic'
 import { SampleMark } from '@/components/common/bits'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { useTheme } from '@/lib/hooks'
 import { fmtInt } from '@/lib/format'
-import { cn } from '@/lib/utils'
-import { Evidence, fmtDay, KIND_PLAIN, KindDot, kindFill, Mark } from './shared'
+import { Evidence, fmtDay, KIND_PLAIN, kindFill, type MergedTerm } from './shared'
+import type { Layout } from './state'
+import { Cards } from './structure/Cards'
+import { OrgChart } from './structure/OrgChart'
+import { Sizes } from './structure/Sizes'
+import type { LayoutProps } from './structure/types'
 
-const COLLAPSED = 8
-const listAnd = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}` : (xs[0] ?? ''))
 const short = (p: { title: string; short_title?: string }) => shortOf(p)
+const listAnd = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}` : (xs[0] ?? ''))
 
-function KindBar({ items, theme }: { items: StructurePortfolio['institutions']; theme: 'dark' | 'light' }) {
-  const counts = KINDS.map((k) => [k, items.filter((i) => i.kind === k).length] as const).filter(([, n]) => n > 0)
-  const label = counts.map(([k, n]) => `${n} ${KIND_PLAIN[k].toLowerCase()}`).join(', ')
-  return (
-    <div className="flex h-1.5 gap-[2px] overflow-hidden rounded-full" role="img" aria-label={label || 'No institutions'} title={label}>
-      {counts.map(([k, n]) => (
-        <span key={k} style={{ flex: `${n} 1 0%`, ...kindFill(k, theme) }} className="min-w-[3px]" />
-      ))}
-    </div>
-  )
-}
-
-function MinistryCard({ p, q, onOpen, theme }: { p: StructurePortfolio; q: string; onOpen: (key: string) => void; theme: 'dark' | 'light' }) {
-  const [all, setAll] = useState(false)
-  const needle = q.trim().toLowerCase()
-  const titleHit = !!needle && short(p).toLowerCase().includes(needle)
-  const rows = needle && !titleHit ? p.institutions.filter((i) => i.text.toLowerCase().includes(needle)) : p.institutions
-  const visible = needle || all ? rows : rows.slice(0, COLLAPSED)
-  const listId = useId()
-  return (
-    <Card role="group" aria-labelledby={`${listId}-h`} className="min-w-0 gap-0 rounded-xl p-4 shadow-none sm:p-5">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <span className="t-label">{String(p.seq).padStart(2, '0')}</span>
-          <h3 id={`${listId}-h`} className="mt-1 text-[16px] leading-snug font-semibold tracking-[-0.015em] text-ink">
-            <Mark text={short(p)} q={q} />
-          </h3>
-        </div>
-        <Evidence docId={p.doc_id} page={p.page} className="mt-0.5" />
-      </div>
-      <p className="t-num mt-2 text-[12.5px] text-ink2">
-        <span className="font-semibold text-ink">{fmtInt(p.institutions.length)}</span> {p.institutions.length === 1 ? 'institution' : 'institutions'}
-      </p>
-      <div className="mt-2.5">
-        <KindBar items={p.institutions} theme={theme} />
-      </div>
-      <ul id={listId} className={cn('mt-3 -mx-1.5 flex flex-col', all && rows.length > 16 && 'scroll-thin max-h-[26rem] overflow-y-auto')} tabIndex={all && rows.length > 16 ? 0 : undefined}>
-        {visible.map((i) => (
-          <li key={i.item_no} className="group flex items-center gap-2 rounded-md px-1.5 py-1 hover:bg-bg3">
-            <KindDot kind={i.kind} theme={theme} />
-            {i.entity_key ? (
-              <button type="button" onClick={() => onOpen(i.entity_key!)} className="min-w-0 flex-1 rounded text-left text-[13px] leading-snug text-ink hover:text-brand-ink" aria-label={`${i.text}: history`}>
-                <Mark text={i.text} q={q} />
-              </button>
-            ) : (
-              <span className="min-w-0 flex-1 text-[13px] leading-snug text-ink">{i.text}</span>
-            )}
-            <Evidence docId={i.doc_id ?? p.doc_id} page={i.page} />
-          </li>
-        ))}
-        {!rows.length && <li className="px-1.5 py-1 text-[12.5px] text-ink3">No institutions listed.</li>}
-      </ul>
-      {!needle && rows.length > COLLAPSED && (
-        <Button type="button" variant="ghost" size="sm" onClick={() => setAll(!all)} aria-expanded={all} aria-controls={listId} className="mt-1.5 h-auto gap-1 self-start px-1.5 py-1 text-xs font-medium text-brand-ink">
-          {all ? 'Show fewer' : `Show all ${rows.length}`}
-          <ChevronDown className={cn('size-3.5 transition-transform', all && 'rotate-180')} />
-        </Button>
-      )}
-      {p.functions.length > 0 && (
-        <details className="group/f mt-3 border-t border-line pt-3">
-          <summary className="pressable flex cursor-pointer list-none items-center gap-1.5 rounded-md text-[12.5px] font-medium text-ink2 hover:text-ink [&::-webkit-details-marker]:hidden">
-            <ChevronDown className="size-3.5 -rotate-90 transition-transform group-open/f:rotate-0" />
-            Subjects and functions ({p.functions.length})
-          </summary>
-          <ol className="mt-2 flex list-decimal flex-col gap-1.5 pl-5 text-[12.5px] leading-relaxed text-ink2 marker:text-ink3">
-            {p.functions.map((f) => (
-              <li key={f.item_no}>{f.text}</li>
-            ))}
-          </ol>
-        </details>
-      )}
-    </Card>
-  )
-}
 
 function AmendmentLink({ docId, effective, onAmendment }: { docId: string; effective: string; onAmendment: (docId: string) => void }) {
   return (
@@ -107,16 +36,37 @@ function AmendmentLink({ docId, effective, onAmendment }: { docId: string; effec
   )
 }
 
-export function StructureView({ s, sample, at, onOpen, onAmendment }: { s: Structure; sample: boolean; at: string; onOpen: (key: string) => void; onAmendment: (docId: string) => void }) {
+function Layouts({ layout, props }: { layout: Layout; props: LayoutProps }) {
+  return layout === 'tree' ? <OrgChart {...props} /> : layout === 'sizes' ? <Sizes {...props} /> : <Cards {...props} />
+}
+
+export type StructureViewProps = {
+  s: Structure
+  sample: boolean
+  at: string
+  layout: Layout
+  onLayout(layout: Layout): void
+  /** open the ministry sheet */
+  onMinistry(key: string): void
+  /** open one institution's history */
+  onEntity(key: string): void
+  /** open the amendment drawer for a gazette */
+  onAmendment(docId: string): void
+  president: MergedTerm | null
+  primeMinister: PersonRef | null
+}
+
+export function StructureView({ s, sample, at, layout, onLayout, onMinistry, onEntity, onAmendment, president, primeMinister }: StructureViewProps) {
   const [theme] = useTheme()
   const [q, setQ] = useState('')
+  const [kinds, setKinds] = useState<EntityKind[]>([])
   const searchId = useId()
   const total = s.portfolios.reduce((n, p) => n + p.institutions.length, 0)
   const needle = q.trim().toLowerCase()
-  const shown = useMemo(
-    () => (needle ? s.portfolios.filter((p) => short(p).toLowerCase().includes(needle) || p.institutions.some((i) => i.text.toLowerCase().includes(needle))) : s.portfolios),
-    [s.portfolios, needle],
-  )
+  const shown = useMemo(() => {
+    const bySearch = needle ? s.portfolios.filter((p) => short(p).toLowerCase().includes(needle) || p.institutions.some((i) => i.text.toLowerCase().includes(needle))) : s.portfolios
+    return kinds.length ? bySearch.map((p) => ({ ...p, institutions: p.institutions.filter((i) => kinds.includes(i.kind)) })).filter((p) => p.institutions.length) : bySearch
+  }, [s.portfolios, needle, kinds])
   const matches = needle ? shown.reduce((n, p) => n + (short(p).toLowerCase().includes(needle) ? p.institutions.length : p.institutions.filter((i) => i.text.toLowerCase().includes(needle)).length), 0) : 0
   const hits = useQuery(entitySearchQuery(q.trim()))
   const inView = new Set(s.portfolios.flatMap((p) => p.institutions.map((i) => i.entity_key)))
@@ -201,15 +151,26 @@ export function StructureView({ s, sample, at, onOpen, onAmendment }: { s: Struc
             </Button>
           )}
         </div>
-        <ul className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[12px] text-ink2" aria-label="Kinds of institution">
+        <ToggleGroup type="multiple" value={kinds} onValueChange={(v) => setKinds(v as EntityKind[])} aria-label="Show only" className="h-auto flex-wrap gap-1.5 border-0 bg-transparent p-0">
           {counts.map(([k, n]) => (
-            <li key={k} className="inline-flex items-center gap-1.5">
-              <span className={cn('size-2.5', k === 'other' ? 'rounded-full' : 'rounded-xs')} style={kindFill(k as EntityKind, theme)} aria-hidden />
+            <ToggleGroupItem key={k} value={k} className="h-8 flex-none rounded-full border border-line px-3 data-[state=on]:border-line2 data-[state=on]:bg-bg4">
+              <span className={k === 'other' ? 'size-2.5 rounded-full' : 'size-2.5 rounded-xs'} style={kindFill(k, theme)} aria-hidden />
               {KIND_PLAIN[k]}
               <span className="t-num text-ink3">{n}</span>
-            </li>
+            </ToggleGroupItem>
           ))}
-        </ul>
+        </ToggleGroup>
+        <ToggleGroup type="single" value={layout} onValueChange={(v) => v && onLayout(v as Layout)} aria-label="How to show it" className="h-9 max-sm:grid max-sm:h-11 max-sm:w-full max-sm:grid-cols-3 sm:ml-auto">
+          <ToggleGroupItem value="cards" className="px-3 text-[13px]">
+            <LayoutGrid /> Cards
+          </ToggleGroupItem>
+          <ToggleGroupItem value="tree" className="px-3 text-[13px]">
+            <Network /> Org chart
+          </ToggleGroupItem>
+          <ToggleGroupItem value="sizes" className="px-3 text-[13px]">
+            <LayoutDashboard /> Sizes
+          </ToggleGroupItem>
+        </ToggleGroup>
       </div>
       {needle && (
         <p className="mt-3 text-[13px] text-ink2" role="status">
@@ -222,7 +183,7 @@ export function StructureView({ s, sample, at, onOpen, onAmendment }: { s: Struc
           {elsewhere.map((h, i) => (
             <span key={h.entity_key}>
               {i > 0 && ', '}
-              <button type="button" onClick={() => onOpen(h.entity_key)} className="rounded text-brand-ink underline-offset-2 hover:underline">
+              <button type="button" onClick={() => onEntity(h.entity_key)} className="rounded text-brand-ink underline-offset-2 hover:underline">
                 {h.name}
               </button>
             </span>
@@ -230,15 +191,13 @@ export function StructureView({ s, sample, at, onOpen, onAmendment }: { s: Struc
         </div>
       )}
 
-      {shown.length ? (
-        <div className="mt-5 grid grid-cols-1 items-start gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {shown.map((p) => (
-            <MinistryCard key={`${p.doc_id}-${p.seq}`} p={p} q={q} onOpen={onOpen} theme={theme} />
-          ))}
-        </div>
-      ) : (
-        <div className="mt-5 rounded-2xl border border-dashed border-line2 p-8 text-center text-[13.5px] text-ink2">No ministry or institution on {fmtDay(at)} matches “{q}”.</div>
-      )}
+      <div className="mt-5">
+        {shown.length ? (
+          <Layouts layout={layout} props={{ portfolios: shown, all: s.portfolios, q, kinds, at, onMinistry, onEntity, president, primeMinister }} />
+        ) : (
+          <div className="rounded-2xl border border-dashed border-line2 p-8 text-center text-[13.5px] text-ink2">No ministry or institution on {fmtDay(at)} matches “{q}”.</div>
+        )}
+      </div>
     </div>
   )
 }

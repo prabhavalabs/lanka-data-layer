@@ -1,7 +1,8 @@
 // Small things the Government view's parts share: colours, dates, the gazette PDF link, the sample note.
-import { FileText } from 'lucide-react'
+import { ArrowRight, FileText, Minus, Plus, type LucideIcon } from 'lucide-react'
 import type { CSSProperties, ReactNode } from 'react'
-import { gazettePdf, isApplied, KINDS, type EntityKind, type Instrument } from '@/api/civic'
+import { gazettePdf, gazetteNumber, isApplied, KINDS, type EntityKind, type Instrument, type Portrait, type PresidentTerm } from '@/api/civic'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { categorical } from '@/lib/palettes'
 import type { Theme } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
@@ -57,7 +58,7 @@ export const kindColor = (kind: EntityKind, theme: Theme) => (kind === 'other' ?
 export const kindFill = (kind: EntityKind, theme: Theme): CSSProperties =>
   kind === 'other' ? { background: 'transparent', boxShadow: 'inset 0 0 0 1.5px var(--ink3)' } : { background: kindColor(kind, theme) }
 
-/** A ministry's colour: stable from its key, so a ministry keeps its colour across the flow, the lists and the drawer. */
+/** @deprecated Ministries are no longer colour coded (colour means kind of institution only). Kept so untouched files compile; wave 2 removes it. */
 export function ministryColor(key: string, theme: Theme) {
   let h = 0
   for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0
@@ -80,23 +81,122 @@ export const parseDay = (iso: string) => {
 }
 export const isDay = (s: string | null): s is string => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(parseDay(s).getTime())
 
-/** Small link to the gazette PDF, opened at the page the item is printed on. */
-export function Evidence({ docId, page, label, className }: { docId: string; page?: number | null; label?: string; className?: string }) {
-  const text = label ?? (page ? `p.${page}` : 'PDF')
+export type StampProps = {
+  docId: string
+  /** the gazette number ("2412/08"); leave it out when the gazette is already named nearby */
+  number?: string
+  page?: number | null
+  variant?: 'stamp' | 'inline' | 'icon'
+  label?: string
+  className?: string
+}
+/** The one proof stamp: a small mono chip that opens the gazette PDF at the page. Mono type on this page means "this is from the gazette". */
+export function GazetteStamp({ docId, number, page, variant = 'stamp', label, className }: StampProps) {
+  const full = number ?? gazetteNumber(docId)
+  const name = `Gazette ${full}${page ? `, page ${page}` : ''}`
+  const aria = `${name} (opens the PDF in a new tab)`
+  const href = gazettePdf(docId, page)
+  if (variant === 'inline') {
+    return (
+      <a href={href} target="_blank" rel="noreferrer" aria-label={aria} className={cn('text-brand-ink underline-offset-2 hover:underline', className)}>
+        {label ?? name}
+      </a>
+    )
+  }
+  if (variant === 'icon') {
+    return (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <a
+            href={href}
+            target="_blank"
+            rel="noreferrer"
+            aria-label={aria}
+            className={cn('pressable inline-flex size-6 shrink-0 items-center justify-center rounded-md text-ink3 hover:bg-bg4 hover:text-brand-ink', className)}
+          >
+            <FileText className="size-3.5" aria-hidden />
+          </a>
+        </TooltipTrigger>
+        <TooltipContent>{name}</TooltipContent>
+      </Tooltip>
+    )
+  }
+  const text = label ?? (number ? (page ? `${number} · p.${page}` : number) : page ? `p.${page}` : 'PDF')
   return (
     <a
-      href={gazettePdf(docId, page)}
+      href={href}
       target="_blank"
       rel="noreferrer"
-      title={page ? `Gazette PDF, page ${page}` : 'Gazette PDF'}
-      aria-label={`Gazette PDF${page ? `, page ${page}` : ''} (opens in a new tab)`}
-      className={cn('pressable inline-flex shrink-0 items-center gap-1 rounded-md px-1 py-0.5 font-mono text-[10.5px] text-ink3 hover:bg-bg3 hover:text-brand-ink', className)}
+      aria-label={aria}
+      className={cn(
+        'pressable inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-line bg-bg3 px-1.5 font-mono text-[11px] whitespace-nowrap text-ink2 hover:border-line2 hover:bg-bg4 hover:text-brand-ink',
+        className,
+      )}
     >
       <FileText className="size-3" aria-hidden />
       {text}
     </a>
   )
 }
+/** The old name; untouched files still import it. Wave 2 removes it when nothing does. */
+export const Evidence = GazetteStamp
+
+/** A section heading that asks the question the block answers. */
+export function Question({ id, title, note, action, className }: { id?: string; title: string; note?: ReactNode; action?: ReactNode; className?: string }) {
+  return (
+    <div className={cn('flex flex-wrap items-end justify-between gap-x-6 gap-y-2', className)}>
+      <div className="min-w-0">
+        <h2 id={id} className="t-h3">
+          {title}
+        </h2>
+        {note && <p className="mt-1 text-sm text-ink2">{note}</p>}
+      </div>
+      {action}
+    </div>
+  )
+}
+
+/** Added, removed, moved: always an icon and a word as well as a colour. `moved` takes `categorical(theme)[3]`. */
+export const CHANGE_TONE: Record<'added' | 'removed' | 'moved', { word: string; Icon: LucideIcon; text: string; bar: string }> = {
+  added: { word: 'Added', Icon: Plus, text: 'text-ok', bar: 'bg-ok' },
+  removed: { word: 'Removed', Icon: Minus, text: 'text-bad', bar: 'bg-bad' },
+  moved: { word: 'Moved', Icon: ArrowRight, text: 'text-ink', bar: '' },
+}
+
+/** A person's terms as one run: back-to-back terms of one person join (Wickremesinghe: acting, then elected by Parliament). */
+export type MergedTerm = PresidentTerm & {
+  /** the acting stretch inside a merged term, else null */
+  acting_from: string | null
+  acting_to: string | null
+}
+export function mergeTerms(presidents: PresidentTerm[]): MergedTerm[] {
+  const out: MergedTerm[] = []
+  for (const t of [...presidents].sort((a, b) => a.from.localeCompare(b.from))) {
+    const acting = t.basis === 'acting'
+    const prev = out[out.length - 1]
+    if (prev && prev.person_key === t.person_key && prev.to === t.from) {
+      prev.to = t.to
+      prev.basis = t.basis
+      prev.ended_by = t.ended_by
+      prev.end_evidence = t.end_evidence
+      prev.evidence = prev.evidence ?? t.evidence
+      prev.verified = prev.verified && t.verified
+      if (acting) (prev.acting_from = t.from), (prev.acting_to = t.to)
+    } else out.push({ ...t, acting_from: acting ? t.from : null, acting_to: acting ? t.to : null })
+  }
+  return out
+}
+/** The term in force on a day (`from` inclusive, `to` exclusive). */
+export const presidentAt = (terms: MergedTerm[], iso: string): MergedTerm | null => terms.find((t) => iso >= t.from && (t.to === null || iso < t.to)) ?? null
+
+/** "Artist · licence" for a portrait, built from the two reliable fields (never `credit`). The artist is cut at 60 characters. */
+export function creditLine(portrait: Portrait | null | undefined): string {
+  if (!portrait) return 'No licensed photo yet.'
+  const artist = portrait.artist.length > 60 ? `${portrait.artist.slice(0, 59).trimEnd()}…` : portrait.artist
+  return [artist, portrait.licence].filter(Boolean).join(' · ')
+}
+/** "has" for today (or later), "had" for any earlier day. */
+export const verbFor = (at: string, today: string): 'has' | 'had' => (at >= today ? 'has' : 'had')
 
 export function KindDot({ kind, theme }: { kind: EntityKind; theme: Theme }) {
   return <span className="inline-block size-2 shrink-0 rounded-full" style={kindFill(kind, theme)} title={KIND_PLAIN[kind]} role="img" aria-label={KIND_PLAIN[kind]} />

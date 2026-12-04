@@ -2,11 +2,25 @@ import * as React from "react"
 import { cn } from "@/lib/utils"
 import { ScrollArea as ScrollAreaPrimitive } from "radix-ui"
 
+type ScrollAreaProps = React.ComponentProps<typeof ScrollAreaPrimitive.Root> & {
+  /** the scrolling element itself, for `scrollLeft`, `scrollTo` and pointer handling */
+  viewportRef?: React.Ref<HTMLDivElement>
+  viewportClassName?: string
+  /** extra props for the viewport (role, tabIndex, aria-label, key handlers) */
+  viewportProps?: Omit<React.ComponentProps<typeof ScrollAreaPrimitive.Viewport>, 'ref' | 'className' | 'children'>
+  /** false: still scrolls natively, but draws no scrollbar (used by PanArea) */
+  bars?: boolean
+}
+
 function ScrollArea({
   className,
   children,
+  viewportRef,
+  viewportClassName,
+  viewportProps,
+  bars = true,
   ...props
-}: React.ComponentProps<typeof ScrollAreaPrimitive.Root>) {
+}: ScrollAreaProps) {
   return (
     <ScrollAreaPrimitive.Root
       data-slot="scroll-area"
@@ -15,11 +29,19 @@ function ScrollArea({
     >
       <ScrollAreaPrimitive.Viewport
         data-slot="scroll-area-viewport"
-        className="size-full rounded-[inherit] transition-[color,box-shadow] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1"
+        ref={viewportRef}
+        className={cn('size-full rounded-[inherit] transition-[color,box-shadow] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1', viewportClassName)}
+        {...viewportProps}
       >
         {children}
       </ScrollAreaPrimitive.Viewport>
-      <ScrollBar />
+      {bars ? (
+        <ScrollBar />
+      ) : (
+        // Radix sets the viewport to `overflow-x: hidden` until a horizontal scrollbar is mounted, so mount one that draws nothing:
+        // the scroller stays native (wheel, trackpad, touch, scrollLeft) and nothing is visible.
+        <ScrollBar orientation="horizontal" className="pointer-events-none h-0 border-0 p-0 opacity-0" />
+      )}
       <ScrollAreaPrimitive.Corner />
     </ScrollAreaPrimitive.Root>
   )

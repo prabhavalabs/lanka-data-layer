@@ -5,7 +5,7 @@
 // real gazette numbers with approximate dates and no parsed schedule. Everything this file returns is flagged
 // `sample` by `src/api/civic.ts`, and the page marks it.
 import { ApiError } from '@/api/http'
-import type { AmendmentChange, AmendmentChanges, Diff, EntityDetail, EntityHit, EntityKind, GazetteDocument, Instrument, Structure, StructureInstitution, StructurePortfolio } from '@/api/civic'
+import type { AmendmentChange, AmendmentChanges, Diff, EntityDetail, EntityHit, EntityKind, Era, GazetteDocument, Instrument, Lineage, LineageLink, Person, PersonRef, PresidentTerm, Structure, StructureInstitution, StructurePortfolio } from '@/api/civic'
 
 /* ---------------- keys, as docs/architecture-v2/13-civic-record.md §2.1 defines them ---------------- */
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '')
@@ -192,7 +192,121 @@ const lag = () => wait(120 + Math.random() * 220)
 
 const baselineAt = (at: string): Doc | undefined => parsed.find((d) => d.date <= at)
 
+/* ---------------- people, eras and lineage (sample; portraits are null, so initials show) ---------------- */
+const HEAD_KEY: Record<string, string> = {
+  Dissanayake: 'anura-kumara-dissanayake',
+  Wickremesinghe: 'ranil-wickremesinghe',
+  'G. Rajapaksa': 'gotabaya-rajapaksa',
+  Sirisena: 'maithripala-sirisena',
+  Rajapaksa: 'mahinda-rajapaksa',
+}
+const initialsOf = (name: string) => name.split(/\s+/).filter((w) => /^[A-Z]/.test(w)).map((w) => w[0]).join('').slice(0, 2)
+const term = (person_key: string, name: string, short_name: string, from: string, to: string | null, basis: PresidentTerm['basis'], ended_by: string | null): PresidentTerm => ({
+  person_key, name, short_name, from, to, basis, ended_by, party: null, election: null, contested: false, evidence: null, end_evidence: null, evidence_url: null, verified: false, note: null, portrait: null, initials: initialsOf(name),
+})
+const PRESIDENTS: PresidentTerm[] = [
+  term('jr-jayewardene', 'J. R. Jayewardene', 'Jayewardene', '1978-02-04', '1989-01-02', 'succession', 'term_end'),
+  term('ranasinghe-premadasa', 'Ranasinghe Premadasa', 'Premadasa', '1989-01-02', '1993-05-01', 'elected', 'died'),
+  term('db-wijetunga', 'D. B. Wijetunga', 'Wijetunga', '1993-05-01', '1993-05-07', 'acting', 'replaced'),
+  term('db-wijetunga', 'D. B. Wijetunga', 'Wijetunga', '1993-05-07', '1994-11-12', 'elected_by_parliament', 'term_end'),
+  term('chandrika-kumaratunga', 'Chandrika Kumaratunga', 'Kumaratunga', '1994-11-12', '2005-11-19', 'elected', 'term_end'),
+  term('mahinda-rajapaksa', 'Mahinda Rajapaksa', 'M. Rajapaksa', '2005-11-19', '2010-11-19', 'elected', 'term_end'),
+  { ...term('mahinda-rajapaksa', 'Mahinda Rajapaksa', 'M. Rajapaksa', '2010-11-19', '2015-01-09', 'elected', 'replaced'), evidence: { doc_id: 'gze-1638-10', number: '1638/10', page: 1, quote: 'Mahinda Rajapaksha has been declared elected as the President of the Democratic Socialist Republic of Sri Lanka' } },
+  term('maithripala-sirisena', 'Maithripala Sirisena', 'Sirisena', '2015-01-09', '2019-11-18', 'elected', 'term_end'),
+  term('gotabaya-rajapaksa', 'Gotabaya Rajapaksa', 'G. Rajapaksa', '2019-11-18', '2022-07-14', 'elected', 'resigned'),
+  term('ranil-wickremesinghe', 'Ranil Wickremesinghe', 'Wickremesinghe', '2022-07-14', '2022-07-21', 'acting', 'replaced'),
+  term('ranil-wickremesinghe', 'Ranil Wickremesinghe', 'Wickremesinghe', '2022-07-21', '2024-09-23', 'elected_by_parliament', 'replaced'),
+  term('anura-kumara-dissanayake', 'Anura Kumara Dissanayake', 'Dissanayake', '2024-09-23', null, 'elected', null),
+]
+const ref = (key: string): PersonRef => {
+  const t = PRESIDENTS.find((p) => p.person_key === key)
+  if (t) return { person_key: key, name: t.name, short_name: t.short_name }
+  const name = key.split('-').map((w) => w[0].toUpperCase() + w.slice(1)).join(' ')
+  return { person_key: key, name, short_name: name.split(' ').slice(-1)[0] }
+}
+/** [from, to, president, prime minister, structure], a sample of the live eras */
+const ERA_ROWS: [string, string | null, string, string | null, string | null][] = [
+  ['2010-04-30', '2015-01-09', 'mahinda-rajapaksa', 'dm-jayaratne', 'gze-1651-20'],
+  ['2015-01-09', '2015-01-10', 'maithripala-sirisena', 'ranil-wickremesinghe', 'gze-1651-20'],
+  ['2015-01-10', '2015-01-18', 'maithripala-sirisena', 'ranil-wickremesinghe', 'gze-1896-28'],
+  ['2015-01-18', '2015-09-21', 'maithripala-sirisena', 'ranil-wickremesinghe', 'gze-1897-15'],
+  ['2015-09-21', '2018-12-24', 'maithripala-sirisena', 'ranil-wickremesinghe', 'gze-1933-13'],
+  ['2018-12-24', '2019-11-18', 'maithripala-sirisena', 'ranil-wickremesinghe', 'gze-2103-33'],
+  ['2019-11-18', '2019-12-10', 'gotabaya-rajapaksa', 'mahinda-rajapaksa', 'gze-2103-33'],
+  ['2019-12-10', '2020-08-09', 'gotabaya-rajapaksa', 'mahinda-rajapaksa', 'gze-2153-12'],
+  ['2020-08-09', '2022-07-14', 'gotabaya-rajapaksa', 'mahinda-rajapaksa', 'gze-2187-27'],
+  ['2022-07-14', '2022-07-22', 'ranil-wickremesinghe', 'ranil-wickremesinghe', 'gze-2288-24'],
+  ['2022-07-22', '2024-09-23', 'ranil-wickremesinghe', 'dinesh-gunawardena', 'gze-2289-43'],
+  ['2024-09-23', '2024-09-27', 'anura-kumara-dissanayake', 'harini-amarasuriya', 'gze-2300-24'],
+  ['2024-09-27', '2024-11-25', 'anura-kumara-dissanayake', 'harini-amarasuriya', 'gze-2403-53'],
+  ['2024-11-25', null, 'anura-kumara-dissanayake', 'harini-amarasuriya', 'gze-2412-08'],
+]
+const ERAS: Era[] = ERA_ROWS.map(([from, to, pres, pm, doc]) => ({
+  era_id: `era-${from}`,
+  from,
+  to,
+  president: ref(pres),
+  prime_minister: pm ? ref(pm) : null,
+  parliament_no: null,
+  structure: doc ? { doc_id: doc, number: doc.replace(/^gze-/, '').replace('-', '/') } : null,
+}))
+
+function mockLineage(): Lineage {
+  const docs = [...parsed].reverse()
+  const columns = docs.map((d) => ({
+    doc_id: d.id,
+    effective_from: d.date,
+    number: d.number,
+    head_of_state_key: HEAD_KEY[d.head] ?? null,
+    portfolios: (BUILT.get(d.id) ?? []).map((p) => ({ portfolio_key: p.portfolio_key, short_title: p.short_title ?? p.title, institutions: p.institutions.length })),
+  }))
+  const links: LineageLink[] = []
+  for (let i = 0; i + 1 < docs.length; i++) {
+    const A = BUILT.get(docs[i].id) ?? []
+    const B = BUILT.get(docs[i + 1].id) ?? []
+    for (const a of A)
+      for (const b of B) {
+        const shared = a.institutions.filter((x) => b.institutions.some((y) => y.entity_key === x.entity_key)).length
+        if (!shared) continue
+        const relation: LineageLink['relation'] = a.portfolio_key === b.portfolio_key ? 'same' : RENAMED[a.short_title ?? ''] === b.short_title ? 'renamed' : 'moved'
+        links.push({ from_doc: docs[i].id, from_key: a.portfolio_key, to_doc: docs[i + 1].id, to_key: b.portfolio_key, institutions: shared, relation })
+      }
+  }
+  return { columns, links }
+}
+
 export const mockCivic = {
+  async presidents(): Promise<PresidentTerm[]> {
+    await lag()
+    return PRESIDENTS
+  },
+
+  async eras(): Promise<Era[]> {
+    await lag()
+    return ERAS
+  },
+
+  async person(key: string): Promise<Person> {
+    await lag()
+    const terms = PRESIDENTS.filter((p) => p.person_key === key)
+    if (!terms.length) throw new ApiError(`No such person: ${key}`, 404, null)
+    const t = terms[0]
+    return {
+      person_key: key,
+      name: t.name,
+      short_name: t.short_name,
+      aliases: [],
+      initials: t.initials,
+      portrait: null,
+      tenures: terms.map((x) => ({ office_key: 'president', title: 'President', from: x.from, to: x.to, basis: x.basis, ended_by: x.ended_by, party: null, election: null, contested: false, evidence: x.evidence, end_evidence: null, evidence_url: null, see_also: [], verified: false, note: null })),
+    }
+  },
+
+  async lineage(): Promise<Lineage> {
+    await lag()
+    return mockLineage()
+  },
+
   async instruments(): Promise<Instrument[]> {
     await lag()
     return DOCS.map((d) => ({
@@ -201,6 +315,7 @@ export const mockCivic = {
       effective_from: d.date,
       amends: d.amends,
       head_of_state: d.head,
+      head_of_state_key: HEAD_KEY[d.head] ?? null,
       status: d.kind === 'amendment' || d.schedule ? 'validated' : 'needs_review',
       portfolios: d.schedule?.length ?? 0,
       institutions: countInst(d),

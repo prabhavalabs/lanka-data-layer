@@ -401,6 +401,37 @@
   }
 }
 
+/* a native scroller with no visible scrollbar (PanArea; the edge fades and the grab cursor say there is more) */
+@utility no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* soft edges where a scroller has more: set --fade-l / --fade-r to a length (0px = no fade on that side) */
+@utility edge-fade-x {
+  --fade-l: 0px;
+  --fade-r: 0px;
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent 100%);
+}
+
+/* diagonal hatching for acting bands: pair with a background colour; --hatch-line sets the stripe colour */
+@utility hatch {
+  background-image: repeating-linear-gradient(135deg, var(--hatch-line, color-mix(in srgb, currentColor 35%, transparent)) 0 1.5px, transparent 1.5px 6px);
+}
+
+/* drag-to-pan cursors (usePan sets data-panning while the pointer is down and moving) */
+@utility pan-grab {
+  cursor: grab;
+  &[data-panning='true'] {
+    cursor: grabbing;
+    user-select: none;
+  }
+}
+
 /* link underline that draws from the left on hover (fine pointers only) */
 @utility link-draw {
   background-image: linear-gradient(currentColor, currentColor);
@@ -835,6 +866,9 @@
   }
   .pressable:active {
     transform: none;
+  }
+  .edge-fade-x {
+    transition: none;
   }
   /* hero loader: nothing spins, the cube rests at its three-quarter view and simply fades */
   .hero-cube,

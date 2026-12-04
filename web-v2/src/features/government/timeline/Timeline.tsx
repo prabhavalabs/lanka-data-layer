@@ -6,7 +6,8 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerE
 import { type Instrument } from '@/api/civic'
 import { useMeasure } from '@/components/charts/chartKit'
 import { Button } from '@/components/ui/button'
-import { fmtDay, isoDay, markState, MARK_LABEL, parseDay } from './shared'
+import { fmtDay, isoDay, markState, MARK_LABEL, parseDay, type MergedTerm } from '../shared'
+import type { View, Zoom } from '../state'
 
 const START = new Date(2010, 0, 1, 12)
 const DAY = 86_400_000
@@ -52,7 +53,28 @@ function bandsOf(instruments: Instrument[], end: Date): Band[] {
   return bands.sort((a, b) => +a.from - +b.from)
 }
 
-export function Timeline({ instruments, at, onChange, today }: { instruments: Instrument[]; at: string; onChange: (iso: string) => void; today: string }) {
+/** The contract wave 1 (agent A) builds the real timeline against. The first-generation strip below only reads `instruments`, `at`, `today` and `onAt`. */
+export type TimelineProps = {
+  instruments: Instrument[]
+  /** presidents with back-to-back terms merged, oldest first; empty while they load or if they failed */
+  terms: MergedTerm[]
+  at: string
+  today: string
+  /** 'date' one reading line; 'compare' handles A and B; 'time' no handle */
+  mode: View
+  from?: string
+  to?: string
+  /** the gazettes a comparison can start or end on, newest first */
+  comparable: Instrument[]
+  zoom: Zoom
+  onAt(iso: string): void
+  onRange(from: string, to: string): void
+  onZoom(zoom: Zoom): void
+  /** a face was chosen: scroll to that president's era card (Over time) */
+  onPresident(personKey: string): void
+}
+
+export function Timeline({ instruments, at, onAt: onChange, today }: TimelineProps) {
   const [boxRef, boxW] = useMeasure<HTMLDivElement>(FLOOR_W)
   const scroller = useRef<HTMLDivElement | null>(null)
   const svgRef = useRef<SVGSVGElement | null>(null)
