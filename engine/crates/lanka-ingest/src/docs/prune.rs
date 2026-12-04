@@ -6,9 +6,11 @@
 //! and `mirror_sha256` equal to the file's current `sha256`: GitHub's own
 //! digest matched ours), and nothing else references the blob (an ingest
 //! artifact, a portrait). Nothing but `Ns::Raw` blobs of docs PDFs is ever
-//! touched; the extracted text and every other namespace stay. Afterwards
-//! `docs.files.local` is false and the API redirects to GitHub; the
-//! read-through puts a blob back when engine code needs one.
+//! touched; the extracted text and every other namespace stay unless the
+//! caller asks for the text too (`PruneOptions::text`, ADR 0029), which is then
+//! pruned by [`super::textmirror::prune`] under its own verified-in-a-tarball
+//! rule. Afterwards `docs.files.local` is false and the API redirects to
+//! GitHub; the read-through puts a blob back when engine code needs one.
 
 use anyhow::Result;
 use lanka_store::{BlobStore, Ns};
@@ -25,6 +27,11 @@ pub struct PruneOptions {
     pub months: Vec<String>,
     /// At most this many blobs.
     pub limit: Option<usize>,
+    /// Also prune the extracted text blobs that are verified in a GitHub
+    /// tarball (ADR 0029).
+    pub text: bool,
+    /// Leave the PDFs alone (with `text`: prune text only).
+    pub skip_pdf: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -38,6 +45,8 @@ pub struct PruneReport {
     pub bytes_freed: u64,
     pub freed: String,
     pub errors: Vec<String>,
+    /// The text blobs, when `PruneOptions::text` was set.
+    pub text: Option<super::textmirror::TextPruneReport>,
 }
 
 pub async fn run(
@@ -49,6 +58,36 @@ pub async fn run(
     for m in &opts.months {
         month_range(m)?;
     }
+    let mut rep = if opts.skip_pdf {
+        PruneReport {
+            dry_run: opts.dry_run,
+            ..PruneReport::default()
+        }
+    } else {
+        prune_pdfs(pool, store, collection, opts).await?
+    };
+    if opts.text {
+        rep.text = Some(
+            super::textmirror::prune(
+                pool,
+                store,
+                collection,
+                &opts.months,
+                opts.limit,
+                opts.dry_run,
+            )
+            .await?,
+        );
+    }
+    Ok(rep)
+}
+
+async fn prune_pdfs(
+    pool: &PgPool,
+    store: &dyn BlobStore,
+    collection: &str,
+    opts: &PruneOptions,
+) -> Result<PruneReport> {
     let rows: Vec<(String, i64)> = sqlx::query_as(
         "SELECT f.sha256, max(f.bytes)
            FROM docs.files f JOIN docs.documents d USING (doc_id)

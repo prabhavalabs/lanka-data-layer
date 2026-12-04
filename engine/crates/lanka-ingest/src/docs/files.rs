@@ -406,7 +406,8 @@ async fn set_text(
     note: Option<&str>,
 ) -> Result<()> {
     sqlx::query(
-        "UPDATE docs.files SET pages = coalesce($3, pages), text_status = $4, text_sha256 = $5, note = $6
+        "UPDATE docs.files SET pages = coalesce($3, pages), text_status = $4, text_sha256 = $5, note = $6,
+              text_local = true
           WHERE doc_id = $1 AND lang = $2",
     )
     .bind(doc_id)

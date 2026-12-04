@@ -291,7 +291,7 @@ async fn page_text(
     .fetch_optional(pool)
     .await?;
     let text = match sha.flatten() {
-        Some(s) => Some(read_text(store, &s).await?),
+        Some(s) => Some(read_text(pool, store, &s).await?),
         None => None,
     };
     cache.insert(doc.to_owned(), text.clone());

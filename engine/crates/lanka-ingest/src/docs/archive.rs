@@ -10,11 +10,13 @@
 //! | variable | meaning |
 //! |---|---|
 //! | `LANKA_ARCHIVE_GITHUB_TOKEN` | token with write access to the archive repository (passed to `gh` as `GH_TOKEN` and used for `git push`); the job is off without it |
-//! | `LANKA_ARCHIVE_AUTOPRUNE` | `1` = delete the local copy of every PDF after GitHub verified it |
+//! | `LANKA_ARCHIVE_AUTOPRUNE` | `1` = delete the local copy of every PDF, extracted text blob and dataset source file after GitHub verified it, and of every extract proven rebuildable (ADR 0029) |
 //! | `LANKA_ARCHIVE_AT` | UTC time of day, `HH:MM` (default `01:30`) |
 //! | `LANKA_ARCHIVE_REPO` | `owner/name` (default [`super::mirror::DEFAULT_REPO`]) |
 //! | `LANKA_ARCHIVE_DIR` | local clone of the repository (default `<store>/../archive-gazettes`) |
 //! | `LANKA_ARCHIVE_COLLECTION` | collection id (default `lk-gazette-extraordinary`) |
+//! | `LANKA_ARCHIVE_SOURCES_REPO` | `owner/name` of the dataset source files (default [`crate::srcarchive::DEFAULT_REPO`]) |
+//! | `LANKA_ARCHIVE_SOURCES_DIR` | local clone of that repository (default `<store>/../archive-sources`) |
 
 use std::path::{Path, PathBuf};
 
@@ -27,6 +29,10 @@ use sqlx::PgPool;
 use super::harvest::{self, Mode, Options};
 use super::mirror::{self, DEFAULT_REPO, MirrorOptions};
 use super::prune::{self, PruneOptions};
+use crate::pipeline::Env;
+use crate::srcarchive::extracts::{self, ProveOptions};
+use crate::srcarchive::mirror::{self as srcmirror, SourcesOptions};
+use crate::srcarchive::prune as srcprune;
 
 pub const DEFAULT_COLLECTION: &str = "lk-gazette-extraordinary";
 
@@ -37,6 +43,9 @@ pub struct ArchiveConfig {
     pub dir: PathBuf,
     pub collection: String,
     pub autoprune: bool,
+    /// The repository of the dataset source files and its local clone.
+    pub sources_repo: String,
+    pub sources_dir: PathBuf,
 }
 
 fn truthy(v: &str) -> bool {
@@ -62,6 +71,12 @@ impl ArchiveConfig {
             collection: var("LANKA_ARCHIVE_COLLECTION")
                 .unwrap_or_else(|| DEFAULT_COLLECTION.to_owned()),
             autoprune: var("LANKA_ARCHIVE_AUTOPRUNE").is_some_and(|v| truthy(&v)),
+            sources_repo: var("LANKA_ARCHIVE_SOURCES_REPO")
+                .unwrap_or_else(|| crate::srcarchive::DEFAULT_REPO.to_owned()),
+            sources_dir: var("LANKA_ARCHIVE_SOURCES_DIR").map_or_else(
+                || store_root.join("..").join("archive-sources"),
+                PathBuf::from,
+            ),
         })
     }
 }
@@ -79,8 +94,18 @@ pub fn schedule_from_env() -> Option<NaiveTime> {
     })
 }
 
-/// Incremental harvest, fetch and text of the new files, mirror, optional prune.
-pub async fn run_job(pool: &PgPool, store: &dyn BlobStore, cfg: &ArchiveConfig) -> Result<Value> {
+/// Extracts proven per run (each proof reruns a connector's extraction).
+const PROVE_PER_RUN: usize = 5;
+
+/// Incremental harvest, fetch and text of the new files, mirror of the PDFs and
+/// text, mirror of the dataset source files, optional prune of what GitHub now
+/// holds. `env` is needed only to prove and prune extracts.
+pub async fn run_job(
+    pool: &PgPool,
+    store: &dyn BlobStore,
+    cfg: &ArchiveConfig,
+    env: Option<&Env<'_>>,
+) -> Result<Value> {
     let h = harvest::run(
         pool,
         store,
@@ -120,13 +145,26 @@ pub async fn run_job(pool: &PgPool, store: &dyn BlobStore, cfg: &ArchiveConfig) 
             .filter(|x| x.failed == 0 && x.uploaded + x.adopted > 0)
             .map(|x| x.month.clone())
             .collect();
-        if !months.is_empty() {
+        // text of months whose checkpoint succeeded is verified in its tarball now
+        let text_months: Vec<String> = m
+            .months
+            .iter()
+            .filter(|x| x.failed == 0 && (x.uploaded + x.adopted > 0 || x.text_published))
+            .map(|x| x.month.clone())
+            .collect();
+        if !months.is_empty() || !text_months.is_empty() {
             let p = prune::run(
                 pool,
                 store,
                 &cfg.collection,
                 &PruneOptions {
-                    months,
+                    skip_pdf: months.is_empty(),
+                    months: if months.is_empty() {
+                        text_months
+                    } else {
+                        months
+                    },
+                    text: true,
                     ..PruneOptions::default()
                 },
             )
@@ -135,11 +173,60 @@ pub async fn run_job(pool: &PgPool, store: &dyn BlobStore, cfg: &ArchiveConfig) 
             out["prune"] = serde_json::to_value(&p)?;
         }
     }
+
+    // dataset source files after the ingests, only where the licence allows it
+    let mut sopts = SourcesOptions::new(&cfg.sources_dir);
+    sopts.github_repo.clone_from(&cfg.sources_repo);
+    sopts.token = Some(cfg.token.clone());
+    // a failure here (the repository missing, GitHub down) must not hide the gazette results
+    let s = match srcmirror::run(pool, store, &sopts).await {
+        Ok(s) => s,
+        Err(e) => {
+            let msg = format!("{e:#}");
+            out["sources"] = json!({ "error": msg });
+            anyhow::ensure!(
+                m.failed == 0,
+                "mirror: {} PDFs failed ({}); sources mirror failed: {msg}",
+                m.failed,
+                m.errors.first().map_or("", String::as_str)
+            );
+            anyhow::bail!("sources mirror: {msg}");
+        }
+    };
+    out["sources"] = json!({
+        "selected": s.selected, "uploaded": s.uploaded, "adopted": s.adopted,
+        "failed": s.failed, "message": s.message,
+    });
+    if cfg.autoprune {
+        let p = srcprune::run(pool, store, &srcprune::PruneOptions::default())
+            .await
+            .context("sources prune")?;
+        out["sources_prune"] = serde_json::to_value(&p)?;
+        if let Some(env) = env {
+            let pr = extracts::prove(
+                env,
+                &ProveOptions {
+                    limit: Some(PROVE_PER_RUN),
+                    ..ProveOptions::default()
+                },
+            )
+            .await
+            .context("prove extracts")?;
+            let xp = extracts::prune(env, &extracts::PruneOptions::default())
+                .await
+                .context("prune extracts")?;
+            out["extracts"] = json!({ "prove": pr, "prune": xp });
+        }
+    }
     anyhow::ensure!(
-        m.failed == 0,
-        "mirror: {} files failed ({})",
+        m.failed == 0 && s.failed == 0,
+        "mirror: {} PDFs and {} source files failed ({})",
         m.failed,
-        m.errors.first().map_or("", String::as_str)
+        s.failed,
+        m.errors
+            .first()
+            .or(s.errors.first())
+            .map_or("", String::as_str)
     );
     Ok(out)
 }

@@ -28,6 +28,7 @@ pub mod registry_migrate;
 pub mod review;
 pub mod run;
 pub mod scheduler;
+pub mod srcarchive;
 pub mod template;
 pub mod train;
 pub mod worker;

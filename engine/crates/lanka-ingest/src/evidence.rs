@@ -22,7 +22,7 @@ use crate::review::{self, ExtractRow, Target};
 use crate::template::{CheckResult, Template};
 use anyhow::{Context, Result, bail};
 use lanka_extractd::Sandbox;
-use lanka_store::{BlobRef, BlobStore, Ns};
+use lanka_store::{BlobStore, Ns};
 use serde::Serialize;
 use sqlx::PgPool;
 
@@ -407,16 +407,10 @@ pub async fn build(
                 hex::encode(&m.2),
                 esc(&a.key)
             );
-            let key = m.4.strip_prefix("raw/").unwrap_or(&m.4).to_owned();
             let sha: [u8; 32] = m.2.as_slice().try_into().context("artifact sha")?;
-            if let Ok(b) = store
-                .get(&BlobRef {
-                    ns: Ns::Raw,
-                    key,
-                    sha256: sha,
-                    bytes: 0,
-                })
-                .await
+            // read through GitHub when the source file was pruned from the store (ADR 0029)
+            if let Ok(b) =
+                crate::srcarchive::readthrough::raw_bytes(pool, store, &hex::encode(sha)).await
             {
                 pdfs.insert(u32::try_from(ai)?, b.to_vec());
             }
