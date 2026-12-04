@@ -14,6 +14,7 @@ const DatasetPage = lazy(() => import('@/pages/Dataset'))
 const Government = lazy(() => import('@/pages/Government'))
 const Developers = lazy(() => import('@/pages/Developers'))
 const SharedMap = lazy(() => import('@/pages/SharedMap'))
+const Credits = lazy(() => import('@/pages/Credits'))
 const Terms = lazy(() => import('@/pages/Terms'))
 const EmbedMap = lazy(() => import('@/pages/SharedMap').then((m) => ({ default: m.EmbedMap })))
 
@@ -73,6 +74,7 @@ export function App() {
             <Route path="data/:id" element={<DatasetPage />} />
             <Route path="government" element={<Government />} />
             <Route path="developers" element={<Developers />} />
+            <Route path="credits" element={<Credits />} />
             <Route path="terms" element={<Terms />} />
             <Route path="takedown" element={<Navigate to="/terms#takedown" replace />} />
             <Route path="*" element={<Landing />} />

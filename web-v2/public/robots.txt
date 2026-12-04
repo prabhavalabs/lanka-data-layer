@@ -1,0 +1,5 @@
+User-agent: *
+Disallow: /v2/
+Disallow: /app/
+Disallow: /dl/
+Disallow: /mcp

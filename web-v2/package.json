@@ -6,11 +6,12 @@
   "description": "High-fidelity clickable mockups for Lanka Data Layer v2 (mock data only)",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "node scripts/build-credits.mjs && tsc -b && vite build",
     "lint": "tsc -b --noEmit",
     "preview": "vite preview",
     "geo": "node scripts/build-geo.mjs",
     "logo": "node scripts/build-logo.mjs",
+    "credits": "node scripts/build-credits.mjs",
     "poster": "node scripts/build-poster.mjs"
   },
   "dependencies": {

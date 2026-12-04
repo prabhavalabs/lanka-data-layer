@@ -1,0 +1,3305 @@
+{
+ "sources": [
+  {
+   "id": "aasl-airport",
+   "publisher": "Airport and Aviation Services (Sri Lanka) - mirrored by nuuuwan/lk_air_travel",
+   "title": "Daily flight schedules (BIA)",
+   "homepage": "https://www.airport.lk/",
+   "status": "planned",
+   "licence": {
+    "id": "mit-code+lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Data: Airport and Aviation Services (Sri Lanka). Parsed/scraped by Nuwan Senaratna (nuuuwan), code MIT."
+   },
+   "datasets": [
+    "lk-major-projects",
+    "bia-flight-arrivals"
+   ]
+  },
+  {
+   "id": "acled",
+   "publisher": "ACLED",
+   "title": "Armed Conflict Location & Event Data",
+   "homepage": "https://acleddata.com/",
+   "status": "planned",
+   "licence": {
+    "id": "acled-terms",
+    "status": "restricted",
+    "url": "https://acleddata.com/terms-of-use/",
+    "attribution": "ACLED"
+   },
+   "datasets": [
+    "acled-events-lka"
+   ]
+  },
+  {
+   "id": "adb-kidb",
+   "publisher": "Asian Development Bank",
+   "title": "ADB Key Indicators Database",
+   "homepage": "https://kidb.adb.org/",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "Asian Development Bank, Key Indicators"
+   },
+   "datasets": [
+    "adb-key-indicators-lka"
+   ]
+  },
+  {
+   "id": "archaeology-dept",
+   "publisher": "Department of Archaeology, Sri Lanka",
+   "title": "Gazetted archaeological protected monuments and reserves",
+   "homepage": "https://www.archaeology.gov.lk/",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Department of Archaeology, Sri Lanka"
+   },
+   "datasets": [
+    "protected-monuments"
+   ]
+  },
+  {
+   "id": "boi",
+   "publisher": "Board of Investment of Sri Lanka",
+   "title": "BOI export processing zones and industrial parks",
+   "homepage": "https://investsrilanka.com/",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Board of Investment of Sri Lanka"
+   },
+   "datasets": [
+    "lk-major-projects",
+    "boi-zones",
+    "boi-fdi-inflows",
+    "boi-enterprises"
+   ]
+  },
+  {
+   "id": "caasl",
+   "publisher": "Civil Aviation Authority of Sri Lanka",
+   "title": "Air transport statistics",
+   "homepage": "https://www.caa.lk/",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Civil Aviation Authority of Sri Lanka"
+   },
+   "datasets": [
+    "bia-flight-arrivals"
+   ]
+  },
+  {
+   "id": "cbsl-annual-reports",
+   "publisher": "Central Bank of Sri Lanka (archive mirrored by nuuuwan)",
+   "title": "CBSL Annual Report / Annual Economic Review",
+   "homepage": "https://github.com/nuuuwan/cbsl",
+   "status": "planned",
+   "licence": {
+    "id": "mit-code+lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Data: Central Bank of Sri Lanka. Parsed/scraped by Nuwan Senaratna (nuuuwan), code MIT."
+   },
+   "datasets": [
+    "cbsl-annual-review-tables"
+   ]
+  },
+  {
+   "id": "cbsl-economic-indicators",
+   "publisher": "Central Bank of Sri Lanka",
+   "title": "Weekly economic indicators and PMI",
+   "homepage": "https://www.cbsl.gov.lk/en/statistics/economic-indicators",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Central Bank of Sri Lanka, weekly economic indicators"
+   },
+   "datasets": [
+    "cbsl-weekly-indicators",
+    "cbsl-pmi"
+   ]
+  },
+  {
+   "id": "cbsl-ess",
+   "publisher": "Central Bank of Sri Lanka",
+   "title": "Economic and Social Statistics of Sri Lanka (annual)",
+   "homepage": "https://www.cbsl.gov.lk/en/publications/other-publications/statistical-publications/economic-and-social-statistics-of-sri-lanka",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Central Bank of Sri Lanka, Economic and Social Statistics of Sri Lanka"
+   },
+   "datasets": [
+    "dcs-provincial-gdp",
+    "cbsl-bank-branches",
+    "cbsl-ess-provincial-indicators"
+   ]
+  },
+  {
+   "id": "cbsl-exchange-rates",
+   "publisher": "Central Bank of Sri Lanka",
+   "title": "CBSL exchange rates and effective exchange rate indices",
+   "homepage": "https://www.cbsl.gov.lk/en/rates-and-indicators/exchange-rates",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Central Bank of Sri Lanka, exchange rates"
+   },
+   "datasets": [
+    "cbsl-exchange-rates",
+    "cbsl-neer-reer"
+   ]
+  },
+  {
+   "id": "cbsl-fiscal-tables",
+   "publisher": "Central Bank of Sri Lanka",
+   "title": "CBSL statistical tables, fiscal sector",
+   "homepage": "https://www.cbsl.gov.lk/en/statistics/statistical-tables/fiscal-sector",
+   "status": "active",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Central Bank of Sri Lanka, statistical tables (fiscal sector)"
+   },
+   "datasets": [
+    "cbsl-fiscal-operations"
+   ]
+  },
+  {
+   "id": "cbsl-real-estate",
+   "publisher": "Central Bank of Sri Lanka",
+   "title": "Land Valuation Indicator and Condominium Market Survey",
+   "homepage": "https://www.cbsl.gov.lk/en/statistics/business-surveys/condominium-market-survey",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Central Bank of Sri Lanka, land valuation indicator / condominium market survey"
+   },
+   "datasets": [
+    "cbsl-land-valuation-indicator",
+    "cbsl-condominium-prices"
+   ]
+  },
+  {
+   "id": "cbsl-statistical-tables",
+   "publisher": "Central Bank of Sri Lanka",
+   "title": "CBSL statistical tables (external sector)",
+   "homepage": "https://www.cbsl.gov.lk/en/statistics/statistical-tables",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Central Bank of Sri Lanka, statistical tables"
+   },
+   "datasets": [
+    "cbsl-merchandise-trade",
+    "cbsl-tourism-earnings",
+    "cbsl-workers-remittances"
+   ]
+  },
+  {
+   "id": "cea",
+   "publisher": "Central Environmental Authority, Sri Lanka",
+   "title": "National Environmental (Noise Control) Regulations and environmental zoning",
+   "homepage": "https://www.cea.lk/",
+   "status": "active",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Central Environmental Authority"
+   },
+   "datasets": [
+    "noise-control-zones"
+   ]
+  },
+  {
+   "id": "ceb",
+   "publisher": "Ceylon Electricity Board",
+   "title": "CEB Statistical Digest",
+   "homepage": "https://www.ceb.lk/",
+   "status": "active",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Ceylon Electricity Board"
+   },
+   "datasets": [
+    "ceb-statistical-digest"
+   ]
+  },
+  {
+   "id": "chirps",
+   "publisher": "Climate Hazards Center, UC Santa Barbara",
+   "title": "CHIRPS v2.0 rainfall",
+   "homepage": "https://www.chc.ucsb.edu/data/chirps",
+   "status": "planned",
+   "licence": {
+    "id": "cc0-1.0",
+    "status": "open",
+    "url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "attribution": "Funk et al. 2015, CHIRPS, Climate Hazards Center UCSB"
+   },
+   "datasets": [
+    "chirps-rainfall"
+   ]
+  },
+  {
+   "id": "climate-trace",
+   "publisher": "Climate TRACE",
+   "title": "Climate TRACE emissions inventory",
+   "homepage": "https://climatetrace.org/",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "Climate TRACE"
+   },
+   "datasets": [
+    "climate-trace-emissions"
+   ]
+  },
+  {
+   "id": "copernicus-cds",
+   "publisher": "ECMWF / Copernicus Climate Change Service",
+   "title": "ERA5-Land reanalysis (CDS)",
+   "homepage": "https://cds.climate.copernicus.eu/datasets/reanalysis-era5-land-monthly-means",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "Copernicus Climate Change Service (C3S), ERA5-Land"
+   },
+   "datasets": [
+    "era5-land-climate"
+   ]
+  },
+  {
+   "id": "copernicus-dem",
+   "publisher": "European Space Agency / Airbus (Copernicus)",
+   "title": "Copernicus DEM GLO-30",
+   "homepage": "https://registry.opendata.aws/copernicus-dem/",
+   "status": "active",
+   "licence": {
+    "id": "copernicus-dem-licence",
+    "status": "attribution",
+    "url": "https://spacedata.copernicus.eu/documents/20123/121286/CSCDA_ESA_Mission-specific+Annex_31_Oct_22.pdf",
+    "attribution": "Copernicus DEM (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the EU and ESA"
+   },
+   "datasets": [
+    "copernicus-dem-terrain"
+   ]
+  },
+  {
+   "id": "copernicus-ems",
+   "publisher": "Copernicus Emergency Management Service",
+   "title": "CEMS rapid mapping activations",
+   "homepage": "https://mapping.emergency.copernicus.eu/activations/",
+   "status": "planned",
+   "licence": {
+    "id": "copernicus-ems-terms",
+    "status": "attribution",
+    "url": "https://emergency.copernicus.eu/mapping/ems/terms-and-conditions",
+    "attribution": "Copernicus Emergency Management Service (c) European Union"
+   },
+   "datasets": [
+    "observed-flood-extents"
+   ]
+  },
+  {
+   "id": "ctrees",
+   "publisher": "CTrees",
+   "title": "Aboveground biomass (CTrees)",
+   "homepage": "https://ctrees.org/",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "CTrees"
+   },
+   "datasets": [
+    "aboveground-biomass"
+   ]
+  },
+  {
+   "id": "dcs-abstract-economy",
+   "publisher": "Department of Census and Statistics, Sri Lanka",
+   "title": "Statistical Abstract, economy chapters (labour, transport)",
+   "homepage": "https://www.statistics.gov.lk/Publication/Statistical-Abstract",
+   "status": "active",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Department of Census and Statistics, Statistical Abstract"
+   },
+   "datasets": [
+    "dcs-lfs-annual-subnational",
+    "dcs-abstract-transport"
+   ]
+  },
+  {
+   "id": "dcs-agriculture",
+   "publisher": "Department of Census and Statistics, Sri Lanka",
+   "title": "Agriculture statistics (paddy, OFC, production index)",
+   "homepage": "https://www.statistics.gov.lk/Agriculture/StaticalInformation/PaddyStatistics",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Department of Census and Statistics, Agriculture and Environment Statistics Division"
+   },
+   "datasets": [
+    "dcs-paddy-statistics",
+    "dcs-agri-production-index",
+    "dcs-other-field-crops",
+    "dcs-census-of-agriculture"
+   ]
+  },
+  {
+   "id": "dcs-census-2024-report",
+   "publisher": "Department of Census and Statistics, Sri Lanka",
+   "title": "Census of Population and Housing 2024 - final report tables",
+   "homepage": "https://www.statistics.gov.lk/Population/StaticalInformation/CPH2024",
+   "status": "active",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Department of Census and Statistics, Census of Population and Housing 2024"
+   },
+   "datasets": [
+    "dcs-census-2024-education-literacy",
+    "dcs-census-2024-disability",
+    "dcs-census-2024-housing-tenure",
+    "dcs-census-2024-waste",
+    "dcs-census-2024-household-assets"
+   ]
+  },
+  {
+   "id": "dcs-census-2024-tables",
+   "publisher": "Department of Census and Statistics, Sri Lanka",
+   "title": "Census of Population and Housing 2024 - housing and household workbooks",
+   "homepage": "https://www.statistics.gov.lk/Population/StaticalInformation/CPH2024",
+   "status": "active",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Department of Census and Statistics, Census of Population and Housing 2024"
+   },
+   "datasets": [
+    "dcs-census-2024-households",
+    "dcs-census-2024-housing",
+    "dcs-census-2024-basic-services"
+   ]
+  },
+  {
+   "id": "dcs-census-2024",
+   "publisher": "Department of Census and Statistics, Sri Lanka",
+   "title": "Census of Population and Housing 2024",
+   "homepage": "https://www.statistics.gov.lk/Population/StaticalInformation/CPH2024",
+   "status": "active",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Department of Census and Statistics, Census of Population and Housing 2024"
+   },
+   "datasets": [
+    "dcs-census-2024-population",
+    "dcs-census-2024-households",
+    "dcs-census-2024-ethnicity-religion",
+    "dcs-census-2024-housing",
+    "dcs-census-2024-basic-services",
+    "dcs-census-2024-education-literacy",
+    "dcs-census-2024-disability",
+    "dcs-census-2024-household-assets",
+    "dcs-census-2024-gnd"
+   ]
+  },
+  {
+   "id": "dcs-dhs",
+   "publisher": "Department of Census and Statistics, Sri Lanka",
+   "title": "Sri Lanka Demographic and Health Survey 2016",
+   "homepage": "https://www.statistics.gov.lk/Health/StaticalInformation/DemographicAndHealthSurvey-2016",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Department of Census and Statistics, Sri Lanka DHS 2016"
+   },
+   "datasets": [
+    "dcs-dhs-2016-district"
+   ]
+  },
+  {
+   "id": "dcs-economic-census",
+   "publisher": "Department of Census and Statistics, Sri Lanka",
+   "title": "Economic Census 2013/14",
+   "homepage": "https://www.statistics.gov.lk/Industry/StaticalInformation/EconomicCensus",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Department of Census and Statistics, Economic Census"
+   },
+   "datasets": [
+    "dcs-economic-census-establishments"
+   ]
+  },
+  {
+   "id": "dcs-hies",
+   "publisher": "Department of Census and Statistics, Sri Lanka",
+   "title": "Household Income and Expenditure Survey (HIES) and poverty indicators",
+   "homepage": "https://www.statistics.gov.lk/IncomeAndExpenditure/StaticalInformation",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Department of Census and Statistics, HIES"
+   },
+   "datasets": [
+    "dcs-hies-poverty",
+    "dcs-hies-income-expenditure",
+    "dcs-mpi"
+   ]
+  },
+  {
+   "id": "dcs-lfs",
+   "publisher": "Department of Census and Statistics, Sri Lanka",
+   "title": "Labour Force Survey (quarterly and annual reports)",
+   "homepage": "https://www.statistics.gov.lk/LabourForce/StaticalInformation",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Department of Census and Statistics, Labour Force Survey"
+   },
+   "datasets": [
+    "dcs-lfs-quarterly",
+    "dcs-lfs-annual-subnational"
+   ]
+  },
+  {
+   "id": "dcs-nada",
+   "publisher": "Department of Census and Statistics, Sri Lanka",
+   "title": "Lanka Datta - DCS microdata catalogue (NADA)",
+   "homepage": "https://nada.statistics.gov.lk/index.php/catalog",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Department of Census and Statistics"
+   },
+   "datasets": [
+    "dcs-survey-catalogue"
+   ]
+  },
+  {
+   "id": "dcs-national-accounts",
+   "publisher": "Department of Census and Statistics, Sri Lanka",
+   "title": "National accounts: quarterly/annual GDP and provincial GDP",
+   "homepage": "https://www.statistics.gov.lk/NationalAccounts/StaticalInformation/GDP",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Department of Census and Statistics, National Accounts"
+   },
+   "datasets": [
+    "dcs-gdp-by-industry",
+    "dcs-gdp-expenditure",
+    "dcs-provincial-gdp"
+   ]
+  },
+  {
+   "id": "dcs-pocketbook-economy",
+   "publisher": "Department of Census and Statistics, Sri Lanka",
+   "title": "Statistical Pocket Book, economy tables (labour, prices, agriculture, energy, transport, national accounts, tourism)",
+   "homepage": "https://www.statistics.gov.lk/Publication/PocketBook2026",
+   "status": "active",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Department of Census and Statistics, Statistical Pocket Book (tables compiled from DCS, Department of Labour, SLBFE, DMT, CEB, CPC, TRCSL, SLTDA, Ministry of Fisheries)"
+   },
+   "datasets": [
+    "dcs-lfs-annual-subnational",
+    "dcs-gdp-by-industry",
+    "dcs-gdp-expenditure",
+    "dcs-pocketbook-agriculture",
+    "dcs-pocketbook-prices-wages",
+    "dcs-pocketbook-sector-services",
+    "dmt-vehicle-registrations",
+    "slbfe-labour-migration",
+    "dcs-pocketbook-trade-indices"
+   ]
+  },
+  {
+   "id": "dcs-pocketbook-social",
+   "publisher": "Department of Census and Statistics, Sri Lanka",
+   "title": "Statistical Pocket Book social tables (with Statistical Abstract table 4.6)",
+   "homepage": "https://www.statistics.gov.lk/Publication/PocketBook2026",
+   "status": "active",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Department of Census and Statistics, Statistical Pocket Book"
+   },
+   "datasets": [
+    "dcs-hies-poverty",
+    "dcs-hies-income-expenditure",
+    "dcs-vital-statistics",
+    "dcs-pocketbook-social-services"
+   ]
+  },
+  {
+   "id": "dcs-pocketbook",
+   "publisher": "Department of Census and Statistics, Sri Lanka",
+   "title": "Statistical Pocket Book",
+   "homepage": "https://www.statistics.gov.lk/Publication/PocketBook2026",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Department of Census and Statistics, Statistical Pocket Book"
+   },
+   "datasets": [
+    "dcs-vital-statistics",
+    "slbfe-labour-migration",
+    "dcs-gdp-expenditure",
+    "dcs-lfs-annual-subnational",
+    "dcs-hies-poverty",
+    "dcs-hies-income-expenditure",
+    "dcs-pocketbook-agriculture",
+    "dcs-pocketbook-prices-wages",
+    "dcs-pocketbook-sector-services",
+    "dcs-pocketbook-social-services",
+    "dcs-pocketbook-trade-indices",
+    "dmt-vehicle-registrations",
+    "exam-results-district",
+    "fisheries-statistics",
+    "meteo-climate-normals",
+    "dmc-situation-report-impacts"
+   ]
+  },
+  {
+   "id": "dcs-population-vital",
+   "publisher": "Department of Census and Statistics, Sri Lanka",
+   "title": "Mid-year population estimates and vital statistics",
+   "homepage": "https://www.statistics.gov.lk/Population/StaticalInformation/VitalStatistics",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Department of Census and Statistics / Registrar General's Department"
+   },
+   "datasets": [
+    "dcs-midyear-population-district",
+    "dcs-vital-statistics"
+   ]
+  },
+  {
+   "id": "dcs-prices",
+   "publisher": "Department of Census and Statistics, Sri Lanka",
+   "title": "Consumer and producer price indices (CCPI, NCPI, PPI)",
+   "homepage": "https://www.statistics.gov.lk/InflationAndPrices/StaticalInformation",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Department of Census and Statistics, price statistics"
+   },
+   "datasets": [
+    "dcs-ccpi",
+    "dcs-ncpi",
+    "dcs-ppi"
+   ]
+  },
+  {
+   "id": "dcs-statistical-abstract",
+   "publisher": "Department of Census and Statistics, Sri Lanka",
+   "title": "Statistical Abstract (chapter tables)",
+   "homepage": "https://www.statistics.gov.lk/Publication/Statistical-Abstract",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Department of Census and Statistics, Statistical Abstract"
+   },
+   "datasets": [
+    "dcs-midyear-population-district",
+    "dcs-lfs-annual-subnational",
+    "dcs-building-construction",
+    "dcs-local-government-finance",
+    "dcs-abstract-transport",
+    "dcs-abstract-education-health",
+    "dcs-abstract-justice",
+    "police-road-accidents"
+   ]
+  },
+  {
+   "id": "desinventar",
+   "publisher": "UNDRR DesInventar Sendai (data by DMC)",
+   "title": "Sri Lanka disaster loss and damage database",
+   "homepage": "https://www.desinventar.net/DesInventar/profiletab.jsp?countrycode=lka",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "UNDRR DesInventar, Disaster Management Centre Sri Lanka"
+   },
+   "datasets": [
+    "desinventar-losses"
+   ]
+  },
+  {
+   "id": "dhs-program",
+   "publisher": "ICF / The DHS Program",
+   "title": "DHS Program API (Sri Lanka)",
+   "homepage": "https://dhsprogram.com/",
+   "status": "planned",
+   "licence": {
+    "id": "dhs-terms",
+    "status": "attribution",
+    "url": "https://dhsprogram.com/Data/Terms-of-Use.cfm",
+    "attribution": "The DHS Program, ICF"
+   },
+   "datasets": [
+    "dcs-dhs-2016-district"
+   ]
+  },
+  {
+   "id": "dmc",
+   "publisher": "Disaster Management Centre, Sri Lanka",
+   "title": "DMC situation reports and early warnings",
+   "homepage": "https://www.dmc.gov.lk/",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Disaster Management Centre"
+   },
+   "datasets": [
+    "dmc-situation-report-impacts",
+    "dmc-landslide-warnings"
+   ]
+  },
+  {
+   "id": "dmt",
+   "publisher": "Department of Motor Traffic",
+   "title": "Vehicle registration statistics",
+   "homepage": "https://dmt.gov.lk/",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Department of Motor Traffic"
+   },
+   "datasets": [
+    "dmt-vehicle-registrations"
+   ]
+  },
+  {
+   "id": "doenets",
+   "publisher": "Department of Examinations",
+   "title": "GCE O/L and A/L results statistics",
+   "homepage": "https://www.doenets.lk/",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Department of Examinations"
+   },
+   "datasets": [
+    "exam-results-district"
+   ]
+  },
+  {
+   "id": "dynamic-world",
+   "publisher": "Google / World Resources Institute",
+   "title": "Dynamic World near-real-time land cover",
+   "homepage": "https://dynamicworld.app/",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "Dynamic World, Google & WRI"
+   },
+   "datasets": [
+    "dynamic-world-annual"
+   ]
+  },
+  {
+   "id": "elections-commission",
+   "publisher": "Election Commission of Sri Lanka",
+   "title": "Official election results",
+   "homepage": "https://elections.gov.lk/",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Election Commission of Sri Lanka"
+   },
+   "datasets": [
+    "ec-presidential-results",
+    "ec-parliamentary-results",
+    "ec-local-authority-results",
+    "ec-provincial-council-results",
+    "local-authority-boundaries"
+   ]
+  },
+  {
+   "id": "emdat",
+   "publisher": "CRED / UCLouvain",
+   "title": "EM-DAT international disaster database",
+   "homepage": "https://www.emdat.be/",
+   "status": "planned",
+   "licence": {
+    "id": "emdat-terms",
+    "status": "restricted",
+    "url": "https://doc.emdat.be/docs/legal/terms-of-use/",
+    "attribution": "EM-DAT, CRED/UCLouvain"
+   },
+   "datasets": [
+    "emdat-lka"
+   ]
+  },
+  {
+   "id": "eog-viirs",
+   "publisher": "Earth Observation Group, Payne Institute, Colorado School of Mines",
+   "title": "VIIRS Nighttime Lights (VNL v2) annual and monthly",
+   "homepage": "https://eogdata.mines.edu/products/vnl/",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "Earth Observation Group, Payne Institute for Public Policy, Colorado School of Mines"
+   },
+   "datasets": [
+    "viirs-nightlights"
+   ]
+  },
+  {
+   "id": "eos-rs",
+   "publisher": "Earth Observatory of Singapore - Remote Sensing Lab",
+   "title": "Damage proxy and flood proxy maps",
+   "homepage": "https://eos-rs-products.earthobservatory.sg/",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "Earth Observatory of Singapore Remote Sensing Lab, contains modified Copernicus Sentinel data"
+   },
+   "datasets": [
+    "observed-flood-extents"
+   ]
+  },
+  {
+   "id": "epid-unit",
+   "publisher": "Epidemiology Unit, Ministry of Health",
+   "title": "Weekly Epidemiological Report (notifiable diseases)",
+   "homepage": "https://www.epid.gov.lk/",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Epidemiology Unit, Ministry of Health"
+   },
+   "datasets": [
+    "epid-notifiable-diseases"
+   ]
+  },
+  {
+   "id": "erd",
+   "publisher": "External Resources Department, Ministry of Finance",
+   "title": "ERD foreign financing information",
+   "homepage": "https://www.erd.gov.lk/",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "External Resources Department"
+   },
+   "datasets": [
+    "budget-capital-projects",
+    "erd-foreign-financing"
+   ]
+  },
+  {
+   "id": "esa-worldcover",
+   "publisher": "European Space Agency (WorldCover consortium)",
+   "title": "ESA WorldCover 10 m 2020/2021",
+   "homepage": "https://esa-worldcover.org/en/data-access",
+   "status": "active",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "ESA WorldCover project / Contains modified Copernicus Sentinel data"
+   },
+   "datasets": [
+    "worldcover-land-cover"
+   ]
+  },
+  {
+   "id": "eurostat-searoute",
+   "publisher": "Eurostat (searoute library)",
+   "title": "SeaRoute maritime network",
+   "homepage": "https://github.com/eurostat/searoute",
+   "status": "planned",
+   "licence": {
+    "id": "eupl-1.2",
+    "status": "attribution",
+    "url": "https://joinup.ec.europa.eu/collection/eupl/eupl-text-eupl-12",
+    "attribution": "Eurostat searoute"
+   },
+   "datasets": [
+    "searoute-shipping-lanes"
+   ]
+  },
+  {
+   "id": "faostat",
+   "publisher": "Food and Agriculture Organization",
+   "title": "FAOSTAT API",
+   "homepage": "https://www.fao.org/faostat/",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "FAO, FAOSTAT"
+   },
+   "datasets": [
+    "faostat-crops-livestock",
+    "faostat-land-inputs",
+    "faostat-food-security"
+   ]
+  },
+  {
+   "id": "fewsnet",
+   "publisher": "FEWS NET",
+   "title": "Acute food insecurity classification (IPC-compatible)",
+   "homepage": "https://fews.net/",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "FEWS NET"
+   },
+   "datasets": [
+    "fewsnet-food-insecurity"
+   ]
+  },
+  {
+   "id": "fhb",
+   "publisher": "Family Health Bureau, Ministry of Health",
+   "title": "FHB maternal and child health statistics",
+   "homepage": "https://fhb.health.gov.lk/",
+   "status": "active",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Family Health Bureau"
+   },
+   "datasets": [
+    "fhb-maternal-child-health"
+   ]
+  },
+  {
+   "id": "fisheries-ministry",
+   "publisher": "Ministry of Fisheries, Aquatic and Ocean Resources (mirrored by nuuuwan/lk_fisheries)",
+   "title": "Fisheries statistics",
+   "homepage": "https://www.fisheries.gov.lk/",
+   "status": "planned",
+   "licence": {
+    "id": "mit-code+lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Data: Ministry of Fisheries, Aquatic and Ocean Resources. Parsed/scraped by Nuwan Senaratna (nuuuwan), code MIT."
+   },
+   "datasets": [
+    "fisheries-statistics"
+   ]
+  },
+  {
+   "id": "gadm-lka",
+   "publisher": "GADM project (UC Davis)",
+   "title": "GADM 4.1 Sri Lanka administrative areas",
+   "homepage": "https://gadm.org/download_country.html",
+   "status": "planned",
+   "licence": {
+    "id": "gadm-noncommercial",
+    "status": "restricted",
+    "url": "https://gadm.org/license.html",
+    "attribution": "GADM"
+   },
+   "datasets": [
+    "gadm-gid-crosswalk"
+   ]
+  },
+  {
+   "id": "gbif",
+   "publisher": "GBIF Secretariat",
+   "title": "GBIF occurrence API",
+   "homepage": "https://www.gbif.org/country/LK/summary",
+   "status": "planned",
+   "licence": {
+    "id": "gbif-cc0-cc-by-cc-by-nc",
+    "status": "attribution",
+    "url": "https://www.gbif.org/terms",
+    "attribution": "GBIF.org occurrence download (DOI per download)"
+   },
+   "datasets": [
+    "gbif-biodiversity"
+   ]
+  },
+  {
+   "id": "gdacs",
+   "publisher": "European Commission JRC / UN OCHA",
+   "title": "Global Disaster Alert and Coordination System",
+   "homepage": "https://www.gdacs.org/",
+   "status": "planned",
+   "licence": {
+    "id": "gdacs-terms",
+    "status": "attribution",
+    "url": "https://www.gdacs.org/About/termsofuse.aspx",
+    "attribution": "GDACS"
+   },
+   "datasets": [
+    "gdacs-alerts"
+   ]
+  },
+  {
+   "id": "gem-power-tracker",
+   "publisher": "Global Energy Monitor",
+   "title": "Global Integrated Power Tracker (Sri Lanka units)",
+   "homepage": "https://globalenergymonitor.org/projects/global-integrated-power-tracker/",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "Global Energy Monitor, Global Integrated Power Tracker"
+   },
+   "datasets": [
+    "power-plants"
+   ]
+  },
+  {
+   "id": "geoboundaries-lka",
+   "publisher": "William & Mary geoLab (geoBoundaries)",
+   "title": "geoBoundaries Sri Lanka gbOpen ADM0-ADM4",
+   "homepage": "https://www.geoboundaries.org/",
+   "status": "active",
+   "licence": {
+    "id": "cc-by-igo-3.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/3.0/igo/",
+    "attribution": "geoBoundaries (Runfola et al. 2020)"
+   },
+   "datasets": [
+    "cod-ab-lka-boundaries"
+   ]
+  },
+  {
+   "id": "geonames",
+   "publisher": "GeoNames",
+   "title": "GeoNames gazetteer and postal-code dumps",
+   "homepage": "https://www.geonames.org/",
+   "status": "active",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "GeoNames"
+   },
+   "datasets": [
+    "geonames-postal-codes",
+    "geonames-gazetteer"
+   ]
+  },
+  {
+   "id": "ghsl",
+   "publisher": "European Commission Joint Research Centre",
+   "title": "Global Human Settlement Layer (GHS-BUILT, GHS-POP, GHS-SMOD) R2023A",
+   "homepage": "https://human-settlement.emergency.copernicus.eu/download.php",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "European Commission, Joint Research Centre (JRC), GHSL"
+   },
+   "datasets": [
+    "ghsl-built-up",
+    "ghsl-settlement-model",
+    "ghsl-population-grid"
+   ]
+  },
+  {
+   "id": "giga-schools",
+   "publisher": "Giga (UNICEF and ITU)",
+   "title": "School geolocation and connectivity status",
+   "homepage": "https://giga.global/",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "Giga (UNICEF/ITU)"
+   },
+   "datasets": [
+    "giga-schools"
+   ]
+  },
+  {
+   "id": "global-mangrove-watch",
+   "publisher": "Global Mangrove Watch (Aberystwyth University, soloEO, JAXA, WCMC)",
+   "title": "Global Mangrove Watch v3",
+   "homepage": "https://www.globalmangrovewatch.org/",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "Bunting et al. 2022, Global Mangrove Watch"
+   },
+   "datasets": [
+    "mangrove-extent"
+   ]
+  },
+  {
+   "id": "global-solar-atlas",
+   "publisher": "World Bank / ESMAP / Solargis",
+   "title": "Global Solar Atlas",
+   "homepage": "https://globalsolaratlas.info/download/sri-lanka",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "Global Solar Atlas 2.0, Solargis/World Bank"
+   },
+   "datasets": [
+    "solar-pv-potential"
+   ]
+  },
+  {
+   "id": "global-wind-atlas",
+   "publisher": "DTU / World Bank / ESMAP",
+   "title": "Global Wind Atlas",
+   "homepage": "https://globalwindatlas.info/",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "Global Wind Atlas 3, DTU/World Bank"
+   },
+   "datasets": [
+    "wind-power-density"
+   ]
+  },
+  {
+   "id": "google-open-buildings",
+   "publisher": "Google Research",
+   "title": "Open Buildings v3 and 2.5D Temporal",
+   "homepage": "https://sites.research.google/gr/open-buildings/",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-4.0+odbl",
+    "status": "attribution",
+    "url": "https://sites.research.google/gr/open-buildings/#license",
+    "attribution": "Google Open Buildings (CC BY 4.0 / ODbL)"
+   },
+   "datasets": [
+    "google-open-buildings"
+   ]
+  },
+  {
+   "id": "hansen-gfc",
+   "publisher": "University of Maryland GLAD / Google",
+   "title": "Global Forest Change (Hansen et al.)",
+   "homepage": "https://glad.earthengine.app/view/global-forest-change",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "Hansen/UMD/Google/USGS/NASA, Global Forest Change"
+   },
+   "datasets": [
+    "forest-cover-loss"
+   ]
+  },
+  {
+   "id": "harti",
+   "publisher": "Hector Kobbekaduwa Agrarian Research and Training Institute",
+   "title": "HARTI daily food commodity prices bulletin",
+   "homepage": "https://www.harti.gov.lk/",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "HARTI"
+   },
+   "datasets": [
+    "harti-food-prices"
+   ]
+  },
+  {
+   "id": "hdx-cod-ab-lka",
+   "publisher": "UN OCHA (data from Survey Department of Sri Lanka)",
+   "title": "Sri Lanka Subnational Administrative Boundaries (COD-AB)",
+   "homepage": "https://data.humdata.org/dataset/cod-ab-lka",
+   "status": "active",
+   "licence": {
+    "id": "cc-by-igo-3.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/3.0/igo/",
+    "attribution": "OCHA, Survey Department of Sri Lanka"
+   },
+   "datasets": [
+    "cod-ab-lka-boundaries",
+    "gnd-id-crosswalk",
+    "local-authority-boundaries"
+   ]
+  },
+  {
+   "id": "hdx-cod-ps-lka",
+   "publisher": "UN OCHA (data from the Department of Census and Statistics, Sri Lanka)",
+   "title": "Sri Lanka Subnational Population Statistics (COD-PS)",
+   "homepage": "https://data.humdata.org/dataset/cod-ps-lka",
+   "status": "active",
+   "licence": {
+    "id": "cc-by-igo-3.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/3.0/igo/",
+    "attribution": "OCHA, Department of Census and Statistics Sri Lanka"
+   },
+   "datasets": [
+    "cod-ps-lka-population"
+   ]
+  },
+  {
+   "id": "healthsites",
+   "publisher": "Healthsites.io / Global Healthsites Mapping Project",
+   "title": "Sri Lanka Healthsites",
+   "homepage": "https://healthsites.io/",
+   "status": "planned",
+   "licence": {
+    "id": "odbl-1.0",
+    "status": "attribution",
+    "url": "https://opendatacommons.org/licenses/odbl/1-0/",
+    "attribution": "Healthsites.io, (c) OpenStreetMap contributors"
+   },
+   "datasets": [
+    "healthsites-facilities",
+    "moh-health-institutions"
+   ]
+  },
+  {
+   "id": "heigit",
+   "publisher": "Heidelberg Institute for Geoinformation Technology",
+   "title": "HeiGIT road surface and accessibility indicators",
+   "homepage": "https://heigit.org/",
+   "status": "planned",
+   "licence": {
+    "id": "odbl-1.0+cc-by-sa-4.0",
+    "status": "attribution",
+    "url": "https://opendatacommons.org/licenses/odbl/1-0/",
+    "attribution": "HeiGIT gGmbH, (c) OpenStreetMap contributors"
+   },
+   "datasets": [
+    "heigit-road-surface",
+    "heigit-accessibility"
+   ]
+  },
+  {
+   "id": "hydrosheds",
+   "publisher": "WWF / McGill HydroLab",
+   "title": "HydroSHEDS (HydroRIVERS, HydroBASINS)",
+   "homepage": "https://www.hydrosheds.org/",
+   "status": "planned",
+   "licence": {
+    "id": "hydrosheds-licence",
+    "status": "attribution",
+    "url": "https://www.hydrosheds.org/terms-of-use",
+    "attribution": "Lehner & Grill 2013, HydroSHEDS"
+   },
+   "datasets": [
+    "hydrosheds-rivers-basins"
+   ]
+  },
+  {
+   "id": "iati-datastore",
+   "publisher": "IATI Secretariat",
+   "title": "IATI Datastore (activities with recipient-country LK)",
+   "homepage": "https://iatistandard.org/en/iati-tools-and-resources/iati-datastore/",
+   "status": "planned",
+   "licence": {
+    "id": "iati-publisher-licences",
+    "status": "attribution",
+    "url": null,
+    "attribution": "IATI publishers (licence per publisher, mostly CC BY / ODC-BY / PDDL)"
+   },
+   "datasets": [
+    "iati-activities-lka"
+   ]
+  },
+  {
+   "id": "ibtracs",
+   "publisher": "NOAA NCEI",
+   "title": "IBTrACS tropical cyclone best tracks",
+   "homepage": "https://www.ncei.noaa.gov/products/international-best-track-archive",
+   "status": "planned",
+   "licence": {
+    "id": "public-domain",
+    "status": "open",
+    "url": null,
+    "attribution": "NOAA NCEI IBTrACS v04"
+   },
+   "datasets": [
+    "cyclone-tracks"
+   ]
+  },
+  {
+   "id": "idmc",
+   "publisher": "Internal Displacement Monitoring Centre",
+   "title": "IDMC displacement data",
+   "homepage": "https://www.internal-displacement.org/countries/sri-lanka/",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-igo-3.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/3.0/igo/",
+    "attribution": "IDMC"
+   },
+   "datasets": [
+    "idmc-displacements"
+   ]
+  },
+  {
+   "id": "ilostat",
+   "publisher": "International Labour Organization",
+   "title": "ILOSTAT data API",
+   "homepage": "https://ilostat.ilo.org/",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "ILO, ILOSTAT"
+   },
+   "datasets": [
+    "ilostat-lka"
+   ]
+  },
+  {
+   "id": "imf-data",
+   "publisher": "International Monetary Fund",
+   "title": "IMF DataMapper / WEO and IMF data portal",
+   "homepage": "https://www.imf.org/en/Countries/LKA",
+   "status": "planned",
+   "licence": {
+    "id": "imf-terms",
+    "status": "permission_unclear",
+    "url": "https://www.imf.org/en/About/copyright-and-terms",
+    "attribution": "International Monetary Fund"
+   },
+   "datasets": [
+    "imf-weo-lka"
+   ]
+  },
+  {
+   "id": "imf-portwatch",
+   "publisher": "IMF and University of Oxford",
+   "title": "PortWatch daily port activity",
+   "homepage": "https://portwatch.imf.org/",
+   "status": "planned",
+   "licence": {
+    "id": "portwatch-terms",
+    "status": "attribution",
+    "url": null,
+    "attribution": "IMF PortWatch"
+   },
+   "datasets": [
+    "imf-portwatch-lka"
+   ]
+  },
+  {
+   "id": "irrigation-dept",
+   "publisher": "Irrigation Department, Sri Lanka (Hydrology and Disaster Management Division)",
+   "title": "River water levels and reservoir status",
+   "homepage": "https://www.irrigation.gov.lk/web/index.php?option=com_content&view=article&id=27&Itemid=128&lang=en",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Irrigation Department, Sri Lanka"
+   },
+   "datasets": [
+    "irrigation-river-water-levels",
+    "irrigation-reservoir-levels"
+   ]
+  },
+  {
+   "id": "jaxa-aw3d30",
+   "publisher": "Japan Aerospace Exploration Agency",
+   "title": "ALOS World 3D 30 m (AW3D30)",
+   "homepage": "https://portal.opentopography.org/raster?opentopoID=OTALOS.112016.4326.2",
+   "status": "planned",
+   "licence": {
+    "id": "jaxa-aw3d30-terms",
+    "status": "attribution",
+    "url": "https://earth.jaxa.jp/policy/en.html",
+    "attribution": "(c) JAXA"
+   },
+   "datasets": [
+    "aw3d30-dsm"
+   ]
+  },
+  {
+   "id": "jrc-flood-hazard",
+   "publisher": "European Commission Joint Research Centre",
+   "title": "Global river flood hazard maps",
+   "homepage": "https://data.jrc.ec.europa.eu/collection/id-0054",
+   "status": "active",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "European Commission JRC, Global flood hazard maps"
+   },
+   "datasets": [
+    "jrc-river-flood-hazard"
+   ]
+  },
+  {
+   "id": "jrc-gsw",
+   "publisher": "European Commission JRC / Google",
+   "title": "Global Surface Water Explorer",
+   "homepage": "https://global-surface-water.appspot.com/",
+   "status": "planned",
+   "licence": {
+    "id": "jrc-gsw-terms",
+    "status": "attribution",
+    "url": "https://global-surface-water.appspot.com/faq",
+    "attribution": "EC JRC/Google, Pekel et al. 2016"
+   },
+   "datasets": [
+    "jrc-surface-water"
+   ]
+  },
+  {
+   "id": "kontur-population",
+   "publisher": "Kontur",
+   "title": "Kontur Population: Sri Lanka 400 m H3",
+   "homepage": "https://data.humdata.org/dataset/kontur-population-sri-lanka",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "Kontur Population dataset"
+   },
+   "datasets": [
+    "kontur-population-h3"
+   ]
+  },
+  {
+   "id": "landscan",
+   "publisher": "Oak Ridge National Laboratory",
+   "title": "LandScan Global population (ambient, 1 km)",
+   "homepage": "https://landscan.ornl.gov/",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "LandScan Global, Oak Ridge National Laboratory"
+   },
+   "datasets": [
+    "landscan-ambient-population"
+   ]
+  },
+  {
+   "id": "lanka-data-layer-derived",
+   "publisher": "Lanka Data Layer",
+   "title": "Lanka Data Layer derived analytics",
+   "homepage": "https://github.com/prabhavalabs/lanka-data-layer",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "Lanka Data Layer derived product (inputs keep their own licences; OSM-derived layers ODbL)"
+   },
+   "datasets": [
+    "grid-lookups",
+    "derived-zonal-population",
+    "derived-travel-time-facilities",
+    "derived-facility-coverage",
+    "derived-transit-access",
+    "derived-flood-exposure",
+    "derived-landslide-exposure",
+    "derived-urban-growth",
+    "derived-nightlights-growth",
+    "derived-rainfall-anomaly",
+    "derived-heat-exposure",
+    "derived-per-capita-indicators",
+    "derived-land-cover-zonal",
+    "derived-terrain-zonal",
+    "derived-building-density",
+    "derived-electoral-demographics",
+    "derived-dengue-risk",
+    "derived-small-area-poverty",
+    "derived-service-gap-index",
+    "derived-agri-season-monitor",
+    "derived-forest-loss-zonal",
+    "derived-intercensal-population",
+    "derived-harmonised-boundary-series",
+    "derived-dasymetric-disaggregation",
+    "derived-tourism-pressure-index",
+    "derived-investment-density",
+    "derived-development-index",
+    "derived-market-access",
+    "derived-multi-hazard-exposure",
+    "derived-attractions-register",
+    "derived-admin-metrics",
+    "derived-census-2024-rollups",
+    "derived-facility-counts"
+   ]
+  },
+  {
+   "id": "map-accessibility",
+   "publisher": "Malaria Atlas Project (University of Oxford / Telethon Kids)",
+   "title": "Global accessibility and friction surfaces",
+   "homepage": "https://malariaatlas.org/",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "Weiss et al. 2018/2020, Malaria Atlas Project"
+   },
+   "datasets": [
+    "map-travel-time-surfaces"
+   ]
+  },
+  {
+   "id": "meta-hrsl",
+   "publisher": "Meta Data for Good & CIESIN",
+   "title": "High Resolution Population Density Maps + Demographic Estimates (HRSL)",
+   "homepage": "https://data.humdata.org/dataset/sri-lanka-high-resolution-population-density-maps-demographic-estimates",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "Facebook Connectivity Lab and CIESIN, High Resolution Settlement Layer"
+   },
+   "datasets": [
+    "hrsl-population-30m"
+   ]
+  },
+  {
+   "id": "meta-rwi",
+   "publisher": "Meta Data for Good",
+   "title": "Relative Wealth Index (2.4 km tiles)",
+   "homepage": "https://dataforgood.facebook.com/dfg/tools/relative-wealth-index",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-nc-4.0",
+    "status": "restricted",
+    "url": "https://creativecommons.org/licenses/by-nc/4.0/",
+    "attribution": "Meta Data for Good, Relative Wealth Index (Chi et al. 2022, PNAS)"
+   },
+   "datasets": [
+    "meta-rwi-wealth-index"
+   ]
+  },
+  {
+   "id": "meteo",
+   "publisher": "Department of Meteorology, Sri Lanka",
+   "title": "Met Department observations, forecasts and climate data",
+   "homepage": "https://www.meteo.gov.lk/",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Department of Meteorology"
+   },
+   "datasets": [
+    "meteo-daily-station-weather",
+    "meteo-climate-normals"
+   ]
+  },
+  {
+   "id": "mobilitydb-lk",
+   "publisher": "MobilityData (Mobility Database)",
+   "title": "Mobility Database Sri Lanka feeds (e.g. mdb-3490)",
+   "homepage": "https://mobilitydatabase.org/feeds/gtfs/mdb-3490",
+   "status": "active",
+   "licence": {
+    "id": "gtfs-licence-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Feed publisher via Mobility Database"
+   },
+   "datasets": [
+    "lk-gtfs-feeds"
+   ]
+  },
+  {
+   "id": "moe-school-census",
+   "publisher": "Ministry of Education, Statistics Branch",
+   "title": "Annual School Census reports",
+   "homepage": "https://moe.gov.lk/en/report/",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Ministry of Education"
+   },
+   "datasets": [
+    "moe-school-census"
+   ]
+  },
+  {
+   "id": "moh-health",
+   "publisher": "Ministry of Health, Sri Lanka",
+   "title": "MoH statistics: IMMR and Annual Health Bulletin",
+   "homepage": "https://www.health.gov.lk/",
+   "status": "active",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Ministry of Health, Medical Statistics Unit"
+   },
+   "datasets": [
+    "moh-immr",
+    "moh-health-bulletin-rdhs",
+    "moh-health-institutions"
+   ]
+  },
+  {
+   "id": "moj-courts",
+   "publisher": "Ministry of Justice / Judicial Service Commission, Sri Lanka",
+   "title": "Courts register (Supreme, Appeal, High, District, Magistrate, Primary courts)",
+   "homepage": "https://www.moj.gov.lk/",
+   "status": "blocked",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Ministry of Justice, Sri Lanka"
+   },
+   "datasets": [
+    "courthouses"
+   ]
+  },
+  {
+   "id": "ms-buildings",
+   "publisher": "Microsoft",
+   "title": "Global ML Building Footprints",
+   "homepage": "https://github.com/microsoft/GlobalMLBuildingFootprints",
+   "status": "planned",
+   "licence": {
+    "id": "odbl-1.0",
+    "status": "attribution",
+    "url": "https://opendatacommons.org/licenses/odbl/1-0/",
+    "attribution": "Microsoft Global ML Building Footprints"
+   },
+   "datasets": [
+    "ms-building-footprints"
+   ]
+  },
+  {
+   "id": "naosl",
+   "publisher": "National Audit Office of Sri Lanka (Auditor General)",
+   "title": "Auditor General reports",
+   "homepage": "https://www.naosl.gov.lk/",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "National Audit Office of Sri Lanka"
+   },
+   "datasets": [
+    "auditor-general-findings"
+   ]
+  },
+  {
+   "id": "nasa-earthdata",
+   "publisher": "NASA Earthdata (LP DAAC, GES DISC, LAADS)",
+   "title": "NASA Earthdata: NASADEM, GPM IMERG, MODIS, Black Marble",
+   "homepage": "https://www.earthdata.nasa.gov/",
+   "status": "planned",
+   "licence": {
+    "id": "nasa-open-data",
+    "status": "open",
+    "url": "https://www.earthdata.nasa.gov/engage/open-data-services-software-policies/data-use-guidance",
+    "attribution": "NASA EOSDIS"
+   },
+   "datasets": [
+    "gpm-imerg-precipitation",
+    "modis-ndvi",
+    "black-marble-ntl-daily",
+    "nasadem"
+   ]
+  },
+  {
+   "id": "nasa-firms",
+   "publisher": "NASA FIRMS",
+   "title": "Fire Information for Resource Management System",
+   "homepage": "https://firms.modaps.eosdis.nasa.gov/",
+   "status": "planned",
+   "licence": {
+    "id": "public-domain",
+    "status": "open",
+    "url": null,
+    "attribution": "NASA FIRMS (MODIS/VIIRS active fire)"
+   },
+   "datasets": [
+    "firms-active-fires"
+   ]
+  },
+  {
+   "id": "nbro",
+   "publisher": "National Building Research Organisation",
+   "title": "Landslide hazard zonation maps",
+   "homepage": "https://www.nbro.gov.lk/",
+   "status": "blocked",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "National Building Research Organisation"
+   },
+   "datasets": [
+    "nbro-landslide-hazard-zones"
+   ]
+  },
+  {
+   "id": "ndcu-dengue",
+   "publisher": "National Dengue Control Unit, Ministry of Health",
+   "title": "Dengue cases (NDCU)",
+   "homepage": "https://www.dengue.health.gov.lk/",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "National Dengue Control Unit"
+   },
+   "datasets": [
+    "dengue-weekly-cases"
+   ]
+  },
+  {
+   "id": "noaa-ghcnd",
+   "publisher": "NOAA National Centers for Environmental Information",
+   "title": "GHCN-Daily station records",
+   "homepage": "https://www.ncei.noaa.gov/products/land-based-station/global-historical-climatology-network-daily",
+   "status": "planned",
+   "licence": {
+    "id": "public-domain",
+    "status": "open",
+    "url": null,
+    "attribution": "NOAA NCEI GHCN-Daily"
+   },
+   "datasets": [
+    "ghcnd-stations"
+   ]
+  },
+  {
+   "id": "nso-gensum",
+   "publisher": "National System Operator (Pvt) Ltd (CEB)",
+   "title": "Generation summary API",
+   "homepage": "https://edlcare.edl.lk/gensum/details",
+   "status": "active",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "National System Operator"
+   },
+   "datasets": [
+    "nso-electricity-generation"
+   ]
+  },
+  {
+   "id": "ntc",
+   "publisher": "National Transport Commission",
+   "title": "NTC operational statistics and route permits",
+   "homepage": "https://www.ntc.gov.lk/",
+   "status": "active",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "National Transport Commission"
+   },
+   "datasets": [
+    "ntc-bus-statistics"
+   ]
+  },
+  {
+   "id": "nuuuwan-cmb-transit",
+   "publisher": "Nuwan Senaratna (nuuuwan) - community-mapped",
+   "title": "cmb_bus_network / cmb_rail / bus_routes_lk",
+   "homepage": "https://github.com/nuuuwan/cmb_bus_network",
+   "status": "active",
+   "licence": {
+    "id": "mit-code+lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Data: NTC/SLTB route lists, OSM. Parsed/scraped by Nuwan Senaratna (nuuuwan), code MIT."
+   },
+   "datasets": [
+    "colombo-bus-rail-network"
+   ]
+  },
+  {
+   "id": "nuuuwan-gig-data",
+   "publisher": "Nuwan Senaratna (nuuuwan) - data from DCS / Survey Department",
+   "title": "gig-data: Sri Lanka geo + census data store",
+   "homepage": "https://github.com/nuuuwan/gig-data",
+   "status": "planned",
+   "licence": {
+    "id": "mit-code+lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Data: Department of Census and Statistics; Survey Department. Parsed/scraped by Nuwan Senaratna (nuuuwan), code MIT."
+   },
+   "datasets": [
+    "gnd-id-crosswalk",
+    "dcs-census-2012"
+   ]
+  },
+  {
+   "id": "nuuuwan-lg-election-2025",
+   "publisher": "Nuwan Senaratna (nuuuwan) - data from Election Commission",
+   "title": "lg_election_lk_2025",
+   "homepage": "https://github.com/nuuuwan/lg_election_lk_2025",
+   "status": "planned",
+   "licence": {
+    "id": "mit-code+lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Data: Election Commission of Sri Lanka. Parsed/scraped by Nuwan Senaratna (nuuuwan), code MIT."
+   },
+   "datasets": [
+    "ec-local-authority-results",
+    "local-authority-boundaries"
+   ]
+  },
+  {
+   "id": "nuuuwan-lk-admin-regions",
+   "publisher": "Nuwan Senaratna (nuuuwan)",
+   "title": "lk_admin_regions + lk_admin_region_history",
+   "homepage": "https://github.com/nuuuwan/lk_admin_regions",
+   "status": "planned",
+   "licence": {
+    "id": "mit-code+lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Data: Department of Census and Statistics; Ministry of Public Administration. Parsed/scraped by Nuwan Senaratna (nuuuwan), code MIT."
+   },
+   "datasets": [
+    "gnd-id-crosswalk",
+    "admin-region-history"
+   ]
+  },
+  {
+   "id": "nuuuwan-lk-cabinet-decisions",
+   "publisher": "Nuwan Senaratna (nuuuwan) - data from Cabinet Office",
+   "title": "lk_cabinet_decisions",
+   "homepage": "https://github.com/nuuuwan/lk_cabinet_decisions",
+   "status": "planned",
+   "licence": {
+    "id": "mit-code+lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Data: Cabinet Office / Department of Government Information. Parsed/scraped by Nuwan Senaratna (nuuuwan), code MIT."
+   },
+   "datasets": [
+    "cabinet-decisions-geotagged"
+   ]
+  },
+  {
+   "id": "nuuuwan-lk-census-1971",
+   "publisher": "Nuwan Senaratna (nuuuwan) - data from DCS",
+   "title": "lk_census_1971: Census 1971 tables",
+   "homepage": "https://github.com/nuuuwan/lk_census_1971",
+   "status": "planned",
+   "licence": {
+    "id": "mit-code+lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Data: Department of Census and Statistics, Census 1971. Parsed/scraped by Nuwan Senaratna (nuuuwan), code MIT."
+   },
+   "datasets": [
+    "dcs-census-historic"
+   ]
+  },
+  {
+   "id": "nuuuwan-lk-census-2001",
+   "publisher": "Nuwan Senaratna (nuuuwan) - data from DCS",
+   "title": "lk_census_2001: Census 2001 tables",
+   "homepage": "https://github.com/nuuuwan/lk_census_2001",
+   "status": "planned",
+   "licence": {
+    "id": "mit-code+lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Data: Department of Census and Statistics, Census 2001. Parsed/scraped by Nuwan Senaratna (nuuuwan), code MIT."
+   },
+   "datasets": [
+    "dcs-census-historic"
+   ]
+  },
+  {
+   "id": "nuuuwan-lk-census-2012",
+   "publisher": "Nuwan Senaratna (nuuuwan) - data from DCS",
+   "title": "lk_census_2012: Census 2012 tables",
+   "homepage": "https://github.com/nuuuwan/lk_census_2012",
+   "status": "planned",
+   "licence": {
+    "id": "mit-code+lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Data: Department of Census and Statistics, Census 2012. Parsed/scraped by Nuwan Senaratna (nuuuwan), code MIT."
+   },
+   "datasets": [
+    "dcs-census-2012"
+   ]
+  },
+  {
+   "id": "nuuuwan-lk-census-2024",
+   "publisher": "Nuwan Senaratna (nuuuwan) - data from DCS",
+   "title": "lk_census_2024: CPH 2024 GN-level tables",
+   "homepage": "https://github.com/nuuuwan/lk_census_2024",
+   "status": "planned",
+   "licence": {
+    "id": "mit-code+lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Data: Department of Census and Statistics, CPH 2024. Parsed/scraped by Nuwan Senaratna (nuuuwan), code MIT."
+   },
+   "datasets": [
+    "dcs-census-2024-population",
+    "dcs-census-2024-households",
+    "dcs-census-2024-ethnicity-religion",
+    "dcs-census-2024-gnd"
+   ]
+  },
+  {
+   "id": "nuuuwan-lk-dcs",
+   "publisher": "Nuwan Senaratna (nuuuwan) - data from DCS",
+   "title": "lk_dcs: parsed DCS releases (CCPI, NCPI ...)",
+   "homepage": "https://github.com/nuuuwan/lk_dcs",
+   "status": "planned",
+   "licence": {
+    "id": "mit-code+lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Data: Department of Census and Statistics. Parsed/scraped by Nuwan Senaratna (nuuuwan), code MIT."
+   },
+   "datasets": [
+    "dcs-ccpi",
+    "dcs-ncpi"
+   ]
+  },
+  {
+   "id": "nuuuwan-lk-dengue",
+   "publisher": "Nuwan Senaratna (nuuuwan) - data from NDCU",
+   "title": "lk_dengue: scraped dengue cases",
+   "homepage": "https://github.com/nuuuwan/lk_dengue",
+   "status": "planned",
+   "licence": {
+    "id": "mit-code+lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Data: National Dengue Control Unit. Parsed/scraped by Nuwan Senaratna (nuuuwan), code MIT."
+   },
+   "datasets": [
+    "dengue-weekly-cases"
+   ]
+  },
+  {
+   "id": "nuuuwan-lk-dmc",
+   "publisher": "Nuwan Senaratna (nuuuwan) - data from DMC",
+   "title": "lk_dmc / lk_dmc_landslides",
+   "homepage": "https://github.com/nuuuwan/lk_dmc",
+   "status": "planned",
+   "licence": {
+    "id": "mit-code+lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Data: Disaster Management Centre. Parsed/scraped by Nuwan Senaratna (nuuuwan), code MIT."
+   },
+   "datasets": [
+    "dmc-situation-report-impacts",
+    "dmc-landslide-warnings"
+   ]
+  },
+  {
+   "id": "nuuuwan-lk-elections",
+   "publisher": "Nuwan Senaratna (nuuuwan) - data from Election Commission",
+   "title": "lk_elections / elections_lk",
+   "homepage": "https://github.com/nuuuwan/lk_elections",
+   "status": "active",
+   "licence": {
+    "id": "mit-code+lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Data: Election Commission of Sri Lanka. Parsed/scraped by Nuwan Senaratna (nuuuwan), code MIT."
+   },
+   "datasets": [
+    "ec-presidential-results",
+    "ec-parliamentary-results",
+    "ec-provincial-council-results"
+   ]
+  },
+  {
+   "id": "nuuuwan-lk-eroc",
+   "publisher": "Nuwan Senaratna (nuuuwan) - data from Registrar of Companies",
+   "title": "lk_eroc: company registrations",
+   "homepage": "https://github.com/nuuuwan/lk_eroc",
+   "status": "planned",
+   "licence": {
+    "id": "mit-code+lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Data: Department of the Registrar of Companies. Parsed/scraped by Nuwan Senaratna (nuuuwan), code MIT."
+   },
+   "datasets": [
+    "company-registrations"
+   ]
+  },
+  {
+   "id": "nuuuwan-lk-irrigation",
+   "publisher": "Nuwan Senaratna (nuuuwan) - data from Irrigation Department",
+   "title": "lk_irrigation: live river water levels",
+   "homepage": "https://github.com/nuuuwan/lk_irrigation",
+   "status": "active",
+   "licence": {
+    "id": "mit-code+lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Data: Irrigation Department, Sri Lanka. Parsed/scraped by Nuwan Senaratna (nuuuwan), code MIT."
+   },
+   "datasets": [
+    "irrigation-river-water-levels"
+   ]
+  },
+  {
+   "id": "nuuuwan-lk-metro",
+   "publisher": "Nuwan Senaratna (nuuuwan)",
+   "title": "lk_metro: proposed Colombo metro network",
+   "homepage": "https://github.com/nuuuwan/lk_metro",
+   "status": "active",
+   "licence": {
+    "id": "mit",
+    "status": "attribution",
+    "url": "https://opensource.org/licenses/MIT",
+    "attribution": "nuuuwan/lk_metro"
+   },
+   "datasets": [
+    "lk-metro-proposed-lines"
+   ]
+  },
+  {
+   "id": "nuuuwan-lk-moh-regions",
+   "publisher": "Nuwan Senaratna (nuuuwan) - data from Ministry of Health",
+   "title": "lk_moh_regions: MOH area boundaries",
+   "homepage": "https://github.com/nuuuwan/lk_moh_regions",
+   "status": "planned",
+   "licence": {
+    "id": "mit-code+lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Data: Ministry of Health, Sri Lanka. Parsed/scraped by Nuwan Senaratna (nuuuwan), code MIT."
+   },
+   "datasets": [
+    "moh-area-boundaries"
+   ]
+  },
+  {
+   "id": "nuuuwan-lk-tourism",
+   "publisher": "Nuwan Senaratna (nuuuwan) - data from SLTDA",
+   "title": "lk_tourism weekly arrival reports",
+   "homepage": "https://github.com/nuuuwan/lk_tourism",
+   "status": "planned",
+   "licence": {
+    "id": "mit-code+lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Data: Sri Lanka Tourism Development Authority. Parsed/scraped by Nuwan Senaratna (nuuuwan), code MIT."
+   },
+   "datasets": [
+    "sltda-tourist-arrivals"
+   ]
+  },
+  {
+   "id": "nuuuwan-sl-topojson",
+   "publisher": "Nuwan Senaratna (nuuuwan) - data from Survey Department / Election Commission",
+   "title": "sl-topojson: electoral and admin TopoJSON",
+   "homepage": "https://github.com/nuuuwan/sl-topojson",
+   "status": "active",
+   "licence": {
+    "id": "mit-code+lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Data: Survey Department of Sri Lanka; Election Commission. Parsed/scraped by Nuwan Senaratna (nuuuwan), code MIT."
+   },
+   "datasets": [
+    "electoral-boundaries"
+   ]
+  },
+  {
+   "id": "nuuuwan-weather-lk",
+   "publisher": "Nuwan Senaratna (nuuuwan) - data from Department of Meteorology",
+   "title": "weather_lk + lk_weather_3h",
+   "homepage": "https://github.com/nuuuwan/weather_lk",
+   "status": "planned",
+   "licence": {
+    "id": "mit-code+lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Data: Department of Meteorology. Parsed/scraped by Nuwan Senaratna (nuuuwan), code MIT."
+   },
+   "datasets": [
+    "meteo-daily-station-weather"
+   ]
+  },
+  {
+   "id": "nwsdb",
+   "publisher": "National Water Supply and Drainage Board",
+   "title": "NWSDB annual report and statistics",
+   "homepage": "https://www.waterboard.lk/",
+   "status": "active",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "National Water Supply and Drainage Board"
+   },
+   "datasets": [
+    "nwsdb-water-supply"
+   ]
+  },
+  {
+   "id": "ookla-open-data",
+   "publisher": "Ookla",
+   "title": "Speedtest by Ookla global fixed and mobile performance tiles",
+   "homepage": "https://github.com/teamookla/ookla-open-data",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-nc-sa-4.0",
+    "status": "restricted",
+    "url": "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+    "attribution": "Speedtest by Ookla Global Performance Metrics"
+   },
+   "datasets": [
+    "ookla-speed-tiles"
+   ]
+  },
+  {
+   "id": "open-meteo",
+   "publisher": "Open-Meteo",
+   "title": "Open-Meteo forecast and historical weather APIs",
+   "homepage": "https://open-meteo.com/",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "Weather data by Open-Meteo.com"
+   },
+   "datasets": [
+    "open-meteo-forecast"
+   ]
+  },
+  {
+   "id": "openaq",
+   "publisher": "OpenAQ",
+   "title": "OpenAQ air quality API",
+   "homepage": "https://openaq.org/",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "OpenAQ and data providers"
+   },
+   "datasets": [
+    "openaq-air-quality"
+   ]
+  },
+  {
+   "id": "opencellid",
+   "publisher": "Unwired Labs (OpenCelliD)",
+   "title": "OpenCelliD cell tower database",
+   "homepage": "https://opencellid.org/",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-sa-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "attribution": "OpenCelliD Project"
+   },
+   "datasets": [
+    "opencellid-towers"
+   ]
+  },
+  {
+   "id": "ophi-mpi",
+   "publisher": "Oxford Poverty and Human Development Initiative",
+   "title": "Global and national MPI (Sri Lanka)",
+   "homepage": "https://ophi.org.uk/global-mpi",
+   "status": "planned",
+   "licence": {
+    "id": "ophi-terms",
+    "status": "attribution",
+    "url": null,
+    "attribution": "Alkire, Kanagaratnam and Suppa, Global MPI (OPHI)"
+   },
+   "datasets": [
+    "dcs-mpi"
+   ]
+  },
+  {
+   "id": "osm-geofabrik",
+   "publisher": "OpenStreetMap contributors (extract by Geofabrik GmbH)",
+   "title": "OpenStreetMap Sri Lanka daily extract",
+   "homepage": "https://download.geofabrik.de/asia/sri-lanka.html",
+   "status": "active",
+   "licence": {
+    "id": "odbl-1.0",
+    "status": "attribution",
+    "url": "https://opendatacommons.org/licenses/odbl/1-0/",
+    "attribution": "(c) OpenStreetMap contributors"
+   },
+   "datasets": [
+    "osm-road-network",
+    "osm-rail-network",
+    "osm-pois-amenities",
+    "osm-tourism-attractions",
+    "osm-parks-greenspace",
+    "osm-trails-cycling",
+    "osm-buildings",
+    "osm-waterways-waterbodies",
+    "osm-protected-areas",
+    "osm-places",
+    "osm-routing-graph",
+    "slr-timetable",
+    "rda-national-roads",
+    "moh-health-institutions",
+    "boi-zones",
+    "sltda-registered-establishments",
+    "world-heritage-sites",
+    "protected-monuments",
+    "courthouses",
+    "noise-control-zones",
+    "power-plants",
+    "rda-expressway-programme",
+    "osm-hospitals",
+    "osm-schools",
+    "osm-expressways",
+    "osm-foot-network"
+   ]
+  },
+  {
+   "id": "ourairports",
+   "publisher": "OurAirports",
+   "title": "OurAirports open data",
+   "homepage": "https://ourairports.com/data/",
+   "status": "planned",
+   "licence": {
+    "id": "public-domain",
+    "status": "open",
+    "url": null,
+    "attribution": "OurAirports"
+   },
+   "datasets": [
+    "ourairports-lka"
+   ]
+  },
+  {
+   "id": "overture-maps",
+   "publisher": "Overture Maps Foundation",
+   "title": "Overture Maps releases (places, buildings)",
+   "homepage": "https://overturemaps.org/",
+   "status": "active",
+   "licence": {
+    "id": "cdla-permissive-2.0+odbl",
+    "status": "attribution",
+    "url": "https://docs.overturemaps.org/attribution/",
+    "attribution": "Overture Maps Foundation (places CDLA-Permissive-2.0; buildings ODbL)"
+   },
+   "datasets": [
+    "overture-places",
+    "overture-buildings",
+    "sltda-registered-establishments",
+    "overture-workplaces"
+   ]
+  },
+  {
+   "id": "parliament-lk",
+   "publisher": "Parliament of Sri Lanka",
+   "title": "Members of Parliament and Hansard",
+   "homepage": "https://www.parliament.lk/",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Parliament of Sri Lanka"
+   },
+   "datasets": [
+    "parliament-members"
+   ]
+  },
+  {
+   "id": "police-lk",
+   "publisher": "Sri Lanka Police",
+   "title": "Crime statistics",
+   "homepage": "https://www.police.lk/",
+   "status": "active",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Sri Lanka Police"
+   },
+   "datasets": [
+    "dcs-abstract-justice",
+    "police-road-accidents"
+   ]
+  },
+  {
+   "id": "prisons",
+   "publisher": "Department of Prisons (mirrored by nuuuwan/lk_prisons)",
+   "title": "Daily prison population snapshot",
+   "homepage": "http://prisons.gov.lk/web/en/statistics-information-en/",
+   "status": "planned",
+   "licence": {
+    "id": "mit-code+lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Data: Department of Prisons. Parsed/scraped by Nuwan Senaratna (nuuuwan), code MIT."
+   },
+   "datasets": [
+    "prisons-daily-population"
+   ]
+  },
+  {
+   "id": "pucsl",
+   "publisher": "Public Utilities Commission of Sri Lanka",
+   "title": "Supply reliability (SAIDI/SAIFI) returns",
+   "homepage": "https://www.pucsl.gov.lk/",
+   "status": "active",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Public Utilities Commission of Sri Lanka"
+   },
+   "datasets": [
+    "pucsl-supply-reliability"
+   ]
+  },
+  {
+   "id": "rda",
+   "publisher": "Road Development Authority",
+   "title": "RDA national road network and expressways",
+   "homepage": "https://www.rda.gov.lk/",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Road Development Authority"
+   },
+   "datasets": [
+    "rda-national-roads",
+    "lk-major-projects",
+    "rda-expressway-programme"
+   ]
+  },
+  {
+   "id": "slbfe",
+   "publisher": "Sri Lanka Bureau of Foreign Employment",
+   "title": "SLBFE annual statistical report on foreign employment",
+   "homepage": "https://www.slbfe.lk/",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Sri Lanka Bureau of Foreign Employment"
+   },
+   "datasets": [
+    "slbfe-labour-migration"
+   ]
+  },
+  {
+   "id": "slpa",
+   "publisher": "Sri Lanka Ports Authority",
+   "title": "SLPA port performance statistics",
+   "homepage": "https://www.slpa.lk/",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Sri Lanka Ports Authority"
+   },
+   "datasets": [
+    "lk-major-projects",
+    "slpa-port-statistics"
+   ]
+  },
+  {
+   "id": "slr",
+   "publisher": "Sri Lanka Railways",
+   "title": "Train schedules and station list (e-services)",
+   "homepage": "https://railway.gov.lk/",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Sri Lanka Railways"
+   },
+   "datasets": [
+    "slr-timetable"
+   ]
+  },
+  {
+   "id": "slsea",
+   "publisher": "Sri Lanka Sustainable Energy Authority",
+   "title": "Energy balance and energy statistics",
+   "homepage": "https://www.energy.gov.lk/",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Sri Lanka Sustainable Energy Authority"
+   },
+   "datasets": [
+    "slsea-energy-balance"
+   ]
+  },
+  {
+   "id": "sltda",
+   "publisher": "Sri Lanka Tourism Development Authority",
+   "title": "SLTDA tourism statistics",
+   "homepage": "https://www.sltda.gov.lk/",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Sri Lanka Tourism Development Authority"
+   },
+   "datasets": [
+    "sltda-tourist-arrivals",
+    "sltda-accommodation",
+    "sltda-registered-establishments"
+   ]
+  },
+  {
+   "id": "soilgrids",
+   "publisher": "ISRIC - World Soil Information",
+   "title": "SoilGrids 2.0",
+   "homepage": "https://soilgrids.org/",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "ISRIC SoilGrids"
+   },
+   "datasets": [
+    "soilgrids-properties"
+   ]
+  },
+  {
+   "id": "survey-dept-lk",
+   "publisher": "Survey Department of Sri Lanka",
+   "title": "Survey Department topographic and cadastral data",
+   "homepage": "https://www.survey.gov.lk/",
+   "status": "blocked",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Survey Department of Sri Lanka"
+   },
+   "datasets": [
+    "survey-topographic-layers"
+   ]
+  },
+  {
+   "id": "tea-board",
+   "publisher": "Sri Lanka Tea Board",
+   "title": "Tea production and export statistics",
+   "homepage": "https://www.pureceylontea.com/",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Sri Lanka Tea Board"
+   },
+   "datasets": [
+    "tea-production-exports"
+   ]
+  },
+  {
+   "id": "thinkhazard",
+   "publisher": "GFDRR (World Bank)",
+   "title": "ThinkHazard! hazard levels",
+   "homepage": "https://thinkhazard.org/en/report/231-sri-lanka",
+   "status": "planned",
+   "licence": {
+    "id": "thinkhazard-terms",
+    "status": "attribution",
+    "url": "https://thinkhazard.org/en/about",
+    "attribution": "GFDRR ThinkHazard!"
+   },
+   "datasets": [
+    "thinkhazard-levels"
+   ]
+  },
+  {
+   "id": "transitland-lmt",
+   "publisher": "Lanka Metro Transit (via Transitland)",
+   "title": "Lanka Metro Transit GTFS + GTFS-Realtime",
+   "homepage": "https://www.transit.land/feeds/f-lanka~metro~transit",
+   "status": "planned",
+   "licence": {
+    "id": "gtfs-licence-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Lanka Metro Transit"
+   },
+   "datasets": [
+    "lk-gtfs-feeds"
+   ]
+  },
+  {
+   "id": "transparency-intl",
+   "publisher": "Transparency International",
+   "title": "Corruption Perceptions Index",
+   "homepage": "https://www.transparency.org/en/cpi",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "Transparency International, CPI"
+   },
+   "datasets": [
+    "ti-cpi-lka"
+   ]
+  },
+  {
+   "id": "trcsl",
+   "publisher": "Telecommunications Regulatory Commission of Sri Lanka",
+   "title": "Telecom statistics",
+   "homepage": "https://www.trc.gov.lk/",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "TRCSL"
+   },
+   "datasets": [
+    "trcsl-telecom-indicators"
+   ]
+  },
+  {
+   "id": "treasury-annual-report",
+   "publisher": "Ministry of Finance",
+   "title": "Ministry of Finance Annual Report",
+   "homepage": "https://www.treasury.gov.lk/web/annual-reports",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Ministry of Finance, Planning and Economic Development, Annual Report"
+   },
+   "datasets": [
+    "treasury-revenue-outturn",
+    "treasury-soe-finances",
+    "treasury-province-transfers"
+   ]
+  },
+  {
+   "id": "treasury-budget-estimates",
+   "publisher": "Ministry of Finance, National Budget Department",
+   "title": "Annual Budget Estimates",
+   "homepage": "https://www.treasury.gov.lk/web/budget-estimates",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Ministry of Finance, Planning and Economic Development, Budget Estimates"
+   },
+   "datasets": [
+    "budget-estimates-heads",
+    "budget-capital-projects"
+   ]
+  },
+  {
+   "id": "treasury-debt",
+   "publisher": "Ministry of Finance (Public Debt Management Office)",
+   "title": "Quarterly Debt Bulletin",
+   "homepage": "https://www.treasury.gov.lk/web/quarterly-debt-bulletin-erd",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Ministry of Finance, Planning and Economic Development, Quarterly Debt Bulletin"
+   },
+   "datasets": [
+    "treasury-public-debt",
+    "treasury-guarantees",
+    "treasury-provincial-debt"
+   ]
+  },
+  {
+   "id": "treasury-fiscal-reports",
+   "publisher": "Ministry of Finance",
+   "title": "Fiscal Strategy Statement and mid-year/final budget position reports",
+   "homepage": "https://www.treasury.gov.lk/web/fiscal-strategy-statement",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Ministry of Finance, Planning and Economic Development, Fiscal Strategy Statement"
+   },
+   "datasets": [
+    "treasury-fiscal-performance"
+   ]
+  },
+  {
+   "id": "treasury-procurement",
+   "publisher": "Ministry of Finance, Public Finance Department",
+   "title": "Public procurement data",
+   "homepage": "https://www.treasury.gov.lk/web/pfd-public-procurement-data",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Ministry of Finance, Planning and Economic Development, public procurement data"
+   },
+   "datasets": [
+    "treasury-procurement"
+   ]
+  },
+  {
+   "id": "treasury-publications",
+   "publisher": "Ministry of Finance",
+   "title": "Treasury publications (thematic reports)",
+   "homepage": "https://www.treasury.gov.lk/web/publications",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Ministry of Finance, Planning and Economic Development, publications"
+   },
+   "datasets": [
+    "treasury-women-msme-finance"
+   ]
+  },
+  {
+   "id": "ucdp",
+   "publisher": "Uppsala Conflict Data Program",
+   "title": "UCDP Georeferenced Event Dataset",
+   "homepage": "https://ucdp.uu.se/country/780",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "UCDP GED (Sundberg & Melander 2013)"
+   },
+   "datasets": [
+    "ucdp-ged-lka"
+   ]
+  },
+  {
+   "id": "uda",
+   "publisher": "Urban Development Authority",
+   "title": "UDA development plans 2025-2035",
+   "homepage": "https://www.uda.gov.lk/",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Urban Development Authority"
+   },
+   "datasets": [
+    "lk-major-projects",
+    "uda-zoning-plans"
+   ]
+  },
+  {
+   "id": "ugc",
+   "publisher": "University Grants Commission",
+   "title": "University admissions statistics",
+   "homepage": "https://www.ugc.ac.lk/",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "University Grants Commission"
+   },
+   "datasets": [
+    "ugc-admissions-district"
+   ]
+  },
+  {
+   "id": "un-sdg",
+   "publisher": "UN Statistics Division",
+   "title": "UN SDG Global Database API",
+   "homepage": "https://unstats.un.org/sdgs/dataportal",
+   "status": "planned",
+   "licence": {
+    "id": "un-terms",
+    "status": "attribution",
+    "url": "https://www.un.org/en/about-us/terms-of-use",
+    "attribution": "United Nations Statistics Division"
+   },
+   "datasets": [
+    "un-sdg-lka"
+   ]
+  },
+  {
+   "id": "un-wpp",
+   "publisher": "UN DESA Population Division",
+   "title": "World Population Prospects 2024",
+   "homepage": "https://population.un.org/wpp/",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-igo-3.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/3.0/igo/",
+    "attribution": "United Nations, DESA, Population Division. World Population Prospects 2024"
+   },
+   "datasets": [
+    "un-wpp-lka"
+   ]
+  },
+  {
+   "id": "undp-hdr",
+   "publisher": "UNDP Human Development Report Office",
+   "title": "Human Development Index data",
+   "homepage": "https://hdr.undp.org/data-center",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-igo-3.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/3.0/igo/",
+    "attribution": "UNDP Human Development Report Office"
+   },
+   "datasets": [
+    "undp-hdi-lka"
+   ]
+  },
+  {
+   "id": "unesco-whc",
+   "publisher": "UNESCO World Heritage Centre",
+   "title": "World Heritage List (Sri Lanka)",
+   "homepage": "https://whc.unesco.org/en/statesparties/lk",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-sa-3.0-igo",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by-sa/3.0/igo/",
+    "attribution": "UNESCO World Heritage Centre"
+   },
+   "datasets": [
+    "world-heritage-sites"
+   ]
+  },
+  {
+   "id": "unicef-data",
+   "publisher": "UNICEF",
+   "title": "UNICEF Data Warehouse (SDMX)",
+   "homepage": "https://data.unicef.org/",
+   "status": "planned",
+   "licence": {
+    "id": "unicef-terms",
+    "status": "attribution",
+    "url": "https://data.unicef.org/terms-of-use/",
+    "attribution": "UNICEF Data Warehouse"
+   },
+   "datasets": [
+    "unicef-lka"
+   ]
+  },
+  {
+   "id": "unosat",
+   "publisher": "UNITAR-UNOSAT",
+   "title": "UNOSAT satellite-detected water extents",
+   "homepage": "https://unosat.org/products/",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-sa-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "attribution": "UNITAR-UNOSAT"
+   },
+   "datasets": [
+    "observed-flood-extents"
+   ]
+  },
+  {
+   "id": "usgs-earthquakes",
+   "publisher": "US Geological Survey",
+   "title": "USGS earthquake catalogue (FDSN)",
+   "homepage": "https://earthquake.usgs.gov/",
+   "status": "planned",
+   "licence": {
+    "id": "public-domain",
+    "status": "open",
+    "url": null,
+    "attribution": "USGS"
+   },
+   "datasets": [
+    "earthquakes-near-lka"
+   ]
+  },
+  {
+   "id": "wb-cckp",
+   "publisher": "World Bank",
+   "title": "Climate Change Knowledge Portal (CMIP6 projections)",
+   "homepage": "https://climateknowledgeportal.worldbank.org/country/sri-lanka",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "World Bank Climate Change Knowledge Portal"
+   },
+   "datasets": [
+    "cckp-climate-projections"
+   ]
+  },
+  {
+   "id": "wbb-aswesuma",
+   "publisher": "Welfare Benefits Board",
+   "title": "Aswesuma welfare benefit programme",
+   "homepage": "https://www.wbb.gov.lk/",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Welfare Benefits Board"
+   },
+   "datasets": [
+    "aswesuma-beneficiaries"
+   ]
+  },
+  {
+   "id": "wdpa",
+   "publisher": "UNEP-WCMC and IUCN",
+   "title": "World Database on Protected Areas (Protected Planet)",
+   "homepage": "https://www.protectedplanet.net/country/LKA",
+   "status": "planned",
+   "licence": {
+    "id": "wdpa-terms",
+    "status": "restricted",
+    "url": "https://www.protectedplanet.net/en/legal",
+    "attribution": "UNEP-WCMC and IUCN, Protected Planet"
+   },
+   "datasets": [
+    "wdpa-protected-areas"
+   ]
+  },
+  {
+   "id": "wfp-vam",
+   "publisher": "World Food Programme (VAM / HDX)",
+   "title": "WFP food prices and subnational climate indicators",
+   "homepage": "https://data.humdata.org/dataset/wfp-food-prices-for-sri-lanka",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-igo-3.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/3.0/igo/",
+    "attribution": "World Food Programme"
+   },
+   "datasets": [
+    "wfp-food-prices",
+    "wfp-rainfall-ndvi-subnational"
+   ]
+  },
+  {
+   "id": "who-gho",
+   "publisher": "World Health Organization",
+   "title": "Global Health Observatory OData API",
+   "homepage": "https://www.who.int/data/gho",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-nc-sa-3.0-igo",
+    "status": "restricted",
+    "url": "https://www.who.int/about/policies/publishing/copyright",
+    "attribution": "World Health Organization"
+   },
+   "datasets": [
+    "who-gho-lka"
+   ]
+  },
+  {
+   "id": "wikidata",
+   "publisher": "Wikimedia Foundation / Wikidata community",
+   "title": "Wikidata SPARQL endpoint",
+   "homepage": "https://www.wikidata.org/",
+   "status": "planned",
+   "licence": {
+    "id": "cc0-1.0",
+    "status": "open",
+    "url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "attribution": "Wikidata"
+   },
+   "datasets": [
+    "wikidata-admin-crosswalk",
+    "wikidata-places-entities",
+    "protected-monuments"
+   ]
+  },
+  {
+   "id": "wits-comtrade",
+   "publisher": "World Bank WITS / UN Comtrade",
+   "title": "Bilateral trade by product (WITS API)",
+   "homepage": "https://wits.worldbank.org/",
+   "status": "planned",
+   "licence": {
+    "id": "wits-comtrade-terms",
+    "status": "permission_unclear",
+    "url": "https://wits.worldbank.org/data/public/WITSAPI_UserGuide.pdf",
+    "attribution": "UN Comtrade via WITS"
+   },
+   "datasets": [
+    "wits-trade-partners"
+   ]
+  },
+  {
+   "id": "worldbank-pip",
+   "publisher": "World Bank",
+   "title": "Poverty and Inequality Platform API",
+   "homepage": "https://pip.worldbank.org/",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "World Bank, Poverty and Inequality Platform"
+   },
+   "datasets": [
+    "wb-pip-poverty"
+   ]
+  },
+  {
+   "id": "worldbank-projects",
+   "publisher": "World Bank",
+   "title": "World Bank Projects & Operations API (with geocoded locations)",
+   "homepage": "https://projects.worldbank.org/en/projects-operations/projects-list?countrycode_exact=LK",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "World Bank Projects & Operations"
+   },
+   "datasets": [
+    "wb-projects-lka"
+   ]
+  },
+  {
+   "id": "worldbank-sldu",
+   "publisher": "World Bank",
+   "title": "Sri Lanka Development Update (biannual)",
+   "homepage": "https://www.worldbank.org/en/country/srilanka/publication/sri-lanka-development-update",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-igo-3.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/3.0/igo/",
+    "attribution": "World Bank, Sri Lanka Development Update"
+   },
+   "datasets": [
+    "wb-sldu-outlook"
+   ]
+  },
+  {
+   "id": "worldbank-wdi",
+   "publisher": "World Bank",
+   "title": "World Development Indicators API",
+   "homepage": "https://data.worldbank.org/country/sri-lanka",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "World Bank, World Development Indicators"
+   },
+   "datasets": [
+    "wdi-lka"
+   ]
+  },
+  {
+   "id": "worldclim",
+   "publisher": "WorldClim (Fick & Hijmans, UC Davis)",
+   "title": "WorldClim 2.1 historical climate normals",
+   "homepage": "https://www.worldclim.org/data/worldclim21.html",
+   "status": "active",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "Fick, S.E. and R.J. Hijmans, 2017. WorldClim 2. Int. J. Climatology 37: 4302-4315"
+   },
+   "datasets": [
+    "worldclim-climate-normals"
+   ]
+  },
+  {
+   "id": "worldpop",
+   "publisher": "WorldPop, University of Southampton",
+   "title": "WorldPop Global2 (2015-2030) population, age/sex, births, pregnancies",
+   "homepage": "https://hub.worldpop.org/",
+   "status": "active",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "WorldPop (www.worldpop.org)"
+   },
+   "datasets": [
+    "worldpop-pop-grid",
+    "worldpop-age-sex",
+    "worldpop-births-pregnancies"
+   ]
+  },
+  {
+   "id": "wri-aqueduct",
+   "publisher": "World Resources Institute",
+   "title": "Aqueduct 4.0 water risk",
+   "homepage": "https://www.wri.org/aqueduct",
+   "status": "planned",
+   "licence": {
+    "id": "cc-by-4.0",
+    "status": "attribution",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "WRI Aqueduct 4.0"
+   },
+   "datasets": [
+    "aqueduct-water-risk"
+   ]
+  }
+ ],
+ "packages": [
+  {
+   "name": "@fontsource-variable/geist",
+   "version": "5.3.0",
+   "license": "OFL-1.1",
+   "homepage": "https://fontsource.org/fonts/geist",
+   "scope": "font"
+  },
+  {
+   "name": "@fontsource-variable/geist-mono",
+   "version": "5.3.0",
+   "license": "OFL-1.1",
+   "homepage": "https://fontsource.org/fonts/geist-mono",
+   "scope": "font"
+  },
+  {
+   "name": "@fontsource/noto-sans-sinhala",
+   "version": "5.3.0",
+   "license": "OFL-1.1",
+   "homepage": "https://fontsource.org/fonts/noto-sans-sinhala",
+   "scope": "font"
+  },
+  {
+   "name": "@fontsource/noto-sans-tamil",
+   "version": "5.3.0",
+   "license": "OFL-1.1",
+   "homepage": "https://fontsource.org/fonts/noto-sans-tamil",
+   "scope": "font"
+  },
+  {
+   "name": "@react-three/drei",
+   "version": "10.7.9",
+   "license": "MIT",
+   "homepage": "https://github.com/pmndrs/drei",
+   "scope": "library"
+  },
+  {
+   "name": "@react-three/fiber",
+   "version": "9.8.2",
+   "license": "MIT",
+   "homepage": "https://github.com/pmndrs/react-three-fiber#readme",
+   "scope": "library"
+  },
+  {
+   "name": "@tailwindcss/vite",
+   "version": "4.3.3",
+   "license": "MIT",
+   "homepage": "https://tailwindcss.com",
+   "scope": "tool"
+  },
+  {
+   "name": "@tanstack/react-query",
+   "version": "5.108.2",
+   "license": "MIT",
+   "homepage": "https://tanstack.com/query",
+   "scope": "library"
+  },
+  {
+   "name": "@vitejs/plugin-react",
+   "version": "5.2.0",
+   "license": "MIT",
+   "homepage": "https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react#readme",
+   "scope": "tool"
+  },
+  {
+   "name": "apache-arrow",
+   "version": "21.1.0",
+   "license": "Apache-2.0",
+   "homepage": "https://arrow.apache.org/js/",
+   "scope": "library"
+  },
+  {
+   "name": "class-variance-authority",
+   "version": "0.7.1",
+   "license": "Apache-2.0",
+   "homepage": "https://github.com/joe-bell/cva#readme",
+   "scope": "library"
+  },
+  {
+   "name": "clsx",
+   "version": "2.1.1",
+   "license": "MIT",
+   "homepage": "https://www.npmjs.com/package/clsx",
+   "scope": "library"
+  },
+  {
+   "name": "cmdk",
+   "version": "1.1.1",
+   "license": "MIT",
+   "homepage": "https://github.com/pacocoursey/cmdk#readme",
+   "scope": "library"
+  },
+  {
+   "name": "d3-array",
+   "version": "3.2.5",
+   "license": "ISC",
+   "homepage": "https://d3js.org/d3-array/",
+   "scope": "library"
+  },
+  {
+   "name": "d3-geo",
+   "version": "3.1.2",
+   "license": "ISC",
+   "homepage": "https://d3js.org/d3-geo/",
+   "scope": "library"
+  },
+  {
+   "name": "d3-hierarchy",
+   "version": "3.1.2",
+   "license": "ISC",
+   "homepage": "https://d3js.org/d3-hierarchy/",
+   "scope": "library"
+  },
+  {
+   "name": "d3-scale",
+   "version": "4.0.3",
+   "license": "ISC",
+   "homepage": "https://d3js.org/d3-scale/",
+   "scope": "library"
+  },
+  {
+   "name": "d3-shape",
+   "version": "3.2.1",
+   "license": "ISC",
+   "homepage": "https://d3js.org/d3-shape/",
+   "scope": "library"
+  },
+  {
+   "name": "delaunator",
+   "version": "5.1.0",
+   "license": "ISC",
+   "homepage": "https://github.com/mapbox/delaunator",
+   "scope": "library"
+  },
+  {
+   "name": "lucide-react",
+   "version": "1.77.0",
+   "license": "ISC",
+   "homepage": "https://lucide.dev",
+   "scope": "library"
+  },
+  {
+   "name": "maplibre-gl",
+   "version": "6.4.1",
+   "license": "BSD-3-Clause",
+   "homepage": "https://maplibre.org/",
+   "scope": "library"
+  },
+  {
+   "name": "mapshaper",
+   "version": "0.8.6",
+   "license": "MPL-2.0",
+   "homepage": "https://github.com/mbloch/mapshaper#readme",
+   "scope": "tool"
+  },
+  {
+   "name": "radix-ui",
+   "version": "1.8.1",
+   "license": "MIT",
+   "homepage": "https://radix-ui.com/primitives",
+   "scope": "library"
+  },
+  {
+   "name": "react",
+   "version": "19.2.8",
+   "license": "MIT",
+   "homepage": "https://react.dev/",
+   "scope": "library"
+  },
+  {
+   "name": "react-dom",
+   "version": "19.2.8",
+   "license": "MIT",
+   "homepage": "https://react.dev/",
+   "scope": "library"
+  },
+  {
+   "name": "react-router",
+   "version": "7.18.2",
+   "license": "MIT",
+   "homepage": "https://github.com/remix-run/react-router",
+   "scope": "library"
+  },
+  {
+   "name": "tailwind-merge",
+   "version": "3.7.1",
+   "license": "MIT",
+   "homepage": "https://github.com/dcastil/tailwind-merge",
+   "scope": "library"
+  },
+  {
+   "name": "tailwindcss",
+   "version": "4.3.3",
+   "license": "MIT",
+   "homepage": "https://tailwindcss.com",
+   "scope": "tool"
+  },
+  {
+   "name": "three",
+   "version": "0.187.0",
+   "license": "MIT",
+   "homepage": "https://threejs.org/",
+   "scope": "library"
+  },
+  {
+   "name": "tw-animate-css",
+   "version": "1.4.0",
+   "license": "MIT",
+   "homepage": "https://github.com/Wombosvideo/tw-animate-css#readme",
+   "scope": "library"
+  },
+  {
+   "name": "typescript",
+   "version": "5.9.3",
+   "license": "Apache-2.0",
+   "homepage": "https://www.typescriptlang.org/",
+   "scope": "tool"
+  },
+  {
+   "name": "vite",
+   "version": "7.3.7",
+   "license": "MIT",
+   "homepage": "https://vite.dev",
+   "scope": "tool"
+  }
+ ]
+}

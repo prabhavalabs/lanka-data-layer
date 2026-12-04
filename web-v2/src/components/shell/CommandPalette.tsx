@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { BookOpen, Database, LineChart, Map as MapIcon, MapPin, Moon, Sun, Terminal } from 'lucide-react'
+import { BookOpen, Database, LineChart, Map as MapIcon, MapPin, Moon, Scale, Sun, Terminal } from 'lucide-react'
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import { searchQuery } from '@/api/queries'
@@ -89,6 +89,9 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
                   </CommandItem>
                   <CommandItem value="go-dev" onSelect={() => go('/developers')}>
                     <Terminal /> Developers: REST, MCP, CLI
+                  </CommandItem>
+                  <CommandItem value="go-credits credits sources licences terms privacy" onSelect={() => go('/credits')}>
+                    <Scale /> Credits and sources
                   </CommandItem>
                   <CommandItem value="go-area" onSelect={() => go('/area/LK11')}>
                     <BookOpen /> Area profile: Colombo
