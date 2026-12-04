@@ -12,7 +12,7 @@ use std::sync::LazyLock;
 
 use anyhow::Result;
 use chrono::NaiveDate;
-use lanka_store::{BlobRef, BlobStore, Ns};
+use lanka_store::BlobStore;
 use regex::Regex;
 use serde::Serialize;
 use sqlx::PgPool;
@@ -111,19 +111,10 @@ pub struct Candidate {
     pub confirmation: Option<Confirmation>,
 }
 
-/// A text blob of the store by its sha256 (hex).
-pub async fn read_text(store: &dyn BlobStore, sha_hex: &str) -> Result<String> {
-    let raw = hex::decode(sha_hex)?;
-    let sha256: [u8; 32] = raw
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("text sha256 is not 32 bytes"))?;
-    let r = BlobRef {
-        ns: Ns::Text,
-        key: Ns::Text.cas_key(&sha256),
-        sha256,
-        bytes: 0,
-    };
-    let b = store.get(&r).await?;
+/// A text blob by its sha256 (hex): from the store, or, when it was pruned,
+/// read back from the month's verified tarball on GitHub (ADR 0029).
+pub async fn read_text(pool: &PgPool, store: &dyn BlobStore, sha_hex: &str) -> Result<String> {
+    let b = crate::docs::textmirror::text_bytes(pool, store, sha_hex).await?;
     Ok(String::from_utf8_lossy(&b).into_owned())
 }
 
@@ -184,7 +175,7 @@ pub async fn discover(pool: &PgPool, store: &dyn BlobStore) -> Result<Vec<Candid
             continue;
         }
         let confirmation = match (r.en_status.as_deref(), r.text_sha256.as_deref()) {
-            (Some("ok"), Some(sha)) => match read_text(store, sha).await {
+            (Some("ok"), Some(sha)) => match read_text(pool, store, sha).await {
                 Ok(t) => Some(Confirmation::of(&instrument::analyse(
                     &lead_pages(&t),
                     r.issued_on,

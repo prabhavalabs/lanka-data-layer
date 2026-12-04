@@ -30,23 +30,24 @@ struct Row {
     mirror_sha256: Option<String>,
 }
 
-/// Downloads `url` into the store as a raw blob and checks it is exactly
-/// `sha256_hex` and `bytes` long (the blob is only adopted when it is).
-/// Retries twice on network errors and 5xx/429 answers.
-pub async fn fetch_into_store(
+/// Downloads `url` into a scratch file of the store and checks it is exactly
+/// `sha256_hex` and `bytes` long (`bytes` = 0: length not checked). Returns the
+/// scratch file, which the caller adopts into a namespace or deletes. Retries
+/// twice on network errors and 5xx/429 answers; a wrong checksum is final.
+pub async fn download_verified(
     store: &dyn BlobStore,
     http: &reqwest::Client,
     url: &str,
     sha256_hex: &str,
     bytes: i64,
-) -> Result<BlobRef> {
+) -> Result<(std::path::PathBuf, [u8; 32], u64)> {
     let want = blob_ref(sha256_hex, bytes)?;
     let mut last = anyhow!("no attempt");
     for (i, pause) in [0u64, 5, 30].into_iter().enumerate() {
         if i > 0 {
             tokio::time::sleep(Duration::from_secs(pause)).await;
         }
-        match fetch_once(store, http, url, &want).await {
+        match download_once(store, http, url, &want).await {
             Ok(b) => return Ok(b),
             Err(Fetch::Fatal(e)) => return Err(e),
             Err(Fetch::Retry(e)) => {
@@ -58,17 +59,31 @@ pub async fn fetch_into_store(
     Err(last.context(format!("fetching {url}")))
 }
 
+/// Downloads `url` into the store as a raw blob and checks it is exactly
+/// `sha256_hex` and `bytes` long (the blob is only adopted when it is).
+pub async fn fetch_into_store(
+    store: &dyn BlobStore,
+    http: &reqwest::Client,
+    url: &str,
+    sha256_hex: &str,
+    bytes: i64,
+) -> Result<BlobRef> {
+    let (tmp, sha, len) = download_verified(store, http, url, sha256_hex, bytes).await?;
+    let (blob, _) = store.adopt_tmp(Ns::Raw, &tmp, sha, len).await?;
+    Ok(blob)
+}
+
 enum Fetch {
     Retry(anyhow::Error),
     Fatal(anyhow::Error),
 }
 
-async fn fetch_once(
+async fn download_once(
     store: &dyn BlobStore,
     http: &reqwest::Client,
     url: &str,
     want: &BlobRef,
-) -> Result<BlobRef, Fetch> {
+) -> Result<(std::path::PathBuf, [u8; 32], u64), Fetch> {
     let resp = http
         .get(url)
         .send()
@@ -115,11 +130,7 @@ async fn fetch_once(
             want.bytes
         )));
     }
-    let (blob, _) = store
-        .adopt_tmp(Ns::Raw, &tmp, sha, len)
-        .await
-        .map_err(Fetch::Fatal)?;
-    Ok(blob)
+    Ok((tmp, sha, len))
 }
 
 /// The blob of `doc_id`'s `lang` PDF, in the store: already there, or fetched

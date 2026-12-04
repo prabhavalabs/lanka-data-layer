@@ -99,7 +99,7 @@ Politeness: one listing request at a time, two file downloads, a `User-Agent` na
 
 ### 1.4 GitHub is the home of the public PDFs (ADR 0028)
 
-The PDFs are large (about 26 GB for 108,000 files), immutable and public, so GitHub holds them and the server does not have to. The server keeps the database (every row, the search index, the civic record) and the small derived data (extracted text, about 2.8 GB). `lanka docs mirror` puts each PDF in the public repository `lanka-data-layer/archive-gazettes` as **one release asset with one stable public URL**. After `lanka docs prune-local` the GitHub copy is the only copy of the PDF.
+The PDFs are large (about 26 GB for 108,000 files), immutable and public, so GitHub holds them and the server does not have to. The server keeps the database (every row, the search index, the civic record); the extracted text (about 3 GB) and the open-licence dataset source files follow the same pattern from ADR 0029 (below), and extracts are rebuilt on demand. `lanka docs mirror` puts each PDF in the public repository `lanka-data-layer/archive-gazettes` as **one release asset with one stable public URL**. After `lanka docs prune-local` the GitHub copy is the only copy of the PDF.
 
 **Layout.**
 
@@ -134,6 +134,36 @@ Flags: `--month YYYY-MM` (repeatable), `--limit N` files, `--dry-run` (reads Git
 **Autonomy.** With `LANKA_ARCHIVE_GITHUB_TOKEN` set, the worker's scheduler tick enqueues one `maintenance` job a day (`LANKA_ARCHIVE_AT`, default 01:30 UTC): incremental harvest (list, fetch, extract text) → text for files that still lack it → mirror → prune of the mirrored months when `LANKA_ARCHIVE_AUTOPRUNE=1`. Without the token it is off. It needs `git` and `gh` on the host that runs the worker.
 
 **Restore.** The PDFs come back from the stable URLs (the read-through does it one file at a time); the database is restored from its own backup. The mirror's `months/*.json` and `metadata/*` in git are a second copy of the metadata.
+
+#### Gazette text on GitHub (ADR 0029)
+
+The extracted text (`Ns::Text`, about 3 GB) is read only by the civic jobs and the mirror, never by the web (search is the `docs.search` tsvector in the database). The month's tarball `text-YYYY-MM.tar.gz` of the release `text-YYYY-MM` (§1.4 layout above) is the GitHub copy, with `manifest-YYYY-MM.jsonl` listing every member and its text sha256.
+
+- **Verified** = GitHub's digest and size of the tarball equal the sha256 and size of the tarball built from our own blobs (the tarball is deterministic: sorted names, mtime = issue date, no ownership), and the manifest matched likewise. Migration 0022 records it: `docs.text_archives` (one row per month: url, sha256, bytes, members, manifest sha256) and per file `text_mirror_month`, `text_mirror_sha256` (the text sha256 that is a member), `text_mirror_verified_at`, `text_local`. A file's text is verified only while `text_mirror_sha256 = text_sha256`; re-extracting a file makes it unverified again.
+- **Recognising existing releases.** `lanka docs text-verify [--month …] [--record] [--upload] [--dry-run]` rebuilds the tarball and manifest and compares them with the release. A match is recorded (`--record`) without uploading anything; a mismatch is reported (`mismatch`) and, with `--upload`, replaced. `lanka docs mirror` does the same for every month it handles. It touches no git. The check of 2026-12-04: `text-2022-03` (971 files, 4.1 MiB) and `text-2026-11` (248 files, 475 KiB) matched on both assets.
+- **Read-through.** `docs::textmirror::text_bytes(pool, store, sha)` is the only way engine code reads `Ns::Text` for documents (`civic discover`, `extract`, `persons`, the mirror's own rebuild). Missing blob → download the month's tarball from `docs.text_archives.url`, check sha256 and size, extract every member that a verified row expects, check each member's text sha256, cache them, mark `text_local = true`. A bad tarball or member is refused; a text no verified tarball holds is an error. `lanka docs text <doc_id> --lang en` prints a file's text through it.
+- **Prune.** `lanka docs prune-local --text [--no-pdf] [--month …] [--dry-run]` deletes a text blob only when every `docs.files` row that uses it has `text_mirror_verified_at` set with `text_mirror_sha256 = text_sha256` and its month's tarball is recorded. The daily job does it for the months it just verified when `LANKA_ARCHIVE_AUTOPRUNE=1`.
+
+#### Dataset source files on GitHub (ADR 0029)
+
+The raw artifacts of the other datasets (`ops.artifacts`; not gazette PDFs, not portraits) go to the public repository `lanka-data-layer/archive-sources`, only for sources whose licence is on the allowlist (ADR 0029 §5). `lanka sources plan` prints the counts and bytes per licence bucket.
+
+| Where | What |
+|---|---|
+| Release `<source id>` (`-2`, `-3`, … past 950 assets) | one asset per file, named `<first 12 hex of the sha256>-<original name>.<ext>` |
+| git `metadata/<source id>.jsonl` | per file: `artifact_id`, `sha256`, `bytes`, `media_type`, `edition`, `upstream_url`, `fetched_at`, `licence`, `release`, `asset`, `url` |
+| git `NOTICE.md`, `README.md`, `.github/workflows/verify.yml` | licence and attribution per source, layout and statistics, the weekly digest check |
+
+- **Database** (`ops.artifacts`, migration 0022): `mirror_repo`, `mirror_tag`, `mirror_asset`, `mirror_asset_id`, `mirror_url`, `mirror_sha256`, `mirror_verified_at`, `local`.
+- **`lanka sources mirror [--source X]… [--limit N] [--dry-run] --repo-dir DIR`**: the steps of `lanka docs mirror` per artifact (adopt a matching asset, replace a wrong one, upload and verify GitHub's digest and size), same pacing and back-off (`gh.rs`); after each source the metadata, NOTICE, README and workflow are committed and pushed (`data: mirror <source>`).
+- **Read-through**: `srcarchive::readthrough::ensure_local` (URL, sha256, size checked, `local = true`). The ingest pipeline links a verified-on-GitHub artifact without downloading it when upstream says `304`, and reads it back just before extraction or grid building; evidence sheets and `lanka extract propose` read through it.
+- **`lanka sources prune-local [--source X] [--dry-run]`**: deletes a source file only when its artifact is verified (`mirror_sha256 = sha256`) and no `docs.files` row or portrait points at the blob.
+
+#### Extracts on demand (ADR 0029)
+
+Extracts (`Ns::Extract`) are derived and are not copied to GitHub. `extract` reads archived files only, so a missing blob is recomputed from the extract's artifacts and adopted only if its sha256 equals `ops.extracts.sha256`; re-standardise (`load_stored`) does this transparently. `lanka sources prove-extracts [--source X] [--limit N] [--dry-run]` rebuilds in memory and records `rebuild_verified_at` and `rebuild_extractor_ver`; `lanka sources prune-extracts [--dry-run]` deletes only proven extracts whose connector is still at the version that wrote them, whose artifacts are local or verified on GitHub, and that are not reviewed or corrected (`approved_at`, `parent_id`, a child) or read by a non-deterministic reader (only `calamine`, `scraper`, `pdftotext` count). An extract that does not reproduce bit-identically stays.
+
+**Server sync.** `infra/v2/sync-store.sh` leaves out the PDFs, the text verified on GitHub, the source files verified on GitHub and the proven extracts (lists generated from the database); everything not yet verified, and every source file that cannot be published, is still sent. The environment of the daily job gained `LANKA_ARCHIVE_SOURCES_REPO` and `LANKA_ARCHIVE_SOURCES_DIR`.
 
 ## 2. The state over time (track C)
 

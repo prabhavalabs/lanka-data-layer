@@ -1,6 +1,6 @@
 # Architecture decision records
 
-Status of all records: **proposed** (0001–0017: 2026-11-21; 0018–0026: 2026-11-22; 0027: 2026-11-24; 0028: 2026-12-04), pending the owner's review of this design set.
+Status of all records: **proposed** (0001–0017: 2026-11-21; 0018–0026: 2026-11-22; 0027: 2026-11-24; 0028 and 0029: 2026-12-04), pending the owner's review of this design set.
 
 | ADR | Decision |
 |---|---|
@@ -32,3 +32,4 @@ Status of all records: **proposed** (0001–0017: 2026-11-21; 0018–0026: 2026-
 | [0026](0026-one-open-edition-profiles-and-plugins.md) | One open-source edition, deployment profiles, compiled-in plugins |
 | [0027](0027-data-organisation-on-github.md) | A separate GitHub organisation for data: captures, archives and release mirrors |
 | [0028](0028-github-sole-home-of-public-pdfs.md) | GitHub is the only home of the public gazette PDFs: one asset per PDF, verified by digest, pruned locally, read through |
+| [0029](0029-github-text-and-source-files.md) | GitHub also holds the gazette text (verified month tarballs) and the open-licence dataset source files; extracts are rebuilt on demand and proven by sha256 |

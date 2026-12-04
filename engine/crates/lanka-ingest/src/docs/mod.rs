@@ -12,6 +12,7 @@
 //! | [`gh`] | the GitHub side: releases, assets, pacing and rate-limit handling |
 //! | [`mirror`] | publishes the PDFs to GitHub (one asset each), text and metadata too (13 §1.4) |
 //! | [`readthrough`] | fetches a PDF that is no longer in the store back from GitHub, verified |
+//! | [`textmirror`] | the month's text tarball on GitHub: record, recognise, read-through, prune (ADR 0029) |
 //! | [`prune`] | frees the store's copies of verified, mirrored PDFs |
 //! | [`archive`] | the scheduled job: harvest, fetch, text, mirror, prune |
 
@@ -25,6 +26,7 @@ pub mod prune;
 pub mod readthrough;
 pub mod record;
 pub mod rsc;
+pub mod textmirror;
 
 use std::time::Duration;
 

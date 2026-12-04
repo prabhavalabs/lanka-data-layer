@@ -7,6 +7,7 @@ use lanka_core::db::PoolRole;
 use lanka_ingest::docs::harvest::{self, Mode, Options};
 use lanka_ingest::docs::mirror::{self, MirrorOptions};
 use lanka_ingest::docs::prune::{self, PruneOptions};
+use lanka_ingest::docs::textmirror;
 
 use crate::{Global, find_registry, pool, print_json, store};
 
@@ -128,6 +129,57 @@ pub enum DocsCmd {
         /// Report what would be deleted and the bytes freed; delete nothing.
         #[arg(long)]
         dry_run: bool,
+        /// Also delete the extracted text blobs that are verified in a month's
+        /// tarball on GitHub (ADR 0029).
+        #[arg(long)]
+        text: bool,
+        /// Leave the PDFs alone (with `--text`: prune text only).
+        #[arg(long)]
+        no_pdf: bool,
+    },
+    /// Recognise the `text-YYYY-MM` releases already on GitHub: build each
+    /// month's text tarball and manifest from our blobs and compare them with
+    /// the assets GitHub holds. A match marks every file's text verified
+    /// (`--record`); `--upload` publishes a month that does not match. Does
+    /// not touch git. Without `--record` and `--upload` it only reports.
+    TextVerify {
+        /// Collection id (default `lk-gazette-extraordinary`).
+        #[arg(default_value = "lk-gazette-extraordinary")]
+        collection: String,
+        /// Only this month (YYYY-MM); repeatable. Default: every month with text.
+        #[arg(long, value_name = "YYYY-MM")]
+        month: Vec<String>,
+        /// Mark the files verified when the release matches.
+        #[arg(long)]
+        record: bool,
+        /// Publish (replace) the text assets of a month that does not match.
+        #[arg(long)]
+        upload: bool,
+        /// Read-only: create, upload and record nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// GitHub repository, `owner/name`.
+        #[arg(long, env = "LANKA_ARCHIVE_REPO", default_value = mirror::DEFAULT_REPO)]
+        github_repo: String,
+        /// The GitHub CLI binary.
+        #[arg(long, env = "LANKA_GH_BIN", default_value = "gh")]
+        gh_bin: String,
+        /// Token for `gh` (default: the machine's login).
+        #[arg(long, env = "LANKA_ARCHIVE_GITHUB_TOKEN", hide_env_values = true)]
+        token: Option<String>,
+        /// Directory for the temporary tarball.
+        #[arg(long)]
+        work_dir: Option<std::path::PathBuf>,
+    },
+    /// Print the extracted text of one file (through the read-through: a text
+    /// blob that is not in the store is read back from GitHub, verified).
+    Text {
+        doc_id: String,
+        #[arg(long, default_value = "en")]
+        lang: String,
+        /// Print only the first N characters.
+        #[arg(long, default_value_t = 2000)]
+        head: usize,
     },
     /// Counts by file and text status, the last harvests, withdrawn documents.
     Status {
@@ -213,11 +265,56 @@ pub async fn run(g: &Global, cmd: DocsCmd) -> Result<()> {
             anyhow::ensure!(report.failed == 0, "{} files failed", report.failed);
             Ok(())
         }
+        DocsCmd::TextVerify {
+            collection,
+            month,
+            record,
+            upload,
+            dry_run,
+            github_repo,
+            gh_bin,
+            token,
+            work_dir,
+        } => {
+            let dir = find_registry(g.registry.as_deref())?;
+            let st = store(g, &dir);
+            let pool = pool(g, PoolRole::Ingest).await?;
+            let gh = lanka_ingest::docs::gh::GhCli::new(
+                &gh_bin,
+                &github_repo,
+                token.filter(|t| !t.trim().is_empty()),
+                80,
+                500,
+            );
+            let work = work_dir
+                .unwrap_or_else(std::env::temp_dir)
+                .join(format!("lanka-text-verify-{}", std::process::id()));
+            std::fs::create_dir_all(&work)?;
+            let res = textmirror::check_months(
+                &pool,
+                &st,
+                &gh,
+                &github_repo,
+                &textmirror::CheckOptions {
+                    collection,
+                    months: month,
+                    work: work.clone(),
+                    record_rows: record,
+                    upload,
+                    dry_run,
+                },
+            )
+            .await;
+            let _ = std::fs::remove_dir_all(&work);
+            print_json(&res?)
+        }
         DocsCmd::PruneLocal {
             collection,
             month,
             limit,
             dry_run,
+            text,
+            no_pdf,
         } => {
             let dir = find_registry(g.registry.as_deref())?;
             let st = store(g, &dir);
@@ -230,6 +327,8 @@ pub async fn run(g: &Global, cmd: DocsCmd) -> Result<()> {
                     dry_run,
                     months: month,
                     limit,
+                    text,
+                    skip_pdf: no_pdf,
                 },
             )
             .await
@@ -246,6 +345,25 @@ pub async fn run(g: &Global, cmd: DocsCmd) -> Result<()> {
             );
             print_json(&report)?;
             anyhow::ensure!(report.errors.is_empty(), "{} errors", report.errors.len());
+            Ok(())
+        }
+        DocsCmd::Text { doc_id, lang, head } => {
+            let dir = find_registry(g.registry.as_deref())?;
+            let st = store(g, &dir);
+            let pool = pool(g, PoolRole::Ingest).await?;
+            let sha: Option<String> = sqlx::query_scalar(
+                "SELECT text_sha256 FROM docs.files WHERE doc_id = $1 AND lang = $2",
+            )
+            .bind(&doc_id)
+            .bind(&lang)
+            .fetch_optional(&pool)
+            .await?
+            .flatten();
+            let sha = sha.with_context(|| format!("{doc_id} {lang} has no extracted text"))?;
+            let bytes = textmirror::text_bytes(&pool, &st, &sha).await?;
+            let text = String::from_utf8_lossy(&bytes);
+            eprintln!("text {sha}: {} bytes", bytes.len());
+            println!("{}", text.chars().take(head).collect::<String>());
             Ok(())
         }
         DocsCmd::Status { collection, json } => {

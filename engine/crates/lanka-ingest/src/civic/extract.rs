@@ -193,7 +193,7 @@ pub async fn extract(
             row.status
         )));
     };
-    let text = read_text(store, text_sha).await?;
+    let text = read_text(pool, store, text_sha).await?;
     let info = instrument::analyse(&lead_pages(&text), row.issued_on);
     if !info.is_cabinet_notification() {
         return Err(ExtractError::NotInstrument(format!(

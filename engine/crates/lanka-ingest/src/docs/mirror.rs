@@ -43,7 +43,7 @@ use chrono::{DateTime, Datelike, NaiveDate, SecondsFormat, Utc};
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use futures::StreamExt;
-use lanka_store::{BlobRef, BlobStore, Ns};
+use lanka_store::{BlobStore, Ns};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -341,7 +341,7 @@ fn year_range(year: i32) -> Result<(NaiveDate, NaiveDate)> {
     ))
 }
 
-fn month_name(month: &str) -> Result<String> {
+pub(crate) fn month_name(month: &str) -> Result<String> {
     let (from, _) = month_range(month)?;
     Ok(from.format("%B %Y").to_string())
 }
@@ -460,7 +460,7 @@ pub fn mtime_of(d: NaiveDate) -> u64 {
 }
 
 /// A gzip-compressed tar of in-memory entries (already sorted by name).
-fn write_tar_gz(path: &Path, entries: &[(String, u64, Vec<u8>)]) -> Result<()> {
+pub(crate) fn write_tar_gz(path: &Path, entries: &[(String, u64, Vec<u8>)]) -> Result<()> {
     let f = File::create(path).with_context(|| format!("creating {}", path.display()))?;
     let mut b = tar::Builder::new(GzEncoder::new(BufWriter::new(f), Compression::default()));
     for (name, mtime, data) in entries {
@@ -815,7 +815,7 @@ fn b64(data: &[u8]) -> String {
     out
 }
 
-fn git(dir: &Path, token: Option<&str>, args: &[&str]) -> Result<String> {
+pub(crate) fn git(dir: &Path, token: Option<&str>, args: &[&str]) -> Result<String> {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(dir);
     if let Some(t) = token {
@@ -840,17 +840,32 @@ fn git(dir: &Path, token: Option<&str>, args: &[&str]) -> Result<String> {
 
 /// The repository clone: present, up to date and without staged changes.
 fn prepare_repo(opts: &MirrorOptions) -> Result<()> {
-    let dir = &opts.repo_dir;
+    prepare_clone(
+        &opts.repo_dir,
+        &opts.github_repo,
+        opts.clone_url.as_deref(),
+        opts.token.as_deref(),
+    )
+}
+
+/// [`prepare_repo`] for any repository: clone `github_repo` into `dir` when
+/// missing, then fast-forward it; refuses staged changes.
+pub(crate) fn prepare_clone(
+    dir: &Path,
+    github_repo: &str,
+    clone_url: Option<&str>,
+    token: Option<&str>,
+) -> Result<()> {
     if !dir.join(".git").exists() {
-        let url = opts
-            .clone_url
-            .clone()
-            .unwrap_or_else(|| format!("https://github.com/{}.git", opts.github_repo));
+        let url = clone_url.map_or_else(
+            || format!("https://github.com/{github_repo}.git"),
+            str::to_owned,
+        );
         if let Some(p) = dir.parent() {
             std::fs::create_dir_all(p)?;
         }
         let mut cmd = Command::new("git");
-        if let Some(t) = &opts.token {
+        if let Some(t) = token {
             cmd.args([
                 "-c",
                 &format!(
@@ -871,7 +886,7 @@ fn prepare_repo(opts: &MirrorOptions) -> Result<()> {
             String::from_utf8_lossy(&o.stderr).trim()
         );
     }
-    let t = opts.token.as_deref();
+    let t = token;
     ensure!(
         git(dir, None, &["diff", "--cached", "--name-only"])?
             .trim()
@@ -987,26 +1002,46 @@ pub fn format_eta(secs: f64) -> String {
     }
 }
 
-struct RelState {
-    release: Release,
-    assets: HashMap<String, Asset>,
+pub(crate) struct RelState {
+    pub(crate) release: Release,
+    pub(crate) assets: HashMap<String, Asset>,
 }
 
-struct Ctx<'a> {
-    pool: &'a PgPool,
-    store: &'a dyn BlobStore,
-    gh: &'a dyn Gh,
-    repo: &'a str,
-    dry_run: bool,
+pub(crate) struct Ctx<'a> {
+    pub(crate) pool: &'a PgPool,
+    pub(crate) store: &'a dyn BlobStore,
+    pub(crate) gh: &'a dyn Gh,
+    pub(crate) repo: &'a str,
+    pub(crate) dry_run: bool,
     releases: Mutex<HashMap<String, Arc<Mutex<RelState>>>>,
     /// Dry run: tags known not to exist yet.
     absent: Mutex<std::collections::HashSet<String>>,
 }
 
+impl<'a> Ctx<'a> {
+    pub(crate) fn new(
+        pool: &'a PgPool,
+        store: &'a dyn BlobStore,
+        gh: &'a dyn Gh,
+        repo: &'a str,
+        dry_run: bool,
+    ) -> Self {
+        Self {
+            pool,
+            store,
+            gh,
+            repo,
+            dry_run,
+            releases: Mutex::new(HashMap::new()),
+            absent: Mutex::new(std::collections::HashSet::new()),
+        }
+    }
+}
+
 impl Ctx<'_> {
     /// The release of `tag` with its asset listing, created when missing
     /// (`None` in a dry run when it does not exist yet).
-    async fn release(
+    pub(crate) async fn release(
         &self,
         tag: &str,
         title: &str,
@@ -1045,7 +1080,7 @@ impl Ctx<'_> {
     }
 }
 
-fn gh_err(e: GhError) -> anyhow::Error {
+pub(crate) fn gh_err(e: GhError) -> anyhow::Error {
     anyhow!("{e}")
 }
 
@@ -1075,7 +1110,7 @@ async fn settled(gh: &dyn Gh, a: Asset) -> Result<Asset> {
 /// Uploads `path` as `name` into the release and verifies GitHub's digest and
 /// size against `sha`/`bytes`; replaces a wrong asset of that name. Returns
 /// the verified asset and whether it was already there.
-async fn put_verified(
+pub(crate) async fn put_verified(
     gh: &dyn Gh,
     rel: &Arc<Mutex<RelState>>,
     name: &str,
@@ -1295,15 +1330,7 @@ pub async fn run_with(
         if opts.dry_run { " (dry run)" } else { "" }
     );
 
-    let ctx = Ctx {
-        pool,
-        store,
-        gh,
-        repo: &opts.github_repo,
-        dry_run: opts.dry_run,
-        releases: Mutex::new(HashMap::new()),
-        absent: Mutex::new(std::collections::HashSet::new()),
-    };
+    let ctx = Ctx::new(pool, store, gh, &opts.github_repo, opts.dry_run);
     let progress = Progress::new(todo.len(), total_bytes);
     let work = opts
         .work_dir
@@ -1461,7 +1488,7 @@ async fn publish_text(
     let mpath = work.join(format!("manifest-{month}.jsonl"));
     std::fs::write(&mpath, manifest)?;
     let mname = format!("manifest-{month}.jsonl");
-    put_verified(
+    let (masset, _) = put_verified(
         ctx.gh,
         &rel,
         &mname,
@@ -1475,44 +1502,45 @@ async fn publish_text(
         "url": asset_url(&opts.github_repo, &tag, &mname),
     });
 
-    let mut texts: Vec<(String, u64, Vec<u8>)> = Vec::new();
-    for d in docs {
-        let mtime = mtime_of(d.issued_on);
-        for f in d.files.iter().filter(|f| f.status == "ok") {
-            let Some(tsha) = f.text_sha256.as_deref() else {
-                continue;
-            };
-            let who = format!("{} {}", d.doc_id, f.lang);
-            let raw = hex::decode(tsha).with_context(|| format!("{who}: text sha256"))?;
-            let sha256: [u8; 32] = raw
-                .try_into()
-                .map_err(|_| anyhow!("{who}: text sha256 is not 32 bytes"))?;
-            let tr = BlobRef {
-                ns: Ns::Text,
-                key: Ns::Text.cas_key(&sha256),
-                sha256,
-                bytes: 0,
-            };
-            let text = ctx
-                .store
-                .get(&tr)
-                .await
-                .with_context(|| format!("{who}: reading text blob {tsha}"))?;
-            texts.push((text_name(&d.doc_id, &f.lang), mtime, text.to_vec()));
-        }
-    }
-    if texts.is_empty() {
+    let Some(built) =
+        super::textmirror::build_archive(ctx.pool, ctx.store, docs, month, work).await?
+    else {
         return Ok((Value::Null, manifest_json));
-    }
-    texts.sort_by(|a, b| a.0.cmp(&b.0));
+    };
     let tname = format!("text-{month}.tar.gz");
-    let tpath = work.join(&tname);
-    write_tar_gz(&tpath, &texts)?;
-    let (tsha, tbytes) = sha_file(&tpath)?;
-    put_verified(ctx.gh, &rel, &tname, &tpath, &tsha, tbytes).await?;
-    let _ = std::fs::remove_file(&tpath);
+    let (tasset, _) = put_verified(
+        ctx.gh,
+        &rel,
+        &tname,
+        &built.path,
+        &built.sha256,
+        built.bytes,
+    )
+    .await?;
+    // every member of the verified tarball is now provably on GitHub (ADR 0029)
+    super::textmirror::record(
+        ctx.pool,
+        &opts.github_repo,
+        month,
+        &built,
+        &super::textmirror::Held {
+            name: tname.clone(),
+            asset_id: tasset.id,
+            sha256: built.sha256.clone(),
+            bytes: built.bytes,
+        },
+        &super::textmirror::Held {
+            name: mname.clone(),
+            asset_id: masset.id,
+            sha256: manifest_sha.to_owned(),
+            bytes: manifest.len() as u64,
+        },
+    )
+    .await?;
+    let _ = std::fs::remove_file(&built.path);
     let text_json = json!({
-        "release": tag, "asset": tname, "bytes": tbytes, "sha256": tsha, "files": texts.len(),
+        "release": tag, "asset": tname, "bytes": built.bytes, "sha256": built.sha256,
+        "files": built.members.len(),
         "url": asset_url(&opts.github_repo, &tag, &tname),
     });
     Ok((text_json, manifest_json))
@@ -1554,8 +1582,9 @@ async fn checkpoint(
         text_json = p.get("text").cloned().unwrap_or(Value::Null);
         manifest_json = p.get("manifest").cloned().unwrap_or(Value::Null);
     }
-    let unchanged =
-        manifest_json.get("sha256").and_then(Value::as_str) == Some(manifest_sha.as_str());
+    let unchanged = manifest_json.get("sha256").and_then(Value::as_str)
+        == Some(manifest_sha.as_str())
+        && !super::textmirror::needs_record(pool, &col.id, month).await?;
     if !unchanged && !lines.is_empty() {
         (text_json, manifest_json) =
             publish_text(ctx, opts, month, &docs, &manifest, &manifest_sha, work).await?;

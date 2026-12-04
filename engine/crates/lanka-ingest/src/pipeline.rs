@@ -351,6 +351,9 @@ async fn execute(
         return Ok(r);
     }
 
+    // the files are needed from here on: read back any that were pruned (ADR 0029)
+    crate::srcarchive::readthrough::ensure_fetched(env.pool, env.store, &fetched).await?;
+
     // ── grid (rasters, WP-05): canonical arrays are the L1 of a raster ──
     if let Some(r) = c.grid() {
         let mut report = crate::grid::build_and_publish(env, run, c, r, &fetched).await?;
@@ -463,7 +466,8 @@ async fn load_stored(
             sha256,
             bytes: 0,
         };
-        let bytes = env.store.get(&blob).await?;
+        // a pruned extract is rebuilt from its artifacts and proven (ADR 0029)
+        let bytes = crate::srcarchive::extracts::extract_bytes(env, c, id, &blob).await?;
         let data = tokio::task::spawn_blocking(move || from_parquet(bytes)).await??;
         let arts: Vec<(i32, i64, String, String, Vec<u8>)> = sqlx::query_as(
             "SELECT x.idx, x.artifact_id, x.key, x.url, a.sha256
@@ -578,6 +582,24 @@ pub async fn publish_extract(env: &Env<'_>, extract_id: i64) -> Result<RunReport
     close(run, result).await
 }
 
+/// The Parquet bytes of an extract: what `persist_extract` stores and what an
+/// extract rebuild must reproduce exactly (ADR 0029).
+pub(crate) fn encode_extract(
+    out: &ExtractOut,
+    extractor: &str,
+    ver: &str,
+    source: &str,
+) -> Result<Vec<u8>> {
+    to_parquet(
+        out,
+        &[
+            ("extractor", extractor),
+            ("extractor_ver", ver),
+            ("source", source),
+        ],
+    )
+}
+
 /// Writes an extract to the store (content-addressed Parquet) and indexes it.
 pub(crate) async fn persist_extract(
     env: &Env<'_>,
@@ -597,20 +619,15 @@ pub(crate) async fn persist_extract(
     let out = Arc::new(out);
     let enc = {
         let (o, e, v, s) = (out.clone(), extractor.clone(), ver.clone(), source.clone());
-        tokio::task::spawn_blocking(move || {
-            to_parquet(
-                &o,
-                &[("extractor", &e), ("extractor_ver", &v), ("source", &s)],
-            )
-        })
-        .await??
+        tokio::task::spawn_blocking(move || encode_extract(&o, &e, &v, &s)).await??
     };
     let (blob, created) = env.store.put_cas(Ns::Extract, Bytes::from(enc)).await?;
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO ops.extracts (sha256, source_id, shape, extractor, extractor_ver, template_sha256, rows,
             bytes, store_key, run_id, reader)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-         ON CONFLICT (sha256) DO UPDATE SET reader = coalesce(ops.extracts.reader, EXCLUDED.reader)
+         ON CONFLICT (sha256) DO UPDATE SET reader = coalesce(ops.extracts.reader, EXCLUDED.reader),
+                                                local = true
          RETURNING id",
     )
     .bind(blob.sha256.as_slice())
@@ -1086,7 +1103,15 @@ impl<'a> Fetcher<'a> {
                     Got::NotModified => {
                         let p = prior.context("304 without a prior artifact")?;
                         let key = Ns::Raw.cas_key(&p.sha256);
-                        if store.exists(Ns::Raw, &key).await? {
+                        // unchanged upstream: a blob that is only on GitHub (verified) is linked
+                        // without being downloaded; `ensure_fetched` reads it back before extraction
+                        if store.exists(Ns::Raw, &key).await?
+                            || crate::srcarchive::readthrough::is_mirrored(
+                                self.env.pool,
+                                &hex::encode(p.sha256.as_slice()),
+                            )
+                            .await?
+                        {
                             self.run
                                 .event(
                                     Level::Debug,
@@ -1117,7 +1142,8 @@ impl<'a> Fetcher<'a> {
              VALUES ($1, $2, $3, now(), $4, $5, $6, $7, $8, $9, $10)
              ON CONFLICT (sha256) DO UPDATE SET
                etag = coalesce(EXCLUDED.etag, ops.artifacts.etag),
-               last_modified = coalesce(EXCLUDED.last_modified, ops.artifacts.last_modified)
+               last_modified = coalesce(EXCLUDED.last_modified, ops.artifacts.last_modified),
+               local = true
              RETURNING id",
         )
         .bind(blob.sha256.as_slice())

@@ -600,7 +600,14 @@ async fn execute(sh: &Shared, job: &Job) -> Result<serde_json::Value> {
                 let cfg = crate::docs::archive::ArchiveConfig::from_env(sh.store.root()).context(
                     "the documents archive is off: LANKA_ARCHIVE_GITHUB_TOKEN is not set",
                 )?;
-                crate::docs::archive::run_job(&sh.pool, &sh.store, &cfg).await
+                let (reg, profile) = sh.load().await?;
+                let env = Env {
+                    pool: &sh.pool,
+                    registry: &reg,
+                    profile: &profile,
+                    store: &sh.store,
+                };
+                crate::docs::archive::run_job(&sh.pool, &sh.store, &cfg, Some(&env)).await
             }
             other => {
                 anyhow::bail!("maintenance task {other:?} is not known to this engine version")

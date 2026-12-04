@@ -53,6 +53,7 @@ mod docs_cmd;
 mod grid_cmd;
 mod propose;
 mod review_cmd;
+mod sources_cmd;
 mod tiles_cmd;
 
 #[derive(Parser)]
@@ -164,6 +165,9 @@ enum Cmd {
     /// Documents archive (gazettes): harvest, status, full-text search.
     #[command(subcommand)]
     Docs(docs_cmd::DocsCmd),
+    /// Dataset source files on GitHub, and extracts rebuilt on demand (ADR 0029).
+    #[command(subcommand)]
+    Sources(sources_cmd::SourcesCmd),
     /// The civic record: ministries and their institutions over time (13 §2.1).
     #[command(subcommand)]
     Civic(civic_cmd::CivicCmd),
@@ -1067,6 +1071,7 @@ async fn run(cli: Cli) -> Result<()> {
         Cmd::Probe { url } => probe(&url).await?,
         Cmd::Tiles(cmd) => tiles_cmd::run(g, cmd).await?,
         Cmd::Docs(cmd) => docs_cmd::run(g, cmd).await?,
+        Cmd::Sources(cmd) => sources_cmd::run(g, cmd).await?,
         Cmd::Civic(cmd) => civic_cmd::run(g, cmd).await?,
         Cmd::Template(cmd) => doc_cmd::template(g, cmd).await?,
         Cmd::Extract(ExtractCmd::Propose(a)) => propose::extract_propose(g, *a).await?,

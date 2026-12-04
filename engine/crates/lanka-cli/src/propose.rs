@@ -153,16 +153,15 @@ async fn artifact(
     );
     let (id, url, sha, path) = rows.into_iter().next().context("artifact")?;
     let sha: [u8; 32] = sha.as_slice().try_into().context("sha")?;
-    let key = path.strip_prefix("raw/").unwrap_or(&path).to_owned();
-    let bytes = st
-        .get(&lanka_store::BlobRef {
-            ns: Ns::Raw,
-            key,
-            sha256: sha,
-            bytes: 0,
-        })
-        .await?
-        .to_vec();
+    let _ = path;
+    // read through GitHub when the source file was pruned from the store (ADR 0029)
+    let bytes = lanka_ingest::srcarchive::readthrough::raw_bytes(
+        pool,
+        st,
+        &sha.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+    )
+    .await?
+    .to_vec();
     Ok((id, url, sha, bytes))
 }
 
