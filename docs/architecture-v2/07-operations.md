@@ -193,7 +193,7 @@ GitHub Actions is used for build and test only (never as the production schedule
 | `engine-ci` | PR, push | `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (unit, property, golden), `cargo deny`; Postgres service container for integration tests; OpenAPI diff against `spec/openapi/v2.json` |
 | `registry-ci` | PR touching `registry/` | `lanka registry validate`, `lanka recipe check`, `lanka connector test` for every changed connector with fixtures, licence-computation check, DAG acyclicity |
 | `conformance` | PR, nightly | corpus against PgBackend and PackBackend; OGC ETS (Features Core), DCAT SHACL, Frictionless, STAC, COG validators on a fixture release |
-| `images` | tag `v*` | build `lanka` and `lanka-tools` (amd64), SBOM, provenance attestation, push to GHCR |
+| `images` (a job of `deploy.yml`) | push to `main` | build `lanka`, `lanka-worker` and `lanka-tools` (linux/amd64, buildx, `type=gha` cache, cargo-chef dependency layers), push to GHCR tagged with the full and 12-character commit sha; the deploy job waits for it (9.5). SBOM and provenance attestation are still to come |
 | `bench` | nightly on `develop` | benchmark suite on a fixed fixture database; fails on > 30 % regression |
 
 Deploy: `infra/v2/deploy.sh <tag>` over SSH (extends the existing `infra/deploy.sh` pattern): pull images by digest → `lanka db migrate` (as `lanka_owner`) → sync `/srv/lanka/registry` to the tag → `lanka registry sync` → blue/green `serve` → restart `worker`. Migrations are forward-only and backward-compatible with the previous binary for one release (expand → migrate → contract), so a rollback is "redeploy the previous tag".
@@ -232,7 +232,7 @@ The v2 stack runs on the Hetzner VPS it shares with about 20 other projects (15 
 | Database (PostGIS 18) | container `lanka-v2-db`, `127.0.0.1:55432`, volume `lanka_v2_pgdata` |
 | Secrets and settings | `/etc/lanka/v2.env` (root, 0600) |
 | Blob store (no gazette PDFs) | `/srv/lanka/store` (uid 10001) |
-| Images | `lanka:<sha>`, `lanka-worker:<sha>`, `lanka-tools:<sha>`; the newest 3 of each are kept |
+| Images | pulled from `ghcr.io/prabhavalabs/lanka`, `lanka-worker`, `lanka-tools`, tag = 12-character commit sha; the newest 3 of each are kept. Built by GitHub Actions, never on the host (9.5) |
 | nginx pieces | `conf.d/lanka-v2-http.conf`, `snippets/lanka-v2-{headers,locations,csp}.conf`, `lanka-v2-upstream.conf`, proxy cache `/var/cache/nginx/lanka-v2` (2 GB cap) |
 
 The public vhost (`infra/v2/nginx/lanka-data-layer.vhost.conf`) serves the v2 web app at `/`, the engine at `/v2/`, `/app/`, `/dl/` and `/mcp`, and the v1 API at `/v1/` and `/v1/tiles/` unchanged. `/v2/`, `/app/`, `/dl/` and `/mcp` answer with `X-Robots-Tag: noindex, nofollow` (the privacy page promises it). The page carries a Content-Security-Policy that allows only its own origin, the OpenFreeMap tile host and WebAssembly; the hash of the one inline script is computed from the built `index.html` on every deploy (`infra/v2/nginx/csp.mjs`).
@@ -248,7 +248,7 @@ Hard container limits (`infra/v2/docker-compose.prod.yml`); typical use is far b
 | `worker` | 2 GB, 3 CPUs | `LANKA_WORKER_SLOTS=2` |
 | `tools` | 1.5 GB, 2 CPUs | no network |
 
-Worst case 7.3 GB (8.1 GB during a switch); typically 2 to 3 GB resident plus page cache. The first image build compiles the engine on the host (`CARGO_BUILD_JOBS=3`, a few GB of RAM for the final link) and is the one heavy moment.
+Worst case 7.3 GB (8.1 GB during a switch); typically 2 to 3 GB resident plus page cache. Nothing is compiled on the host: GitHub Actions builds the images (9.5). Only the emergency fallback `LANKA_BUILD_LOCAL=1` compiles there (`CARGO_BUILD_JOBS=3`, a few GB of RAM for the final link).
 
 ### 9.3 First deploy
 
@@ -262,8 +262,8 @@ On the server, as root, once this change is merged (the merge itself deploys v1 
 
 ```bash
 cd /opt/lanka-data-layer && git fetch origin && git reset --hard origin/main
-infra/v2/bootstrap.sh --dump /root/<ts>.dump     # env, store dir, db, migrate, restore, migrate
-bash infra/deploy.sh main                         # nginx files, images, migrate, blue/green, worker
+infra/v2/bootstrap.sh --dump /root/<ts>.dump     # env, store dir, db, pull the image, migrate, restore, migrate
+bash infra/deploy.sh main                         # pulls the images, nginx files, migrate, blue/green, worker
 infra/v2/compose.sh ps                            # db, serve or serve-green, worker, tools all healthy
 curl -fsS http://127.0.0.1:8611/v2/health         # green is the first colour; 8601 on the next deploy
 ```
@@ -299,25 +299,42 @@ The same command rolls back a swap that loaded but misbehaves; v1 keeps working 
 
 ### 9.5 Routine deploys
 
-Every merge to `main` runs `.github/workflows/deploy.yml`: web tests and builds, web-v2 lint and build, `cargo fmt --check` and clippy for the engine (the engine's tests need Postgres and are not run there), then `infra/deploy.sh main` over SSH. The script:
+Every merge to `main` runs `.github/workflows/deploy.yml`:
+
+1. `test`: web tests and builds, web-v2 lint and build.
+2. `engine`: `cargo fmt --check` and clippy (the engine's tests need Postgres and are not run there).
+3. `images` (needs `test`, runs next to `engine`): builds `serve`, `worker` and `tools.Dockerfile` for linux/amd64 and pushes `ghcr.io/prabhavalabs/lanka`, `lanka-worker` and `lanka-tools`, each tagged with the full commit sha and its first 12 characters, with the OCI `source` label that links the package to this repository. It logs in with `GITHUB_TOKEN` (`packages: write`). Expect about 15 to 20 minutes with a cold cache (every dependency compiled) and 6 to 10 with a warm one (only the workspace crates and the runtime layers; estimates, check the first runs).
+4. `deploy` (needs all three): `infra/deploy.sh main` over SSH.
+
+Why cargo-chef: the buildx `type=gha` cache exports image layers, not `RUN --mount=type=cache` contents, so the old cache-mount trick would start cold on every runner. The Dockerfiles therefore compile the dependencies in a layer of their own (`cargo chef prepare` then `cook`); that layer is reused until `Cargo.lock` or a manifest changes. This needs no third-party cache-dance action and works the same for a local `docker build`.
+
+`infra/deploy.sh` on the host:
 
 1. resets the checkout to `origin/main`;
-2. builds both web bundles in a throwaway node container and publishes `web-dist/` and `web-v2-dist/`;
-3. rebuilds the v1 API and checks `/v1/health`;
-4. when `/etc/lanka/v2.env` exists: installs the nginx pieces (reloading nginx only after `nginx -t` passes, restoring the old files if it fails), builds `lanka`, `lanka-worker` and `lanka-tools` tagged with the commit (BuildKit cache; an existing tag is reused), then `infra/v2/deploy.sh local`: database up, `lanka db migrate`, new colour started and health-checked, nginx upstream switched, old colour stopped, tools and worker recreated (the worker re-queues what it was running);
-5. keeps the newest 3 images of each repository.
+2. pulls the three images for the commit's 12-character sha, before anything else is touched (a commit without images stops here);
+3. builds both web bundles in a throwaway node container and publishes `web-dist/` and `web-v2-dist/`;
+4. rebuilds the v1 API and checks `/v1/health`;
+5. when `/etc/lanka/v2.env` exists: installs the nginx pieces (reloading nginx only after `nginx -t` passes, restoring the old files if it fails), then `infra/v2/deploy.sh <sha>`: database up, `lanka db migrate`, new colour started and health-checked, nginx upstream switched, old colour stopped, tools and worker recreated (the worker re-queues what it was running);
+6. keeps the newest 3 images of each repository.
 
 Without the env file the v2 steps are skipped and the deploy is the v1 deploy it always was.
 
+**Can the host pull?** A package GitHub Actions publishes to a public repository is NOT automatically public: a new organisation package starts private and only inherits repository access for signed-in users. Two ways to let the host pull; do exactly one, once, after the first `images` run has created the packages:
+
+- Make the three packages public (nothing secret is in the images; the code is public). In the organisation, Packages, open `lanka`, `lanka-worker` and `lanka-tools` in turn, Package settings, Danger Zone, Change visibility, Public. Needs an organisation owner. The host then pulls anonymously and no token exists to rotate.
+- Or keep them private and give the host a token: a classic personal access token with only `read:packages` from an account that can read the repository. Put `LANKA_GHCR_USER=<github user>` and `LANKA_GHCR_TOKEN=<token>` in `/etc/lanka/v2.env` (edit it as root; never paste the token into a shell command or a log). `infra/v2/compose.sh` then runs `docker login ghcr.io` for the deploy, with the token on stdin and a private config dir `/etc/lanka/docker`, so the host's own `/root/.docker/config.json`, which other projects here rely on, is not rewritten. The host already holds a `ghcr.io` login for other projects; if its token has `read:packages` and can see these packages the pull may work with neither step, which `docker pull ghcr.io/prabhavalabs/lanka:<sha>` shows.
+
+**Emergency local build.** If GHCR or the `images` job is down and a deploy cannot wait: `LANKA_BUILD_LOCAL=1 bash infra/deploy.sh <ref>` builds `lanka:<sha>`, `lanka-worker:<sha>` and `lanka-tools:<sha>` on the host as before (three cargo jobs, expect a long, loud compile on a shared box), deploys them, then drops lanka's own build cache older than a week. Nothing ever selects this path automatically; the pull failure message only names it.
+
 ### 9.6 Rollback
 
-Migrations are forward-only and compatible with the previous binary for one release, so a rollback is a redeploy of an earlier commit. The images of the last three deploys are still on the host, so it takes about a minute:
+Migrations are forward-only and compatible with the previous binary for one release, so a rollback is a redeploy of an earlier commit whose images are in GHCR (every merge to `main` pushed its own, so any recent commit qualifies; the packages keep them):
 
 ```bash
 cd /opt/lanka-data-layer && bash infra/deploy.sh <sha>     # short or full sha of the commit to return to
 ```
 
-This resets the checkout to that commit, rebuilds the web bundles from it and does the blue/green switch to the images already tagged with that sha. The next merge to `main` deploys `main` again. Only the vhost is not part of this (9.4 has its own rollback). A database that must go back is a restore (section 6), not a deploy.
+This resets the checkout to that commit, pulls `ghcr.io/prabhavalabs/lanka*:<12-char sha>` (a few seconds when the host still has them), rebuilds the web bundles from it and does the blue/green switch. Commits older than the move to GHCR have no images there: use the emergency local build for those. The next merge to `main` deploys `main` again. Only the vhost is not part of this (9.4 has its own rollback). A database that must go back is a restore (section 6), not a deploy.
 
 ### 9.7 The archive token
 
@@ -345,10 +362,51 @@ infra/v2/set-archive-token.sh --clear  # job off again
 | File | Purpose |
 |---|---|
 | `infra/deploy.sh` | the whole deploy (v1 and v2) |
-| `infra/v2/deploy.sh` | blue/green switch for v2 only (`local` uses images built on the host) |
-| `infra/v2/compose.sh` | `docker compose` with the right files and env file |
+| `infra/v2/deploy.sh` | blue/green switch for v2 only (pulls `<tag>` from GHCR; `local` uses images built on the host) |
+| `infra/v2/Dockerfile`, `infra/v2/tools.Dockerfile` | the three images (targets `serve`, `worker`; cargo-chef dependency layers) |
+| `.github/workflows/deploy.yml` | test, engine lint, `images` (build and push to GHCR), deploy |
+| `infra/v2/compose.sh` | `docker compose` with the right files and env file; `registry_auth` for a private package |
 | `infra/v2/bootstrap.sh` | one-time server preparation, with an optional dump restore |
 | `infra/v2/sync-store.sh` | Mac to server copy of the part of the store the server needs |
 | `infra/v2/set-archive-token.sh` | archive job on or off |
 | `infra/v2/docker-compose.prod.yml`, `postgres/postgresql.prod.conf` | memory and CPU limits, small PostgreSQL |
 | `infra/v2/nginx/` | vhost, http-level config, locations, headers, CSP generator, and the nginx tests (`test/run.sh`, `test/vhost.sh`) |
+
+### 9.10 One-time cleanup after the move to GHCR, and the WAL
+
+Run once, as root on the VPS, after the change that moves the builds to GitHub is merged AND one deploy from it has succeeded (check `infra/v2/compose.sh ps` and that the containers use `ghcr.io/...` images).
+
+**Postgres WAL.** The production override now sets `max_wal_size = 1GB`, `min_wal_size = 256MB`, `checkpoint_timeout = 10min` (`postgres/postgresql.prod.conf`). Nothing else pins WAL here: on the host `archive_mode` is off, `wal_keep_size` is 0, `max_slot_wal_keep_size` is unlimited but there are no replication slots. The 3.8 GB of `pg_wal` is only the old 4 GB ceiling plus a large restore. The settings need a reload (they are not restart-only), and the files shrink at the next checkpoints:
+
+```bash
+docker exec lanka-v2-db psql -U lanka -d lanka -Atc 'select pg_reload_conf()'
+docker exec lanka-v2-db psql -U lanka -d lanka -Atc 'show max_wal_size'     # 1GB; if still 4GB, the container holds the old file (git reset replaces it, a single-file bind mount keeps the old inode): recreate it as below, then rerun the checks
+docker exec lanka-v2-db psql -U lanka -d lanka -Atc 'checkpoint'
+docker exec lanka-v2-db psql -U lanka -d lanka -Atc 'checkpoint'            # a second one: segments are recycled or removed at checkpoints
+docker exec lanka-v2-db du -sh /var/lib/postgresql/18/docker/pg_wal          # expect about 1 GB, then falling towards 256 MB as it idles
+```
+
+(`checkpoint` needs a superuser; `lanka` is the container's.) The mount of `postgresql.prod.conf` is read at container start, and a `git reset` replaces the file, which a single-file bind mount does not see until the container is recreated. If `show max_wal_size` still says 4GB: `infra/v2/compose.sh up -d --no-deps --force-recreate db` (a clean shutdown with a checkpoint, a few seconds of downtime, the engine reconnects), then the `checkpoint` and `du` lines again.
+
+**Build cache.** Docker's `builder prune` is host-wide, and this host carries about 20 projects' cache. Filter on the description, which records the command and the cache-mount id, so only lanka's records match. First look, read-only:
+
+```bash
+docker buildx du --filter 'description~=(lanka-cli|lanka-extractd|lanka-cargo-)'
+```
+
+then remove exactly that list:
+
+```bash
+docker builder prune -f --filter 'description~=(lanka-cli|lanka-extractd|lanka-cargo-)'
+```
+
+`lanka-cli` and `lanka-extractd` match the `cargo ... -p lanka-cli` and `-p lanka-extractd` steps of the old and new Dockerfiles, `lanka-cargo-` the cache mounts `lanka-cargo-registry` and `lanka-cargo-git`. The filter was tested on throwaway cache mounts: a record with another id survived. Do not run an unfiltered `docker builder prune` here.
+
+**Locally built images.** After the first GHCR deploy, the old `lanka:<sha>`, `lanka-worker:<sha>` and `lanka-tools:<sha>` are no longer used (the keep-3 rule would otherwise hold them for a long time):
+
+```bash
+docker images --format '{{.Repository}}:{{.Tag}}' | grep -E '^lanka(-worker|-tools)?:[0-9a-f]{12}$'      # review the list
+docker images --format '{{.Repository}}:{{.Tag}}' | grep -E '^lanka(-worker|-tools)?:[0-9a-f]{12}$' | xargs -r docker rmi
+```
+
+The pattern requires the exact repository names and a 12-hex tag, so `lanka-data-layer-api`, `lanka-weather-*`, `lanka-price-lens` and the `ghcr.io/...` images do not match, and `docker rmi` refuses an image a container still uses.

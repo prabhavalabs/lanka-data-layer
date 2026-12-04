@@ -24,13 +24,27 @@ https://lanka-data-layer.prabhavalabs.com.
 
 Every merge to `main` triggers [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml):
 
-1. `test` job — full workspace test suites + web production build.
-2. `deploy` job — SSH to the server and run
+1. `test` job: full workspace test suites + web production builds.
+2. `engine` job: `cargo fmt --check` and clippy for the v2 engine.
+3. `images` job (after `test`): builds the v2 engine images on the GitHub runner
+   and pushes `ghcr.io/prabhavalabs/lanka`, `lanka-worker` and `lanka-tools`,
+   tagged with the full and the 12-character commit sha. The server compiles
+   nothing.
+4. `deploy` job (after all of the above): SSH to the server and run
    [`deploy.sh`](deploy.sh), which resets the server checkout to
-   `origin/main`, rebuilds the web bundle in a throwaway Node container,
-   publishes it to `web-dist/`, rebuilds + restarts the API container, and
-   health-checks `127.0.0.1:8600/v1/health`.
-3. A final public health check against the live domain.
+   `origin/main`, pulls the three images for that commit, rebuilds the web
+   bundles in a throwaway Node container, publishes them, rebuilds + restarts
+   the v1 API (health check `127.0.0.1:8600/v1/health`), then does the v2
+   blue/green switch with the pulled images.
+5. A final public health check against the live domain.
+
+Rollback: `bash infra/deploy.sh <sha>` (pulls that commit's images from GHCR).
+Emergency, when GHCR or the `images` job is down: `LANKA_BUILD_LOCAL=1 bash
+infra/deploy.sh <ref>` builds the images on the server as before; it is never
+used automatically. Pull access to the packages (make them public once, or put
+a `read:packages` token in `/etc/lanka/v2.env`), the one-time build-cache and
+WAL cleanup, and the details are in
+[07-operations.md 9.5 and 9.10](../docs/architecture-v2/07-operations.md#95-routine-deploys).
 
 Repository secrets: `DEPLOY_SSH_KEY` (dedicated ed25519 deploy key),
 `DEPLOY_HOST` (server address). Rotate by generating a new keypair, replacing

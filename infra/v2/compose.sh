@@ -9,7 +9,7 @@
 # Files: docker-compose.yml, plus docker-compose.prod.yml when LANKA_PROD=1
 # (in the env file or the environment: the production host sets it).
 # Environment: ENV_FILE (default /etc/lanka/v2.env, else infra/v2/.env).
-# deploy.sh and bootstrap.sh source this file for `compose`; they do not
+# deploy.sh and bootstrap.sh source this file for `compose` and `registry_auth`; they do not
 # run it as a command.
 set -euo pipefail
 
@@ -19,6 +19,27 @@ ENV_FILE=${ENV_FILE:-/etc/lanka/v2.env}
 
 # env_get NAME: the last NAME=value line of the env file (empty when absent).
 env_get() { { grep -E "^$1=" "$ENV_FILE" 2>/dev/null || true; } | tail -1 | cut -d= -f2-; }
+
+# registry_auth: when the env file has LANKA_GHCR_USER and LANKA_GHCR_TOKEN (a
+# token with read:packages), log in to ghcr.io for this process and its
+# children, in a private docker config dir (LANKA_DOCKER_CONFIG, default
+# /etc/lanka/docker) so the host's own ~/.docker/config.json, which other
+# projects on this server rely on, is never rewritten. The token is read from
+# the file and sent to `docker login` on stdin: never printed, never an
+# argument. Without them nothing changes: pulls use the host's existing
+# login or, for a public package, none.
+registry_auth() {
+  local user tok dir=${LANKA_DOCKER_CONFIG:-/etc/lanka/docker}
+  user=$(env_get LANKA_GHCR_USER); tok=$(env_get LANKA_GHCR_TOKEN)
+  if [[ -z $user || -z $tok ]]; then
+    echo "==> ghcr.io: no LANKA_GHCR_TOKEN in $ENV_FILE; pulling with the host's own docker login, or anonymously"
+    return 0
+  fi
+  install -d -m 0700 "$dir"
+  printf '%s' "$tok" | DOCKER_CONFIG=$dir docker login ghcr.io -u "$user" --password-stdin >/dev/null
+  export DOCKER_CONFIG=$dir
+  echo "==> ghcr.io: logged in as $user (private docker config $dir)"
+}
 
 compose() {
   local files=(-f "$LANKA_V2_DIR/docker-compose.yml")

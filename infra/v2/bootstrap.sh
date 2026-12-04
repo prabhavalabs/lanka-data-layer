@@ -23,9 +23,13 @@
 # the old one and resets the database's own password to the new value.
 # It prints only non-secret status: no password is ever echoed or logged.
 #
-# The first image is built here if it does not exist (the migrations are run
-# by the engine binary): lanka:<short sha> of the checkout, the same tag
-# infra/deploy.sh uses, so the first deploy reuses it.
+# The first image is PULLED if it is not on the host (the migrations are run
+# by the engine binary): ghcr.io/prabhavalabs/lanka:<12-char sha of the
+# checkout>, the same tag infra/deploy.sh pulls, pushed by the GitHub workflow.
+# Check out a commit whose `images` job has finished. Emergency fallback:
+# LANKA_BUILD_LOCAL=1 builds lanka:<sha> here instead (slow, loads the host).
+# If the package is private, put LANKA_GHCR_USER and LANKA_GHCR_TOKEN
+# (read:packages) in the env file first (07-operations.md section 9.5).
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -98,6 +102,10 @@ LANKA_WORKER_SLOTS=2
 # archive repository). Add it with: infra/v2/set-archive-token.sh
 LANKA_ARCHIVE_GITHUB_TOKEN=
 LANKA_ARCHIVE_AUTOPRUNE=0
+# only if the ghcr.io/prabhavalabs/lanka* packages are PRIVATE: a GitHub user
+# and a token with read:packages, used by `docker login` for pulls (07-operations.md 9.5)
+LANKA_GHCR_USER=
+LANKA_GHCR_TOKEN=
 EOF
   chmod 0600 "$tmp"
   mv "$tmp" "$ENV_FILE"
@@ -126,9 +134,12 @@ chown www-data:www-data /var/cache/nginx/lanka-v2 2>/dev/null || true
 
 # ── 3. database ──────────────────────────────────────────────────────────────
 export LANKA_GIT_REV=${LANKA_GIT_REV:-$(git -C "$REPO_DIR" rev-parse --short=12 HEAD 2>/dev/null || echo bootstrap)}
-export LANKA_IMAGE=${LANKA_IMAGE:-lanka:$LANKA_GIT_REV}
-export LANKA_WORKER_IMAGE=${LANKA_WORKER_IMAGE:-lanka-worker:$LANKA_GIT_REV}
-export LANKA_TOOLS_IMAGE=${LANKA_TOOLS_IMAGE:-lanka-tools:$LANKA_GIT_REV}
+GHCR=${GHCR:-ghcr.io/prabhavalabs}
+BUILD_LOCAL=${LANKA_BUILD_LOCAL:-0}
+if [[ $BUILD_LOCAL == 1 ]]; then pfx=""; else pfx="$GHCR/"; fi
+export LANKA_IMAGE=${LANKA_IMAGE:-${pfx}lanka:$LANKA_GIT_REV}
+export LANKA_WORKER_IMAGE=${LANKA_WORKER_IMAGE:-${pfx}lanka-worker:$LANKA_GIT_REV}
+export LANKA_TOOLS_IMAGE=${LANKA_TOOLS_IMAGE:-${pfx}lanka-tools:$LANKA_GIT_REV}
 
 log "starting the database"
 compose up -d --no-deps --wait db
@@ -158,9 +169,16 @@ fi
 
 # ── 4. migrate, restore, migrate ─────────────────────────────────────────────
 if ! docker image inspect "$LANKA_IMAGE" >/dev/null 2>&1; then
-  log "building $LANKA_IMAGE (first build compiles the engine; takes a while)"
-  DOCKER_BUILDKIT=1 docker build -f "$HERE/Dockerfile" --target serve -t "$LANKA_IMAGE" \
-    --build-arg "GIT_REV=$LANKA_GIT_REV" --build-arg CARGO_BUILD_JOBS=3 "$REPO_DIR/engine"
+  if [[ $BUILD_LOCAL == 1 ]]; then
+    log "LANKA_BUILD_LOCAL=1: building $LANKA_IMAGE here (first build compiles the engine; takes a while)"
+    DOCKER_BUILDKIT=1 docker build -f "$HERE/Dockerfile" --target serve -t "$LANKA_IMAGE" \
+      --build-arg "GIT_REV=$LANKA_GIT_REV" --build-arg CARGO_BUILD_JOBS=3 "$REPO_DIR/engine"
+  else
+    log "pulling $LANKA_IMAGE"
+    registry_auth
+    docker pull -q "$LANKA_IMAGE" >/dev/null \
+      || die "cannot pull $LANKA_IMAGE: is the images job of this commit done, and can this host read the package? (LANKA_BUILD_LOCAL=1 builds here instead)"
+  fi
 fi
 
 log "migrating (creates the roles and sets their passwords)"

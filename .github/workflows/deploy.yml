@@ -33,11 +33,10 @@ jobs:
       - name: Build web-v2
         run: pnpm --filter @lanka-data-layer/web-v2 run build
 
-  # The engine is compiled on the server at deploy time, so a broken build
-  # must be caught here. Format and clippy (-D warnings) cover the whole
-  # workspace without a database; the cargo cache keeps it to a couple of
-  # minutes after the first run. The test suite is NOT run here: it needs
-  # Postgres and is slower; the deploy compiles the release binary anyway.
+  # Format and clippy (-D warnings) cover the whole engine workspace without
+  # a database; the cargo cache keeps it to a couple of minutes after the
+  # first run. The test suite is NOT run here: it needs Postgres and is
+  # slower; the `images` job compiles the release binary anyway.
   engine:
     runs-on: ubuntu-latest
     defaults:
@@ -57,8 +56,102 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+  # The engine images are built HERE, on a GitHub runner, and pushed to
+  # GHCR; the production server only pulls them (infra/deploy.sh). Runs next
+  # to `engine` (not after it): both need only the source, and a failed lint
+  # still blocks the deploy because `deploy` needs both. Nothing is deployed
+  # from an image whose commit failed a check.
+  #
+  # Caching: the buildx `type=gha` exporter keeps image layers, not
+  # `RUN --mount=type=cache` contents, so the Dockerfiles compile the cargo
+  # dependencies in their own layer with cargo-chef. That layer is rebuilt
+  # only when Cargo.lock or a manifest changes; a normal run compiles just
+  # the workspace crates. serve and worker share one `build` stage (and one
+  # cache scope), so the second image costs only its runtime layers.
+  images:
+    needs: [test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    env:
+      REGISTRY: ghcr.io/prabhavalabs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # the same 12-character tag infra/deploy.sh derives with
+      # `git rev-parse --short=12 HEAD`
+      - name: Tags
+        id: tags
+        run: echo "short=${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+      - name: Build and push lanka (serve)
+        uses: docker/build-push-action@v6
+        with:
+          context: engine
+          file: infra/v2/Dockerfile
+          target: serve
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          build-args: |
+            GIT_REV=${{ steps.tags.outputs.short }}
+            CARGO_BUILD_JOBS=4
+          tags: |
+            ${{ env.REGISTRY }}/lanka:${{ github.sha }}
+            ${{ env.REGISTRY }}/lanka:${{ steps.tags.outputs.short }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=engine
+          cache-to: type=gha,mode=max,scope=engine
+      - name: Build and push lanka-worker
+        uses: docker/build-push-action@v6
+        with:
+          context: engine
+          file: infra/v2/Dockerfile
+          target: worker
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          build-args: |
+            GIT_REV=${{ steps.tags.outputs.short }}
+            CARGO_BUILD_JOBS=4
+          tags: |
+            ${{ env.REGISTRY }}/lanka-worker:${{ github.sha }}
+            ${{ env.REGISTRY }}/lanka-worker:${{ steps.tags.outputs.short }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=engine
+          cache-to: type=gha,mode=max,scope=engine
+      - name: Build and push lanka-tools
+        uses: docker/build-push-action@v6
+        with:
+          context: engine
+          file: infra/v2/tools.Dockerfile
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          build-args: |
+            GIT_REV=${{ steps.tags.outputs.short }}
+            CARGO_BUILD_JOBS=4
+          tags: |
+            ${{ env.REGISTRY }}/lanka-tools:${{ github.sha }}
+            ${{ env.REGISTRY }}/lanka-tools:${{ steps.tags.outputs.short }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=tools
+          cache-to: type=gha,mode=max,scope=tools
+
   deploy:
-    needs: [test, engine]
+    needs: [test, engine, images]
     runs-on: ubuntu-latest
     environment: production
     steps:
@@ -71,8 +164,8 @@ jobs:
           printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
           ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts 2>/dev/null
-          # the first v2 deploy compiles the engine on the server: allow time,
-          # and keep the connection alive through the silent stretches
+          # the server pulls the images the `images` job pushed (it compiles
+          # nothing); keep the connection alive through the quiet stretches
           ssh -i ~/.ssh/deploy_key -o ServerAliveInterval=30 -o ServerAliveCountMax=120 \
             "root@$DEPLOY_HOST" 'bash /opt/lanka-data-layer/infra/deploy.sh main'
       - name: Verify public health (v1)
