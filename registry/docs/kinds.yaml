@@ -1,0 +1,92 @@
+# Gazette kinds (13 §1.5). The reviewed rules that `lanka docs excerpts`
+# applies to every gazette: the first kind whose `title` pattern matches the
+# English title wins, `other` is the fallback.
+#
+# Designation lists come first: a title that names a Security Council
+# resolution is a list, whatever else it says.
+#
+# `body_searchable: false` is the privacy commitment of the published Terms:
+# these gazettes carry private personal data (owners of land, listed persons),
+# so search finds them by title, number, date and place only and never by body
+# text. The database refuses `body_searchable = true` for them as well.
+#
+# Patterns are Rust regular expressions, matched case-insensitively against
+# the title with whitespace collapsed. `body` patterns are a safety net for
+# a gazette whose title says too little (a bare "Notice"): when the first
+# characters of any of its files match, the gazette is moved into that kind,
+# never out of it, and only into a kind with `body_searchable: false`.
+version: 1
+kinds:
+  - key: designation_lists
+    label: Designation and proscription lists
+    body_searchable: false
+    title:
+      - 'consolidated\s+list'
+      - 'list\s+of\s+designated'
+      - 'designated\s+person'
+      - 'freezing\s+order'
+      - 'security\s+council\s+resolution'
+      - '\bun\s?scr\b'
+      - 'proscription\s+of'
+      - 'prescription\s+of\s+the\s+liberation'
+    body:
+      - 'consolidated\s+list'
+      - 'list\s+of\s+designated\s+persons'
+      - 'freezing\s+order'
+  - key: land_acquisition
+    label: Land acquisition
+    body_searchable: false
+    title:
+      # acquire, acquisition and their misspellings (acquistion, acquisiiton, accquisition, aquisition);
+      # not `aqu…` alone: it is also aquatic and aquaculture
+      - '\bacq\w*'
+      - '\bac+qu\w*'
+      - '\baqu\w*(tion|ton)\b'
+      - 'servitude'
+    body:
+      - 'land\s+acquisition\s+act'
+      - 'urban\s+development\s+projects\s+\(special\s+provisions\)\s+act'
+  - key: land_title_settlement
+    label: Land title settlement
+    body_searchable: false
+    title:
+      # Land Title Settlement, and the spellings of the Dept's own notices (Tittle, Tile, Titile, Settle, Settleemnt)
+      - '^\s*(and\s+)?(the\s+)?land\s+t\w*\s+sett\w*'
+      - '^\s*(the\s+)?land\s+sett\w*'
+      - 'title\s+settlement'
+      - 'land\s+title\s+registration'
+      # Land Reform Commission notices name private lessees and grantees
+      - 'land\s+reform\s+commission'
+      - 'cad\.?\s*map'
+      - 'cadastral'
+    body:
+      - 'land\s+titles?\s+settlement\s+act'
+      - 'registration\s+of\s+title\s+act'
+  - key: elections
+    label: Elections
+    body_searchable: true
+    title:
+      - 'election'
+      - 'electoral'
+      - 'referendum'
+      - 'ballot'
+      - 'a\.r\.o'
+  - key: appointments
+    label: Appointments and ministerial functions
+    body_searchable: true
+    title:
+      - 'appoint'
+      - 'nominat'
+      - 'duties\s+(and|&)\s+functions'
+      - 'assignment\s+of\s+(subjects|functions)'
+      - 'resignation'
+      - 'vacat'
+  - key: regulations
+    label: Regulations, rules and orders
+    body_searchable: true
+    title:
+      - '\b(regulations?|orders?|rules|ordinance|proclamations?|by-?laws?|directions?|determination|notification|notify)\b'
+  - key: other
+    label: Other notices
+    body_searchable: true
+    title: []

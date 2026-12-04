@@ -316,6 +316,12 @@ async fn run(url: String) {
     );
 
     // ── full-text search ──
+    // only gazettes that may be searched by body text are indexed and found (13 §1.5):
+    // `lanka docs excerpts` classifies them, an unclassified one is title-only
+    sqlx::query("UPDATE docs.documents SET kind = 'other', body_searchable = true WHERE doc_id IN ('gze-2515-01', 'gze-2515-04')")
+        .execute(&pool)
+        .await
+        .expect("classify");
     let note = lanka_ingest::docs::files::index_text(
         &pool,
         "gze-2515-01",
@@ -343,6 +349,18 @@ async fn run(url: String) {
         harvest::search(&pool, "nonexistentword", 10)
             .await
             .expect("none")
+            .is_empty()
+    );
+
+    // a gazette of a title-only kind is not found by its body text, even while its row is in the index
+    sqlx::query("UPDATE docs.documents SET kind = 'land_acquisition', body_searchable = false WHERE doc_id = 'gze-2515-04'")
+        .execute(&pool)
+        .await
+        .expect("restrict");
+    assert!(
+        harvest::search(&pool, "කොමිෂන්", 10)
+            .await
+            .expect("restricted")
             .is_empty()
     );
 

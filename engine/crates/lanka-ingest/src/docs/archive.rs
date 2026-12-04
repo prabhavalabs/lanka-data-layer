@@ -26,6 +26,7 @@ use lanka_store::BlobStore;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
+use super::excerpts;
 use super::harvest::{self, Mode, Options};
 use super::mirror::{self, DEFAULT_REPO, MirrorOptions};
 use super::prune::{self, PruneOptions};
@@ -130,6 +131,28 @@ pub async fn run_job(
     .await
     .context("text extraction")?;
 
+    // kinds and search excerpts of the new files, before the mirror and the
+    // prune can move their text off the server (13 §1.5)
+    // A failure here must not stop the archive: the excerpts are recomputed
+    // (and the text read back from GitHub if need be) by the next run.
+    let ex: Option<Result<excerpts::Report>> = match env {
+        Some(env) => Some(
+            async {
+                let rules = excerpts::KindRules::load(&env.registry.root)?;
+                excerpts::run(
+                    pool,
+                    store,
+                    &rules,
+                    &cfg.collection,
+                    &excerpts::Options::default(),
+                )
+                .await
+            }
+            .await,
+        ),
+        None => None,
+    };
+
     let mut opts = MirrorOptions::new(&cfg.dir);
     opts.github_repo.clone_from(&cfg.repo);
     opts.token = Some(cfg.token.clone());
@@ -138,6 +161,19 @@ pub async fn run_job(
         .context("mirror")?;
 
     let mut out = json!({ "harvest": h, "text": t, "mirror": m });
+    match &ex {
+        Some(Ok(ex)) => {
+            out["excerpts"] = json!({
+                "documents": ex.documents, "classified": ex.classified, "promoted": ex.promoted,
+                "excerpts_stored": ex.excerpts_stored, "failed": ex.failed,
+            });
+        }
+        Some(Err(e)) => {
+            tracing::warn!(error = %format!("{e:#}"), "search excerpts failed");
+            out["excerpts"] = json!({ "error": format!("{e:#}") });
+        }
+        None => {}
+    }
     if cfg.autoprune {
         let months: Vec<String> = m
             .months

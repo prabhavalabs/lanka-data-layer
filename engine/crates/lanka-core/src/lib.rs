@@ -13,6 +13,7 @@ pub mod civic_offices;
 pub mod civic_timeline;
 pub mod db;
 pub mod dims;
+pub mod docs_search;
 pub mod dsv;
 pub mod envelope;
 pub mod error;

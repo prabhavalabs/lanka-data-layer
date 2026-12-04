@@ -13,12 +13,16 @@
 //! | [`mirror`] | publishes the PDFs to GitHub (one asset each), text and metadata too (13 §1.4) |
 //! | [`readthrough`] | fetches a PDF that is no longer in the store back from GitHub, verified |
 //! | [`textmirror`] | the month's text tarball on GitHub: record, recognise, read-through, prune (ADR 0029) |
+//! | [`excerpts`] | search excerpts and gazette kinds, kept in the database (13 §1.5) |
+//! | [`gazette_places`] | the districts and divisions a gazette title names, as p-codes |
 //! | [`prune`] | frees the store's copies of verified, mirrored PDFs |
 //! | [`archive`] | the scheduled job: harvest, fetch, text, mirror, prune |
 
 pub mod action;
 pub mod archive;
+pub mod excerpts;
 pub mod files;
+pub mod gazette_places;
 pub mod gh;
 pub mod harvest;
 pub mod mirror;

@@ -1,9 +1,10 @@
-//! `lanka docs harvest | status | search` (13 §1): the documents archive.
+//! `lanka docs harvest | excerpts | status | search` (13 §1): the documents archive.
 
 use anyhow::{Context, Result};
 use chrono::NaiveDate;
 use clap::{Subcommand, ValueEnum};
 use lanka_core::db::PoolRole;
+use lanka_ingest::docs::excerpts;
 use lanka_ingest::docs::harvest::{self, Mode, Options};
 use lanka_ingest::docs::mirror::{self, MirrorOptions};
 use lanka_ingest::docs::prune::{self, PruneOptions};
@@ -170,6 +171,31 @@ pub enum DocsCmd {
         /// Directory for the temporary tarball.
         #[arg(long)]
         work_dir: Option<std::path::PathBuf>,
+    },
+    /// Compute the search excerpts (about the first 1,500 cleaned characters
+    /// of each file's text) and the kind of every gazette from the title, by
+    /// the rules of `registry/docs/kinds.yaml` (13 §1.5). Reads the text
+    /// through the read-through, so it works while the text is still on the
+    /// server and after it moved to GitHub. Idempotent: only what is missing
+    /// is computed. The private-data kinds (land acquisition, land title
+    /// settlement, designation lists) get no excerpt and are never searched by
+    /// body text. Run it before `prune-local --text`.
+    Excerpts {
+        /// Collection id (default `lk-gazette-extraordinary`).
+        #[arg(default_value = "lk-gazette-extraordinary")]
+        collection: String,
+        /// Recompute every gazette and file (after the rules changed).
+        #[arg(long)]
+        all: bool,
+        /// At most N gazettes.
+        #[arg(long)]
+        limit: Option<usize>,
+        /// Compute and report; write nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Gazettes in flight at once.
+        #[arg(long, default_value_t = 6)]
+        concurrency: usize,
     },
     /// Print the extracted text of one file (through the read-through: a text
     /// blob that is not in the store is read back from GitHub, verified).
@@ -345,6 +371,35 @@ pub async fn run(g: &Global, cmd: DocsCmd) -> Result<()> {
             );
             print_json(&report)?;
             anyhow::ensure!(report.errors.is_empty(), "{} errors", report.errors.len());
+            Ok(())
+        }
+        DocsCmd::Excerpts {
+            collection,
+            all,
+            limit,
+            dry_run,
+            concurrency,
+        } => {
+            let dir = find_registry(g.registry.as_deref())?;
+            let st = store(g, &dir);
+            let pool = pool(g, PoolRole::Ingest).await?;
+            let rules = excerpts::KindRules::load(&dir)?;
+            let report = excerpts::run(
+                &pool,
+                &st,
+                &rules,
+                &collection,
+                &excerpts::Options {
+                    all,
+                    limit,
+                    dry_run,
+                    concurrency,
+                },
+            )
+            .await
+            .with_context(|| format!("docs excerpts {collection}"))?;
+            print_json(&report)?;
+            anyhow::ensure!(report.failed == 0, "{} gazettes failed", report.failed);
             Ok(())
         }
         DocsCmd::Text { doc_id, lang, head } => {

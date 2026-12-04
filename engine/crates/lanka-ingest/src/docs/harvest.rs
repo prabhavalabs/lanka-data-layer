@@ -997,7 +997,8 @@ pub struct Hit {
     pub rank: f32,
 }
 
-/// Full-text search over `docs.search` (`websearch_to_tsquery`, 'simple').
+/// Full-text search over `docs.search` (`websearch_to_tsquery`, 'simple'), over the
+/// gazettes that may be searched by body text (`body_searchable`, 13 §1.5).
 pub async fn search(pool: &PgPool, q: &str, limit: i64) -> Result<Vec<Hit>> {
     Ok(sqlx::query_as(
         "SELECT d.doc_id, s.lang, d.issued_on, d.title ->> 'en' AS title,
@@ -1005,7 +1006,7 @@ pub async fn search(pool: &PgPool, q: &str, limit: i64) -> Result<Vec<Hit>> {
            FROM docs.search s
            JOIN docs.documents d USING (doc_id),
                 websearch_to_tsquery('simple', $1) query
-          WHERE s.tsv @@ query
+          WHERE s.tsv @@ query AND d.body_searchable
           ORDER BY rank DESC, d.issued_on DESC
           LIMIT $2",
     )

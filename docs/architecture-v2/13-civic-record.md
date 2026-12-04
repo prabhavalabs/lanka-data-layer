@@ -91,7 +91,7 @@ Politeness: one listing request at a time, two file downloads, a `User-Agent` na
 
 ### 1.3 API
 
-- `GET /v2/documents?q=&collection=&from=&to=&lang=&page=` returns hits with `doc_id`, number, date, titles, languages available, and a highlighted snippet (`ts_headline`).
+- `GET /v2/gazettes?q=&no=&from=&to=&kind=&place=&in=&sort=&cursor=&limit=` searches the archive and `GET /v2/gazettes/feed.atom` follows a search as a feed, both under the privacy rule of §1.5 (title, number, date and place only for land and designation gazettes).
 - `GET /v2/documents/{doc_id}` returns the record, its revisions, its files (status, pages, bytes, sha256, and `url`, the file's stable GitHub URL once GitHub has verified it, see §1.4) and the mentions from track C.
 - `GET /v2/documents/{doc_id}/{lang}.pdf` serves the blob from the store while the store has it, with the source URL in a `Link: rel="via"` header. Once the local copy has been pruned it answers `302` to the file's GitHub URL; `404` when the file is neither local nor mirrored. `GET /v2/documents/{doc_id}/{lang}.txt` serves the text.
 - `GET /v2/documents/stats?collection=&by=day|month|year` returns counts, for the calendar heatmap (track D).
@@ -164,6 +164,55 @@ The raw artifacts of the other datasets (`ops.artifacts`; not gazette PDFs, not 
 Extracts (`Ns::Extract`) are derived and are not copied to GitHub. `extract` reads archived files only, so a missing blob is recomputed from the extract's artifacts and adopted only if its sha256 equals `ops.extracts.sha256`; re-standardise (`load_stored`) does this transparently. `lanka sources prove-extracts [--source X] [--limit N] [--dry-run]` rebuilds in memory and records `rebuild_verified_at` and `rebuild_extractor_ver`; `lanka sources prune-extracts [--dry-run]` deletes only proven extracts whose connector is still at the version that wrote them, whose artifacts are local or verified on GitHub, and that are not reviewed or corrected (`approved_at`, `parent_id`, a child) or read by a non-deterministic reader (only `calamine`, `scraper`, `pdftotext` count). An extract that does not reproduce bit-identically stays.
 
 **Server sync.** `infra/v2/sync-store.sh` leaves out the PDFs, the text verified on GitHub, the source files verified on GitHub and the proven extracts (lists generated from the database); everything not yet verified, and every source file that cannot be published, is still sent. The environment of the daily job gained `LANKA_ARCHIVE_SOURCES_REPO` and `LANKA_ARCHIVE_SOURCES_DIR`.
+
+### 1.5 Search and alerts (migration 0024)
+
+One query over the archived gazettes, behind `GET /v2/gazettes` (the page `/gazettes`), the feeds and `lanka docs search`. It replaces the sketch of `GET /v2/documents?q=` in §1.3.
+
+**Privacy rule (decided and published in the Terms: we offer no search for private individuals).** Gazette categories that carry private personal data are found by **title, number, date and place only, never by body text**:
+
+| Kind (`docs.documents.kind`) | About | Body text searchable |
+|---|---|---|
+| `land_acquisition` | land acquisition notices (about 9,400) | no |
+| `land_title_settlement` | land title settlement notices (about 15,600; the Department's own typos, `Tittle`, `Tile`, `Settleemnt`, are covered) | no |
+| `designation_lists` | designation and proscription lists, consolidated lists, freezing orders (about 60) | no |
+| `elections`, `appointments`, `regulations`, `other` | everything else | yes |
+
+The rule is enforced in four places, so a mistake in one does not break the promise:
+
+1. `registry/docs/kinds.yaml` derives the kind from the English title (first matching rule wins, `other` is the fallback). A body safety net moves a gazette with a vague title into a title-only kind when the start of its text says so (never out of one). The engine refuses a rules file that marks one of the three kinds as searchable.
+2. The body text of a title-only gazette is **not in the search index**: `lanka docs excerpts` deletes its `docs.search` rows, and `index_text` does not insert them. It has no `search_excerpt` either (the excerpt stays NULL, and the text is not even read).
+3. `docs.documents.body_searchable` is false for those kinds and for anything not classified yet (the column defaults to false, so a gap is closed on the safe side). A check constraint makes `body_searchable = true` impossible for them.
+4. The search query reads the body index and the excerpts only `WHERE d.body_searchable`, and a title-only gazette gets no snippet. The feeds apply the same rules.
+
+**Data (`lanka docs excerpts [--all] [--limit N] [--dry-run]`).** For every file `docs.files.search_excerpt` holds about the first 1,500 cleaned characters of its text (whitespace collapsed, control characters dropped, the gazette heading up to `(Published by Authority)` skipped), so serving never reads a text blob while the text moves to GitHub (ADR 0029). `excerpt_sha256` records the `text_sha256` the excerpt came from, which makes the command idempotent (a file is done when the two are equal, a gazette when `kind` and `place_codes` are set) and lets it notice re-extracted text; `--all` recomputes everything after the rules changed. The text is read through `textmirror::text_bytes`, so the command works while the text is on the server and after it moved to GitHub; run it **before** `prune-local --text`. The daily `docs_archive` job runs it right after the text step and before the mirror and the prune, and a failure there never stops the archive (the next run catches up).
+
+A Sinhala or Tamil file whose text is in a legacy font encoding (most of them, see the coverage below) has no excerpt: an excerpt is kept only when at least 20% of its letters are in the script of the file's language. The files are not hidden for it; `text_coverage` says how many are searchable.
+
+**Places (`docs.documents.places`, `place_codes`).** The district, divisional secretariat and province named in a title (`Land Acquisition - Mirissa, Weligama D/S Division, Matara District`) are matched to the admin units (spelling variants such as `Hambanthota` match, an ambiguous name is skipped, never guessed). `places` lists them (names only, never people); `place_codes` holds their p-codes and those of every ancestor, so `place=LK32` (Matara District) finds the notices of its divisions. NULL means not derived yet, an empty array means the title names no place.
+
+**`GET /v2/gazettes`.**
+
+| Param | Meaning |
+|---|---|
+| `q` | words in `websearch` syntax (quotes, `-`, `or`); at most 200 characters and 12 words. Matched in the title, or in the body of a gazette that is not title-only (one language's text). A bare `2412/08` is a number search (`detected.number`). |
+| `no` | gazette number: `2412/08`, `2412-08`, `gze-2412-08`, `2412` (exact) or a part such as `241` |
+| `from`, `to` | issued on or after / on or before (`YYYY-MM-DD`) |
+| `kind` | comma list of kinds |
+| `place` | a p-code (`LK21`, levels 1 to 4) or a place name in English, Sinhala or Tamil. Matched on `place_codes`, and the names of the unit in all three languages in titles and excerpts. An unknown p-code is a 404. |
+| `in` | `en`, `si` or `ta`: only gazettes with a PDF in that language, matched in that language |
+| `sort` | `new`, `old`, `best` (default `best` with `q`, else `new`). `best` is a title hit, an excerpt hit, `ts_rank` of both and a recency term (a gazette loses about two thirds of it in 3 years). |
+| `cursor`, `limit` | opaque cursor from `next_cursor`; 1 to 50 (default 20); at most the first 5,000 results |
+
+The response (`payload`): `total`, `total_is_estimate`, `restricted_in_scope` (title-only gazettes checked by title only for this query), `detected {number, script}`, `exact` (the gazette when `no` names exactly one), `items`, `next_cursor`, `facets {kind, year, language}` (counts over all matches) and `place` (what `place` expanded to). Every item has `doc_id`, `number`, `issued_on`, `title {en, si, ta}` (`si` and `ta` are null when the publisher only repeated the English title), `untitled`, `kind`, `restricted` and `restricted_reason` (`private_data` or `unclassified`), `places`, `languages`, `files[] {lang, status, pages, bytes, host (github, local or null), url (the stable GitHub URL once verified), href (/v2/documents/{doc_id}/{lang}.pdf), text (text, ocr, none), searchable}`, `matched_in` (`body`, `title`, `number`, `place`), `snippet`, `cited_by` and `score`. `snippet` is `{lang, source (excerpt or title), page, segments [{t, hit}]}`: plain text, never markup; `ts_headline` over the excerpt, falling back to the title; **always null when `restricted`**.
+
+**`GET /v2/gazettes/meta`** returns the totals, the newest gazette, the kinds with their counts and whether they are title-only, `restricted_total`, the mirrored PDFs, and **`text_coverage` per language** (`files` in searchable gazettes, `searchable` of those, `restricted_files`).
+
+**Sinhala and Tamil text.** The extracted text of the Sinhala and Tamil PDFs is mostly in legacy font encodings (FM Abhaya, Bamini and the like), not Unicode, so a Sinhala or Tamil word does not match their body text. Titles are English only, and so are the names of the places in them. What works today in Sinhala and Tamil: place names (`place=මාතර` expands to the unit and its p-code), numbers, dates, and the files whose text is Unicode. `text_coverage` reports the true share. Converting the legacy encodings to Unicode (a mapping per font family) is follow-up work; the pipeline needs no change for it, because the excerpt and the index are recomputed from the text (`lanka docs excerpts --all`).
+
+**Alerts without accounts.** `GET /v2/gazettes/feed.atom` takes the same filters (`q`, `no`, `from`, `to`, `kind`, `place`, `in`) and returns the latest 50 matches, newest first, as Atom 1.0 (`application/atom+xml`), or RSS 2.0 with `?format=rss` (`application/rss+xml`). Entries have a stable id (`urn:lanka-data-layer:gazette:<doc_id>`), `published` (the issue date), `updated`, a link to the gazette page (`/gazettes?doc=<doc_id>`), one `enclosure` per language (the GitHub URL when verified, else the API's PDF route), the kind as category, and, for gazettes that are not title-only, the snippet in the summary. A feed's own id depends on the filters only. `Cache-Control: public, max-age=3600`, `ETag`, `Last-Modified`, and `304` on conditional requests. A feed is a plain GET: nothing about the reader is stored or logged beyond the server's normal access log. `GET /v2/qr.svg?path=/v2/gazettes/feed.atom?…` draws a QR code of one of the site's own feed links (anything else is a 400).
+
+**Targets and checks.** p95 under 300 ms for every query on the full local database (39,576 gazettes, 40,000 index rows): about 3 to 130 ms, the slowest being a common word (`health`) and the unfiltered list. The expensive parts are kept off the hot path on purpose: the ranking reads the title and the 1,500-character excerpt, never the full text; only the page of results is joined to the files; the facets come from one narrow pass. Database tests (`LANKA_TEST_DATABASE_URL`): `pg_excerpts` (kinds, safety net, excerpts, purge, places, idempotency) and `docs_api::gazette_search_feeds_and_the_privacy_rule` (a name in the body of a land notice that is wrongly in the index finds nothing).
 
 ## 2. The state over time (track C)
 

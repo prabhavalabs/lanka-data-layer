@@ -34,6 +34,7 @@ use utoipa::{IntoParams, OpenApi};
 
 pub mod analysis_api;
 pub mod civic_api;
+pub mod docs_api;
 pub mod features_api;
 pub mod frame_codec;
 pub mod grids;
@@ -1279,6 +1280,7 @@ async fn openapi_json() -> Response {
     doc.merge(features_api::FeaturesDoc::openapi());
     doc.merge(units_api::UnitsDoc::openapi());
     doc.merge(civic_api::CivicDoc::openapi());
+    doc.merge(docs_api::GazettesDoc::openapi());
     let mut res = axum::Json(doc).into_response();
     res.headers_mut().insert(
         header::CACHE_CONTROL,
@@ -1335,6 +1337,7 @@ pub fn router(state: AppState) -> Router {
         .merge(features_api::routes())
         .merge(units_api::routes())
         .merge(civic_api::routes())
+        .merge(docs_api::routes())
         .fallback(fallback)
         .with_state(state)
         .layer(
@@ -1813,6 +1816,10 @@ mod tests {
             "/v2/mcp",
             "/v2/units",
             "/v2/units/{pcode}/geometry",
+            "/v2/gazettes",
+            "/v2/gazettes/meta",
+            "/v2/gazettes/feed.atom",
+            "/v2/qr.svg",
         ] {
             assert!(v["paths"].get(p).is_some(), "missing {p}");
         }
