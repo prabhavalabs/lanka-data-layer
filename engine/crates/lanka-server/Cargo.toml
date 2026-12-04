@@ -31,6 +31,8 @@ tower-http.workspace = true
 utoipa.workspace = true
 tracing.workspace = true
 sha2.workspace = true
+reqwest.workspace = true
+nix.workspace = true
 hex.workspace = true
 
 [dev-dependencies]

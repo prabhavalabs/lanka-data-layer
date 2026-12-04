@@ -86,12 +86,13 @@ The platform **emits** state; it does not notify anyone. Alert channels, paging,
 | Endpoint | Purpose | Shape |
 |---|---|---|
 | `GET /v2/health` | liveness + readiness for nginx and the monitor; < 5 ms; never cached | `200 {status:"ok", data_version, db:{ok, latency_ms}, store:{ok}, grids_mapped, uptime_s, engine_version, git_rev}`; `503` when Postgres is unreachable or no release is loaded. `?deep=1` adds PostGIS version, migration version, replica lag |
-| `GET /v2/status` | one-screen summary; the monitor's main probe | `{overall: ok\|degraded\|failing, generated_at, worker:{leader, last_tick_at, tick_age_s, queue:{queued, running, oldest_queued_age_s}}, release:{data_version, cut_at, age_h, last_train:{at, outcome}}, sources:{fresh, due, overdue, failing, in_review, expected_missing, paused, never_run}, incidents_open, disk:{store_pct, pg_pct}, backups:{pg_last_ok_at, store_last_ok_at}}` |
+| `GET /v2/status` | health summary; the external probe's main check and the website's `/status` page; cached 30 s in-process | `{overall: ok\|degraded\|failing, public_overall, reasons:[{component, code, params, text}], generated_at, components:[{id, state, since?, code, params}], api, database, store, archive, freshness, version, public_incidents, worker, release, sources, incidents_open, disk, backups}`; see [section 10](#10-monitoring-and-alerting) |
 | `GET /v2/status/sources?state=` | per-source freshness | `[{source_id, state, cadence, last_success_at, last_run:{id, status, at}, consecutive_failures, next_check_at, expected:{edition, date}}]` |
 | `GET /v2/status/datasets?state=` | per-dataset currency | `[{dataset_id, dsv, published_at, vintage, stale_inputs, review_open, quality:{errors, warnings}}]` |
 | `GET /v2/status/runs?since=&source=&status=&cursor=` | run history | paged run records with counts and outcome |
 | `GET /v2/status/events?after=<event_id>&level=warn&limit=` | **run-event feed**: append-only, strictly increasing ids, so a poller keeps one integer of state | `[{id, at, level, kind, source_id?, dataset_id?, run_id?, job_id?, message, data}]`; `Accept: application/x-ndjson` supported |
 | `GET /v2/status/incidents?open=1` | conditions that persist until resolved | `[{id, kind, subject, opened_at, last_seen_at, closed_at, detail}]` |
+| `GET /v2/status/outages` | the same object as `public_incidents` in `/v2/status` (recent `incident` issues of the GitHub repository), cached 10 min, fails soft | `{synced_at, source: github\|unavailable, url, items:[{number, title, state: open\|resolved, opened_at, resolved_at, components[], summary, url}]}` |
 
 `overall` rule (computed, documented, stable): `failing` if the worker tick is older than 5 min, or the last train failed, or any P0 source is `failing`; `degraded` if any source is `failing`/`overdue`/`expected_missing`, the queue's oldest job is > 6 h, disk > 85 %, or the last successful backup is > 36 h old; else `ok`. The HTTP status of `/v2/status` is always 200 (the body says what is wrong) so that a monitor distinguishes "platform says it is failing" from "platform unreachable".
 
@@ -441,3 +442,92 @@ Production was restored from a dump taken while the gazette backfill was still r
 **The Mac.** The owner wants no master copy of the PDFs on the SSD. `prune-mac-archive.sh` runs `lanka docs prune-local --text` on the Mac's store and then removes, from each backup snapshot `backups/store/<ts>/`, exactly the files whose sha256 is a verified mirrored PDF or text (the same list the prune uses; a blob that anything else references, or that is not verified, is kept), because snapshots hard-link the blobs and the store prune frees nothing while a link remains. A snapshot's `<ts>.sha256` manifest drops the removed lines (the original is kept beside it as `.sha256.pre-prune`). Database dumps (`backups/pg`) and every other snapshot file are untouched. The dry run prints the count and the bytes that would be freed, hard links counted once.
 
 **Rollback and re-runs.** Everything here is repeatable: the import is idempotent (a second run writes nothing), and a pruned blob can be read back from GitHub at any time (`lanka docs text`, the PDF `302`, `sources` read-through). The export file on the server (`/srv/lanka/store/tmp/archive-state-*.jsonl.gz`) is removed by the script when it ends.
+
+## 10. Monitoring and alerting
+
+Two layers, both cheap and both free of new secrets: the engine reports its own health at `GET /v2/status`, and a scheduled GitHub Actions workflow (`.github/workflows/monitor.yml`) checks production from outside and raises GitHub issues. Backups are monitored separately and are not part of this section.
+
+### 10.1 What is checked, and from where
+
+External probe (every 10 minutes from a GitHub runner, so it sees what a visitor sees, including Cloudflare, nginx and TLS):
+
+| Check | Passes when |
+|---|---|
+| `web` | `GET /` is 200, the body is the web-v2 shell (`<div id="root">` and a module script) and answers in under 3 s |
+| `v1` | `GET /v1/health` is 200 in under 3 s |
+| `v2` | `GET /v2/health` is 200 in under 3 s |
+| `status` | `GET /v2/status` is 200, a status document, `overall` is `ok` (both `degraded` and `failing` fail) and it answers in under 5 s. The component states are written into the alert text |
+| `tls` | the certificate has more than 14 days left |
+
+A transport error is retried once inside the probe. If production still serves the older `/v2/status` shape (no `components`), the probe notes that and does not fail on it, so the first deploy of this change cannot raise a false alarm.
+
+The same script runs locally: `BASE_URL=https://lanka-data-layer.prabhavalabs.com .github/scripts/probe.sh` (needs `curl`, `jq`, `openssl`; writes `probe.json`).
+
+### 10.2 `/v2/status` components and thresholds
+
+`components` has one entry per row of the status page, in this order: `api`, `database`, `store`, `worker`, `archive`, `freshness`, `backups`. Each has a `state` (`ok`, `degraded`, `failing`, `unknown`), a stable `code` and numeric `params`; the UI owns the sentence for a code (so it can be translated), and `reasons[].text` is an English fallback. `unknown` means not measurable here (no blob store mounted, archive job never scheduled) and never changes an overall state. Constants live in `engine/crates/lanka-core/src/health.rs`; every row below is unit-tested.
+
+| Component | Measured | `degraded` | `failing` |
+|---|---|---|---|
+| `api` | the response itself | never | never |
+| `database` | `SELECT 1` round trip (2 s timeout) | latency > 500 ms (`db_slow`) | unreachable (`db_down`) |
+| `store` | store directory present; free % of its volume (`statvfs`) | free < 10 % (`store_disk_high`) | directory missing (`store_unreadable`), or free < 5 % |
+| `worker` | age of the last scheduler tick (60 s cadence) | > 180 s (`worker_tick_old`) | never ticked (`worker_no_leader`), or > 300 s |
+| | jobs that ended `failed` in the last 24 h | ≥ 5 (`worker_jobs_failed`) | ≥ 25 |
+| | age of the oldest runnable queued job | > 6 h (`worker_queue_waiting`) | > 24 h |
+| `archive` | last `maintenance` job with `task = docs_archive` (daily); newest gazette; last successful incremental harvest | last run `failed` (`archive_failed`); no success in 36 h; a run `running` for over 6 h; newest gazette issued > 21 days ago; no successful harvest in 48 h (all `archive_behind`) | never (cannot take the platform down) |
+| `freshness` | source states from `ops.source_freshness` | any source overdue (`freshness_overdue`) or failing (`freshness_failing`) | never |
+| `backups` | `ops.backups` (shown only) | a recorded backup older than 36 h (`backups_old`) | never |
+
+`overall` (operator and probe view): `failing` when `database`, `store` or `worker` is failing; else `degraded` when any of those or `archive` is degraded; else `ok`. `freshness` and `backups` are shown but never change `overall`: overdue sources are normal upstream noise (see `/v2/status/sources`) and backups are monitored elsewhere. `reasons` lists one entry for every rule that fired, worst first.
+
+`public_overall` (what a visitor would notice): `failing` only when `database` or `store` is failing; `degraded` when any component, `freshness` included, is not ok; else `ok`. A stopped worker is therefore `failing` in `overall` (an operator must act) but only `degraded` in `public_overall`.
+
+Other sections: `database {ok, latency_ms}`, `store {ok, free_pct}`, `api {uptime_s, engine_version, git_rev}`, `freshness {oldest_overdue_source, oldest_overdue_age_s}`, `version {git_rev, data_version, engine_version}`, and `archive {collection, last_run_at, last_run_status: succeeded|no_change|failed|running, last_success_at, added_last_run, counts, documents, newest_issued_on, latest_gazette, latest_gazette_age_days, newest_document_age_h, last_harvest_age_h, files, files_mirrored, files_pending, files_failed, days[30]}` where each day is `added`, `no_change`, `failed` or `not_run`. `archive.next_run_at` is not reported: the schedule lives in the worker's environment, which the server cannot see.
+
+Example (abridged, from the local API with the worker stopped; the worker's own queue figures are why it is failing):
+
+```json
+{ "overall": "failing", "public_overall": "degraded",
+  "reasons": [ { "component": "worker", "code": "worker_tick_old", "params": { "age_s": 932237 }, "text": "worker heartbeat 932237 s old" } ],
+  "generated_at": "2026-12-04T16:13:59Z",
+  "components": [
+    { "id": "api",       "state": "ok", "code": "api_ok", "params": { "uptime_s": 4 } },
+    { "id": "database",  "state": "ok", "code": "db_ok", "params": { "latency_ms": 5.91 } },
+    { "id": "store",     "state": "ok", "code": "store_ok", "params": { "free_pct": 50.2, "used_pct": 49.8 } },
+    { "id": "worker",    "state": "failing", "since": "2026-11-23T21:16:42Z", "code": "worker_tick_old", "params": { "age_s": 932237 } },
+    { "id": "archive",   "state": "unknown", "code": "archive_unknown", "params": {} },
+    { "id": "freshness", "state": "degraded", "code": "freshness_overdue", "params": { "fresh": 3, "due": 18, "overdue": 5, "failing": 0 } },
+    { "id": "backups",   "state": "ok", "code": "backups_ok", "params": { "pg_last_ok_at": "2026-12-04T12:06:13Z" } } ],
+  "database": { "ok": true, "latency_ms": 5.91 }, "store": { "ok": true, "free_pct": 50.2 },
+  "archive": { "last_run_status": null, "documents": 39576, "newest_issued_on": "2026-12-03", "latest_gazette_age_days": 1,
+               "files": 108128, "files_mirrored": 14499, "files_failed": 3, "days": [ { "date": "2026-12-04", "status": "not_run", "added": 0 } ] },
+  "freshness": { "oldest_overdue_source": "cbsl-exchange-rates", "oldest_overdue_age_s": 941620 },
+  "version": { "git_rev": "unknown", "data_version": "20261123.2", "engine_version": "0.1.0" },
+  "public_incidents": { "synced_at": "2026-12-04T16:13:59Z", "source": "github", "url": "https://github.com/prabhavalabs/lanka-data-layer/issues?q=label%3Aincident", "items": [] },
+  "worker": { "…": "older ops fields, unchanged" }, "release": {}, "sources": {}, "incidents_open": 0, "disk": {}, "backups": {} }
+```
+
+Nothing in the body is a secret, a path, a host name or an error text. The body is built at most once per 30 s per process, so polling it is cheap.
+
+### 10.3 How alerts arrive
+
+1. A probe fails. Nothing happens yet (one failure is often a network blip).
+2. The next probe, 10 minutes later, also fails: the workflow opens an issue titled `Incident: <failing checks> (<time> UTC)` labelled `incident` in `prabhavalabs/lanka-data-layer`, with a plain summary (what failed and why, all five checks, the run link). GitHub notifies the repository's watchers; that notification is the alert. Time to alert is 10 to 20 minutes.
+3. While the incident is open the workflow comments when the set of failing checks changes, and every 6 hours as a reminder.
+4. After 2 consecutive healthy probes it comments "Recovered" and closes the issue.
+
+State between runs (consecutive failures and successes) is a one-file workflow artifact `monitor-state` (kept 2 days); if it is missing the counters start from zero. The workflow needs only `GITHUB_TOKEN` with `issues: write` and `actions: read`. Scheduled runs can be delayed by GitHub under load, and GitHub disables schedules in a public repository after 60 days without repository activity: re-enable under Actions if that ever happens.
+
+The website's `/status` page reads the same history from `public_incidents` inside `/v2/status` (also at `GET /v2/status/outages`): the engine fetches the `incident` issues from the unauthenticated GitHub API in the background, keeps them for 10 minutes, and on any GitHub error keeps serving the last good list with `source: "unavailable"` (a status request never waits for GitHub). Only title, state, dates, `component:<id>` labels, the first paragraph (plain text, 280 characters) and the link are passed on. It exists because the page's CSP only allows `connect-src 'self'`. `LANKA_INCIDENTS_REPO` overrides the repository (empty disables the fetch). `/v2/status/incidents` is a different thing (the engine's own `ops.incidents`); the page can merge both.
+
+### 10.4 Silence, acknowledge, pause
+
+- **Acknowledge or silence one incident:** add the label `silenced` to the open issue. The workflow stops commenting on it but still closes it on recovery. Do not close it by hand while the fault persists: the next probe would open a new issue.
+- **Pause everything** (planned maintenance, a deploy window you expect to fail): set the repository variable `MONITOR_PAUSED` to `true` (Settings, Secrets and variables, Actions, Variables), and delete it afterwards. A paused monitor probes nothing and opens nothing; an already open incident stays open until the monitor runs again and sees two healthy probes.
+- **Run now:** Actions, Monitor, Run workflow.
+- **Mute notifications:** unwatch the repository or set the custom notification level; the issues are still recorded.
+
+### 10.5 What the monitor cannot see
+
+It cannot see inside the host (a full disk shows up only through `store`, which measures the blob volume), and it cannot see the v2 blue/green slot individually (it checks the public URL, which is what matters). While the whole host is down the probe fails on all five checks, which is the point of probing from outside. The host's own tooling (Asterism, fail2ban, unattended-upgrades) is complementary: Asterism sees containers, restarts and host vitals but, as far as could be established read-only, has no push channel beyond its own UI/API, so it does not replace the external probe.

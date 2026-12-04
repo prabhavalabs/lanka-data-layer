@@ -1,0 +1,68 @@
+name: Monitor
+
+# External health probe of production, every 10 minutes (07-operations §10).
+# Two consecutive failing probes open a GitHub issue labelled `incident`;
+# two consecutive healthy probes close it. GitHub notifies the repository
+# watchers, which is the alert channel. Uses only GITHUB_TOKEN.
+#
+# Pause without editing: set the repository variable MONITOR_PAUSED=true.
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: monitor
+  cancel-in-progress: false
+
+permissions:
+  issues: write # open, comment on and close incident issues; create labels
+  actions: read # read the previous probe's state artifact
+
+jobs:
+  probe:
+    if: ${{ vars.MONITOR_PAUSED != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BASE_URL: https://lanka-data-layer.prabhavalabs.com
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - name: Probe production
+        run: |
+          mkdir -p out
+          OUT_DIR=out .github/scripts/probe.sh
+          {
+            echo '### Probe'
+            jq -r '.summary' out/probe.json
+            jq -r '.notes[] | "- note: " + .' out/probe.json
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Load previous state
+        run: |
+          mkdir -p prev
+          id="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=monitor-state&per_page=10" \
+            --jq '[.artifacts[] | select(.expired | not)][0].id // empty')"
+          if [ -n "$id" ] && gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > prev/state.zip; then
+            unzip -o prev/state.zip -d prev || true
+          fi
+          [ -s prev/state.json ] && cat prev/state.json || echo "no previous state"
+      - name: Alert or recover
+        run: |
+          if [ -s prev/state.json ]; then prev=prev/state.json; else prev=-; fi
+          .github/scripts/incident.sh out/probe.json "$prev" out/state.json
+      - name: Save state
+        uses: actions/upload-artifact@v4
+        with:
+          name: monitor-state
+          path: out/state.json
+          retention-days: 2
+      - name: Keep the probe result
+        uses: actions/upload-artifact@v4
+        with:
+          name: probe-result
+          path: out/probe.json
+          retention-days: 1

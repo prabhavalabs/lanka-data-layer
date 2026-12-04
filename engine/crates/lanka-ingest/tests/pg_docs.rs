@@ -375,3 +375,90 @@ async fn run(url: String) {
         .expect_err("revisions are append-only");
     assert!(matches!(&denied, sqlx::Error::Database(e) if e.code().as_deref() == Some("42501")));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn health_reads_worker_archive_and_freshness() {
+    with_database("health", health_run).await;
+}
+
+async fn health_run(url: String) {
+    use lanka_core::health::{self, Measurements, State};
+    let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+    db::migrate(&pool).await.expect("migrate");
+    let comp = |r: &health::HealthReport, id: &str| {
+        r.components.iter().find(|c| c.id == id).expect(id).clone()
+    };
+    let measure = |pool: PgPool| async move {
+        let mut m = Measurements {
+            db_latency_ms: Some(1.0),
+            store_configured: true,
+            store_reachable: true,
+            store_free_pct: Some(50.0),
+            ..Measurements::default()
+        };
+        health::measure_db(&pool, &mut m).await;
+        let r = health::evaluate(&m, Utc::now(), "test");
+        (m, r)
+    };
+
+    // empty database: the worker never ticked (down); no archive, no documents (unknown)
+    let (m, r) = measure(pool.clone()).await;
+    assert!(m.queries_ok);
+    assert_eq!(r.overall, State::Failing);
+    assert_eq!(comp(&r, "worker").state, State::Failing);
+    assert_eq!(comp(&r, "archive").state, State::Unknown);
+    assert_eq!(r.archive.documents, Some(0));
+    assert_eq!(r.archive.days.len(), 30);
+
+    // a ticking worker, a successful archive run, a fresh gazette and harvest
+    for sql in [
+        "INSERT INTO ops.workers (id, lane, role, engine_version, slots, last_tick_at)
+         VALUES ('w:1:t', 'batch', 'leader', 'test', 1, now())",
+        "INSERT INTO ops.jobs (kind, dedupe_key, payload, state, trigger, finished_at, started_at, result)
+         VALUES ('maintenance', 'maintenance:docs-archive:20261204', '{\"task\":\"docs_archive\"}', 'succeeded',
+                 'schedule', now(), now() - interval '5 minutes',
+                 '{\"harvest\":{\"new\":2,\"changed\":0,\"files_failed\":0},\"mirror\":{\"uploaded\":2,\"failed\":0}}')",
+        "INSERT INTO ops.jobs (kind, dedupe_key, payload, state, trigger, finished_at)
+         VALUES ('ingest', 'ingest:x1', '{}', 'failed', 'schedule', now()),
+                ('ingest', 'ingest:x2', '{}', 'failed', 'schedule', now() - interval '3 days')",
+        "INSERT INTO docs.documents (doc_id, collection, number, issued_on, title, upstream_id, meta_hash)
+         VALUES ('gze-1-01', 'lk-gazette-extraordinary', '1', current_date, '{\"en\":\"t\"}', 'u1', 'h')",
+        "INSERT INTO docs.harvests (collection, mode, finished_at)
+         VALUES ('lk-gazette-extraordinary', 'incremental', now())",
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(sql.to_owned()))
+            .execute(&pool)
+            .await
+            .expect(sql);
+    }
+    let (m, r) = measure(pool.clone()).await;
+    assert_eq!(r.overall, State::Ok, "{:?}", r.reasons);
+    assert_eq!(m.jobs_failed_24h, 1);
+    assert_eq!(r.archive.documents, Some(1));
+    assert_eq!(
+        r.archive.days.last().map(|d| (d.status, d.added)),
+        Some(("added", 2))
+    );
+    assert_eq!(r.archive.last_run_status, Some("succeeded"));
+    assert_eq!(r.archive.counts["harvest_new"], 2);
+    assert_eq!(r.archive.counts["mirror_uploaded"], 2);
+    assert_eq!(r.archive.latest_gazette_age_days, Some(0));
+    assert_eq!(
+        r.archive.latest_gazette.as_ref().map(|g| g.doc_id.as_str()),
+        Some("gze-1-01")
+    );
+
+    // a failed archive run after the success: degraded, and the success age is kept
+    sqlx::query(
+        "INSERT INTO ops.jobs (kind, dedupe_key, payload, state, trigger, finished_at)
+         VALUES ('maintenance', 'maintenance:docs-archive:20261205', '{\"task\":\"docs_archive\"}', 'failed',
+                 'schedule', now())",
+    )
+    .execute(&pool)
+    .await
+    .expect("failed archive");
+    let (_, r) = measure(pool.clone()).await;
+    assert_eq!(r.overall, State::Degraded);
+    assert_eq!(r.archive.last_run_status, Some("failed"));
+    assert!(r.archive.last_success_at.is_some());
+}
