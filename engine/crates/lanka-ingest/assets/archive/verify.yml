@@ -1,0 +1,24 @@
+name: verify
+
+# Weekly integrity check: every asset named in metadata/documents/*.jsonl and
+# months/*.json must exist on its release with the size and SHA-256 digest
+# recorded there. Needs no secrets: the repository is public.
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check every asset against the metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: python3 .github/scripts/verify.py

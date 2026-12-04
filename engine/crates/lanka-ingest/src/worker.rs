@@ -41,7 +41,13 @@ use crate::train;
 #[must_use]
 pub fn executable_kinds(lane: &str) -> &'static [&'static str] {
     match lane {
-        "batch" => &["ingest", "restandardise", "release", "recipe"],
+        "batch" => &[
+            "ingest",
+            "restandardise",
+            "release",
+            "recipe",
+            "maintenance",
+        ],
         _ => &[],
     }
 }
@@ -589,6 +595,17 @@ async fn execute(sh: &Shared, job: &Job) -> Result<serde_json::Value> {
             }
             Ok(r.to_json())
         }
+        "maintenance" => match job.payload.get("task").and_then(|t| t.as_str()) {
+            Some("docs_archive") => {
+                let cfg = crate::docs::archive::ArchiveConfig::from_env(sh.store.root()).context(
+                    "the documents archive is off: LANKA_ARCHIVE_GITHUB_TOKEN is not set",
+                )?;
+                crate::docs::archive::run_job(&sh.pool, &sh.store, &cfg).await
+            }
+            other => {
+                anyhow::bail!("maintenance task {other:?} is not known to this engine version")
+            }
+        },
         other => anyhow::bail!("job kind {other:?} is not executable by this engine version"),
     }
 }

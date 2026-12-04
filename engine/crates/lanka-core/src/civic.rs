@@ -928,6 +928,9 @@ pub struct DocumentFile {
     pub pages: Option<i32>,
     pub bytes: Option<i64>,
     pub sha256: Option<String>,
+    /// The stable GitHub URL of the PDF (13 §1.4): present once GitHub's own
+    /// digest matched `sha256`. Redirects to a time-limited download.
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -978,6 +981,23 @@ struct FileRow {
     bytes: Option<i64>,
     sha256: Option<String>,
     upstream_path: String,
+    /// The GitHub URL, only when verified against the current `sha256`.
+    mirror_url: Option<String>,
+    /// Whether the blob is still in the store.
+    local: bool,
+}
+
+/// `SELECT` of the columns `FileRow` reads from `docs.files`, followed by `$tail`.
+macro_rules! select_files {
+    ($tail:literal) => {
+        concat!(
+            "SELECT lang, status, pages, bytes, sha256, upstream_path,
+                CASE WHEN mirror_verified_at IS NOT NULL AND mirror_sha256 = sha256
+                     THEN mirror_url END AS mirror_url,
+                local FROM docs.files ",
+            $tail
+        )
+    };
 }
 
 async fn doc_row(pool: &PgPool, doc_id: &str) -> CoreResult<DocRow> {
@@ -997,10 +1017,9 @@ async fn doc_row(pool: &PgPool, doc_id: &str) -> CoreResult<DocRow> {
 /// A document with its files and the publisher's URL.
 pub async fn document(pool: &PgPool, doc_id: &str) -> CoreResult<Document> {
     let d = doc_row(pool, doc_id).await?;
-    let files = sqlx::query_as::<_, FileRow>(
-        "SELECT lang, status, pages, bytes, sha256, upstream_path FROM docs.files
-         WHERE doc_id = $1 ORDER BY CASE lang WHEN 'en' THEN 0 WHEN 'si' THEN 1 ELSE 2 END",
-    )
+    let files = sqlx::query_as::<_, FileRow>(select_files!(
+        "WHERE doc_id = $1 ORDER BY CASE lang WHEN 'en' THEN 0 WHEN 'si' THEN 1 ELSE 2 END"
+    ))
     .bind(doc_id)
     .fetch_all(pool)
     .await?;
@@ -1020,6 +1039,7 @@ pub async fn document(pool: &PgPool, doc_id: &str) -> CoreResult<Document> {
                 pages: f.pages,
                 bytes: f.bytes,
                 sha256: f.sha256,
+                url: f.mirror_url,
             })
             .collect(),
         source_url: src,
@@ -1032,19 +1052,20 @@ pub struct PdfFile {
     pub sha256: String,
     pub bytes: Option<i64>,
     pub source_url: Option<String>,
+    /// The verified GitHub URL (13 §1.4), the fallback when the blob is not in the store.
+    pub mirror_url: Option<String>,
+    /// The database's view of whether the blob is in the store.
+    pub local: bool,
 }
 
 pub async fn pdf_file(pool: &PgPool, doc_id: &str, lang: &str) -> CoreResult<PdfFile> {
     let d = doc_row(pool, doc_id).await?;
-    let f = sqlx::query_as::<_, FileRow>(
-        "SELECT lang, status, pages, bytes, sha256, upstream_path FROM docs.files
-         WHERE doc_id = $1 AND lang = $2",
-    )
-    .bind(doc_id)
-    .bind(lang)
-    .fetch_optional(pool)
-    .await?
-    .ok_or_else(|| CoreError::not_found(format!("{doc_id} has no {lang} file")))?;
+    let f = sqlx::query_as::<_, FileRow>(select_files!("WHERE doc_id = $1 AND lang = $2"))
+        .bind(doc_id)
+        .bind(lang)
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(|| CoreError::not_found(format!("{doc_id} has no {lang} file")))?;
     let sha = match (f.status.as_str(), f.sha256) {
         ("ok", Some(s)) if s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()) => s,
         _ => {
@@ -1058,6 +1079,8 @@ pub async fn pdf_file(pool: &PgPool, doc_id: &str, lang: &str) -> CoreResult<Pdf
         sha256: sha,
         bytes: f.bytes,
         source_url: source_url(d.proxy.as_deref(), &f.upstream_path),
+        mirror_url: f.mirror_url,
+        local: f.local,
     })
 }
 

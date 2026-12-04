@@ -23,6 +23,8 @@
 //! lanka map validate <file>… | hash <file> | refs <file> | resolve <file> [--freeze] | types
 //! lanka tiles build [--tileset ID]… [--force] | list
 //! lanka docs harvest <collection> [--mode incremental|sweep|files|text|gaps] [--limit N] [--since YYYY-MM-DD] [--max-pages N] [--skip-files]
+//! lanka docs mirror [<collection>] --repo-dir DIR [--month YYYY-MM]... [--limit N] [--dry-run] [--concurrency 3] [--per-minute 80] [--per-hour 500]
+//! lanka docs prune-local [<collection>] [--month YYYY-MM]... [--limit N] [--dry-run]
 //! lanka docs status [<collection>] [--json] | search <query> [--limit N]
 //! lanka civic discover | extract <doc_id>|--all | approve|reject <doc_id> --by NAME | build | show [--at YYYY-MM-DD]
 //! lanka grid lookups | list | parity --v1-dir DIR [--v1-geojson FILE] | reverse-check [--n 100000]

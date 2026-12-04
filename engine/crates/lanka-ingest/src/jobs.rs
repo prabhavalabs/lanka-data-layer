@@ -133,6 +133,23 @@ impl NewJob {
 }
 
 impl NewJob {
+    /// The daily documents archive run (harvest, mirror to GitHub, prune):
+    /// a `maintenance` job, lowest priority, one at a time. `day` is `YYYYMMDD`.
+    #[must_use]
+    pub fn docs_archive(day: &str, trigger: &str) -> Self {
+        Self {
+            kind: "maintenance".into(),
+            lane: "batch".into(),
+            dedupe_key: format!("maintenance:docs-archive:{day}"),
+            payload: json!({ "task": "docs_archive" }),
+            priority: 200,
+            weight: 1,
+            max_attempts: 3,
+            trigger: trigger.into(),
+            run_after: None,
+        }
+    }
+
     /// A recipe run outside the train (priority 150, weight 4: the heavy
     /// slot is exclusive). `recipe = None` recomputes every stale recipe.
     #[must_use]
