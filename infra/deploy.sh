@@ -153,7 +153,9 @@ prune_lanka_cache() {
 # first). A tag in use by a container is not removed (rmi refuses).
 prune_images() {
   local repo=$1 tag
-  docker images "$repo" --format '{{.Tag}}' | grep -v '^<none>$' | tail -n +"$((KEEP_IMAGES + 1))" |
+  # grep exits 1 when a repository has no images left; under pipefail that would
+  # end the deploy after a successful switch, so an empty list is not an error.
+  docker images "$repo" --format '{{.Tag}}' | { grep -v '^<none>$' || true; } | tail -n +"$((KEEP_IMAGES + 1))" |
     while read -r tag; do docker rmi "$repo:$tag" >/dev/null 2>&1 || true; done
 }
 
