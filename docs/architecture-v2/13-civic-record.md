@@ -54,7 +54,7 @@ docs.files (
   status text not null,                -- pending | ok | missing (404) | corrupt (not a PDF / unreadable) | failed (retryable)
   sha256 text, bytes bigint, pages int,   -- the blob lives at raw/<sha256> (lanka-store, Ns::Raw)
   fetched_at timestamptz, attempts int not null default 0, last_error text,
-  text_status text,                    -- none | text | ocr | empty
+  text_status text,                    -- none | text | ocr | empty | too_large
   text_sha256 text,                    -- text/<sha>.txt: UTF-8 text, pages separated by \f
   primary key (doc_id, lang)
 )
@@ -84,7 +84,8 @@ The harvester is a new module, `lanka-ingest/src/docs/`, run from the CLI and as
    - Check the `%PDF-` magic and get the page count through extractd.
    - Text comes from `pdf_words`. If a page has no text layer, it gets `ocr` with `sin+tam+eng` as chosen by the file's language, capped by the sandbox's limits.
    - Write the text blob and upsert `docs.search`.
-   - A 404 sets `missing`. A broken file sets `corrupt`, and its blob is still kept as evidence. Anything else sets `failed`, retried with backoff up to 5 times over later runs.
+   - A 404 sets `missing`. A broken file sets `corrupt`, and its blob is still kept as evidence. A PDF over the document sandbox's input limit (`LANKA_EXTRACTD_MAX_INPUT_MB`, 200: the sandbox holds the whole document in memory) is intact, so it stays `ok` with `text_status = 'too_large'`; it is archived and mirrored like any file, is no failure, and `harvest --mode text --retry-too-large` reads it again after the limit is raised. Anything else sets `failed`, retried with backoff up to 5 times over later runs.
+   - The upstream sometimes lists one PDF under two gazettes (`gze-1896-28` and `gze-1896-29` link two paths with the same bytes). Both rows stay as listed and nothing is deleted; `lanka docs duplicates` reports files shared by different gazettes (same sha256).
 5. **Record** the run in `docs.harvests` and mark the source fresh (`ops`), so `/v2/status` and incidents cover it like any source.
 
 Politeness: one listing request at a time, two file downloads, a `User-Agent` naming the project and its URL, and an honest backoff on 429 and 5xx. The first full backfill is about 200 listing pages (about 4 hours) plus about 100,000 files. It can be resumed at any point, because every step is an upsert keyed on upstream ids and blob hashes.

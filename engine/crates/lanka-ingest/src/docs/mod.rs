@@ -20,6 +20,7 @@
 
 pub mod action;
 pub mod archive;
+pub mod duplicates;
 pub mod excerpts;
 pub mod files;
 pub mod gazette_places;

@@ -4,6 +4,7 @@ use anyhow::{Context, Result};
 use chrono::NaiveDate;
 use clap::{Subcommand, ValueEnum};
 use lanka_core::db::PoolRole;
+use lanka_ingest::docs::duplicates;
 use lanka_ingest::docs::excerpts;
 use lanka_ingest::docs::harvest::{self, Mode, Options};
 use lanka_ingest::docs::mirror::{self, MirrorOptions};
@@ -61,6 +62,10 @@ pub enum DocsCmd {
         /// (YYYY-MM), so a month can be completed on demand.
         #[arg(long, value_name = "YYYY-MM")]
         month: Option<String>,
+        /// With `--mode text`: read the files marked `too_large` again (after
+        /// raising `LANKA_EXTRACTD_MAX_INPUT_MB` of the tools container).
+        #[arg(long)]
+        retry_too_large: bool,
     },
     /// Publish the PDFs to GitHub, one release asset each (13 §1.4, ADR 0028):
     /// releases `gazettes-YYYY-MM-<lang>`, the text and manifest of the month in
@@ -214,6 +219,16 @@ pub enum DocsCmd {
         #[arg(long)]
         json: bool,
     },
+    /// Gazettes whose archived PDF is byte-identical to another gazette's
+    /// (same SHA-256): the upstream published one file twice, or under a wrong
+    /// number or year. Read-only; nothing is changed or deleted.
+    Duplicates {
+        /// Collection id (default `lk-gazette-extraordinary`).
+        #[arg(default_value = "lk-gazette-extraordinary")]
+        collection: String,
+        #[arg(long)]
+        json: bool,
+    },
     /// Full-text search over the archived text (a quick check).
     Search {
         query: String,
@@ -232,6 +247,7 @@ pub async fn run(g: &Global, cmd: DocsCmd) -> Result<()> {
             max_pages,
             skip_files,
             month,
+            retry_too_large,
         } => {
             let dir = find_registry(g.registry.as_deref())?;
             let st = store(g, &dir);
@@ -247,6 +263,7 @@ pub async fn run(g: &Global, cmd: DocsCmd) -> Result<()> {
                     max_pages,
                     skip_files,
                     month,
+                    retry_too_large,
                 },
             )
             .await
@@ -436,6 +453,37 @@ pub async fn run(g: &Global, cmd: DocsCmd) -> Result<()> {
             }
             for s in &all {
                 print_status(s);
+            }
+            Ok(())
+        }
+        DocsCmd::Duplicates { collection, json } => {
+            let pool = pool(g, PoolRole::Api).await?;
+            let groups = duplicates::find(&pool, &collection).await?;
+            if json {
+                return print_json(&groups);
+            }
+            if groups.is_empty() {
+                println!("no file is shared by two gazettes");
+            }
+            for grp in &groups {
+                println!(
+                    "{}  {} bytes  {} gazettes",
+                    &grp.sha256[..12.min(grp.sha256.len())],
+                    grp.bytes,
+                    grp.documents
+                );
+                for m in &grp.members {
+                    println!(
+                        "    {:<14} {}  {}  {}",
+                        m.doc_id,
+                        m.lang,
+                        m.issued_on,
+                        m.title.as_deref().unwrap_or("")
+                    );
+                }
+            }
+            if !groups.is_empty() {
+                println!("{} shared files", groups.len());
             }
             Ok(())
         }

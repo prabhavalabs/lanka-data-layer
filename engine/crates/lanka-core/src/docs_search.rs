@@ -486,7 +486,8 @@ pub async fn expand_place(pool: &PgPool, scheme: &str, input: &str) -> CoreResul
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct GazetteFile {
     pub lang: String,
-    /// `ok`, `pending`, `missing`, `corrupt` or `failed`.
+    /// `ok`, `pending`, `missing`, `corrupt` or `failed`. A PDF too large for
+    /// the text extractor is still `ok` (see `text`).
     pub status: String,
     pub pages: Option<i32>,
     pub bytes: Option<i64>,
@@ -495,7 +496,8 @@ pub struct GazetteFile {
     pub host: Option<String>,
     /// The stable GitHub URL of the PDF, once GitHub verified it (13 §1.4).
     pub url: Option<String>,
-    /// How the text was read: `text`, `ocr` or `none`.
+    /// How the text was read: `text`, `ocr`, `none`, or `too_large` (the PDF is
+    /// archived but over the text extractor's size limit; its text is not read).
     pub text: String,
     /// The text of this file is searchable (a readable excerpt exists and the
     /// gazette is not title-only).
@@ -858,7 +860,7 @@ fn build_sql(s: &Search, has_place: bool, ranked: bool) -> String {
                                   'host', CASE WHEN f.mirror_verified_at IS NOT NULL THEN 'github'
                                                WHEN f.status = 'ok' AND f.local THEN 'local' END,
                                   'url', CASE WHEN f.mirror_verified_at IS NOT NULL THEN f.mirror_url END,
-                                  'text', CASE WHEN f.text_status IN ('text', 'ocr') THEN f.text_status ELSE 'none' END,
+                                  'text', CASE WHEN f.text_status IN ('text', 'ocr', 'too_large') THEN f.text_status ELSE 'none' END,
                                   'searchable', f.search_excerpt IS NOT NULL)
                                   ORDER BY CASE f.lang WHEN 'en' THEN 0 WHEN 'si' THEN 1 ELSE 2 END), '[]'::jsonb)
                                   FROM docs.files f WHERE f.doc_id = p.doc_id),
