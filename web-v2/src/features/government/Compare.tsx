@@ -3,11 +3,14 @@
 import { useQuery } from '@tanstack/react-query'
 import { ArrowLeftRight, ArrowRight, ChevronDown, Minus, Plus } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { instrumentsQuery, presidentsQuery, shortOf, type Added, type Diff, type Instrument, type Removed } from '@/api/civic'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { PanArea } from '@/components/ui/pan-area'
 import { useMediaQuery, useReducedMotion, useTheme } from '@/lib/hooks'
+import { L } from '@/i18n/localized'
+import { fmtInt } from '@/lib/format'
 import { categorical } from '@/lib/palettes'
 import { cn } from '@/lib/utils'
 import { FlowDiagram, matchesSel, pairsOf } from './FlowDiagram'
@@ -20,7 +23,7 @@ import { TODAY, useGovState } from './state'
 
 /* ------------------------------------------------------------------ pickers */
 
-type Quick = { key: string; label: string; from: string; to: string } | null
+type Quick = { key: 'before' | 'term' | 'today'; from: string; to: string } | null
 
 const dayBefore = (iso: string) => {
   const d = parseDay(iso)
@@ -29,6 +32,7 @@ const dayBefore = (iso: string) => {
 }
 
 export function CompareControls({ baselines, from, to, onChange }: { baselines: Instrument[]; from: string; to: string; onChange: (from: string, to: string) => void }) {
+  const { t } = useTranslation('govdetail')
   const presidents = useQuery(presidentsQuery())
   const terms = useMemo(() => mergeTerms(presidents.data?.data ?? []), [presidents.data])
   const later = from > to
@@ -42,48 +46,48 @@ export function CompareControls({ baselines, from, to, onChange }: { baselines: 
     const idx = fulls.findIndex((b) => b.effective_from <= to)
     const here = idx >= 0 ? fulls[idx] : undefined
     const before = idx >= 0 ? fulls[idx + 1] : undefined
-    const q1: Quick = here && before ? { key: 'before', label: 'The full list before → this one', from: before.effective_from, to: here.effective_from } : null
+    const q1: Quick = here && before ? { key: 'before', from: before.effective_from, to: here.effective_from } : null
 
     // 2. the first and the latest full list of the president in office at To
     const term = presidentAt(terms, to)
     const inTerm = term ? fulls.filter((b) => b.effective_from >= term.from && (term.to === null || b.effective_from < term.to)) : []
     const last = inTerm[0]
     const first = inTerm.length > 1 ? inTerm[inTerm.length - 1] : last ? fulls[fulls.indexOf(last) + 1] : undefined
-    const q2: Quick = last && first ? { key: 'term', label: 'This president: first → latest', from: first.effective_from, to: last.effective_from } : null
+    const q2: Quick = last && first ? { key: 'term', from: first.effective_from, to: last.effective_from } : null
 
     // 3. the day before the newest list or change, against today
-    const q3: Quick = latest && oldest && latest.effective_from > oldest ? { key: 'today', label: 'The day before the latest change → today', from: dayBefore(latest.effective_from), to: TODAY } : null
+    const q3: Quick = latest && oldest && latest.effective_from > oldest ? { key: 'today', from: dayBefore(latest.effective_from), to: TODAY } : null
     return [q1, q2, q3].filter((q): q is NonNullable<Quick> => !!q)
   }, [baselines, terms, to])
 
   return (
     <div className="flex flex-col gap-4">
-      <h2 className="t-h3">What changed between</h2>
+      <h2 className="t-h3">{t('compare.title')}</h2>
       <div className="grid grid-cols-1 gap-2 sm:max-w-[820px] sm:grid-cols-[1fr_auto_1fr] sm:items-end sm:gap-3">
-        <GazettePicker label="From" value={from} other={to} options={baselines} terms={terms} onChange={(iso) => onChange(iso, to)} />
-        <Button type="button" variant="outline" size="icon" onClick={() => onChange(to, from)} aria-label="Swap the two dates" className="size-11 justify-self-end rounded-lg sm:size-10 sm:justify-self-auto">
+        <GazettePicker label={t('compare.from')} value={from} other={to} options={baselines} terms={terms} onChange={(iso) => onChange(iso, to)} />
+        <Button type="button" variant="outline" size="icon" onClick={() => onChange(to, from)} aria-label={t('compare.swapDates')} className="size-11 justify-self-end rounded-lg sm:size-10 sm:justify-self-auto">
           <ArrowLeftRight className="size-4 rotate-90 sm:rotate-0" aria-hidden />
         </Button>
-        <GazettePicker label="To" value={to} other={from} options={baselines} terms={terms} onChange={(iso) => onChange(from, iso)} />
+        <GazettePicker label={t('compare.to')} value={to} other={from} options={baselines} terms={terms} onChange={(iso) => onChange(from, iso)} />
       </div>
       {later && (
         <p className="flex flex-wrap items-center gap-x-2 text-xs text-warn" role="status">
-          From is later than To.
+          {t('compare.later')}
           <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => onChange(to, from)}>
-            Swap
+            {t('compare.swap')}
           </Button>
         </p>
       )}
       {quick.length > 0 && (
         <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
-          <span className="text-xs font-medium text-ink2">Quick picks</span>
-          <PanArea label="Quick picks" className="min-w-0" fadeSize={20}>
+          <span className="text-xs font-medium text-ink2">{t('compare.quickPicks')}</span>
+          <PanArea label={t('compare.quickPicks')} className="min-w-0" fadeSize={20}>
             <div className="flex w-max gap-2 pr-1">
               {quick.map((q) => {
                 const on = q.from === from && q.to === to
                 return (
                   <Button key={q.key} type="button" variant="outline" size="sm" aria-pressed={on} onClick={() => onChange(q.from, q.to)} className={cn('h-9 shrink-0 max-sm:h-11', on && 'bg-brand-soft text-brand-ink')}>
-                    {q.label}
+                    {t(q.key === 'before' ? 'compare.quickBefore' : q.key === 'term' ? 'compare.quickTerm' : 'compare.quickToday')}
                   </Button>
                 )
               })}
@@ -118,7 +122,7 @@ function Folded({ id, tone, title, count, open, onOpen, children }: { id: string
             <span className="flex items-center gap-2">
               <Icon className={cn('size-4', tone === 'added' ? 'text-ok' : 'text-bad')} aria-hidden />
               <h3 className="text-base font-semibold text-ink">{title}</h3>
-              <span className="t-num text-sm font-semibold text-ink2">{count}</span>
+              <span className="t-num text-sm font-semibold text-ink2">{fmtInt(count)}</span>
             </span>
             <ChevronDown className="size-4 text-ink3 transition-transform duration-200 group-data-[state=open]/f:rotate-180" aria-hidden />
           </button>
@@ -132,6 +136,7 @@ function Folded({ id, tone, title, count, open, onOpen, children }: { id: string
 }
 
 function CompareBody({ diff, sample, onOpen }: { diff: Diff; sample: boolean; onOpen: (k: string) => void }) {
+  const { t } = useTranslation('govdetail')
   const [theme] = useTheme()
   const wide = useMediaQuery('(min-width: 640px)')
   const reduced = useReducedMotion()
@@ -154,29 +159,31 @@ function CompareBody({ diff, sample, onOpen }: { diff: Diff; sample: boolean; on
       pairs
         .map((p) => ({
           id: p.id,
-          label: `${p.from.title} to ${p.to.title}`,
+          label: t('compare.movedLabel', { from: p.from.title, to: p.to.title }),
           count: p.items.length,
           rows: p.items as Row[],
           head: (
             <>
-              <span className="block text-ink2">{p.from.title}</span>
+              <span className="block text-ink2">
+                <L v={p.from.title} marker={false} />
+              </span>
               <span className="mt-0.5 flex items-start gap-1.5 font-semibold text-ink">
-                <ArrowRight className="mt-0.5 size-3.5 shrink-0 text-ink3" aria-label="to" />
-                {p.to.title}
+                <ArrowRight className="mt-0.5 size-3.5 shrink-0 text-ink3" aria-label={t('compare.toAria')} />
+                <L v={p.to.title} marker={false} />
               </span>
             </>
           ),
         }))
         .sort((a, b) => b.count - a.count || a.id.localeCompare(b.id)),
-    [pairs],
+    [pairs, t],
   )
   const addedGroups: Group[] = useMemo(
-    () => groupBy<Added>(diff.added, (a) => shortOf(a.to)).map(([k, rows]) => ({ id: k, label: `Added to ${k}`, count: rows.length, rows, head: <span className="font-semibold text-ink">Added to {k}</span> })),
-    [diff.added],
+    () => groupBy<Added>(diff.added, (a) => shortOf(a.to)).map(([k, rows]) => ({ id: k, label: t('compare.addedTo', { ministry: k }), count: rows.length, rows, head: <span className="font-semibold text-ink">{t('compare.addedTo', { ministry: k })}</span> })),
+    [diff.added, t],
   )
   const removedGroups: Group[] = useMemo(
-    () => groupBy<Removed>(diff.removed, (a) => shortOf(a.from)).map(([k, rows]) => ({ id: k, label: `Removed from ${k}`, count: rows.length, rows, head: <span className="font-semibold text-ink">Removed from {k}</span> })),
-    [diff.removed],
+    () => groupBy<Removed>(diff.removed, (a) => shortOf(a.from)).map(([k, rows]) => ({ id: k, label: t('compare.removedFrom', { ministry: k }), count: rows.length, rows, head: <span className="font-semibold text-ink">{t('compare.removedFrom', { ministry: k })}</span> })),
+    [diff.removed, t],
   )
 
   const [sel, setSel] = useState<string | null>(null)
@@ -221,11 +228,11 @@ function CompareBody({ diff, sample, onOpen }: { diff: Diff; sample: boolean; on
       <Summary diff={diff} askedFrom={askedFrom} askedTo={askedTo} counts={counts} showStayed={showStayed} sample={sample} theme={theme} changed={changed} onReveal={reveal} />
 
       {!changed && (
-        <StateBox title={`Nothing changed between ${a} and ${z}`}>
-          <p>Both days use the same lists.</p>
+        <StateBox title={t('compare.nothingTitle', { from: a, to: z })}>
+          <p>{t('compare.nothingBody')}</p>
           {retry && (
             <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => set({ from: retry.from, to: retry.to })}>
-              Try the full list before this one
+              {t('compare.tryFullList')}
             </Button>
           )}
         </StateBox>
@@ -235,8 +242,8 @@ function CompareBody({ diff, sample, onOpen }: { diff: Diff; sample: boolean; on
         <section aria-labelledby="flow-h">
           <Question
             id="flow-h"
-            title="Where did institutions move?"
-            note={wide ? 'Before on the left, after on the right. A wider band means more institutions changed hands. Select a band to list them.' : 'Each row is a ministry that gave up institutions and the one that took them. Tap a row to list them.'}
+            title={t('compare.flowTitle')}
+            note={wide ? t('compare.flowNote') : t('compare.flowNoteNarrow')}
           />
           <div className="mt-4">
             <FlowDiagram pairs={pairs} selected={sel} onSelect={(id) => select(id)} />
@@ -246,7 +253,7 @@ function CompareBody({ diff, sample, onOpen }: { diff: Diff; sample: boolean; on
 
       {movedGroups.length > 0 && (
         <section id="moved-s" className="scroll-mt-32" aria-labelledby="moved-h">
-          {!wide && <Question title="Where did institutions move?" note="Each row is a ministry that gave up institutions and the one that took them. Tap a row to list them." className="mb-4" />}
+          {!wide && <Question title={t('compare.flowTitle')} note={t('compare.flowNoteNarrow')} className="mb-4" />}
           <GroupList
             bars={!wide}
             {...common}
@@ -258,7 +265,7 @@ function CompareBody({ diff, sample, onOpen }: { diff: Diff; sample: boolean; on
             marked={picked}
             heading={
               <h3 id="moved-h" className="t-h3 flex items-center gap-2">
-                <ArrowRight className="size-4" style={{ color: categorical(theme)[3] }} aria-hidden /> Moved <span className="t-num text-ink2">{moved}</span>
+                <ArrowRight className="size-4" style={{ color: categorical(theme)[3] }} aria-hidden /> {t('compare.moved')} <span className="t-num text-ink2">{fmtInt(moved)}</span>
               </h3>
             }
           />
@@ -267,12 +274,12 @@ function CompareBody({ diff, sample, onOpen }: { diff: Diff; sample: boolean; on
       {(addedGroups.length > 0 || removedGroups.length > 0) && (
         <div className="flex flex-col gap-3">
           {addedGroups.length > 0 && (
-            <Folded id="added-s" tone="added" title="Added" count={added} open={addedFold} onOpen={setAddedFold}>
+            <Folded id="added-s" tone="added" title={t('compare.added')} count={added} open={addedFold} onOpen={setAddedFold}>
               <GroupList {...common} idPrefix="a:" mode="added" groups={addedGroups} open={addedOpen} onOpenChange={setAddedOpen} />
             </Folded>
           )}
           {removedGroups.length > 0 && (
-            <Folded id="removed-s" tone="removed" title="Removed" count={removed} open={removedFold} onOpen={setRemovedFold}>
+            <Folded id="removed-s" tone="removed" title={t('compare.removed')} count={removed} open={removedFold} onOpen={setRemovedFold}>
               <GroupList {...common} idPrefix="r:" mode="removed" groups={removedGroups} open={removedOpen} onOpenChange={setRemovedOpen} />
             </Folded>
           )}

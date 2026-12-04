@@ -3,10 +3,7 @@
 
 @import "@fontsource-variable/geist/wght.css";
 @import "@fontsource-variable/geist-mono/wght.css";
-@import "@fontsource/noto-sans-sinhala/sinhala-400.css";
-@import "@fontsource/noto-sans-sinhala/sinhala-600.css";
-@import "@fontsource/noto-sans-tamil/tamil-400.css";
-@import "@fontsource/noto-sans-tamil/tamil-600.css";
+/* Noto Sans Sinhala and Noto Sans Tamil are not imported here: src/i18n loads each one (self-hosted, fontsource) only when its language is active. */
 
 @custom-variant dark (&:is(.dark *));
 
@@ -115,7 +112,7 @@
 
 :root {
   --font-sans: "Geist Variable", "Noto Sans Sinhala", "Noto Sans Tamil", ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --font-mono: "Geist Mono Variable", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  --font-mono: "Geist Mono Variable", "Noto Sans Sinhala", "Noto Sans Tamil", ui-monospace, "SFMono-Regular", Menlo, monospace;
   --radius: 0.625rem;
 
   /* motion tokens (emil-design-eng / animate skill tables) */
@@ -928,4 +925,96 @@
   to {
     transform: scaleX(1);
   }
+}
+
+/* ------------------------------------------------------------------
+   Sinhala and Tamil typography (design spec 2, section 3.3).
+   Unlayered on purpose: it must beat the Latin-tuned utilities (negative tracking,
+   tight line-heights, fixed px sizes) without !important. Noto Sans Sinhala / Tamil
+   (400, 500, 600) are loaded only when their language is active (src/i18n/index.ts);
+   the stacks name them after Geist, so Latin letters and digits stay in Geist and
+   Indic characters fall through to Noto per glyph. Elements with lang="en" (English-only
+   data) are untouched. This block is the one place for per-script tweaks.
+   ------------------------------------------------------------------ */
+:root {
+  --fs-scale: 1;
+  --lh-body: 1.55;
+  --lh-snug: 1.375;
+  --lh-heading: 1.1;
+  --fs-min: 11px;
+}
+:root:lang(si) {
+  --fs-scale: 1.06; /* Noto Sans Sinhala looks small beside Geist at the same size */
+  --lh-body: 1.75; /* room for vowel signs above and below */
+  --lh-snug: 1.6;
+  --lh-heading: 1.35;
+  --fs-min: 13px;
+}
+:root:lang(ta) {
+  --fs-scale: 1;
+  --lh-body: 1.7;
+  --lh-snug: 1.55;
+  --lh-heading: 1.3;
+  --fs-min: 12.5px;
+}
+*:lang(si),
+*:lang(ta) {
+  letter-spacing: normal; /* negative tracking collides conjuncts and pulli dots; neither script has capitals to space */
+  font-feature-settings: normal; /* Geist's stylistic sets do not apply */
+  font-style: normal; /* neither font has an italic; a slanted fake is ugly */
+  hyphens: none;
+  word-spacing: 0;
+  text-underline-offset: 0.3em; /* clears the lower marks */
+}
+:lang(ta) :is(h1, h2, h3, h4, p, li, dd, td, th, a, span, label) {
+  overflow-wrap: anywhere; /* long Tamil compounds */
+}
+:lang(si) :is(h1, h2, h3, h4, p, li, dd, td, th, a, span, label) {
+  overflow-wrap: break-word;
+}
+body:lang(si),
+body:lang(ta) {
+  font-size: calc(15px * var(--fs-scale));
+  line-height: var(--lh-body);
+}
+:lang(si) :is(p, li, dd, td, th, label, .t-lead),
+:lang(ta) :is(p, li, dd, td, th, label, .t-lead) {
+  line-height: var(--lh-body);
+}
+:lang(si) [class*="leading-"],
+:lang(ta) [class*="leading-"] {
+  line-height: var(--lh-snug);
+}
+:lang(si) :is(h1, h2, h3, h4, .t-display, .t-h1, .t-h2, .t-h3),
+:lang(ta) :is(h1, h2, h3, h4, .t-display, .t-h1, .t-h2, .t-h3) {
+  line-height: var(--lh-heading);
+}
+/* the display sizes are tuned for Latin: Indic glyphs are wider, so the largest steps come down */
+:lang(si) .t-display,
+:lang(ta) .t-display {
+  font-size: clamp(2.1rem, 1.2rem + 3.8vw, 3.9rem);
+}
+:lang(si) .t-h1,
+:lang(ta) .t-h1 {
+  font-size: clamp(1.75rem, 1.2rem + 2.2vw, 2.75rem);
+}
+:lang(si) .t-h2,
+:lang(ta) .t-h2 {
+  font-size: clamp(1.45rem, 1.1rem + 1.4vw, 2.1rem);
+}
+/* small text: Sinhala and Tamil are unreadable at the Latin minimum (text-[10px] ... text-[12px] become --fs-min) */
+:lang(si) :is([class*="text-[10"], [class*="text-[11"], [class*="text-[12px"], .t-label),
+:lang(ta) :is([class*="text-[10"], [class*="text-[11"], [class*="text-[12px"], .t-label) {
+  font-size: var(--fs-min);
+}
+/* no mono for words: a mono eyebrow uses the sans font (digits and gazette numbers keep font-mono) */
+:lang(si) .t-label,
+:lang(ta) .t-label {
+  font-family: var(--font-sans);
+  text-transform: none;
+}
+/* single-line chrome (pills, badges, tabs): keep the row height */
+:lang(si) :is(button, [role="tab"], kbd),
+:lang(ta) :is(button, [role="tab"], kbd) {
+  line-height: 1.35;
 }

@@ -1,7 +1,9 @@
 // Ranked horizontal bars for many units: sorted, the top and bottom labelled, a reference line, missing values shown as missing.
 import { scaleLinear } from 'd3-scale'
 import { ArrowUpRight, ChevronsUpDown } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
+import { fmtInt } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 export type RankRow = { id: string; label: string; value: number | null; href?: string }
@@ -43,6 +45,7 @@ export function RankBars({
   maxRows?: number
   unit: string
 }) {
+  const { t } = useTranslation('dataset')
   const have = rows.filter((r) => r.value !== null)
   const missing = rows.filter((r) => r.value === null)
   const vals = have.map((r) => r.value as number)
@@ -74,11 +77,11 @@ export function RankBars({
           )}
           {reference && v !== null && <span className="absolute -inset-y-[5px] w-0.5 -translate-x-1/2 rounded-full bg-ink2" style={{ left: `${Math.min(100, Math.max(0, sx(reference.value)))}%` }} />}
         </span>
-        <span className={cn('t-num min-w-[3.4rem] text-right text-[12.5px]', v === null ? 'text-ink3 italic' : rank !== null && rank < 1 ? 'font-semibold text-ink' : 'text-ink')}>{v === null ? 'no data' : short(v)}</span>
+        <span className={cn('t-num min-w-[3.4rem] text-right text-[12.5px]', v === null ? 'text-ink3 italic' : rank !== null && rank < 1 ? 'font-semibold text-ink' : 'text-ink')}>{v === null ? t('charts.rank.noData') : short(v)}</span>
       </>
     )
     return onToggle ? (
-      <button type="button" aria-pressed={!!mark} aria-label={`Compare ${r.label} over time`} onClick={() => onToggle(r.id)} className={cn(BAR, 'pressable min-h-8 w-full cursor-pointer rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-10', mark && 'bg-bg3/70')}>
+      <button type="button" aria-pressed={!!mark} aria-label={t('charts.rank.compare', { name: r.label })} onClick={() => onToggle(r.id)} className={cn(BAR, 'pressable min-h-8 w-full cursor-pointer rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-10', mark && 'bg-bg3/70')}>
         {inner}
       </button>
     ) : (
@@ -87,9 +90,9 @@ export function RankBars({
   }
 
   return (
-    <div role="list" aria-label={`${rows.length} units, ranked by value, in ${unit}`}>
+    <div role="list" aria-label={t('charts.rank.aria', { count: rows.length, unit })}>
       <div className={cn(GRID, 'pb-1.5 text-[11px] text-ink3')} aria-hidden>
-        <span>Unit</span>
+        <span>{t('charts.rank.unit')}</span>
         <span className="relative block h-4">
           {ticks.map((t, i) => (
             <span key={t} className={cn('t-num absolute whitespace-nowrap', i === 0 ? '' : i === ticks.length - 1 && sx(t) > 88 ? '-translate-x-full' : '-translate-x-1/2')} style={{ left: `${sx(t)}%` }}>
@@ -115,8 +118,8 @@ export function RankBars({
               <div className="border-t border-dashed border-line py-1">
                 <button type="button" onClick={onExpand} className="pressable inline-flex min-h-8 items-center gap-2 rounded-md px-2 text-[12.5px] text-ink2 hover:bg-bg3 hover:text-ink max-md:min-h-10">
                   <ChevronsUpDown className="size-3.5" />
-                  Show {hidden.toLocaleString('en')} more {hidden === 1 ? 'unit' : 'units'}
-                  {missing.length > 0 && <span className="text-ink3">(and {missing.length.toLocaleString('en')} with no data)</span>}
+                  {t('charts.rank.showMore', { count: hidden, n: fmtInt(hidden) })}
+                  {missing.length > 0 && <span className="text-ink3">{t('charts.rank.andNoData', { n: fmtInt(missing.length) })}</span>}
                 </button>
               </div>
             )}
@@ -124,7 +127,7 @@ export function RankBars({
               <span className="flex min-w-0 items-center gap-1.5 py-0.5">
                 <span className="t-num w-7 shrink-0 text-right font-mono text-[10.5px] text-ink3">{rank === null ? '' : rank + 1}</span>
                 {r.href ? (
-                  <Link to={r.href} aria-label={`Open the ${r.label} area page`} className="group inline-flex min-h-8 min-w-0 items-center gap-0.5 text-[13px] text-ink hover:text-brand-ink max-md:min-h-10">
+                  <Link to={r.href} aria-label={t('charts.rank.openArea', { name: r.label })} className="group inline-flex min-h-8 min-w-0 items-center gap-0.5 text-[13px] text-ink hover:text-brand-ink max-md:min-h-10">
                     <span className="truncate">{r.label}</span>
                     <ArrowUpRight className="size-3 shrink-0 text-ink3 opacity-0 transition-opacity group-hover:opacity-100 max-md:opacity-60" />
                   </Link>
@@ -139,10 +142,11 @@ export function RankBars({
       })}
       {!showAll && (
         <div className="border-t border-line pt-2 text-[12px] text-ink3">
-          {missing.length > 0 && `${missing.length.toLocaleString('en')} ${missing.length === 1 ? 'unit has' : 'units have'} no data and ${missing.length === 1 ? 'is' : 'are'} not drawn. `}Showing the top {head} and bottom {tail}.
+          {missing.length > 0 && `${t('charts.rank.missing', { count: missing.length, n: fmtInt(missing.length) })} `}
+          {t('charts.rank.showing', { head: fmtInt(head), tail: fmtInt(tail) })}
         </div>
       )}
-      {capped && showAll && <div className="border-t border-line pt-2 text-[12px] text-ink3">Showing the first {maxRows.toLocaleString('en')} of {rows.length.toLocaleString('en')} units. Use the map or the download for the rest.</div>}
+      {capped && showAll && <div className="border-t border-line pt-2 text-[12px] text-ink3">{t('charts.rank.capped', { max: fmtInt(maxRows), total: fmtInt(rows.length) })}</div>}
     </div>
   )
 }

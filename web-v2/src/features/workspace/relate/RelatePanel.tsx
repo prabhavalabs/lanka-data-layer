@@ -7,8 +7,11 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDownUp, Ban, Check, CircleAlert, Info, Layers2, Loader2, Play, Plus, Quote } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 import { ApiError, getJson } from '@/api/http'
 import { analysisQuery, engineRequest, INDICATOR_META, indicatorMeta, LEVELS, planQuery, type CompareResult, type RelateResult } from '@/api/workspace'
+import { i18n } from '@/i18n'
+import { fmt2, fmtInt, fmtList, fmtNum, fmtPct, fmtSigned } from '@/lib/format'
 import { loadKernel } from '@/lib/kernel'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -19,6 +22,7 @@ import { cn } from '@/lib/utils'
 import { useWorkspace } from '../context'
 import { fmt, fmtWith, unitSuffix } from '../format'
 import { Field, Picker, Section, Seg } from '../inspector/controls'
+import { levelPlural, levelPluralLc } from '../inspector/levels'
 import { actions, useDoc } from '../store'
 import { Scatter } from './Scatter'
 
@@ -37,30 +41,15 @@ const varOf = (key: string, transform: Variable['transform']): Variable => {
   const m = indicatorMeta(key)!
   return { indicator: m.indicator ?? m.id, ...(m.dims ? { dims: { ...m.dims } } : {}), transform, ...(m.real ? { label: m.label.toLowerCase() } : {}) }
 }
-const fmtP = (p: number | undefined) => (p === undefined || Number.isNaN(p) ? '—' : p < 0.001 ? '< 0.001' : p.toFixed(p < 0.01 ? 3 : 2))
+const fmtP = (p: number | undefined) => (p === undefined || Number.isNaN(p) ? '—' : p < 0.001 ? '< 0.001' : fmtNum(p, p < 0.01 ? 3 : 2, p < 0.01 ? 3 : 2))
 /** A permutation p-value cannot go below 1 / (permutations + 1): at that floor it is a bound, not a value. */
-const fmtPerm = (p: number, n: number) => (p <= 1 / (n + 1) + 1e-9 ? `≤ ${(1 / (n + 1)).toFixed(3)}` : fmtP(p))
-const signed = (v: number, d = 2) => `${v < 0 ? '−' : v > 0 ? '+' : ''}${Math.abs(v).toFixed(d)}`
+const fmtPerm = (p: number, n: number) => (p <= 1 / (n + 1) + 1e-9 ? `≤ ${fmtNum(1 / (n + 1), 3, 3)}` : fmtP(p))
+const signed = (v: number, d = 2) => fmtSigned(v, d)
 /** What a guard is called on its chip. The explanation is the server's `message`, verbatim. */
-const GUARD: Partial<Record<GuardCode, string>> = {
-  NOT_CAUSAL: 'Not a cause',
-  MIN_N: 'Too few units',
-  SMALL_N: 'Few units',
-  MAUP: 'Depends on the units',
-  MAUP_UNSTABLE: 'Unstable across units',
-  ECOLOGICAL: 'Areas, not households',
-  RESIDUAL_AUTOCORR: 'Spatially clustered',
-  ESTIMATED_INPUT: 'Modelled inputs',
-  SYNTHETIC_INPUT: 'Synthetic sample',
-  NO_CONTROLS: 'Nothing held constant',
-  PERIOD_MISMATCH: 'Different periods',
-  SIZE_CONFOUND: 'Size drives both',
-  SHARED_LINEAGE: 'Built from the same input',
-  LOW_COVERAGE: 'Low coverage',
-  OUTLIER_LEVERAGE: 'A few units dominate',
-  MULTICOLLINEAR: 'Controls overlap',
-  MULTIPLE_TESTING: 'Many tests',
-}
+type KnownGuard = 'NOT_CAUSAL' | 'MIN_N' | 'SMALL_N' | 'MAUP' | 'MAUP_UNSTABLE' | 'ECOLOGICAL' | 'RESIDUAL_AUTOCORR' | 'ESTIMATED_INPUT' | 'SYNTHETIC_INPUT' | 'NO_CONTROLS' | 'PERIOD_MISMATCH' | 'SIZE_CONFOUND' | 'SHARED_LINEAGE' | 'LOW_COVERAGE' | 'OUTLIER_LEVERAGE' | 'MULTICOLLINEAR' | 'MULTIPLE_TESTING'
+const KNOWN_GUARDS: ReadonlySet<string> = new Set<KnownGuard>(['NOT_CAUSAL', 'MIN_N', 'SMALL_N', 'MAUP', 'MAUP_UNSTABLE', 'ECOLOGICAL', 'RESIDUAL_AUTOCORR', 'ESTIMATED_INPUT', 'SYNTHETIC_INPUT', 'NO_CONTROLS', 'PERIOD_MISMATCH', 'SIZE_CONFOUND', 'SHARED_LINEAGE', 'LOW_COVERAGE', 'OUTLIER_LEVERAGE', 'MULTICOLLINEAR', 'MULTIPLE_TESTING'])
+/** The name of a guard in the reader's language; a code this client has no name for is shown as it is. */
+const guardName = (code: GuardCode): string => (KNOWN_GUARDS.has(code) ? i18n.t(`inspector:guard.${code as KnownGuard}`) : code)
 
 /** The engine's flood hazard against census density at DS divisions: what "Relate" starts with when the engine is there. */
 export const ENGINE_RELATE: RelateRequest = {
@@ -102,8 +91,7 @@ const overrideOf = (g: Guard): GuardCode[] | null => {
   return g.severity === 'block' && codes?.length ? codes : null
 }
 /** What the acknowledgement says on its button: it names the caveat being accepted, never just "Fix". */
-const OVERRIDE_LABEL: Partial<Record<GuardCode, string>> = { PERIOD_MISMATCH: 'Run anyway — acknowledge period gap' }
-const overrideLabel = (codes: GuardCode[]) => (codes.length === 1 && OVERRIDE_LABEL[codes[0]]) || `Run anyway — acknowledge ${codes.map((c) => (GUARD[c] ?? c).toLowerCase()).join(', ')}`
+const overrideLabel = (codes: GuardCode[]) => (codes.length === 1 && codes[0] === 'PERIOD_MISMATCH' ? i18n.t('inspector:guard.runAnywayPeriod') : i18n.t('inspector:guard.runAnyway', { what: fmtList(codes.map((c) => guardName(c).toLowerCase())) }))
 /** Adds the acknowledged codes to the request's `override`, keeping any already there. */
 const withOverride = <T extends AnalysisRequest>(req: T, codes: GuardCode[]): T => ({ ...req, override: [...new Set([...(req.override ?? []), ...codes])] })
 
@@ -112,6 +100,7 @@ const withOverride = <T extends AnalysisRequest>(req: T, codes: GuardCode[]): T 
  * A block that can be acknowledged offers it as a secondary button; nothing is ever overridden without that click.
  */
 function Guards({ guards, onAction, onOverride, overriding }: { guards: Guard[]; onAction?: (request: Partial<AnalysisRequest>) => void; onOverride?: (codes: GuardCode[]) => void; overriding?: boolean }) {
+  const { t } = useTranslation('inspector')
   const [open, setOpen] = useState<string | null>(null)
   const loud = guards.filter((g) => g.severity !== 'note' || g.code === 'NOT_CAUSAL')
   const quiet = guards.filter((g) => g.severity === 'note' && g.code !== 'NOT_CAUSAL')
@@ -126,8 +115,8 @@ function Guards({ guards, onAction, onOverride, overriding }: { guards: Guard[];
               <Icon className={cn('mt-[1px] size-3.5 shrink-0', g.severity === 'block' ? 'text-bad' : g.severity === 'warn' ? 'text-warn' : 'text-ink3')} />
               <div className="min-w-0">
                 <div className="flex items-baseline gap-2 text-[12.5px] leading-tight font-medium text-ink">
-                  {GUARD[g.code] ?? g.code}
-                  {g.overridden && <span className="font-mono text-[10px] font-normal tracking-normal text-ink3 uppercase">acknowledged</span>}
+                  {guardName(g.code)}
+                  {g.overridden && <span className="font-mono text-[10px] font-normal tracking-normal text-ink3 uppercase">{t('guard.acknowledged')}</span>}
                 </div>
                 <p className="mt-1 text-[12px] leading-[1.5] text-ink2">{g.message}</p>
                 {overrideOf(g) && onOverride ? (
@@ -137,14 +126,14 @@ function Guards({ guards, onAction, onOverride, overriding }: { guards: Guard[];
                   </Button>
                 ) : g.action?.request && !g.action.request.override && onAction ? (
                   <Button variant="outline" size="sm" onClick={() => onAction(g.action!.request!)} className="mt-2 h-7 px-2.5 text-[12.5px] max-md:h-9">
-                    {g.action.label ?? 'Fix'}
+                    {g.action.label ?? t('guard.fix')}
                   </Button>
                 ) : (
                   // the engine names a method to try instead; the ones that are not served yet are shown, marked as coming
                   !overrideOf(g) && (g.action as { method?: string } | undefined)?.method && (
-                    <Button variant="outline" size="sm" disabled title={`${(g.action as { method?: string }).method} is not served yet`} className="mt-2 h-7 gap-1.5 px-2.5 text-[12.5px] max-md:h-9">
+                    <Button variant="outline" size="sm" disabled title={t('guard.notServed', { method: (g.action as { method?: string }).method })} className="mt-2 h-7 gap-1.5 px-2.5 text-[12.5px] max-md:h-9">
                       {(g.action?.label ?? (g.action as { method?: string }).method)!.replace(/\s*\(WP-\d+\)$/, '')}
-                      <span className="font-mono text-[10px] text-ink3 uppercase">coming</span>
+                      <span className="font-mono text-[10px] text-ink3 uppercase">{t('guard.coming')}</span>
                     </Button>
                   )
                 )}
@@ -164,7 +153,7 @@ function Guards({ guards, onAction, onOverride, overriding }: { guards: Guard[];
               className={cn('pressable inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[12px] outline-none max-md:h-9', g.code === open ? 'border-ink/50 bg-ink/[0.07] text-ink' : 'border-line2 text-ink2 [@media(hover:hover)_and_(pointer:fine)]:hover:border-ink3/70 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink')}
             >
               <Info className="size-3.5 shrink-0 text-ink3" />
-              {GUARD[g.code] ?? g.code}
+              {guardName(g.code)}
             </button>
           ))}
         </div>
@@ -183,6 +172,7 @@ const revisions = (r: RelateResult | CompareResult) => [r.method.revision !== un
 
 /** Inputs with their versions and licences, how each was brought onto the support, the method's sources, and how to cite. */
 function Explain({ result }: { result: RelateResult | CompareResult }) {
+  const { t } = useTranslation('inspector')
   const [open, setOpen] = useState(false)
   const [copied, copy] = useCopy()
   const rev = revisions(result)
@@ -191,18 +181,18 @@ function Explain({ result }: { result: RelateResult | CompareResult }) {
       <div className="flex items-center gap-2">
         <Button variant="outline" size="sm" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="h-7 gap-1.5 px-2.5 text-[12.5px] max-md:h-9">
           <Info className="!size-3.5" />
-          Explain
+          {t('explain.explain')}
         </Button>
         <Button variant="outline" size="sm" onClick={() => copy(`${result.citation.text}${rev ? ` (${rev})` : ''} ${result.citation.url}`)} className="h-7 gap-1.5 px-2.5 text-[12.5px] max-md:h-9">
           {copied ? <Check className="!size-3.5 text-ok" /> : <Quote className="!size-3.5" />}
-          {copied ? 'Copied' : 'Cite'}
+          {copied ? t('explain.copied') : t('explain.cite')}
         </Button>
         <span className="t-label ml-auto truncate">{result.id.slice(0, 11)}…</span>
       </div>
       {open && (
         <div className="ws-fade mt-3 space-y-3 text-[12px] leading-[1.5] text-ink2">
           <div>
-            <div className="t-label mb-1.5 tracking-[0.08em] uppercase">Inputs</div>
+            <div className="t-label mb-1.5 tracking-[0.08em] uppercase">{t('explain.inputs')}</div>
             <ul className="space-y-1.5">
               {result.inputs.map((i, k) => (
                 <li key={k} className="flex gap-2">
@@ -211,14 +201,14 @@ function Explain({ result }: { result: RelateResult | CompareResult }) {
                     <span className="flex min-w-0 items-baseline gap-1.5">
                       <span className="truncate text-ink">{i.indicator ?? i.field ?? i.dataset}</span>
                       {i.time_invariant && (
-                        <span title="Terrain, hazard maps and climate normals do not change over the years: their period does not count as a gap" className="shrink-0 rounded-full border border-line2 px-1.5 font-mono text-[9.5px] leading-[15px] text-ink3">
-                          time-invariant
+                        <span title={t('explain.timeInvariantTip')} className="shrink-0 rounded-full border border-line2 px-1.5 font-mono text-[9.5px] leading-[15px] text-ink3">
+                          {t('explain.timeInvariant')}
                         </span>
                       )}
                     </span>
                     <span className="block truncate font-mono text-[10.5px] text-ink3">
                       {i.dataset} · {i.period ? `${i.period} · ` : ''}{i.dsv.slice(0, 12)} · {i.licence}
-                      {i.synthetic ? ' · synthetic' : ''}
+                      {i.synthetic ? ` · ${t('explain.synthetic')}` : ''}
                     </span>
                   </span>
                 </li>
@@ -226,7 +216,7 @@ function Explain({ result }: { result: RelateResult | CompareResult }) {
             </ul>
           </div>
           <div>
-            <div className="t-label mb-1.5 tracking-[0.08em] uppercase">Alignment</div>
+            <div className="t-label mb-1.5 tracking-[0.08em] uppercase">{t('explain.alignment')}</div>
             <ul className="space-y-1.5">
               {result.alignment.map((a, k) => (
                 <li key={k} className="flex gap-2">
@@ -234,8 +224,8 @@ function Explain({ result }: { result: RelateResult | CompareResult }) {
                   <span className="min-w-0">
                     {a.from} → {a.to}: {a.method}
                     <span className="block font-mono text-[10.5px] text-ink3">
-                      coverage {Math.round(a.coverage * 100)}%{a.quality ? ` · quality ${a.quality}` : ''}
-                      {a.dropped && Object.values(a.dropped).some(Boolean) ? ` · dropped ${Object.entries(a.dropped).map(([k2, v]) => `${v} ${k2.replace(/_/g, ' ')}`).join(', ')}` : ''}
+                      {t('explain.coverage', { pct: fmtPct(a.coverage * 100, 0) })}{a.quality ? ` · ${t('explain.quality', { q: a.quality })}` : ''}
+                      {a.dropped && Object.values(a.dropped).some(Boolean) ? ` · ${t('explain.dropped', { what: Object.entries(a.dropped).map(([k2, v]) => `${v} ${k2.replace(/_/g, ' ')}`).join(', ') })}` : ''}
                     </span>
                   </span>
                 </li>
@@ -243,11 +233,11 @@ function Explain({ result }: { result: RelateResult | CompareResult }) {
             </ul>
           </div>
           <div>
-            <div className="t-label mb-1.5 tracking-[0.08em] uppercase">Method</div>
+            <div className="t-label mb-1.5 tracking-[0.08em] uppercase">{t('explain.method')}</div>
             <p>
               {result.method.id} {result.method.version}
               {result.method.revision !== undefined ? ` r${result.method.revision}` : ''} · {result.provenance.engine}
-              {result.provenance.engine_revision !== undefined ? ` (engine r${result.provenance.engine_revision})` : ''} · seed {result.provenance.seed} · data {result.provenance.data_version}
+              {result.provenance.engine_revision !== undefined ? ` (engine r${result.provenance.engine_revision})` : ''} · {t('explain.provenance', { seed: result.provenance.seed, data: result.provenance.data_version })}
             </p>
             {result.method.citations.map((c) => (
               <p key={c} className="mt-1 text-ink3">
@@ -263,6 +253,7 @@ function Explain({ result }: { result: RelateResult | CompareResult }) {
 
 /** Medians with their intervals on one axis: inside the zone against the rings around it. */
 function Intervals({ result }: { result: CompareResult }) {
+  const { t } = useTranslation('inspector')
   const xd = result['x-data']
   const unit = xd?.unit ?? ''
   // engine results on a log scale are read back as geometric medians, in the variable's own units
@@ -281,13 +272,13 @@ function Intervals({ result }: { result: CompareResult }) {
   const pad = (hi - lo) * 0.08 || 1
   const at = (v: number) => `${((v - (lo - pad)) / (hi - lo + 2 * pad)) * 100}%`
   return (
-    <div role="img" aria-label={`Median asking price by position: ${groups.map((g) => `${g.label} ${fmtWith(g.median, unit)}`).join(', ')}`}>
+    <div role="img" aria-label={t('intervals.aria', { items: groups.map((g) => `${g.label} ${fmtWith(g.median, unit)}`).join(', ') })}>
       {groups.map((g, i) => (
         <div key={g.id} className="flex h-9 items-center gap-3">
           <div className="w-[118px] shrink-0">
             <div title={g.label} className={cn('truncate text-[12.5px] leading-tight', i === 0 ? 'font-medium text-ink' : 'text-ink2')}>{result['x-engine'] ? g.label : g.label.replace(' outside', '')}</div>
             <div className="t-num truncate font-mono text-[10px] text-ink3">
-              {g.rule ? `${g.rule} · ` : ''}n = {g.n.toLocaleString('en')}
+              {g.rule ? `${g.rule} · ` : ''}{t('intervals.n', { n: fmtInt(g.n) })}
             </div>
           </div>
           <div className="relative h-full min-w-0 flex-1">
@@ -302,12 +293,13 @@ function Intervals({ result }: { result: CompareResult }) {
         <span className="t-num">{fmt(lo - pad, unit)}</span>
         <span className="t-num">{fmt(hi + pad, unit)}</span>
       </div>
-      <p className="t-label mt-1.5">{result['x-engine'] && xd?.label ? `median ${xd.label.toLowerCase()}${unit ? `, ${unitSuffix(unit)}` : ''}${xd.transform === 'log' ? ' (from the log scale)' : ''}, with its 95% interval` : 'median asking price, LKR per perch, with its 95% interval'}</p>
+      <p className="t-label mt-1.5">{result['x-engine'] && xd?.label ? t('intervals.axisEngine', { label: xd.label.toLowerCase(), unit: unit ? `, ${unitSuffix(unit)}` : '', log: xd.transform === 'log' ? t('intervals.fromLog') : '' }) : t('intervals.axisSample')}</p>
     </div>
   )
 }
 
 function Setup({ doc, req, write }: { doc: MapDocument; req: RelateRequest; write: (next: RelateRequest) => void }) {
+  const { t } = useTranslation('inspector')
   const x = indicatorOf(req.variables.x, doc.sources), y = indicatorOf(req.variables.y, doc.sources)
   const controls = (req.variables.controls ?? []).map((c) => indicatorOf(c, doc.sources))
   const real = isReal(req.variables.x, doc.sources)
@@ -326,34 +318,34 @@ function Setup({ doc, req, write }: { doc: MapDocument; req: RelateRequest; writ
     return (
       <Tooltip>
         <TooltipTrigger asChild>
-          <button type="button" aria-pressed={on} aria-label={`Logarithm of ${axis}`} onClick={() => write({ ...req, variables: { ...req.variables, [axis]: { ...req.variables[axis], transform: on ? 'identity' : 'log' } } })} className={cn('pressable h-9 shrink-0 rounded-lg border px-2 font-mono text-[11px] outline-none max-md:h-10', on ? 'border-ink/60 bg-ink/10 text-ink' : 'border-line2 text-ink3 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink2')}>
+          <button type="button" aria-pressed={on} aria-label={t('relate.logAria', { axis })} onClick={() => write({ ...req, variables: { ...req.variables, [axis]: { ...req.variables[axis], transform: on ? 'identity' : 'log' } } })} className={cn('pressable h-9 shrink-0 rounded-lg border px-2 font-mono text-[11px] outline-none max-md:h-10', on ? 'border-ink/60 bg-ink/10 text-ink' : 'border-line2 text-ink3 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink2')}>
             log
           </button>
         </TooltipTrigger>
-        <TooltipContent>Take the logarithm: for prices, densities and counts, where ratios matter more than differences</TooltipContent>
+        <TooltipContent>{t('relate.logTip')}</TooltipContent>
       </Tooltip>
     )
   }
   return (
-    <Section title="Relate">
+    <Section title={t('relate.title')}>
       <div className="relative space-y-2">
         {(['x', 'y'] as const).map((axis) => (
           <div key={axis} className="flex items-center gap-2">
             <span className="grid size-6 shrink-0 place-items-center rounded-md bg-bg4 font-mono text-[11px] text-ink2 uppercase">{axis}</span>
-            <Picker value={axis === 'x' ? x : y} label={`${axis} variable`} className="h-9 min-w-0 flex-1 text-[13px]" options={options} onChange={(id) => setVar(axis, id)} />
+            <Picker value={axis === 'x' ? x : y} label={t('relate.varAria', { axis })} className="h-9 min-w-0 flex-1 text-[13px]" options={options} onChange={(id) => setVar(axis, id)} />
             <Log axis={axis} />
           </div>
         ))}
         <Tooltip>
           <TooltipTrigger asChild>
-            <button type="button" onClick={() => write({ ...req, variables: { ...req.variables, x: req.variables.y, y: req.variables.x } })} aria-label="Swap x and y" className="pressable absolute top-1/2 left-0 grid size-6 -translate-y-1/2 place-items-center rounded-full border border-line2 bg-bg2 text-ink3 outline-none [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink">
+            <button type="button" onClick={() => write({ ...req, variables: { ...req.variables, x: req.variables.y, y: req.variables.x } })} aria-label={t('relate.swapAria')} className="pressable absolute top-1/2 left-0 grid size-6 -translate-y-1/2 place-items-center rounded-full border border-line2 bg-bg2 text-ink3 outline-none [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink">
               <ArrowDownUp className="size-3" />
             </button>
           </TooltipTrigger>
-          <TooltipContent side="left">Swap</TooltipContent>
+          <TooltipContent side="left">{t('relate.swap')}</TooltipContent>
         </Tooltip>
       </div>
-      <Field label="Hold constant" stack>
+      <Field label={t('relate.holdConstant')} stack>
         <div className="flex flex-wrap gap-1.5">
           {vars.filter((m) => m.id !== x && m.id !== y).map((m) => {
             const on = controls.includes(m.id)
@@ -372,12 +364,12 @@ function Setup({ doc, req, write }: { doc: MapDocument; req: RelateRequest; writ
           })}
         </div>
       </Field>
-      <Field label="Align to" stack hint={real ? 'island-wide' : 'within Western Province'}>
+      <Field label={t('relate.alignTo')} stack hint={real ? t('relate.islandWide') : t('relate.withinWP')}>
         <Seg
           value={String(req.support.level)}
-          label="Common support"
+          label={t('relate.commonSupport')}
           onChange={(l) => write({ ...req, support: { ...req.support, level: Number(l) } })}
-          options={(real ? [1, 2, 3] : [2, 3, 4]).map((l) => ({ value: String(l), label: `${LEVELS[l].name}s`, disabled: real && ![x, y].every((k) => indicatorMeta(k)?.levels.includes(l)), hint: real && l === 1 ? 'Nine units: too few to estimate anything' : !real && l === 2 ? 'Three units: too few to estimate anything' : undefined }))}
+          options={(real ? [1, 2, 3] : [2, 3, 4]).map((l) => ({ value: String(l), label: levelPlural(l), disabled: real && ![x, y].every((k) => indicatorMeta(k)?.levels.includes(l)), hint: real && l === 1 ? t('relate.nineUnits') : !real && l === 2 ? t('relate.threeUnits') : undefined }))}
         />
       </Field>
     </Section>
@@ -386,6 +378,7 @@ function Setup({ doc, req, write }: { doc: MapDocument; req: RelateRequest; writ
 
 /** What the engine will do with the request, before it runs: units, cost and the guards already known; Run waits for it. */
 function PlanBar({ doc, req, dirty, onRun, onOverride }: { doc: MapDocument; req: RelateRequest; dirty: boolean; onRun: () => void; onOverride: (codes: GuardCode[]) => void }) {
+  const { t } = useTranslation('inspector')
   const engine = engineRequest(req, doc.sources)
   const plan = useQuery({ ...planQuery(req, doc.sources), enabled: !!engine && dirty })
   const preview = useQuery({ ...previewQuery(req, doc.sources), enabled: !!engine && dirty })
@@ -400,15 +393,15 @@ function PlanBar({ doc, req, dirty, onRun, onOverride }: { doc: MapDocument; req
       {engine && (
         <div className="mb-2.5 text-[12px] leading-[1.5] text-ink2" role="status">
           {plan.isFetching ? (
-            <span className="t-label">planning…</span>
+            <span className="t-label">{t('relate.planning')}</span>
           ) : err ? (
             <span className="text-bad">
               {err.problem?.problems?.map((p) => `${p.message}`).join('; ') || err.message}
-              {err.availablePeriods && <span className="t-num ml-1 font-mono text-[11.5px] text-ink2">· has data for {err.availablePeriods.join(', ')}</span>}
+              {err.availablePeriods && <span className="t-num ml-1 font-mono text-[11.5px] text-ink2">· {t('relate.hasData', { periods: err.availablePeriods.join(', ') })}</span>}
             </span>
           ) : plan.data ? (
             <span className="t-num font-mono text-[11.5px]">
-              {n !== undefined ? `${n.toLocaleString('en')} ${LEVELS[plan.data.support.level]?.plural ?? 'units'}` : ''} · {plan.data.cost.mode} · about {Math.max(1, Math.round(plan.data.cost.expected_ms))} ms{plan.data.guards.length ? ` · ${plan.data.guards.length} caveat${plan.data.guards.length > 1 ? 's' : ''} known in advance` : ''}
+              {n !== undefined ? t('relate.planSummary', { n: fmtInt(n), units: LEVELS[plan.data.support.level] ? levelPluralLc(plan.data.support.level) : t('level.units'), mode: plan.data.cost.mode, ms: fmtInt(Math.max(1, Math.round(plan.data.cost.expected_ms))) }) : ''}{plan.data.guards.length ? ` · ${t('relate.caveats', { count: plan.data.guards.length })}` : ''}
             </span>
           ) : null}
         </div>
@@ -420,16 +413,16 @@ function PlanBar({ doc, req, dirty, onRun, onOverride }: { doc: MapDocument; req
       )}
       {preview.data && (
         <div className="mb-3 rounded-xl border border-dashed border-line2 px-3 py-2.5">
-          <div className="t-label mb-1 tracking-[0.08em] uppercase">Preview · in this browser</div>
+          <div className="t-label mb-1 tracking-[0.08em] uppercase">{t('relate.previewTitle')}</div>
           <div className="t-num font-mono text-[12.5px] text-ink">
-            r {signed(preview.data.r)} · ρ {signed(preview.data.rho)} · n {preview.data.n.toLocaleString('en')}
+            r {signed(preview.data.r)} · ρ {signed(preview.data.rho)} · n {fmtInt(preview.data.n)}
           </div>
-          <p className="mt-1 text-[11.5px] leading-[1.45] text-ink3">Unadjusted, with no intervals: run it for the engine’s result, its guards and its spatial adjustment.</p>
+          <p className="mt-1 text-[11.5px] leading-[1.45] text-ink3">{t('relate.previewNote')}</p>
         </div>
       )}
       <Button variant="primary" size="sm" disabled={!ok || plan.isFetching} onClick={onRun} className="h-8 w-full gap-1.5 text-[13px] max-md:h-10">
         <Play className="!size-3.5" />
-        Run analysis
+        {t('relate.run')}
       </Button>
     </section>
   )
@@ -467,6 +460,7 @@ function normalise(l: NonNullable<AnalysisOutput['suggested_layer']>): NonNullab
 }
 
 export function RelatePanel() {
+  const { t } = useTranslation('inspector')
   const doc = useDoc()!
   const { scheme, engine } = useWorkspace()
   const committed = doc.analyses.rel?.method === 'relate' ? doc.analyses.rel : null
@@ -492,7 +486,7 @@ export function RelatePanel() {
     try {
       if (engineRequest(next, doc.sources)) await client.fetchQuery(planQuery(next, doc.sources))
       setAck({ busy: false })
-      actions.setAnalysis('rel', next, 'Period gap acknowledged')
+      actions.setAnalysis('rel', next, t('relate.periodAcknowledged'))
     } catch (err) {
       setAck({ busy: false, error: err instanceof ApiError ? err.problem?.problems?.map((p) => p.message).join('; ') || err.message : String(err) })
     }
@@ -505,11 +499,11 @@ export function RelatePanel() {
           <Layers2 className="size-5" strokeWidth={1.6} />
         </div>
         <div>
-          <h3 className="text-[15px] font-semibold tracking-[-0.015em] text-ink">Relate two layers</h3>
-          <p className="mt-1.5 text-[13px] leading-[1.55] text-ink2">Put two variables on the same units, see how they move together, and read what that does and does not show. The engine runs it and says which caveats apply.</p>
+          <h3 className="text-[15px] font-semibold tracking-[-0.015em] text-ink">{t('relate.introTitle')}</h3>
+          <p className="mt-1.5 text-[13px] leading-[1.55] text-ink2">{t('relate.introBody')}</p>
         </div>
-        <Button variant="primary" onClick={() => actions.setAnalysis('rel', engineUp.data ? ENGINE_RELATE : DEFAULT_RELATE, 'Analysis added')} className="self-start max-md:h-11">
-          {engineUp.data ? 'Start with flood area and population density' : 'Start with flood exposure and asking price (sample)'}
+        <Button variant="primary" onClick={() => actions.setAnalysis('rel', engineUp.data ? ENGINE_RELATE : DEFAULT_RELATE, t('relate.analysisAdded'))} className="self-start max-md:h-11">
+          {engineUp.data ? t('relate.startEngine') : t('relate.startSample')}
         </Button>
       </div>
     )
@@ -551,13 +545,13 @@ export function RelatePanel() {
   return (
     <div>
       <Setup doc={doc} req={working!} write={(next) => (engineRequest(next, doc.sources) ? setDraft(next) : actions.setAnalysis('rel', next))} />
-      <PlanBar doc={doc} req={working!} dirty={dirty} onRun={() => draft && actions.setAnalysis('rel', draft, 'Analysis run')} onOverride={(codes) => draft && setDraft(withOverride(draft, codes))} />
+      <PlanBar doc={doc} req={working!} dirty={dirty} onRun={() => draft && actions.setAnalysis('rel', draft, t('relate.analysisRun'))} onOverride={(codes) => draft && setDraft(withOverride(draft, codes))} />
       {rel.error ? (
         <section className="border-t border-glass-line px-4 pt-4 pb-5">
-          <div className="t-label mb-2.5 tracking-[0.08em] uppercase">Not run</div>
+          <div className="t-label mb-2.5 tracking-[0.08em] uppercase">{t('relate.notRun')}</div>
           <p className="text-[12.5px] leading-[1.5] text-bad">{rel.error instanceof ApiError ? (rel.error.problem?.problems?.map((p) => `${p.path}: ${p.message}`).join('; ') || rel.error.message) : String(rel.error)}</p>
-          {rel.error instanceof ApiError && rel.error.availablePeriods && <p className="t-label mt-1.5">data exists for {rel.error.availablePeriods.join(', ')}; pick one of those periods</p>}
-          {rel.error instanceof ApiError && rel.error.retryAfter !== null && <p className="t-label mt-1.5">try again in {rel.error.retryAfter} s</p>}
+          {rel.error instanceof ApiError && rel.error.availablePeriods && <p className="t-label mt-1.5">{t('relate.dataExists', { periods: rel.error.availablePeriods.join(', ') })}</p>}
+          {rel.error instanceof ApiError && rel.error.retryAfter !== null && <p className="t-label mt-1.5">{t('relate.tryAgain', { seconds: fmtInt(rel.error.retryAfter) })}</p>}
         </section>
       ) : !r ? (
         <div className="space-y-3 border-t border-glass-line p-4">
@@ -565,27 +559,27 @@ export function RelatePanel() {
           <div className="skeleton h-5 w-10/12" />
           <div className="skeleton h-3.5 w-full" />
           <div className="skeleton mt-4 h-[248px] w-full" />
-          <p className="t-label pt-1">aligning {LEVELS[req.support.level].plural} and testing…</p>
+          <p className="t-label pt-1">{t('relate.aligning', { units: levelPluralLc(req.support.level) })}</p>
         </div>
       ) : r.state === 'blocked' || !d || !e ? (
         // a blocked result shows no number: the guard, and the way out of it
         <section className="border-t border-glass-line px-4 pt-4 pb-5">
-          <div className="t-label mb-2.5 tracking-[0.08em] uppercase">Not run</div>
+          <div className="t-label mb-2.5 tracking-[0.08em] uppercase">{t('relate.notRun')}</div>
           <Guards guards={r.guards} onAction={(patch) => actions.setAnalysis('rel', { ...req, ...patch } as RelateRequest)} onOverride={acknowledge} overriding={ack.busy} />
           {ack.error && <p className="mt-2 text-[12px] leading-[1.5] text-bad">{ack.error}</p>}
         </section>
       ) : (
         <div className={cn('transition-opacity duration-200', rel.isPlaceholderData && 'opacity-55')}>
           <section className="border-t border-glass-line px-4 pt-4 pb-4">
-            <div className="t-label mb-2.5 tracking-[0.08em] uppercase">Read first</div>
+            <div className="t-label mb-2.5 tracking-[0.08em] uppercase">{t('relate.readFirst')}</div>
             <Guards guards={r.guards} />
           </section>
 
           <section className="border-t border-glass-line px-4 pt-4 pb-4">
             <div className="t-label mb-2 flex items-center gap-2 tracking-[0.08em] uppercase">
-              Finding
+              {t('relate.finding')}
               <span className="tracking-normal normal-case">
-                · {r.n.used.toLocaleString('en')} {d.support.label}
+                · {fmtInt(r.n.used)} {d.support.label}
               </span>
             </div>
             <p className="text-[15.5px] leading-[1.35] font-semibold tracking-[-0.015em] text-ink">{r.interpretation?.summary}</p>
@@ -597,18 +591,18 @@ export function RelatePanel() {
               <div className="min-w-0 flex-1">
                 <div className="truncate text-[12.5px] font-medium text-ink">{d.y.label}</div>
                 <div className="t-label mt-0.5">
-                  {d.y.unit === 'LKR/perch' ? 'LKR per perch' : d.y.unit}
-                  {d.y.transform === 'log' ? ' · log scale' : ''}
+                  {d.y.unit === 'LKR/perch' ? t('relate.lkrPerPerch') : d.y.unit}
+                  {d.y.transform === 'log' ? ` · ${t('relate.logScale')}` : ''}
                 </div>
               </div>
               <Seg
                 value={shown}
                 onChange={setMode}
-                label="Marks"
+                label={t('relate.marks')}
                 className="h-7 w-[128px] shrink-0 max-md:h-9"
                 options={[
-                  { value: 'hexbin', label: 'Density' },
-                  { value: 'points', label: 'Units' },
+                  { value: 'hexbin', label: t('relate.markDensity') },
+                  { value: 'points', label: t('relate.markUnits') },
                 ]}
               />
             </div>
@@ -616,68 +610,66 @@ export function RelatePanel() {
             <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px] text-ink2">
               <span className="inline-flex items-center gap-1.5">
                 <span className="h-[2px] w-4 rounded-full bg-ink" />
-                least squares, 95% band
+                {t('relate.legendLs')}
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-4 border-t border-dashed border-ink2" />
-                {real ? 'robust (Huber)' : 'robust (Theil–Sen)'}
+                {real ? t('relate.legendHuber') : t('relate.legendTheilSen')}
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-4 border-t border-dotted border-ink3" />
-                map thirds
+                {t('relate.legendThirds')}
               </span>
             </div>
           </section>
 
           <section className="border-t border-glass-line px-4 pt-3.5 pb-4">
-            <h3 className="t-label mb-2.5 tracking-[0.08em] uppercase">Association</h3>
+            <h3 className="t-label mb-2.5 tracking-[0.08em] uppercase">{t('relate.association')}</h3>
             <div className="grid grid-cols-2 gap-2">
               {held ? (
                 <>
-                  <Stat label="Partial r" value={signed(held.pearson.r)} sub={`95% ${signed(held.pearson.ci[0])} to ${signed(held.pearson.ci[1])}`} hint={`Correlation left once ${held.controls.join(' and ')} ${held.controls.length === 1 ? 'is' : 'are'} held constant. The interval allows for neighbouring units not being independent.`} />
-                  <Stat label="p, adjusted" value={fmtP(held.pearson.p_adjusted)} sub={`n effective ${held.pearson.n_effective === undefined ? '—' : Math.round(held.pearson.n_effective).toLocaleString('en')} of ${r.n.used.toLocaleString('en')}`} hint={`The partial correlation, adjusted for spatial dependence. Ignoring spatial dependence, p would be ${fmtP(held.pearson.p)}.`} />
-                  {e.pearson && <Stat label="Pearson r" value={signed(e.pearson.r)} sub={`nothing held · p ${fmtP(e.pearson.p_adjusted)}`} hint="The plain correlation, before anything is held constant; p adjusted for spatial dependence." />}
-                  {e.spearman && <Stat label="Spearman ρ" value={signed(e.spearman.rho)} sub={`95% ${signed(e.spearman.ci[0])} to ${signed(e.spearman.ci[1])}`} hint="Rank correlation, before anything is held constant: does one rise as the other falls, whatever the shape." />}
+                  <Stat label={t('stat.partialR')} value={signed(held.pearson.r)} sub={t('stat.ci', { lo: signed(held.pearson.ci[0]), hi: signed(held.pearson.ci[1]) })} hint={t('stat.partialHeld', { count: held.controls.length, controls: fmtList(held.controls) })} />
+                  <Stat label={t('stat.pAdjusted')} value={fmtP(held.pearson.p_adjusted)} sub={t('stat.nEffective', { eff: held.pearson.n_effective === undefined ? '—' : fmtInt(Math.round(held.pearson.n_effective)), n: fmtInt(r.n.used) })} hint={t('stat.partialP', { p: fmtP(held.pearson.p) })} />
+                  {e.pearson && <Stat label={t('stat.pearsonR')} value={signed(e.pearson.r)} sub={t('stat.nothingHeld', { p: fmtP(e.pearson.p_adjusted) })} hint={t('stat.pearsonPlain')} />}
+                  {e.spearman && <Stat label={t('stat.spearmanRho')} value={signed(e.spearman.rho)} sub={t('stat.ci', { lo: signed(e.spearman.ci[0]), hi: signed(e.spearman.ci[1]) })} hint={t('stat.spearmanHeld')} />}
                 </>
               ) : (
                 <>
-              {e.spearman && <Stat label="Spearman ρ" value={signed(e.spearman.rho)} sub={`95% ${signed(e.spearman.ci[0])} to ${signed(e.spearman.ci[1])}`} hint="Rank correlation: does one rise as the other falls, whatever the shape. The better summary when many units are zero." />}
-              {e.pearson && <Stat label="Pearson r" value={signed(e.pearson.r)} sub={`95% ${signed(e.pearson.ci[0])} to ${signed(e.pearson.ci[1])}`} hint="Linear correlation of the (transformed) values. The interval allows for neighbouring units not being independent." />}
-              {e.pearson && <Stat label="p, adjusted" value={fmtP(e.pearson.p_adjusted)} sub={`n effective ${e.pearson.n_effective === undefined ? "—" : Math.round(e.pearson.n_effective).toLocaleString("en")} of ${r.n.used.toLocaleString('en')}`} hint={`Adjusted for spatial dependence. Ignoring spatial dependence, p would be ${fmtP(e.pearson.p)}.`} />}
-              {partial ? <Stat label="Partial r" value={signed(partial.r)} sub={`holding ${partial.controls.length} constant · p ${fmtP(partial.p_adjusted)}`} hint={`Correlation left once ${partial.controls.join(' and ')} are held constant.`} /> : e.ols && <Stat label="R²" value={e.ols.r2.toFixed(2)} sub={e.ols.formula} />}
+                  {e.spearman && <Stat label={t('stat.spearmanRho')} value={signed(e.spearman.rho)} sub={t('stat.ci', { lo: signed(e.spearman.ci[0]), hi: signed(e.spearman.ci[1]) })} hint={t('stat.spearman')} />}
+                  {e.pearson && <Stat label={t('stat.pearsonR')} value={signed(e.pearson.r)} sub={t('stat.ci', { lo: signed(e.pearson.ci[0]), hi: signed(e.pearson.ci[1]) })} hint={t('stat.pearson')} />}
+                  {e.pearson && <Stat label={t('stat.pAdjusted')} value={fmtP(e.pearson.p_adjusted)} sub={t('stat.nEffective', { eff: e.pearson.n_effective === undefined ? '—' : fmtInt(Math.round(e.pearson.n_effective)), n: fmtInt(r.n.used) })} hint={t('stat.pAdjustedHint', { p: fmtP(e.pearson.p) })} />}
+                  {partial ? <Stat label={t('stat.partialR')} value={signed(partial.r)} sub={t('stat.holding', { n: fmtInt(partial.controls.length), p: fmtP(partial.p_adjusted) })} hint={t('stat.partial', { count: partial.controls.length, controls: fmtList(partial.controls) })} /> : e.ols && <Stat label={t('stat.r2')} value={fmt2(e.ols.r2)} sub={e.ols.formula} />}
                 </>
               )}
             </div>
-            <h3 className="t-label mt-4 mb-2.5 tracking-[0.08em] uppercase">Spatial structure</h3>
+            <h3 className="t-label mt-4 mb-2.5 tracking-[0.08em] uppercase">{t('relate.spatial')}</h3>
             <div className="grid grid-cols-3 gap-2">
-              {real && e.residual_moran && <Stat label="Moran I · residuals" value={e.residual_moran.I.toFixed(2)} sub={`p ${fmtPerm(e.residual_moran.p_perm, d.permutations)}`} hint="How alike neighbouring units are in what the fitted line leaves unexplained. Clustered residuals mean plain standard errors are too small; the adjusted p allows for it." />}
-              {real && <Stat label="Lee’s L" value={<span className="text-[13px] text-ink3">coming</span>} sub="local statistics: WP-30" hint="Bivariate spatial association and its local clusters are not served by the engine yet." />}
-              {moran && <Stat label="Moran I · x" value={moran.x.I.toFixed(2)} sub={`p ${fmtPerm(moran.x.p_perm, d.permutations)}`} hint={`How alike neighbouring units are in ${d.x.label.toLowerCase()}. 0 is no pattern, 1 is perfectly clustered.`} />}
-              {moran && <Stat label="Moran I · y" value={moran.y.I.toFixed(2)} sub={`p ${fmtPerm(moran.y.p_perm, d.permutations)}`} hint={`How alike neighbouring units are in ${d.y.label.toLowerCase()}.`} />}
-              {e.lee_l && <Stat label="Lee’s L" value={signed(e.lee_l.L)} sub={`p ${fmtPerm(e.lee_l.p_perm, d.permutations)}`} hint="Bivariate spatial association: the correlation of the two variables after each is smoothed over its neighbours." />}
+              {real && e.residual_moran && <Stat label={t('stat.moranResiduals')} value={fmt2(e.residual_moran.I)} sub={`p ${fmtPerm(e.residual_moran.p_perm, d.permutations)}`} hint={t('stat.moranResidualsHint')} />}
+              {real && <Stat label={t('stat.leeL')} value={<span className="text-[13px] text-ink3">{t('guard.coming')}</span>} sub={t('stat.localStats')} hint={t('stat.leeNotServed')} />}
+              {moran && <Stat label={t('stat.moranX')} value={fmt2(moran.x.I)} sub={`p ${fmtPerm(moran.x.p_perm, d.permutations)}`} hint={t('stat.moranXHint', { what: d.x.label.toLowerCase() })} />}
+              {moran && <Stat label={t('stat.moranY')} value={fmt2(moran.y.I)} sub={`p ${fmtPerm(moran.y.p_perm, d.permutations)}`} hint={t('stat.moranYHint', { what: d.y.label.toLowerCase() })} />}
+              {e.lee_l && <Stat label={t('stat.leeL')} value={signed(e.lee_l.L)} sub={`p ${fmtPerm(e.lee_l.p_perm, d.permutations)}`} hint={t('stat.leeHint')} />}
             </div>
             <p className="t-label mt-2 leading-[1.5]">
-              {d.weights} · {d.permutations} permutations
-              {real ? ' · local clusters not served yet' : ` · ${d.significant.toLocaleString('en')} units locally significant at FDR 5%`}
-              {e.residual_moran && !real ? ` · residual Moran I ${e.residual_moran.I.toFixed(2)}` : ''}
+              {[t('stat.perms', { weights: d.weights, n: fmtInt(d.permutations) }), real ? t('stat.localNo') : t('stat.localSig', { n: fmtInt(d.significant) }), e.residual_moran && !real ? t('stat.residualMoran', { v: fmt2(e.residual_moran.I) }) : ''].filter(Boolean).join(' · ')}
             </p>
             {(e.scale_sensitivity?.length ?? 0) > 1 && (
               <>
-                <h3 className="t-label mt-4 mb-2 tracking-[0.08em] uppercase">Same question, other units</h3>
+                <h3 className="t-label mt-4 mb-2 tracking-[0.08em] uppercase">{t('relate.sameQuestion')}</h3>
                 <table className="w-full text-[12.5px]">
                   <thead className="sr-only">
                     <tr>
-                      <th>Units</th>
+                      <th>{t('relate.unitsCol')}</th>
                       <th>n</th>
-                      <th>Spearman</th>
-                      <th>Pearson</th>
+                      <th>{t('stat.spearmanCol')}</th>
+                      <th>{t('stat.pearsonCol')}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {e.scale_sensitivity!.map((s) => (
                       <tr key={s.level} className={cn('border-t border-line first:border-t-0', s.level === d.support.level ? 'text-ink' : 'text-ink2')}>
-                        <td className="py-1.5 first-letter:uppercase">{LEVELS[s.level].plural}</td>
-                        <td className="t-num py-1.5 text-right font-mono text-[11.5px] text-ink3">n {s.n.toLocaleString('en')}</td>
+                        <td className="py-1.5 first-letter:uppercase">{levelPlural(s.level)}</td>
+                        <td className="t-num py-1.5 text-right font-mono text-[11.5px] text-ink3">{t('stat.nUnits', { n: fmtInt(s.n) })}</td>
                         <td className="t-num w-[72px] py-1.5 text-right font-mono text-[11.5px]">{s['x-spearman'] === undefined ? '' : `ρ ${signed(s['x-spearman'])}`}</td>
                         <td className="t-num w-[72px] py-1.5 text-right font-mono text-[11.5px]">r {signed(s.pearson_r)}</td>
                       </tr>
@@ -693,7 +685,7 @@ export function RelatePanel() {
 
           {zoneReq && (
             <section className="border-t border-glass-line px-4 pt-3.5 pb-4">
-              <h3 className="t-label mb-2.5 tracking-[0.08em] uppercase">{z?.['x-engine'] ? 'Inside the flood zone or outside it' : 'Inside the flood zone, or just outside it'}</h3>
+              <h3 className="t-label mb-2.5 tracking-[0.08em] uppercase">{z?.['x-engine'] ? t('relate.zoneEngine') : t('relate.zoneSample')}</h3>
               {zone.error ? (
                 <p className="text-[12.5px] leading-[1.5] text-bad">{zone.error instanceof ApiError ? zone.error.message : String(zone.error)}</p>
               ) : z?.['x-engine'] && z.estimates ? (
@@ -704,19 +696,19 @@ export function RelatePanel() {
                     <span className="t-num font-mono text-[26px] leading-none font-medium tracking-[-0.04em] text-ink">{signed(zc!.diff, 2)}</span>
                     <span className="t-num font-mono text-[11.5px] text-ink2">
                       95% {signed((zc!.ci_adjusted ?? zc!.ci)[0], 2)} to {signed((zc!.ci_adjusted ?? zc!.ci)[1], 2)}
-                      {z['x-data']?.transform === 'log' ? ' on the log scale' : ''}
-                      {zc!.ci_adjusted ? ', adjusted' : ''}
+                      {z['x-data']?.transform === 'log' ? t('zone.logScale') : ''}
+                      {zc!.ci_adjusted ? t('zone.adjusted') : ''}
                     </span>
                   </div>
                   {zc!.p_adjusted !== undefined && (
                     <div className="mb-3 grid grid-cols-2 gap-2">
-                      <Stat label="p, adjusted" value={fmtP(zc!.p_adjusted)} sub={`n effective ${zc!.n_effective === undefined ? '—' : Math.round(zc!.n_effective).toLocaleString('en')} of ${z.estimates.groups.reduce((s, g) => s + g.n, 0).toLocaleString('en')}`} hint="The difference tested on the effective sample size: neighbouring units are alike, so they count for less than independent ones. The 95% interval above is widened the same way." />
-                      <Stat label="Interval, unadjusted" value={<span className="text-[13px]">{signed(zc!.ci[0], 2)} to {signed(zc!.ci[1], 2)}</span>} sub="as if every unit were independent" hint="The bootstrap interval of the difference, before allowing for spatial dependence." />
+                      <Stat label={t('stat.pAdjusted')} value={fmtP(zc!.p_adjusted)} sub={t('stat.nEffective', { eff: zc!.n_effective === undefined ? '—' : fmtInt(Math.round(zc!.n_effective)), n: fmtInt(z.estimates.groups.reduce((s, g) => s + g.n, 0)) })} hint={t('zone.pAdjustedHint')} />
+                      <Stat label={t('zone.intervalUnadjusted')} value={<span className="text-[13px]">{t('stat.ci', { lo: signed(zc!.ci[0], 2), hi: signed(zc!.ci[1], 2) })}</span>} sub={t('zone.asIfIndependent')} hint={t('zone.intervalHint')} />
                     </div>
                   )}
                   <Intervals result={z} />
                   <p className="mt-3 text-[12px] leading-[1.55] text-ink3">
-                    {zc!.reading}. Welch p {fmtP(zc!.p_welch)} · Mann–Whitney p {fmtP(zc!.p_mann_whitney)}, ignoring spatial dependence.
+                    {zc!.reading}. {t('zone.testsEngine', { welch: fmtP(zc!.p_welch), mw: fmtP(zc!.p_mann_whitney) })}
                   </p>
                   <div className="mt-3">
                     <Explain result={z} />
@@ -736,7 +728,7 @@ export function RelatePanel() {
                   </div>
                   <Intervals result={z} />
                   <p className="mt-3 text-[12px] leading-[1.55] text-ink3">
-                    {z.estimates.contrasts[0].reading} Zone: modelled depth of {z['x-data']?.threshold} m or more. Welch p {fmtP(z.estimates.contrasts[0].p_welch)} · Mann–Whitney p {fmtP(z.estimates.contrasts[0].p_mann_whitney)}.
+                    {z.estimates.contrasts[0].reading} {t('zone.testsSample', { depth: z['x-data']?.threshold, welch: fmtP(z.estimates.contrasts[0].p_welch), mw: fmtP(z.estimates.contrasts[0].p_mann_whitney) })}
                   </p>
                   <div className="mt-3">
                     <Explain result={z} />
@@ -748,7 +740,7 @@ export function RelatePanel() {
 
           {outputs.length > 0 && (
             <section className="border-t border-glass-line px-4 pt-3.5 pb-5">
-              <h3 className="t-label mb-2.5 tracking-[0.08em] uppercase">Add to the map</h3>
+              <h3 className="t-label mb-2.5 tracking-[0.08em] uppercase">{t('relate.addToMap')}</h3>
               <div className="grid grid-cols-2 gap-2 max-md:grid-cols-1">
                 {outputs.map(([ref, o]) => (
                   <Button key={`${ref}.${o.id}`} variant="outline" size="sm" onClick={() => add(ref, o)} className="h-8 justify-start gap-1.5 px-2.5 text-[12.5px] max-md:h-10">
@@ -757,7 +749,7 @@ export function RelatePanel() {
                   </Button>
                 ))}
               </div>
-              <p className="mt-3 text-[12px] leading-[1.55] text-ink3">A layer added here is bound to this analysis: change the variables or the units above and it redraws.</p>
+              <p className="mt-3 text-[12px] leading-[1.55] text-ink3">{t('relate.addToMapNote')}</p>
             </section>
           )}
         </div>

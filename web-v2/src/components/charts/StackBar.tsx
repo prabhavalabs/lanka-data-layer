@@ -1,11 +1,16 @@
 import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { fmtPct } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { ChartTip, TipRow, useMeasure, useTip } from './chartKit'
 
 export type StackSegment = { id: string; label: string; share: number; color: string }
 
 /** 100% stacked bar. Fixed category order, 2px surface gap, direct labels only where they fit. */
-export function StackBar({ segments, labelMin = 8, ariaLabel, axisLabel = '100% of land area', showLabels = true }: { segments: StackSegment[]; labelMin?: number; ariaLabel: string; axisLabel?: string | null; showLabels?: boolean }) {
+export function StackBar({ segments, labelMin = 8, ariaLabel, axisLabel, showLabels = true }: { segments: StackSegment[]; labelMin?: number; ariaLabel: string; axisLabel?: string | null; showLabels?: boolean }) {
+  const { t } = useTranslation('dataset')
+  // undefined means the default; null means none
+  const axis = axisLabel === undefined ? t('charts.stack.landArea') : axisLabel
   const [ref, w] = useMeasure<HTMLDivElement>()
   const { tip, show, hide } = useTip()
   const [hi, setHi] = useState<string | null>(null)
@@ -21,7 +26,7 @@ export function StackBar({ segments, labelMin = 8, ariaLabel, axisLabel = '100% 
             <div key={s.id} style={{ flex: `${pct} 1 0%` }} className="min-w-0 pb-1.5">
               {pct >= labelMin && px > 44 && (
                 <div className="border-l border-line2 pl-1.5 leading-tight">
-                  <div className="t-num text-[13px] font-semibold text-ink">{pct.toFixed(0)}%</div>
+                  <div className="t-num text-[13px] font-semibold text-ink">{fmtPct(pct, 0)}</div>
                   <div className="truncate text-[11px] text-ink2">{s.label}</div>
                 </div>
               )}
@@ -37,16 +42,16 @@ export function StackBar({ segments, labelMin = 8, ariaLabel, axisLabel = '100% 
             className={cn('relative min-w-[3px] transition-opacity duration-150 before:absolute before:-inset-y-3 before:inset-x-0', i === 0 && 'rounded-l-[4px]', i === segments.length - 1 && 'rounded-r-[4px]', hi && hi !== s.id && 'opacity-45')}
             onPointerMove={(e) => {
               setHi(s.id)
-              show(e, <TipRow color={s.color} label={s.label} value={`${((s.share / total) * 100).toFixed(1)}%`} />)
+              show(e, <TipRow color={s.color} label={s.label} value={fmtPct((s.share / total) * 100, 1)} />)
             }}
           />
         ))}
       </div>
-      {axisLabel && (
+      {axis && (
         <div className="mt-1.5 flex justify-between font-sans text-[10.5px] text-ink3 tabular-nums" aria-hidden>
           <span>0</span>
           <span>50</span>
-          <span>{axisLabel}</span>
+          <span>{axis}</span>
         </div>
       )}
       <ChartTip tip={tip} width={w} />

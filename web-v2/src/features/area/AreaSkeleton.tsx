@@ -1,6 +1,9 @@
+import { useTranslation } from 'react-i18next'
+
 export function AreaSkeleton() {
+  const { t } = useTranslation('area')
   return (
-    <div aria-busy="true" aria-label="Loading area profile">
+    <div aria-busy="true" aria-label={t('skeleton.loading')}>
       <div className="grid grid-cols-1 gap-x-12 gap-y-8 lg:grid-cols-[minmax(0,1fr)_268px]">
         <div>
           <div className="skeleton h-3.5 w-52" />

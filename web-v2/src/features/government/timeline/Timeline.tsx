@@ -1,6 +1,7 @@
 // Every gazette on one axis, 2010 to today: full lists in one lane, changes in another, president bands with faces above.
 // One reading line (On this date), two handles A and B (What changed) or none (Over time). The strip pans by drag and zooms in three steps.
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useTranslation } from 'react-i18next'
 import type { Instrument } from '@/api/civic'
 import { useMediaQuery } from '@/lib/hooks'
 import { scrollBehavior } from '@/lib/usePan'
@@ -48,6 +49,7 @@ const readHint = () => {
 const SNAP_PX = 5
 
 export function Timeline({ instruments, terms, at, today, mode, from, to, comparable, zoom, onAt, onRange, onZoom, onPresident, onCompareTerm, presidentsFailed }: TimelineProps) {
+  const { t } = useTranslation('government')
   const root = useRef<HTMLDivElement | null>(null)
   const compact = !useMediaQuery('(min-width: 640px)')
   const geo = useMemo(() => geoFor(compact), [compact])
@@ -234,9 +236,9 @@ export function Timeline({ instruments, terms, at, today, mode, from, to, compar
 
   const presidentOf = (i: Instrument) => {
     const term = (i.head_of_state_key && terms.find((t) => t.person_key === i.head_of_state_key && i.effective_from >= t.from && (t.to === null || i.effective_from < t.to))) || presidentAt(terms, i.effective_from)
-    return term ? `President ${term.name}` : i.head_of_state ? `President ${i.head_of_state}` : null
+    return term ? t('timeline.president', { name: term.name }) : i.head_of_state ? t('timeline.president', { name: i.head_of_state }) : null
   }
-  const hint = mode === 'compare' ? 'Click to move the nearest end of the comparison here' : 'Click to see the government on this day'
+  const hint = mode === 'compare' ? t('timeline.hintCompare') : t('timeline.hintDate')
   const goLatest = (iso: string) => {
     dismissHint()
     select(iso)
@@ -259,7 +261,7 @@ export function Timeline({ instruments, terms, at, today, mode, from, to, compar
           el?.scrollIntoView({ block: 'nearest' })
         }}
       >
-        Skip the timeline
+        {t('timeline.skip')}
       </a>
       <Track
         instruments={instruments}
@@ -309,8 +311,8 @@ export function Timeline({ instruments, terms, at, today, mode, from, to, compar
         onTerm={showTerm}
       />
       <Legend instruments={instruments} only={only} onOnly={setOnly} onPreview={setPreview} onGo={goLatest} compact={compact} />
-      {presidentsFailed && terms.length === 0 && <p className="mt-2 text-xs text-ink3">Presidents could not be loaded.</p>}
-      {hintOn && mode === 'date' && <p className="mt-2 text-xs text-ink3">Drag the red line or pick a mark to go back in time.</p>}
+      {presidentsFailed && terms.length === 0 && <p className="mt-2 text-xs text-ink3">{t('timeline.noPresidents')}</p>}
+      {hintOn && mode === 'date' && <p className="mt-2 text-xs text-ink3">{t('timeline.hintDrag')}</p>}
       <div id="gov-after-timeline" tabIndex={-1} className="outline-none" />
     </div>
   )

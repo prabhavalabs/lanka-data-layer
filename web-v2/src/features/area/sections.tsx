@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { isSample, type AreaProfile } from '@/api/types'
 import { Legend } from '@/components/charts/chartKit'
 import { ClimateBars } from '@/components/charts/ClimateBars'
@@ -6,16 +7,22 @@ import { LineChart } from '@/components/charts/LineChart'
 import { Pyramid } from '@/components/charts/Pyramid'
 import { AccessBars, ShareBars } from '@/components/charts/RowBars'
 import { StackBar } from '@/components/charts/StackBar'
-import { fmtCompact, fmtInt, fmtSigned } from '@/lib/format'
+import { intlLocale } from '@/i18n'
+import { useLocalizedText } from '@/i18n/localized'
+import { fmt1, fmtCompact, fmtInt, fmtList, fmtPct, fmtSigned } from '@/lib/format'
 import { useTheme } from '@/lib/hooks'
 import { categorical, ramp } from '@/lib/palettes'
+import { accessRowLabel, landClassLabel } from './labels'
 import { ChartTitle, Fact, MiniTable, SectionCard, ViewToggle, type View } from './SectionCard'
 
 const sum = (xs: number[]) => xs.reduce((s, x) => s + x, 0)
-const pct = (v: number, d = 1) => `${v.toFixed(d)}%`
+const pct = fmtPct
+/** Month name for a 0-based month index, in the reader's language (the payload's months are English abbreviations, always Jan to Dec). */
+const monthName = (i: number, month: 'short' | 'long' = 'short') => new Intl.DateTimeFormat(intlLocale(), { month, timeZone: 'UTC' }).format(Date.UTC(2001, i, 1))
 
 /* ------------------------------ People ------------------------------ */
 export function PeopleSection({ profile }: { profile: AreaProfile }) {
+  const { t } = useTranslation('area')
   const [theme] = useTheme()
   const [view, setView] = useState<View>('chart')
   const p = ramp('people', theme)
@@ -35,25 +42,25 @@ export function PeopleSection({ profile }: { profile: AreaProfile }) {
     <SectionCard
       id="people"
       n="01"
-      kicker="People"
-      title={`${pct(old24)} of residents are 65 or older, up from ${pct(old12)} in ${first.year}`}
-      lead={`The population ${growth >= 0 ? 'grew' : 'fell'} ${Math.abs(growth).toFixed(1)}% between the two censuses while the base of the pyramid narrowed.`}
-      actions={<ViewToggle value={view} onChange={setView} label="Age structure" />}
-      source={`Source: Dept. of Census and Statistics · Census ${last.year} (provisional), Census ${first.year} (final) · ${profile.meta.data_version}`}
+      kicker={t('people.kicker')}
+      title={t('people.title', { now: pct(old24), then: pct(old12), year: first.year })}
+      lead={t(growth >= 0 ? 'people.leadGrew' : 'people.leadFell', { pct: pct(Math.abs(growth)) })}
+      actions={<ViewToggle value={view} onChange={setView} label={t('people.viewLabel')} />}
+      source={t('people.source', { last: last.year, first: first.year, version: profile.meta.data_version })}
       href={`/explore?indicator=age.65plus&area=${area.pcode}`}
     >
       <div className="grid grid-cols-1 gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
         <div className="min-w-0">
-          <ChartTitle sample={isSample(profile.sample, 'pyramid')} sub="Share of all residents in each five-year band">
-            Age structure by sex
+          <ChartTitle sample={isSample(profile.sample, 'pyramid')} sub={t('people.pyramidSub')}>
+            {t('people.pyramidTitle')}
           </ChartTitle>
           {view === 'chart' ? (
             <>
               <Legend
                 className="mb-3"
                 items={[
-                  { label: `Male ${last.year}`, color: male },
-                  { label: `Female ${last.year}`, color: female },
+                  { label: t('people.maleYear', { year: last.year }), color: male },
+                  { label: t('people.femaleYear', { year: last.year }), color: female },
                   { label: `${first.year}`, color: 'var(--ink)', kind: 'outline' },
                 ]}
               />
@@ -61,30 +68,30 @@ export function PeopleSection({ profile }: { profile: AreaProfile }) {
             </>
           ) : (
             <MiniTable
-              caption="Age structure by sex, percent of residents"
-              head={['Age', `Male ${last.year}`, `Female ${last.year}`, `Male ${first.year}`, `Female ${first.year}`]}
+              caption={t('people.tableCaption')}
+              head={[t('people.age'), t('people.maleYear', { year: last.year }), t('people.femaleYear', { year: last.year }), t('people.maleYear', { year: first.year }), t('people.femaleYear', { year: first.year })]}
               rows={[...pyramid].reverse().map((r) => [r.age, pct(r.m, 2), pct(r.f, 2), pct(r.m0, 2), pct(r.f0, 2)])}
             />
           )}
         </div>
         <div className="min-w-0">
-          <ChartTitle sample={isSample(profile.sample, 'popSeries')} sub={`${fmtSigned(growth)}% over ${last.year - first.year} years`}>
-            Residents, {first.year}–{last.year}
+          <ChartTitle sample={isSample(profile.sample, 'popSeries')} sub={t('people.seriesSub', { change: fmtSigned(growth), count: last.year - first.year })}>
+            {t('people.seriesTitle', { from: first.year, to: last.year })}
           </ChartTitle>
           <LineChart
             data={popSeries.map((d) => ({ x: d.year, y: d.value }))}
             color={p[4]}
-            unit="residents"
-            label="Residents"
-            yFmt={(v) => (v >= 1e6 ? `${(v / 1e6).toFixed(2)}M` : `${(v / 1e3).toFixed(v < 1e5 ? 1 : 0)}k`)}
+            unit={t('people.seriesUnit')}
+            label={t('people.seriesLabel')}
+            yFmt={fmtCompact}
             dots={false}
             height={176}
-            ariaLabel={`Residents from ${first.year} to ${last.year}`}
+            ariaLabel={t('people.seriesAria', { from: first.year, to: last.year })}
           />
           <dl className="mt-6 grid grid-cols-3 gap-4 border-t border-line pt-5">
-            <Fact label="65 and over" value={pct(old24)} note={`${fmtSigned(old24 - old12)} pts`} />
-            <Fact label="Under 15" value={pct(young24)} note={`${fmtSigned(young24 - young12)} pts`} />
-            <Fact label="Aged 15–64" value={pct(100 - old24 - young24)} note={`${fmtSigned(old12 + young12 - old24 - young24)} pts`} />
+            <Fact label={t('people.over65')} value={pct(old24)} note={t('people.pts', { n: fmtSigned(old24 - old12) })} />
+            <Fact label={t('people.under15')} value={pct(young24)} note={t('people.pts', { n: fmtSigned(young24 - young12) })} />
+            <Fact label={t('people.aged15to64')} value={pct(100 - old24 - young24)} note={t('people.pts', { n: fmtSigned(old12 + young12 - old24 - young24) })} />
           </dl>
         </div>
       </div>
@@ -94,30 +101,40 @@ export function PeopleSection({ profile }: { profile: AreaProfile }) {
 
 /* ------------------------------ Access ------------------------------ */
 export function AccessSection({ profile }: { profile: AreaProfile }) {
+  const { t } = useTranslation('area')
+  const text = useLocalizedText()
   const [theme] = useTheme()
   const a = ramp('access', theme)
   const h = profile.access[0]
   const diff = h.minutes - h.national
+  const minutes = fmtInt(h.minutes)
+  const title =
+    Math.abs(diff) < 0.5
+      ? profile.area.level === 0
+        ? t('access.titleRoad', { minutes })
+        : t('access.titleInline', { minutes })
+      : t(diff < 0 ? 'access.titleFewer' : 'access.titleMore', { minutes, diff: fmtInt(Math.abs(diff)) })
+  const rows = profile.access.map((r) => ({ ...r, label: accessRowLabel(t, r.id, r.label) }))
   return (
     <SectionCard
       id="access"
       n="02"
-      kicker="Access"
-      title={`A hospital is ${h.minutes.toFixed(0)} minutes away on average${Math.abs(diff) < 0.5 ? (profile.area.level === 0 ? ' by road' : ', in line with the national figure') : `, ${Math.abs(diff).toFixed(0)} ${diff < 0 ? 'fewer' : 'more'} than nationally`}`}
-      lead={`${h.within30.toFixed(0)}% of residents can reach one within half an hour by road.`}
-      source={`Source: Lanka Data Layer travel-time model on OSM roads, Ministry of Health facility list · 2026 · ${profile.meta.data_version}`}
+      kicker={t('access.kicker')}
+      title={title}
+      lead={t('access.lead', { share: fmtInt(h.within30) })}
+      source={t('access.source', { version: profile.meta.data_version })}
       href={`/explore?indicator=access.hospital.drive_min&area=${profile.area.pcode}`}
       sample={isSample(profile.sample, 'access')}
     >
       <Legend
         className="mb-4"
         items={[
-          { label: profile.area.name.en, color: a[4] },
-          { label: 'National mean', color: 'var(--ink2)', kind: 'tick' },
-          { label: 'Share within 30 min', color: a[2] },
+          { label: text(profile.area.name), color: a[4] },
+          { label: t('access.nationalMean'), color: 'var(--ink2)', kind: 'tick' },
+          { label: t('access.within30'), color: a[2] },
         ]}
       />
-      <AccessBars rows={profile.access} bar={a[4]} cell={a[2]} />
+      <AccessBars rows={rows} bar={a[4]} cell={a[2]} />
     </SectionCard>
   )
 }
@@ -127,11 +144,13 @@ export function AccessSection({ profile }: { profile: AreaProfile }) {
 const LAND_SLOT: Record<string, number> = { tree: 5, crop: 2, built: 4, water: 3, other: 7 }
 
 export function LandSection({ profile }: { profile: AreaProfile }) {
+  const { t } = useTranslation('area')
   const [theme] = useTheme()
   const cat = categorical(theme)
   const b = ramp('built', theme)
-  const segs = profile.land.map((l) => ({ ...l, color: cat[LAND_SLOT[l.id] ?? 7] }))
-  const top = [...profile.land].sort((x, y) => y.share - x.share)[0]
+  const segs = profile.land.map((l) => ({ ...l, label: landClassLabel(t, l.id, l.label), color: cat[LAND_SLOT[l.id] ?? 7] }))
+  const topLand = [...profile.land].sort((x, y) => y.share - x.share)[0]
+  const top = { ...topLand, label: landClassLabel(t, topLand.id, topLand.label) }
   const built = profile.built
   const b75 = built[0]
   const b25 = built.find((d) => d.year === 2025) ?? built[built.length - 2]
@@ -139,17 +158,17 @@ export function LandSection({ profile }: { profile: AreaProfile }) {
     <SectionCard
       id="land"
       n="03"
-      kicker="Land and built environment"
-      title={`${top.label} is the largest land cover at ${pct(top.share, 0)}; built-up land has grown ${(b25.share / b75.share).toFixed(1)}× since ${b75.year}`}
-      source={`Source: ESA WorldCover 10 m (2025) · GHSL built-up surface R2023A, 2030 is a model projection · ${profile.meta.data_version}`}
+      kicker={t('land.kicker')}
+      title={t('land.title', { top: top.label, share: pct(top.share, 0), factor: fmt1(b25.share / b75.share), year: b75.year })}
+      source={t('land.source', { version: profile.meta.data_version })}
       href={`/explore?indicator=built.share&area=${profile.area.pcode}`}
     >
       <div className="grid grid-cols-1 gap-x-10 gap-y-9 lg:grid-cols-2">
         <div className="min-w-0">
-          <ChartTitle sample={isSample(profile.sample, 'land')} sub={profile.real && !isSample(profile.sample, 'land') ? 'Share of land area, ESA WorldCover 2021' : 'Share of land area, 2025'}>
-            Land cover
+          <ChartTitle sample={isSample(profile.sample, 'land')} sub={profile.real && !isSample(profile.sample, 'land') ? t('land.coverSubLive') : t('land.coverSub')}>
+            {t('land.coverTitle')}
           </ChartTitle>
-          <StackBar segments={segs} ariaLabel={`Land cover shares: ${segs.map((s) => `${s.label} ${s.share.toFixed(0)}%`).join(', ')}`} />
+          <StackBar segments={segs} ariaLabel={t('land.coverAria', { list: fmtList(segs.map((s) => `${s.label} ${pct(s.share, 0)}`)) })} />
           <ul className="mt-5 text-[13px]">
             {segs.map((s) => (
               <li key={s.id} className="flex items-center gap-2 border-b border-line py-[7px]">
@@ -161,26 +180,26 @@ export function LandSection({ profile }: { profile: AreaProfile }) {
           </ul>
         </div>
         <div className="min-w-0">
-          <ChartTitle sample={isSample(profile.sample, 'built')} sub={`From ${pct(b75.share)} in ${b75.year} to ${pct(b25.share)} in ${b25.year}`}>
-            Built-up share of land
+          <ChartTitle sample={isSample(profile.sample, 'built')} sub={t('land.builtSub', { from: pct(b75.share), y0: b75.year, to: pct(b25.share), y1: b25.year })}>
+            {t('land.builtTitle')}
           </ChartTitle>
           <Legend
             className="mb-2"
             items={[
-              { label: 'Observed', color: b[4], kind: 'line' },
-              { label: 'Modelled', color: b[4], kind: 'dashed' },
+              { label: t('land.observed'), color: b[4], kind: 'line' },
+              { label: t('land.modelled'), color: b[4], kind: 'dashed' },
             ]}
           />
           <LineChart
             data={built.map((d) => ({ x: d.year, y: d.share }))}
             color={b[4]}
-            unit="% of land"
-            label="Built-up"
-            yFmt={(v) => (Number.isInteger(v) ? String(v) : v.toFixed(1))}
+            unit={t('land.builtUnit')}
+            label={t('land.builtLabel')}
+            yFmt={(v) => (Number.isInteger(v) ? fmtInt(v) : fmt1(v))}
             zero
             modelledFrom={2030}
             height={200}
-            ariaLabel="Built-up share of land from 1975 to 2030; 2030 is modelled"
+            ariaLabel={t('land.builtAria')}
           />
         </div>
       </div>
@@ -190,13 +209,16 @@ export function LandSection({ profile }: { profile: AreaProfile }) {
 
 /* ------------------------------ Climate ------------------------------ */
 export function ClimateSection({ profile }: { profile: AreaProfile }) {
+  const { t } = useTranslation('area')
   const [theme] = useTheme()
   const [view, setView] = useState<View>('chart')
   const w = ramp('water', theme)
   const warm = ramp('built', theme)[4]
-  const c = profile.climate
+  // the payload's months are English abbreviations for Jan to Dec in order: show them in the reader's language
+  const c = profile.climate.map((d, i) => ({ ...d, month: monthName(i), long: monthName(i, 'long') }))
   const wet = [...c].sort((x, y) => y.rain - x.rain)[0]
   const dry = [...c].sort((x, y) => x.rain - y.rain)[0]
+  const meanTemp = sum(c.map((d) => d.temp)) / 12
   const total = sum(c.map((d) => d.rain))
   const normal = sum(c.map((d) => (d.lo + d.hi) / 2))
   const outside = c.filter((d) => d.rain < d.lo || d.rain > d.hi).length
@@ -206,11 +228,11 @@ export function ClimateSection({ profile }: { profile: AreaProfile }) {
     <SectionCard
       id="climate"
       n="04"
-      kicker="Climate"
-      title={`${wet.month} is the wettest month at ${fmtInt(wet.rain)} mm; ${dry.month} the driest at ${fmtInt(dry.rain)} mm`}
-      lead={normals ? `${fmtInt(total)} mm of rain in a typical year, with a mean temperature of ${(sum(c.map((d) => d.temp)) / 12).toFixed(1)} °C.` : outside ? `${outside} of 12 months fell outside the 1991–2020 normal range.` : 'Every month fell inside the 1991–2020 normal range.'}
-      actions={<ViewToggle value={view} onChange={setView} label="Climate" />}
-      source={normals ? `Source: WorldClim 2.1 monthly climate normals, 1970–2000 · ${profile.meta.data_version}` : `Source: CHIRPS v2.0 rainfall, ERA5-Land 2 m temperature · 2025 against 1991–2020 normals · ${profile.meta.data_version}`}
+      kicker={t('climate.kicker')}
+      title={t('climate.title', { wet: wet.long, wetMm: fmtInt(wet.rain), dry: dry.long, dryMm: fmtInt(dry.rain) })}
+      lead={normals ? t('climate.leadNormals', { rain: fmtInt(total), temp: fmt1(meanTemp) }) : outside ? t('climate.leadOutside', { n: fmtInt(outside) }) : t('climate.leadInside')}
+      actions={<ViewToggle value={view} onChange={setView} label={t('climate.viewLabel')} />}
+      source={t(normals ? 'climate.sourceNormals' : 'climate.sourceObserved', { version: profile.meta.data_version })}
       href={`/explore?indicator=rain.annual&area=${profile.area.pcode}`}
       sample={isSample(profile.sample, 'climate')}
     >
@@ -221,25 +243,25 @@ export function ClimateSection({ profile }: { profile: AreaProfile }) {
               <Legend
                 className="mb-3"
                 items={[
-                  { label: normals ? 'Monthly normal rainfall' : 'Rainfall 2025', color: w[4] },
-                  ...(normals ? [] : [{ label: 'Normal range 1991–2020', color: 'var(--ink3)', kind: 'band' as const }]),
-                  { label: 'Mean temperature', color: warm, kind: 'line' },
+                  { label: normals ? t('climate.legendNormal') : t('climate.legendRain'), color: w[4] },
+                  ...(normals ? [] : [{ label: t('climate.legendRange'), color: 'var(--ink3)', kind: 'band' as const }]),
+                  { label: t('climate.legendTemp'), color: warm, kind: 'line' },
                 ]}
               />
               <ClimateBars data={c} rain={w[4]} temp={warm} />
             </>
           ) : (
             <MiniTable
-              caption="Monthly rainfall, normal range and mean temperature"
-              head={['Month', 'Rainfall, mm', 'Normal low', 'Normal high', 'Temp, °C']}
-              rows={c.map((d) => [d.month, fmtInt(d.rain), fmtInt(d.lo), fmtInt(d.hi), d.temp.toFixed(1)])}
+              caption={t('climate.tableCaption')}
+              head={[t('climate.colMonth'), t('climate.colRain'), t('climate.colLow'), t('climate.colHigh'), t('climate.colTemp')]}
+              rows={c.map((d) => [d.month, fmtInt(d.rain), fmtInt(d.lo), fmtInt(d.hi), fmt1(d.temp)])}
             />
           )}
         </div>
         <dl className="grid grid-cols-3 content-start gap-x-4 gap-y-6 border-line max-lg:border-t max-lg:pt-5 lg:grid-cols-1 lg:border-l lg:pl-7">
-          <Fact label="Annual rainfall" value={`${fmtInt(total)} mm`} note={normals ? 'normal year' : `${fmtSigned(((total - normal) / normal) * 100)}% vs normal`} />
-          <Fact label="Wettest month" value={wet.month} note={`${fmtInt(wet.rain)} mm`} />
-          <Fact label="Mean temp" value={`${(sum(c.map((d) => d.temp)) / 12).toFixed(1)} °C`} note={`${Math.min(...c.map((d) => d.temp)).toFixed(1)}–${Math.max(...c.map((d) => d.temp)).toFixed(1)} °C`} />
+          <Fact label={t('climate.annualRain')} value={`${fmtInt(total)} mm`} note={normals ? t('climate.normalYear') : t('climate.vsNormal', { pct: fmtSigned(((total - normal) / normal) * 100) })} />
+          <Fact label={t('climate.wettest')} value={wet.month} note={`${fmtInt(wet.rain)} mm`} />
+          <Fact label={t('climate.meanTemp')} value={`${fmt1(meanTemp)} °C`} note={`${fmt1(Math.min(...c.map((d) => d.temp)))}–${fmt1(Math.max(...c.map((d) => d.temp)))} °C`} />
         </dl>
       </div>
     </SectionCard>
@@ -248,34 +270,35 @@ export function ClimateSection({ profile }: { profile: AreaProfile }) {
 
 /* ------------------------------ Elections ------------------------------ */
 export function ElectionsSection({ profile }: { profile: AreaProfile }) {
+  const { t } = useTranslation('area')
   const [theme] = useTheme()
   const cat = categorical(theme)
   const e = profile.elections
-  const rows = e.map((r, i) => ({ id: r.party, label: r.party, share: r.share, value: r.votes, color: r.party === 'Others' ? cat[7] : cat[i] }))
+  const rows = e.map((r, i) => ({ id: r.party, label: r.party === 'Others' ? t('elections.others') : r.party, share: r.share, value: r.votes, color: r.party === 'Others' ? cat[7] : cat[i] }))
   const ranked = e.filter((r) => r.party !== 'Others').sort((x, y) => y.share - x.share)
   const total = sum(e.map((r) => r.votes))
   return (
     <SectionCard
       id="elections"
       n="05"
-      kicker="Elections"
-      title={`${ranked[0].party} led with ${pct(ranked[0].share)} of valid votes, ${(ranked[0].share - ranked[1].share).toFixed(1)} points ahead of ${ranked[1].party}`}
-      source={`Source: Election Commission of Sri Lanka · Parliamentary election 2024, results by polling division · ${profile.meta.data_version}`}
+      kicker={t('elections.kicker')}
+      title={t('elections.title', { party: ranked[0].party, share: pct(ranked[0].share), lead: fmt1(ranked[0].share - ranked[1].share), second: ranked[1].party })}
+      source={t('elections.source', { version: profile.meta.data_version })}
       href="/data?theme=elections"
-      hrefLabel="See election datasets"
+      hrefLabel={t('elections.seeDatasets')}
       sample={isSample(profile.sample, 'elections')}
     >
       <div className="grid grid-cols-1 gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,1fr)_190px]">
         <div className="min-w-0">
-          <ShareBars rows={rows} valueFmt={fmtInt} valueLabel="Votes" />
+          <ShareBars rows={rows} valueFmt={fmtInt} valueLabel={t('elections.votes')} />
           <p className="mt-4 border-l-2 border-line2 pl-3 text-[12.5px] leading-relaxed text-ink2">
-            Results for the containing polling divisions. Polling divisions do not nest exactly inside administrative units, so totals are apportioned by registered electors.
+            {t('elections.note')}
           </p>
         </div>
         <dl className="grid grid-cols-3 content-start gap-x-4 gap-y-6 border-line max-lg:border-t max-lg:pt-5 lg:grid-cols-1 lg:border-l lg:pl-7">
-          <Fact label="Valid votes" value={fmtCompact(total)} note={fmtInt(total)} />
-          <Fact label="Lead" value={`${(ranked[0].share - ranked[1].share).toFixed(1)} pts`} note={`${ranked[0].party} over ${ranked[1].party}`} />
-          <Fact label="Parties shown" value={String(ranked.length)} note="plus others" />
+          <Fact label={t('elections.validVotes')} value={fmtCompact(total)} note={fmtInt(total)} />
+          <Fact label={t('elections.lead')} value={t('elections.leadValue', { n: fmt1(ranked[0].share - ranked[1].share) })} note={t('elections.leadNote', { a: ranked[0].party, b: ranked[1].party })} />
+          <Fact label={t('elections.partiesShown')} value={fmtInt(ranked.length)} note={t('elections.plusOthers')} />
         </dl>
       </div>
     </SectionCard>

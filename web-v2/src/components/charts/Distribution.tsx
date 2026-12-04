@@ -2,6 +2,8 @@
 import { bin, max as dmax } from 'd3-array'
 import { scaleLinear } from 'd3-scale'
 import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { fmtInt } from '@/lib/format'
 import { AXIS_TEXT, ChartTip, TipRow, TipTitle, useMeasure, vbar } from './chartKit'
 
 export function Distribution({
@@ -11,7 +13,7 @@ export function Distribution({
   fmt,
   color,
   unit,
-  noun = 'units',
+  noun,
   height = 188,
   ariaLabel,
 }: {
@@ -26,6 +28,8 @@ export function Distribution({
   height?: number
   ariaLabel: string
 }) {
+  const { t } = useTranslation('dataset')
+  const nounText = noun ?? t('charts.distribution.units')
   const [ref, w] = useMeasure<HTMLDivElement>()
   const [hi, setHi] = useState<number | null>(null)
   const m = { l: 30, r: 26, t: 30, b: 24 }
@@ -78,7 +82,7 @@ export function Distribution({
               {fmt(t)}
             </text>
           ))}
-          {flag(median, `median ${fmt(median)}`, 0)}
+          {flag(median, t('charts.distribution.median', { value: fmt(median) }), 0)}
           {reference && Math.abs(sx(reference.value) - sx(median)) > 4 && reference.value >= sx.domain()[0] && reference.value <= sx.domain()[1] && flag(reference.value, `${reference.label} ${fmt(reference.value)}`, 1)}
         </g>
       </svg>
@@ -91,17 +95,15 @@ export function Distribution({
                 y: sy(b.length) + 12,
                 body: (
                   <>
-                    <TipTitle>
-                      {fmt(b.x0 as number)} to {fmt(b.x1 as number)}
-                    </TipTitle>
-                    <TipRow mark="none" label={noun} value={b.length} />
+                    <TipTitle>{t('charts.distribution.range', { from: fmt(b.x0 as number), to: fmt(b.x1 as number) })}</TipTitle>
+                    <TipRow mark="none" label={nounText} value={fmtInt(b.length)} />
                   </>
                 ),
               }
             : null
         }
       />
-      <p className="mt-1 text-[11px] text-ink3">Number of {noun} (bar height) by value, in {unit}.</p>
+      <p className="mt-1 text-[11px] text-ink3">{t('charts.distribution.caption', { noun: nounText, unit })}</p>
     </div>
   )
 }

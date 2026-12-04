@@ -5,13 +5,16 @@
 import type { Feature, FeatureCollection, Geometry, MultiPolygon, Polygon } from 'geojson'
 import { apiUrl, getBytes, getEnvelope, getJson } from '@/api/http'
 import type { ResolvedSource } from '@/api/workspace'
-import { LEVELS } from '@/api/workspace'
+import { i18n } from '@/i18n'
+import type { Trilingual } from '@/i18n/localized'
+import { fmtInt } from '@/lib/format'
 import type { Layer, Source } from '@/lib/map-spec'
 
-export type Area = { pcode: string; level: number; name: string; parent: string | null }
+/** `name` is English (it names files and rows); `names` carries Sinhala and Tamil when the API has them, for display. */
+export type Area = { pcode: string; level: number; name: string; names?: Trilingual; parent: string | null }
 export type AreaShape = Feature<Polygon | MultiPolygon> & { bbox: [number, number, number, number] }
 
-type UnitRow = { pcode: string; level: number; parent: string | null; name_en: string }
+type UnitRow = { pcode: string; level: number; parent: string | null; name_en: string; name_si?: string | null; name_ta?: string | null }
 type UnitPage = { units: UnitRow[]; next_cursor: string | null }
 
 /** Every unit of a level (optionally under a parent), following the cursor. */
@@ -29,7 +32,7 @@ async function units(level: number, parent?: string): Promise<UnitRow[]> {
 /** Provinces, districts and DS divisions: what an export can be clipped to (GN divisions are too many to pick from a list). */
 export async function listAreas(): Promise<Area[]> {
   const levels = await Promise.all([1, 2, 3].map((l) => units(l)))
-  return levels.flat().map((u) => ({ pcode: u.pcode, level: u.level, name: u.name_en, parent: u.parent }))
+  return levels.flat().map((u) => ({ pcode: u.pcode, level: u.level, name: u.name_en, names: { en: u.name_en, si: u.name_si, ta: u.name_ta }, parent: u.parent }))
 }
 
 /** The area's boundary, at display resolution (about 55 m): enough to mask an image with. */
@@ -40,17 +43,18 @@ export async function areaShape(pcode: string): Promise<AreaShape> {
 
 /* ---------------- what a layer exports as ---------------- */
 export type DataFormat = 'csv' | 'geojson'
-export type Exportable = { layer: Layer; formats: DataFormat[]; note?: string }
+/** `note` is a key under `workspace:export.note.` (the dialog translates it). */
+export type Exportable = { layer: Layer; formats: DataFormat[]; note?: 'sample' | 'grid' | 'analysis' | 'none' }
 
 /** Which formats a layer's data leaves in; a grid or raster has none (it goes out in the image). */
 export function exportable(layer: Layer, source: Source | undefined, r: ResolvedSource | null | undefined): Exportable {
-  if (!source || !r) return { layer, formats: [], note: 'Sample data: not exported' }
+  if (!source || !r) return { layer, formats: [], note: 'sample' }
   if (source.kind === 'indicator' && r.frame) return { layer, formats: ['csv', 'geojson'] }
   if (source.kind === 'boundaries') return { layer, formats: ['geojson', 'csv'] }
   if (source.kind === 'features' && (r.url || r.points || r.tiles)) return { layer, formats: ['geojson'] }
-  if (source.kind === 'grid') return { layer, formats: [], note: 'A grid: exported in the image only' }
-  if (source.kind === 'analysis') return { layer, formats: [], note: 'An analysis output: export it from Relate' }
-  return { layer, formats: [], note: 'Not exportable as data' }
+  if (source.kind === 'grid') return { layer, formats: [], note: 'grid' }
+  if (source.kind === 'analysis') return { layer, formats: [], note: 'analysis' }
+  return { layer, formats: [], note: 'none' }
 }
 
 export type ExportFile = { name: string; type: string; body: string | Uint8Array }
@@ -87,6 +91,8 @@ async function unitShapes(codes: string[], onProgress?: (done: number, total: nu
 }
 /** Polygons for a unit layer are fetched one unit each: beyond this many, export the table instead. */
 export const MAX_SHAPES = 600
+const UNIT_KEYS = { 1: 'workspace:export.units.l1', 2: 'workspace:export.units.l2', 3: 'workspace:export.units.l3', 4: 'workspace:export.units.l4' } as const
+const tooMany = (n: number, level: number) => i18n.t('workspace:export.tooMany', { n: fmtInt(n), units: i18n.t(UNIT_KEYS[level as 1 | 2 | 3 | 4] ?? UNIT_KEYS[3]) })
 
 /** One layer's data inside the area, in one format. */
 export async function layerData(ex: Exportable, source: Source, r: ResolvedSource, area: Area | null, format: DataFormat, onProgress?: (done: number, total: number) => void): Promise<ExportFile> {
@@ -104,7 +110,7 @@ export async function layerData(ex: Exportable, source: Source, r: ResolvedSourc
       const rows = keep.map(([c, i]) => [c, names.get(c) ?? '', ...cols.map((col) => col.values[i])])
       return { name: `${base}.csv`, type: 'text/csv', body: csv(['pcode', 'name', ...cols.map((c) => c.key)], rows) }
     }
-    if (keep.length > MAX_SHAPES) throw new Error(`${keep.length.toLocaleString('en')} ${LEVELS[f.support.level].plural} in this area: too many to export as shapes. Export the CSV, or pick a smaller area.`)
+    if (keep.length > MAX_SHAPES) throw new Error(tooMany(keep.length, f.support.level))
     const shapes = await unitShapes(keep.map(([c]) => c), onProgress)
     const features: Feature[] = keep.map(([c, i]) => ({ type: 'Feature', id: c, geometry: shapes.get(c) ?? null!, properties: { pcode: c, name: names.get(c) ?? null, ...Object.fromEntries(cols.map((col) => [col.key, col.values[i]])) } }))
     return { name: `${base}.geojson`, type: 'application/geo+json', body: JSON.stringify({ type: 'FeatureCollection', features } satisfies FeatureCollection) }
@@ -113,7 +119,7 @@ export async function layerData(ex: Exportable, source: Source, r: ResolvedSourc
     const parent = parentFor(source.level, area)
     const rows = (await units(source.level, parent)).filter((u) => inArea(u.pcode, area))
     if (format === 'csv') return { name: `${base}.csv`, type: 'text/csv', body: csv(['pcode', 'name', 'parent'], rows.map((u) => [u.pcode, u.name_en, u.parent])) }
-    if (rows.length > MAX_SHAPES) throw new Error(`${rows.length.toLocaleString('en')} ${LEVELS[source.level].plural} in this area: too many to export as shapes. Export the CSV, or pick a smaller area.`)
+    if (rows.length > MAX_SHAPES) throw new Error(tooMany(rows.length, source.level))
     const shapes = await unitShapes(rows.map((u) => u.pcode), onProgress)
     const features: Feature[] = rows.map((u) => ({ type: 'Feature', id: u.pcode, geometry: shapes.get(u.pcode) ?? null!, properties: { pcode: u.pcode, name: u.name_en, parent: u.parent } }))
     return { name: `${base}.geojson`, type: 'application/geo+json', body: JSON.stringify({ type: 'FeatureCollection', features } satisfies FeatureCollection) }
@@ -134,7 +140,7 @@ export async function layerData(ex: Exportable, source: Source, r: ResolvedSourc
     } while (cursor !== null && features.length < 200_000)
     return { name: `${base}.geojson`, type: 'application/geo+json', body: JSON.stringify({ type: 'FeatureCollection', features } satisfies FeatureCollection) }
   }
-  throw new Error(`${ex.layer.name} cannot be exported as data`)
+  throw new Error(i18n.t('workspace:export.cannotExport', { name: ex.layer.name }))
 }
 
 async function unitNames(level: number, parent?: string): Promise<Map<string, string>> {

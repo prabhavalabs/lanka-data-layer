@@ -8,6 +8,7 @@
 // A document names data, it never holds it. `layers` is ordered bottom → top (draw order); the
 // layer panel shows the reverse. Everything prefixed `x-` is a client extension that a strict `/1`
 // reader ignores and preserves (`x-relief`, `x-casing`, `x-coast`, and the mock analysis payloads).
+import { i18n } from '@/i18n'
 import type * as Spec from '@/vendor/map-spec'
 
 export const MAP_SPEC = 'ldl-map/1' as const
@@ -16,15 +17,21 @@ export const ANALYSIS_SPEC = 'ldl-analysis/1' as const
 /* ---------------- blend ---------------- */
 /** All seven are in `/1`; `overlay` needs the backdrop, which this client's isolation pass provides. */
 export type BlendMode = 'normal' | 'multiply' | 'screen' | 'overlay' | 'darken' | 'lighten' | 'add'
-export const BLEND_MODES: { id: BlendMode; label: string; tag: string; hint: string; inSpec: boolean }[] = [
-  { id: 'normal', label: 'Normal', tag: '', hint: 'Drawn over what is below', inSpec: true },
-  { id: 'multiply', label: 'Multiply', tag: 'MUL', hint: 'Darkens: a hazard over a choropleth', inSpec: true },
-  { id: 'darken', label: 'Darken', tag: 'DRK', hint: 'Keeps the darker of the two', inSpec: true },
-  { id: 'screen', label: 'Screen', tag: 'SCR', hint: 'Lightens: glow on a dark basemap', inSpec: true },
-  { id: 'lighten', label: 'Lighten', tag: 'LGT', hint: 'Keeps the lighter of the two', inSpec: true },
-  { id: 'add', label: 'Add', tag: 'ADD', hint: 'Sums light, clipping at white', inSpec: true },
-  { id: 'overlay', label: 'Overlay', tag: 'OVR', hint: 'Contrast: multiply the darks, screen the lights', inSpec: true },
-]
+// label and hint are getters, so they follow the language at the moment they are read (the tag is a code)
+const blendText = (id: BlendMode, part: 'label' | 'hint') => i18n.t(`inspector:blend.${id}.${part}`)
+export const BLEND_MODES: { id: BlendMode; readonly label: string; tag: string; readonly hint: string; inSpec: boolean }[] = (
+  [['normal', ''], ['multiply', 'MUL'], ['darken', 'DRK'], ['screen', 'SCR'], ['lighten', 'LGT'], ['add', 'ADD'], ['overlay', 'OVR']] as [BlendMode, string][]
+).map(([id, tag]) => ({
+  id,
+  get label() {
+    return blendText(id, 'label')
+  },
+  tag,
+  get hint() {
+    return blendText(id, 'hint')
+  },
+  inSpec: true,
+}))
 
 /* ---------------- time ---------------- */
 /** A period code of the standard model (annual here: "2024"), the newest one, or the document's time cursor. */
@@ -156,17 +163,18 @@ export function matches(filter: Cql | null | undefined, row: Record<string, unkn
 /* ---------------- layer nodes ---------------- */
 /** The types this client draws. `symbol`, `bins` and `annotation` are in `/1` and not built here. */
 export type LayerType = 'choropleth' | 'bivariate' | 'polygon' | 'line' | 'point' | 'cluster' | 'heatmap' | 'raster' | 'hillshade' | 'label'
-export const LAYER_TYPE_LABEL: Record<LayerType, string> = {
-  choropleth: 'Choropleth',
-  bivariate: 'Bivariate',
-  polygon: 'Polygons',
-  line: 'Lines',
-  point: 'Points',
-  cluster: 'Clusters',
-  heatmap: 'Heatmap',
-  raster: 'Raster',
-  hillshade: 'Hillshade',
-  label: 'Labels',
+// getters: read at render time, in the language of that moment
+export const LAYER_TYPE_LABEL: Readonly<Record<LayerType, string>> = {
+  get choropleth() { return i18n.t('inspector:layerType.choropleth') },
+  get bivariate() { return i18n.t('inspector:layerType.bivariate') },
+  get polygon() { return i18n.t('inspector:layerType.polygon') },
+  get line() { return i18n.t('inspector:layerType.line') },
+  get point() { return i18n.t('inspector:layerType.point') },
+  get cluster() { return i18n.t('inspector:layerType.cluster') },
+  get heatmap() { return i18n.t('inspector:layerType.heatmap') },
+  get raster() { return i18n.t('inspector:layerType.raster') },
+  get hillshade() { return i18n.t('inspector:layerType.hillshade') },
+  get label() { return i18n.t('inspector:layerType.label') },
 }
 type NodeBase = { id: string; name: string; visible: boolean; opacity: number; locked?: boolean }
 export type Layer = NodeBase & {

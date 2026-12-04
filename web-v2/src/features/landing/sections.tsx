@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { ArrowRight, ArrowUpRight, Bot, Braces, CircleHelp, Download, FileSearch, Fingerprint, MapPin, Terminal } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 import { areaProfileQuery, datasetsQuery, provenanceQuery, statsQuery, themesQuery } from '@/api/queries'
 import { isSample } from '@/api/types'
@@ -11,12 +12,13 @@ import { CodeBlock } from '@/components/common/CodeBlock'
 import { PageCrop, ProvenanceDrawer } from '@/components/common/ProvenanceDrawer'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { fmtCompact, fmtInt, fmtValue } from '@/lib/format'
+import { fmtCompact, fmtDate, fmtInt, fmtValue } from '@/lib/format'
 import { useInView, useReducedMotion, useTheme } from '@/lib/hooks'
 import { ramp } from '@/lib/palettes'
 import { SITE } from '@/lib/site'
 import { CLI_SESSION, MCP_CALL, MCP_CONFIG, MCP_RESULT, REST_REQUEST, REST_RESPONSE } from '@/lib/snippets'
 import { cn } from '@/lib/utils'
+import { useNameOrder } from './names'
 
 const Section = ({ children, className, id }: { children: ReactNode; className?: string; id?: string }) => (
   <section id={id} className={cn('mx-auto max-w-[1240px] px-5 py-20 sm:px-8 sm:py-28', className)}>
@@ -59,12 +61,13 @@ function CountUp({ to, format = fmtInt }: { to: number; format?: (n: number) => 
 }
 
 export function StatsStrip() {
+  const { t } = useTranslation('landing')
   const { data: s } = useQuery(statsQuery())
   const items = [
-    { key: 'datasets', label: 'Datasets', value: s?.datasets ?? 0, note: 'each with licence status and limits' },
-    { key: 'areas', label: 'Areas with a p-code', value: s?.areas ?? 0, note: 'province to GN division' },
-    { key: 'cells', label: 'Grid cells, 100 m', value: s?.cells ?? 0, note: 'one canonical grid for every raster' },
-    { key: 'sources', label: 'Source documents', value: s?.sources ?? 0, note: 'stored by SHA-256, watched on a schedule' },
+    { key: 'datasets', label: t('stats.datasets'), value: s?.datasets ?? 0, note: t('stats.datasetsNote') },
+    { key: 'areas', label: t('stats.areas'), value: s?.areas ?? 0, note: t('stats.areasNote') },
+    { key: 'cells', label: t('stats.cells'), value: s?.cells ?? 0, note: t('stats.cellsNote') },
+    { key: 'sources', label: t('stats.sources'), value: s?.sources ?? 0, note: t('stats.sourcesNote') },
   ]
   return (
     <div className="border-y border-line bg-bg2/40">
@@ -84,23 +87,22 @@ export function StatsStrip() {
 
 /* ---------------- value proposition ---------------- */
 const PILLARS = [
-  { n: '01', Icon: MapPin, t: 'Place first', d: 'Every observation is keyed to an official p-code, a coded geography or a grid cell. Names are labels, never keys.' },
-  { n: '02', Icon: FileSearch, t: 'Evidence you can open', d: 'Each number links to its document, page and cell, the value as printed, and the hash of the file we read.' },
-  { n: '03', Icon: Download, t: 'Take it with you', d: 'SQLite, Parquet, GeoParquet, PMTiles, CSV. Versioned and checksummed, with a diff against the last release.' },
-  { n: '04', Icon: Bot, t: 'Machines are first-class', d: 'REST with OpenAPI, an anonymous MCP server and a CLI that works offline. No account for anything read-only.' },
-]
+  { n: '01', Icon: MapPin, k: 'place' },
+  { n: '02', Icon: FileSearch, k: 'evidence' },
+  { n: '03', Icon: Download, k: 'takeAway' },
+  { n: '04', Icon: Bot, k: 'machines' },
+] as const
 
 export function Pillars() {
+  const { t } = useTranslation('landing')
   return (
     <Section>
       <div className="grid grid-cols-1 gap-12 lg:grid-cols-[1fr_1.25fr] lg:gap-20">
         <Reveal>
-          <Eyebrow>What it is</Eyebrow>
-          <h2 className="t-h1 mt-5">What is true of this place, where did the number come from, and can I have the file?</h2>
-          <p className="t-lead mt-6 max-w-[46ch]">
-            Lanka Data Layer is infrastructure, not a publication. It answers those three questions for any unit of the island, in three languages, for people and for programs.
-          </p>
-          <p className="mt-6 text-sm text-ink3">Self-hosted, open infrastructure: our own servers, Postgres and Rust, no third-party lock-in.</p>
+          <Eyebrow>{t('pillars.eyebrow')}</Eyebrow>
+          <h2 className="t-h1 mt-5">{t('pillars.title')}</h2>
+          <p className="t-lead mt-6 max-w-[46ch]">{t('pillars.lead')}</p>
+          <p className="mt-6 text-sm text-ink3">{t('pillars.selfHosted')}</p>
         </Reveal>
         <ol className="grid grid-cols-1 gap-px overflow-hidden rounded-2xl border border-line bg-line sm:grid-cols-2">
           {PILLARS.map((p, i) => (
@@ -109,8 +111,8 @@ export function Pillars() {
                 <p.Icon className="size-5 text-ink2" strokeWidth={1.6} />
                 <span className="t-num font-mono text-[11px] text-ink3">{p.n}</span>
               </div>
-              <h3 className="t-h3 mt-8">{p.t}</h3>
-              <p className="mt-2 text-[14.5px] leading-relaxed text-ink2">{p.d}</p>
+              <h3 className="t-h3 mt-8">{t(`pillars.${p.k}.title`)}</h3>
+              <p className="mt-2 text-[14.5px] leading-relaxed text-ink2">{t(`pillars.${p.k}.body`)}</p>
             </Reveal>
           ))}
         </ol>
@@ -120,14 +122,10 @@ export function Pillars() {
 }
 
 /* ---------------- provenance showcase ---------------- */
-const STEPS = [
-  { t: 'The value we serve', d: 'One number on an area profile, a map or an API response.' },
-  { t: 'The document it came from', d: 'Publisher, title and date, fetched on a schedule and kept.' },
-  { t: 'The page and the cell', d: 'A rendered crop with the printed value highlighted, kept verbatim.' },
-  { t: 'The file hash', d: 'SHA-256 of the exact file we read, so anyone can check our work.' },
-]
+const STEPS = ['value', 'document', 'page', 'hash'] as const
 
 export function ProvenanceShowcase() {
+  const { t } = useTranslation('landing')
   const obs = 'obs_9a41c07e'
   const { data: p } = useQuery(provenanceQuery(obs))
   const [step, setStep] = useState(0)
@@ -154,12 +152,12 @@ export function ProvenanceShowcase() {
       <Section>
         <div ref={ref} className="grid grid-cols-1 gap-12 lg:grid-cols-[0.9fr_1.2fr] lg:gap-16">
           <Reveal>
-            <Eyebrow>Every number traceable</Eyebrow>
-            <h2 className="t-h1 mt-5">Each number opens to the page it was printed on.</h2>
-            <p className="t-lead mt-6 max-w-[44ch]">Not a link to a homepage. The document, the page, the cell, the value as printed and the hash of the file.</p>
+            <Eyebrow>{t('provenance.eyebrow')}</Eyebrow>
+            <h2 className="t-h1 mt-5">{t('provenance.title')}</h2>
+            <p className="t-lead mt-6 max-w-[44ch]">{t('provenance.lead')}</p>
             <ol className="mt-9">
               {STEPS.map((s, i) => (
-                <li key={s.t}>
+                <li key={s}>
                   <button
                     type="button"
                     onClick={() => pick(i)}
@@ -173,15 +171,15 @@ export function ProvenanceShowcase() {
                     />
                     <span className={cn('t-num pt-0.5 font-mono text-[11.5px] transition-colors duration-200', step === i ? 'text-brand-ink' : 'text-ink3')}>0{i + 1}</span>
                     <span>
-                      <span className={cn('block text-[15.5px] font-medium tracking-[-0.01em] transition-colors duration-200', step === i ? 'text-ink' : 'text-ink2')}>{s.t}</span>
-                      <span className="mt-0.5 block text-[13.5px] text-ink3">{s.d}</span>
+                      <span className={cn('block text-[15.5px] font-medium tracking-[-0.01em] transition-colors duration-200', step === i ? 'text-ink' : 'text-ink2')}>{t(`provenance.${s}.title`)}</span>
+                      <span className="mt-0.5 block text-[13.5px] text-ink3">{t(`provenance.${s}.body`)}</span>
                     </span>
                   </button>
                 </li>
               ))}
             </ol>
             <Button variant="outline" className="mt-6" onClick={() => setOpen(true)}>
-              Open the provenance drawer <ArrowUpRight />
+              {t('provenance.openDrawer')} <ArrowUpRight />
             </Button>
           </Reveal>
 
@@ -189,22 +187,22 @@ export function ProvenanceShowcase() {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_1.15fr] sm:gap-4">
               <div className={cn('rounded-xl border bg-bg2 p-4 transition-[opacity,border-color,box-shadow] duration-300', on(0), ring(0))}>
                 <div className="flex items-center justify-between">
-                  <span className="t-label">Population · 2024</span>
+                  <span className="t-label">{t('provenance.population')}</span>
                   <PcodePlate code="LK11" size="sm" />
                 </div>
                 <div className="t-num mt-4 text-[clamp(1.8rem,1.2rem+2vw,2.6rem)] leading-none font-semibold tracking-[-0.04em]">{p?.value ?? '2,374,461'}</div>
                 <div className="mt-2 flex items-center gap-2 text-[12.5px] text-ink2">
-                  Colombo district
+                  {t('provenance.colomboDistrict')}
                   <span className="inline-flex items-center gap-1 text-ink3">
-                    <span className="size-1.5 rounded-full border border-current" /> provisional
+                    <span className="size-1.5 rounded-full border border-current" /> {t('provenance.provisional')}
                   </span>
                 </div>
               </div>
               <div className={cn('rounded-xl border bg-bg2 p-4 transition-[opacity,border-color,box-shadow] duration-300', on(1), ring(1))}>
-                <span className="t-label">Source document</span>
+                <span className="t-label">{t('provenance.sourceDocument')}</span>
                 <div className="mt-3 text-[14px] leading-snug font-medium text-ink">{p?.document.title ?? 'Census of Population and Housing 2024 — Preliminary Report'}</div>
                 <div className="mt-1.5 text-[12.5px] text-ink2">
-                  {p?.document.publisher ?? 'Department of Census and Statistics'} · {p?.document.published ?? '2025-04-07'} · PDF, {p?.document.pages ?? 112} pages
+                  {p?.document.publisher ?? 'Department of Census and Statistics'} · {fmtDate(p?.document.published ?? '2025-04-07')} · {t('provenance.pdfPages', { count: p?.document.pages ?? 112 })}
                 </div>
               </div>
             </div>
@@ -221,38 +219,45 @@ export function ProvenanceShowcase() {
           </Reveal>
         </div>
       </Section>
-      <ProvenanceDrawer observationId={open ? obs : null} onClose={() => setOpen(false)} title="Population, Colombo district" />
+      <ProvenanceDrawer observationId={open ? obs : null} onClose={() => setOpen(false)} title={t('provenance.drawerTitle')} />
     </div>
   )
 }
 
 /* ---------------- interfaces ---------------- */
 export function Interfaces() {
+  const { t } = useTranslation('landing')
   return (
     <Section>
       <Reveal className="mx-auto max-w-[760px] text-center">
-        <Eyebrow className="justify-center [&>span:last-child]:hidden">For programs and agents</Eyebrow>
-        <h2 className="t-h1 mt-5">One dataset, three ways in.</h2>
-        <p className="t-lead mx-auto mt-5 max-w-[52ch]">The same observations, the same provenance, whether you call an endpoint, ask a model, or work offline at a terminal.</p>
+        <Eyebrow className="justify-center [&>span:last-child]:hidden">{t('interfaces.eyebrow')}</Eyebrow>
+        <h2 className="t-h1 mt-5">{t('interfaces.title')}</h2>
+        <p className="t-lead mx-auto mt-5 max-w-[52ch]">{t('interfaces.lead')}</p>
       </Reveal>
       <Reveal i={1} className="mt-12">
         <Tabs defaultValue="rest" className="items-center gap-6">
           <TabsList className="h-10">
             <TabsTrigger value="rest" className="px-4">
-              <Braces /> REST API
+              <Braces /> {t('interfaces.tabRest')}
             </TabsTrigger>
             <TabsTrigger value="mcp" className="px-4">
-              <Bot /> MCP server
+              <Bot /> {t('interfaces.tabMcp')}
             </TabsTrigger>
             <TabsTrigger value="cli" className="px-4">
-              <Terminal /> lanka CLI
+              <Terminal /> {t('interfaces.tabCli')}
             </TabsTrigger>
           </TabsList>
           <TabsContent value="rest" className="w-full">
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-[0.8fr_1.2fr]">
               <div className="flex min-w-0 flex-col gap-4">
-                <CodeBlock title="request" code={REST_REQUEST} />
-                <Facts items={[['No key', 'Anonymous for every read. Rate-limited per IP.'], ['One envelope', 'success, payload, meta. meta carries source, licence and completeness.'], ['OpenAPI 3.1', 'Generated from the server, with a typed client on npm.']]} />
+                <CodeBlock title={t('interfaces.request')} code={REST_REQUEST} />
+                <Facts
+                  items={[
+                    [t('interfaces.restNoKey.title'), t('interfaces.restNoKey.body')],
+                    [t('interfaces.restEnvelope.title'), t('interfaces.restEnvelope.body')],
+                    [t('interfaces.restOpenApi.title'), t('interfaces.restOpenApi.body')],
+                  ]}
+                />
               </div>
               <CodeBlock title="200 application/json · 14 ms" code={REST_RESPONSE} lang="json" />
             </div>
@@ -260,11 +265,16 @@ export function Interfaces() {
           <TabsContent value="mcp" className="w-full">
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-[0.8fr_1.2fr]">
               <div className="flex min-w-0 flex-col gap-4">
-                <CodeBlock title="connect" code={MCP_CONFIG} />
+                <CodeBlock title={t('interfaces.connect')} code={MCP_CONFIG} />
                 <CodeBlock title="tools/call" code={MCP_CALL} lang="json" />
-                <Facts items={[['Ten tools, fixed', 'Read-only, idempotent, with ready-to-send next calls.'], ['Provenance in every result', 'A model can cite the page, not just the site.']]} />
+                <Facts
+                  items={[
+                    [t('interfaces.mcpTools.title'), t('interfaces.mcpTools.body')],
+                    [t('interfaces.mcpProvenance.title'), t('interfaces.mcpProvenance.body')],
+                  ]}
+                />
               </div>
-              <CodeBlock title="result" code={MCP_RESULT} lang="json" />
+              <CodeBlock title={t('interfaces.result')} code={MCP_RESULT} lang="json" />
             </div>
           </TabsContent>
           <TabsContent value="cli" className="w-full">
@@ -273,9 +283,9 @@ export function Interfaces() {
               <div className="flex min-w-0 flex-col gap-4">
                 <Facts
                   items={[
-                    ['geocode-csv', 'Attach official p-codes to a spreadsheet of coordinates. Over a million rows a second on a laptop.'],
-                    ['Offline first', 'Every command reads local artifacts. Only pull touches the network.'],
-                    ['lanka mcp', 'The same MCP tools over stdio, against your own copy of the data.'],
+                    ['geocode-csv', t('interfaces.cliGeocode')],
+                    [t('interfaces.cliOffline.title'), t('interfaces.cliOffline.body')],
+                    ['lanka mcp', t('interfaces.cliMcp')],
                   ]}
                 />
               </div>
@@ -286,7 +296,7 @@ export function Interfaces() {
       <div className="mt-8 text-center">
         <Button variant="link" asChild>
           <Link to="/developers">
-            Read the developer guide <ArrowRight />
+            {t('interfaces.guide')} <ArrowRight />
           </Link>
         </Button>
       </div>
@@ -309,6 +319,7 @@ function Facts({ items }: { items: [string, string][] }) {
 
 /* ---------------- themes ---------------- */
 export function Themes() {
+  const { t: tr } = useTranslation('landing')
   const { data: themes = [] } = useQuery(themesQuery())
   const [theme] = useTheme()
   return (
@@ -316,10 +327,10 @@ export function Themes() {
       <Section>
         <Reveal className="flex flex-wrap items-end justify-between gap-6">
           <div>
-            <Eyebrow>Themes</Eyebrow>
-            <h2 className="t-h2 mt-4 max-w-[20ch]">Eight themes, one set of place keys.</h2>
+            <Eyebrow>{tr('themes.eyebrow')}</Eyebrow>
+            <h2 className="t-h2 mt-4 max-w-[20ch]">{tr('themes.title')}</h2>
           </div>
-          <p className="max-w-[40ch] text-[14.5px] text-ink2">Each theme has its own colour ramp, checked for colour-vision deficiency. The accent colour is never used for data.</p>
+          <p className="max-w-[40ch] text-[14.5px] text-ink2">{tr('themes.lead')}</p>
         </Reveal>
         <ul className="mt-10 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {themes.map((t, i) => (
@@ -336,7 +347,8 @@ export function Themes() {
                 </h3>
                 <p className="mt-1.5 flex-1 text-[13.5px] leading-relaxed text-ink2">{t.blurb}</p>
                 <div className="t-num mt-5 font-mono text-[11px] text-ink3">
-                  {t.datasets} datasets{t.indicators ? ` · ${t.indicators} indicators` : ''}
+                  {tr('themes.datasets', { count: t.datasets, num: fmtInt(t.datasets) })}
+                  {t.indicators ? ` · ${tr('themes.indicators', { count: t.indicators, num: fmtInt(t.indicators) })}` : ''}
                 </div>
               </Link>
             </Reveal>
@@ -349,16 +361,18 @@ export function Themes() {
 
 /* ---------------- area profile teaser ---------------- */
 export function AreaTeaser() {
+  const { t } = useTranslation('landing')
+  const colombo = useNameOrder({ en: 'Colombo', si: 'කොළඹ', ta: 'கொழும்பு' })
   const { data: a } = useQuery(areaProfileQuery('LK11'))
   return (
     <Section>
       <div className="grid grid-cols-1 items-center gap-12 lg:grid-cols-[0.85fr_1.15fr] lg:gap-16">
         <Reveal>
-          <Eyebrow>Area profiles</Eyebrow>
-          <h2 className="t-h1 mt-5">A page for every one of 14,417 places.</h2>
-          <p className="t-lead mt-6 max-w-[44ch]">Province, district, DS division, GN division. Population, access, land, climate and elections, with rank among neighbours and every source listed.</p>
+          <Eyebrow>{t('area.eyebrow')}</Eyebrow>
+          <h2 className="t-h1 mt-5">{t('area.title', { num: fmtInt(14417) })}</h2>
+          <p className="t-lead mt-6 max-w-[44ch]">{t('area.lead')}</p>
           <ul className="mt-7 space-y-2.5 text-[14.5px] text-ink2">
-            {['Names in English, සිංහල and தமிழ்', 'The p-code as the stable address', 'CSV and boundary download for the unit'].map((x) => (
+            {[t('area.pointNames'), t('area.pointPcode'), t('area.pointDownload')].map((x) => (
               <li key={x} className="flex items-center gap-3">
                 <span className="h-px w-4 bg-ink3" />
                 {x}
@@ -368,33 +382,36 @@ export function AreaTeaser() {
           <div className="mt-8 flex flex-wrap gap-2.5">
             <Button asChild>
               <Link to="/area/LK11">
-                Open Colombo <ArrowRight />
+                {t('area.openColombo')} <ArrowRight />
               </Link>
             </Button>
             <Button variant="outline" asChild>
-              <Link to="/area/LK">Start from the country</Link>
+              <Link to="/area/LK">{t('area.fromCountry')}</Link>
             </Button>
           </div>
         </Reveal>
 
         <Reveal i={1}>
-          <Link to="/area/LK11" className="pressable group block overflow-hidden rounded-2xl border border-line bg-bg2 shadow-soft hover:border-line2" aria-label="Open the Colombo area profile">
+          <Link to="/area/LK11" className="pressable group block overflow-hidden rounded-2xl border border-line bg-bg2 shadow-soft hover:border-line2" aria-label={t('area.cardLabel')}>
             <div className="grid grid-cols-1 sm:grid-cols-[1fr_190px]">
               <div className="p-6 sm:p-7">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11.5px] text-ink3">
-                  <span>Sri Lanka</span>
+                  <span>{t('area.country')}</span>
                   <span>/</span>
-                  <span>Western</span>
+                  <span>{t('area.province')}</span>
                   <span>/</span>
-                  <span className="text-ink2">Colombo</span>
+                  <span className="text-ink2">{t('area.district')}</span>
                 </div>
                 <div className="mt-4 flex flex-wrap items-center gap-3">
-                  <span className="text-[34px] leading-none font-semibold tracking-[-0.04em]">Colombo</span>
+                  <span lang={colombo.main.lang} className="text-[34px] leading-none font-semibold tracking-[-0.04em]">{colombo.main.text}</span>
                   <PcodePlate code="LK11" />
                 </div>
                 <div className="mt-2 flex gap-3 text-[17px] text-ink2">
-                  <span lang="si">කොළඹ</span>
-                  <span lang="ta">கொழும்பு</span>
+                  {colombo.rest.map((n) => (
+                    <span key={n.lang} lang={n.lang}>
+                      {n.text}
+                    </span>
+                  ))}
                 </div>
                 <dl className="mt-7 grid grid-cols-2 gap-x-6 gap-y-5">
                   {(a?.headline ?? Array.from({ length: 4 }, () => null)).map((h, i) => (
@@ -411,12 +428,12 @@ export function AreaTeaser() {
             </div>
             <div className="flex items-center justify-between gap-4 border-t border-line px-6 py-3.5 sm:px-7">
               <div className="flex items-center gap-3 text-[12.5px] text-ink2">
-                Residents, 2012 to 2024
+                {t('area.residents')}
                 {isSample(a?.sample, 'popSeries') && <SampleMark />}
                 {a && <Sparkline data={a.popSeries.map((d) => d.value)} width={110} height={24} color="var(--ink2)" />}
               </div>
               <span className="inline-flex items-center gap-1 text-[13px] font-medium text-ink">
-                Open profile <ArrowRight className="size-3.5 transition-transform duration-200 ease-[var(--ease-out)] group-hover:translate-x-0.5" />
+                {t('area.openProfile')} <ArrowRight className="size-3.5 transition-transform duration-200 ease-[var(--ease-out)] group-hover:translate-x-0.5" />
               </span>
             </div>
           </Link>
@@ -428,6 +445,7 @@ export function AreaTeaser() {
 
 /* ---------------- catalogue teaser ---------------- */
 export function CatalogueTeaser() {
+  const { t } = useTranslation('landing')
   const { data = [] } = useQuery(datasetsQuery())
   const FEATURED = ['dcs-census-2024-population', 'cod-ab-lka-boundaries', 'worldpop-pop-grid', 'worldcover-land-cover', 'worldclim-climate-normals', 'jrc-river-flood-hazard', 'census-2024', 'admin-boundaries', 'pop-grid-100m', 'access-health', 'rain-chirps', 'elections-results']
   const featured = data.filter((d) => FEATURED.includes(d.id)).sort((a, b) => FEATURED.indexOf(a.id) - FEATURED.indexOf(b.id))
@@ -437,24 +455,24 @@ export function CatalogueTeaser() {
       <Section>
         <Reveal className="flex flex-wrap items-end justify-between gap-6">
           <div>
-            <Eyebrow>Data catalogue</Eyebrow>
-            <h2 className="t-h2 mt-4">Download buttons on every dataset.</h2>
+            <Eyebrow>{t('catalogue.eyebrow')}</Eyebrow>
+            <h2 className="t-h2 mt-4">{t('catalogue.title')}</h2>
           </div>
           <Button variant="outline" asChild>
             <Link to="/data">
-              Browse all {data.length || 20} datasets <ArrowRight />
+              {t('catalogue.browseAll', { count: data.length || 20, num: fmtInt(data.length || 20) })} <ArrowRight />
             </Link>
           </Button>
         </Reveal>
         <Reveal i={1} className="mt-9 overflow-hidden rounded-2xl border border-line bg-bg">
           <div className="hidden grid-cols-[1.6fr_1fr_0.7fr_0.8fr_96px] gap-4 border-b border-line px-5 py-2.5 font-mono text-[11px] text-ink3 md:grid">
-            <span>Dataset</span>
-            <span>Licence</span>
-            <span className="text-right">Rows</span>
-            <span>Freshness</span>
+            <span>{t('catalogue.colDataset')}</span>
+            <span>{t('catalogue.colLicence')}</span>
+            <span className="text-right">{t('catalogue.colRows')}</span>
+            <span>{t('catalogue.colFreshness')}</span>
             <span className="flex flex-col items-end gap-1 text-right">
-              API reads
-              {rows.some((d) => isSample(d.sample, 'spark')) && <SampleMark title="Illustrative: per-dataset API read counts are not served yet" />}
+              {t('catalogue.colApiReads')}
+              {rows.some((d) => isSample(d.sample, 'spark')) && <SampleMark title={t('catalogue.sampleNote')} />}
             </span>
           </div>
           <ul className="divide-y divide-line">
@@ -494,25 +512,24 @@ export function CatalogueTeaser() {
 
 /* ---------------- honesty ---------------- */
 export function Honesty() {
+  const { t } = useTranslation('landing')
   const { data = [] } = useQuery(datasetsQuery())
   const n = (s: string) => data.filter((d) => d.licence.status === s).length
   const total = data.length || 1
   const parts = [
-    { k: 'open', label: 'Open', n: n('open'), cls: 'bg-ok' },
-    { k: 'attribution', label: 'Open with attribution', n: n('attribution'), cls: 'bg-ok/55' },
-    { k: 'unclear', label: 'Permission unclear', n: n('unclear'), cls: 'bg-warn' },
+    { k: 'open', label: t('honesty.open'), n: n('open'), cls: 'bg-ok' },
+    { k: 'attribution', label: t('honesty.attribution'), n: n('attribution'), cls: 'bg-ok/55' },
+    { k: 'unclear', label: t('honesty.unclear'), n: n('unclear'), cls: 'bg-warn' },
   ]
   return (
     <Section>
       <div className="grid grid-cols-1 gap-12 lg:grid-cols-[1fr_1fr] lg:gap-20">
         <Reveal>
-          <Eyebrow>Licence honesty</Eyebrow>
-          <h2 className="t-h1 mt-5">We say what we do not know.</h2>
-          <p className="t-lead mt-6 max-w-[46ch]">
-            Much official data in Sri Lanka is published with no stated licence. We do not relabel it as open. Each dataset shows its status, and each dataset page has a section called “what it cannot tell you”.
-          </p>
+          <Eyebrow>{t('honesty.eyebrow')}</Eyebrow>
+          <h2 className="t-h1 mt-5">{t('honesty.title')}</h2>
+          <p className="t-lead mt-6 max-w-[46ch]">{t('honesty.lead')}</p>
           <div className="mt-9">
-            <div className="flex h-2.5 gap-[2px] overflow-hidden rounded-full" role="img" aria-label={parts.map((p) => `${p.label}: ${p.n}`).join(', ')}>
+            <div className="flex h-2.5 gap-[2px] overflow-hidden rounded-full" role="img" aria-label={parts.map((p) => `${p.label}: ${fmtInt(p.n)}`).join(', ')}>
               {parts.map((p) => (
                 <span key={p.k} className={cn('h-full rounded-[2px] first:rounded-l-full last:rounded-r-full', p.cls)} style={{ width: `${(p.n / total) * 100}%` }} />
               ))}
@@ -522,25 +539,20 @@ export function Honesty() {
                 <li key={p.k} className="flex items-center gap-2">
                   <span className={cn('size-2 rounded-[2px]', p.cls)} />
                   {p.label}
-                  <span className="t-num font-medium text-ink">{p.n}</span>
+                  <span className="t-num font-medium text-ink">{fmtInt(p.n)}</span>
                 </li>
               ))}
             </ul>
-            <p className="mt-2 text-xs text-ink3">Datasets by licence status, of {data.length}. The open bundle leaves out everything marked unclear.</p>
+            <p className="mt-2 text-xs text-ink3">{t('honesty.caption', { total: fmtInt(data.length) })}</p>
           </div>
         </Reveal>
         <ul className="divide-y divide-line border-y border-line">
-          {[
-            ['Unclear means unclear', 'Where a publisher states no licence, the light is amber and the reason is written out. You decide whether your use is acceptable; we do not decide for you.'],
-            ['Not held is not zero', 'A value that was never published at a level is shown as not held, with the reason. Gaps are never filled in to make a map look complete.'],
-            ['Modelled is labelled', 'Population grids and travel times are models. They carry an estimate flag everywhere they appear, including in the API.'],
-            ['Changes are published', 'Every release has a row-level diff. A revised number replaces the old one in the open, with the date and the cause.'],
-          ].map(([t, d], i) => (
-            <Reveal as="li" key={t} i={i} className="grid grid-cols-[24px_1fr] gap-x-4 py-5">
+          {(['unclearMeans', 'notHeld', 'modelled', 'changes'] as const).map((k, i) => (
+            <Reveal as="li" key={k} i={i} className="grid grid-cols-[24px_1fr] gap-x-4 py-5">
               <CircleHelp className="mt-0.5 size-[18px] text-ink3" strokeWidth={1.6} />
               <div>
-                <h3 className="text-[15.5px] font-medium tracking-[-0.01em]">{t}</h3>
-                <p className="mt-1 text-[14px] leading-relaxed text-ink2">{d}</p>
+                <h3 className="text-[15.5px] font-medium tracking-[-0.01em]">{t(`honesty.${k}.title`)}</h3>
+                <p className="mt-1 text-[14px] leading-relaxed text-ink2">{t(`honesty.${k}.body`)}</p>
               </div>
             </Reveal>
           ))}
@@ -552,24 +564,25 @@ export function Honesty() {
 
 /* ---------------- closing ---------------- */
 export function Closing() {
+  const { t } = useTranslation('landing')
   return (
     <div className="relative overflow-hidden border-t border-line">
       <div aria-hidden className="hairline-grid absolute inset-0 [mask-image:radial-gradient(60%_80%_at_50%_100%,black,transparent)]" />
       <Section className="relative text-center">
         <Reveal>
-          <h2 className="t-display mx-auto max-w-[16ch]">Start with a place.</h2>
-          <p className="t-lead mx-auto mt-6 max-w-[44ch]">Search any town, p-code or postal code, or pull the whole dataset to your own machine.</p>
+          <h2 className="t-display mx-auto max-w-[16ch]">{t('closing.title')}</h2>
+          <p className="t-lead mx-auto mt-6 max-w-[44ch]">{t('closing.lead')}</p>
           <div className="mx-auto mt-9 max-w-[520px] text-left">
             <CodeBlock code={`$ curl -fsSL ${SITE}/install.sh | sh\n$ lanka pull core && lanka area LK11`} />
           </div>
           <div className="mt-7 flex flex-wrap justify-center gap-2.5">
             <Button size="lg" variant="brand" asChild>
               <Link to="/explore">
-                Explore the map <ArrowRight />
+                {t('closing.exploreMap')} <ArrowRight />
               </Link>
             </Button>
             <Button size="lg" variant="outline" asChild>
-              <Link to="/data">Browse the data</Link>
+              <Link to="/data">{t('closing.browseData')}</Link>
             </Button>
           </div>
         </Reveal>

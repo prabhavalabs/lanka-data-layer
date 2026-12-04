@@ -3,6 +3,8 @@
 // when the engine is unreachable or does not have them yet, each read falls back to the bundled sample in
 // `src/mocks/civic.ts`, and the result says so through `sample` so the page can mark it.
 import { keepPreviousData, queryOptions } from '@tanstack/react-query'
+import { i18n, type Lang } from '@/i18n'
+import type { Trilingual } from '@/i18n/localized'
 import { mockCivic } from '@/mocks/civic'
 import { apiAvailable, apiUrl, ApiError, getJson } from './http'
 
@@ -115,7 +117,8 @@ export type GazetteDocument = {
   doc_id: string
   number: string
   issued_on: string
-  title: string
+  /** the API sends `{en, si, ta}` (si and ta may repeat the English text); render with <L v={title} /> */
+  title: string | Trilingual
   files: { lang: string; status: string; pages: number; bytes: number; sha256: string }[]
   source_url: string | null
 }
@@ -320,14 +323,20 @@ export const documentQuery = (docId: string) =>
 /** "2412/08" from "gze-2412-08". */
 export const gazetteNumber = (docId: string) => docId.replace(/^gze-/, '').replace('-', '/')
 
-export const KIND_LABEL: Record<EntityKind, string> = {
-  department: 'Department',
-  statutory_body: 'Statutory body',
-  corporation: 'Corporation',
-  company: 'Company',
-  fund: 'Fund',
-  university: 'University',
-  force: 'Armed force or police',
-  other: 'Other',
+/** A record whose values are computed on every read (so a label follows a language switch even though the map is built once). */
+export function lazyMap<K extends string>(keys: readonly K[], text: (key: K) => string): Record<K, string> {
+  const out = {} as Record<K, string>
+  for (const k of keys) Object.defineProperty(out, k, { get: () => text(k), enumerable: true })
+  return out
 }
-export const KINDS = Object.keys(KIND_LABEL) as EntityKind[]
+
+export const KINDS: EntityKind[] = ['department', 'statutory_body', 'corporation', 'company', 'fund', 'university', 'force', 'other']
+/** Kind names in the active language (the same words as the page's `kind.plain`). */
+export const KIND_LABEL = lazyMap(KINDS, (k) => i18n.t(`government:kind.plain.${k}`))
+
+/**
+ * The language to open a gazette's PDF in: the reader's when the document has a file for it that is ready (`status: 'ok'`), else English.
+ * `doc` is the `/v2/documents/{id}` read (undefined until it has loaded: English).
+ */
+export const pdfLangFor = (doc: Pick<GazetteDocument, 'files'> | undefined, lang: Lang): Lang =>
+  lang !== 'en' && doc?.files.some((f) => f.lang === lang && f.status === 'ok') ? lang : 'en'

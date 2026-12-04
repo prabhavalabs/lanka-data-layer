@@ -2,6 +2,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { ChevronLeft, ChevronRight, Search, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { Trans, useTranslation } from 'react-i18next'
 import { instrumentsQuery, KINDS, shortOf, type Structure, type StructurePortfolio } from '@/api/civic'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -10,8 +11,9 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { useMediaQuery, useTheme, type Theme } from '@/lib/hooks'
 import { fmtInt } from '@/lib/format'
+import { L, useLocalizedText } from '@/i18n/localized'
+import { useMediaQuery, useTheme, type Theme } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 import { fmtDay, GazetteStamp, KIND_PLAIN, KindDot, Mark, StateBox } from './shared'
 
@@ -32,8 +34,6 @@ export type MinistrySheetProps = {
 
 type Tab = 'institutions' | 'functions' | 'laws'
 
-const plural = (n: number, one: string, many: string) => `${fmtInt(n)} ${n === 1 ? one : many}`
-
 function Numbered({ items, empty }: { items: { item_no: number; text: string }[]; empty: string }) {
   if (!items.length) return <p className="px-5 py-6 text-sm text-ink2">{empty}</p>
   return (
@@ -41,7 +41,7 @@ function Numbered({ items, empty }: { items: { item_no: number; text: string }[]
       {items.map((x) => (
         <li key={x.item_no} className="grid grid-cols-[2.25rem_1fr] gap-x-1 text-sm leading-relaxed text-ink">
           <span className="t-label t-num pt-0.5">{x.item_no}</span>
-          <span>{x.text}</span>
+          <span lang="en">{x.text}</span>
         </li>
       ))}
     </ol>
@@ -49,6 +49,7 @@ function Numbered({ items, empty }: { items: { item_no: number; text: string }[]
 }
 
 function Institutions({ p, onEntity, theme }: { p: StructurePortfolio; onEntity(key: string): void; theme: Theme }) {
+  const { t } = useTranslation('government')
   const [find, setFind] = useState('')
   const needle = find.trim().toLowerCase()
   const groups = useMemo(
@@ -56,12 +57,12 @@ function Institutions({ p, onEntity, theme }: { p: StructurePortfolio; onEntity(
       KINDS.map((k) => [k, p.institutions.filter((i) => i.kind === k && (!needle || i.text.toLowerCase().includes(needle)))] as const).filter(([, xs]) => xs.length),
     [p.institutions, needle],
   )
-  if (!p.institutions.length) return <p className="px-5 py-6 text-sm text-ink2">This gazette lists no institutions for this ministry.</p>
+  if (!p.institutions.length) return <p className="px-5 py-6 text-sm text-ink2">{t('ministry.noInstitutions')}</p>
   return (
     <>
       <div className="relative shrink-0 px-5 pt-3 pb-2">
         <Label htmlFor="ministry-find" className="sr-only">
-          Find in this ministry
+          {t('ministry.find')}
         </Label>
         <Search className="pointer-events-none absolute top-1/2 left-8 size-4 -translate-y-[40%] text-ink3" aria-hidden />
         <Input
@@ -69,19 +70,19 @@ function Institutions({ p, onEntity, theme }: { p: StructurePortfolio; onEntity(
           type="search"
           value={find}
           onChange={(e) => setFind(e.target.value)}
-          placeholder="Find in this ministry"
+          placeholder={t('ministry.find')}
           autoComplete="off"
           className="h-11 rounded-xl border-line2 bg-bg2 pr-10 pl-9 text-base text-ink sm:h-10 sm:text-sm dark:bg-bg2 [&::-webkit-search-cancel-button]:hidden"
         />
         {find && (
-          <Button type="button" variant="ghost" size="icon-sm" onClick={() => setFind('')} aria-label="Clear search" className="absolute top-1/2 right-6 size-8 -translate-y-[40%] text-ink3">
+          <Button type="button" variant="ghost" size="icon-sm" onClick={() => setFind('')} aria-label={t('ministry.clear')} className="absolute top-1/2 right-6 size-8 -translate-y-[40%] text-ink3">
             <X className="size-4" />
           </Button>
         )}
       </div>
       <ScrollArea className="min-h-0 flex-1">
         {groups.length === 0 ? (
-          <p className="px-5 py-6 text-sm text-ink2">No institution here matches “{find.trim()}”.</p>
+          <p className="px-5 py-6 text-sm text-ink2">{t('ministry.noMatch', { query: find.trim() })}</p>
         ) : (
           groups.map(([k, xs]) => (
             <section key={k} aria-label={`${KIND_PLAIN[k]}, ${xs.length}`}>
@@ -95,11 +96,11 @@ function Institutions({ p, onEntity, theme }: { p: StructurePortfolio; onEntity(
                       <KindDot kind={i.kind} theme={theme} />
                     </span>
                     {i.entity_key ? (
-                      <button type="button" onClick={() => onEntity(i.entity_key!)} aria-label={`${i.text}: history`} className="min-h-9 min-w-0 flex-1 rounded px-1.5 py-1.5 text-left text-sm leading-snug text-ink hover:text-brand-ink">
+                      <button type="button" lang="en" onClick={() => onEntity(i.entity_key!)} aria-label={t('ministry.history', { name: i.text })} className="min-h-9 min-w-0 flex-1 rounded px-1.5 py-1.5 text-left text-sm leading-snug text-ink hover:text-brand-ink">
                         <Mark text={i.text} q={find} />
                       </button>
                     ) : (
-                      <span className="min-h-9 min-w-0 flex-1 px-1.5 py-1.5 text-sm leading-snug text-ink">
+                      <span lang="en" className="min-h-9 min-w-0 flex-1 px-1.5 py-1.5 text-sm leading-snug text-ink">
                         <Mark text={i.text} q={find} />
                       </span>
                     )}
@@ -116,6 +117,8 @@ function Institutions({ p, onEntity, theme }: { p: StructurePortfolio; onEntity(
 }
 
 export function MinistrySheet({ portfolioKey, structure, at, onClose, onEntity, onNavigate, onCompare }: MinistrySheetProps) {
+  const { t } = useTranslation('government')
+  const text = useLocalizedText()
   const wide = useMediaQuery('(min-width: 640px)')
   const [theme] = useTheme()
   const instruments = useQuery({ ...instrumentsQuery(), enabled: !!portfolioKey })
@@ -182,19 +185,24 @@ export function MinistrySheet({ portfolioKey, structure, at, onClose, onEntity, 
         }}
       >
         <header className="shrink-0 px-5 pt-5 pr-14 pb-3">
-          <p className="t-label t-num">{p ? `${String(p.seq).padStart(2, '0')} · Ministry` : 'Ministry'}</p>
-          <SheetTitle ref={titleRef} tabIndex={-1} className="t-h3 mt-1 outline-none">{p ? p.title : gone ? (goneTitle ?? 'Ministry') : 'Ministry'}</SheetTitle>
+          <p className="t-label t-num">{p ? t('ministry.heading', { seq: String(p.seq).padStart(2, '0') }) : t('ministry.label')}</p>
+          <SheetTitle ref={titleRef} tabIndex={-1} className="t-h3 mt-1 outline-none">{p ? <L v={p.title} /> : gone && goneTitle ? <L v={goneTitle} /> : t('ministry.label')}</SheetTitle>
           <SheetDescription className="mt-2 flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-ink2">
             {p ? (
               <>
-                <span>Set out in</span>
-                <GazetteStamp docId={p.doc_id} number={p.doc_id.replace(/^gze-/, '').replace('-', '/')} page={p.page} />
-                <span>and in force on {fmtDay(at)}</span>
+                <span>
+                  <Trans
+                    t={t}
+                    i18nKey="ministry.setOut"
+                    values={{ date: fmtDay(at) }}
+                    components={{ 1: <GazetteStamp docId={p.doc_id} number={p.doc_id.replace(/^gze-/, '').replace('-', '/')} page={p.page} /> }}
+                  />
+                </span>
               </>
             ) : gone ? (
-              <span>Not in force on {fmtDay(at)}.</span>
+              <span>{t('ministry.notInForce', { date: fmtDay(at) })}</span>
             ) : (
-              <span>Loading this ministry.</span>
+              <span>{t('ministry.loading')}</span>
             )}
           </SheetDescription>
         </header>
@@ -204,13 +212,13 @@ export function MinistrySheet({ portfolioKey, structure, at, onClose, onEntity, 
             <div className="shrink-0 px-5 pb-1">
               <TabsList className="grid h-10 w-full grid-cols-3 max-sm:h-11">
                 <TabsTrigger value="institutions" className="text-[13px]">
-                  Institutions <span className="t-num text-ink3">{fmtInt(p.institutions.length)}</span>
+                  {t('ministry.tabs.institutions')} <span className="t-num text-ink3">{fmtInt(p.institutions.length)}</span>
                 </TabsTrigger>
                 <TabsTrigger value="functions" className="text-[13px]">
-                  Functions <span className="t-num text-ink3">{fmtInt(p.functions.length)}</span>
+                  {t('ministry.tabs.functions')} <span className="t-num text-ink3">{fmtInt(p.functions.length)}</span>
                 </TabsTrigger>
                 <TabsTrigger value="laws" className="text-[13px]">
-                  Laws <span className="t-num text-ink3">{fmtInt(p.laws.length)}</span>
+                  {t('ministry.tabs.laws')} <span className="t-num text-ink3">{fmtInt(p.laws.length)}</span>
                 </TabsTrigger>
               </TabsList>
             </div>
@@ -219,32 +227,32 @@ export function MinistrySheet({ portfolioKey, structure, at, onClose, onEntity, 
             </TabsContent>
             <TabsContent value="functions" className="flex min-h-0 flex-1 flex-col border-t border-line">
               <ScrollArea className="min-h-0 flex-1">
-                <Numbered items={p.functions} empty="This gazette lists no functions for this ministry." />
+                <Numbered items={p.functions} empty={t('ministry.noFunctions')} />
               </ScrollArea>
             </TabsContent>
             <TabsContent value="laws" className="flex min-h-0 flex-1 flex-col border-t border-line">
               <ScrollArea className="min-h-0 flex-1">
-                <p className="px-5 pt-4 text-xs text-ink2">{p.laws.length ? `${plural(p.laws.length, 'law', 'laws')} this minister is in charge of.` : ''}</p>
-                <Numbered items={p.laws} empty="This gazette lists no laws for this ministry." />
+                <p className="px-5 pt-4 text-xs text-ink2">{p.laws.length ? t('ministry.laws', { count: p.laws.length }) : ''}</p>
+                <Numbered items={p.laws} empty={t('ministry.noLaws')} />
               </ScrollArea>
             </TabsContent>
           </Tabs>
         ) : gone ? (
           <div className="min-h-0 flex-1 overflow-y-auto border-t border-line px-5 py-6">
-            <StateBox title={`There was no ${goneTitle ?? `ministry “${key}”`} on ${fmtDay(at)}`}>
-              <p>Ministries are renamed, merged and split when the President issues a new list.</p>
+            <StateBox title={t('ministry.goneTitle', { name: goneTitle ? text(goneTitle) : t('ministry.goneFallback', { key }), date: fmtDay(at) })}>
+              <p>{t('ministry.goneBody')}</p>
               <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
                 <Button type="button" variant="outline" size="sm" onClick={becameCompare} disabled={!pair()}>
-                  See what it became
+                  {t('ministry.became')}
                 </Button>
                 <Button type="button" variant="ghost" size="sm" onClick={onClose}>
-                  Close
+                  {t('close')}
                 </Button>
               </div>
             </StateBox>
           </div>
         ) : (
-          <div className="flex flex-1 flex-col gap-3 border-t border-line px-5 py-5" aria-busy aria-label="Loading">
+          <div className="flex flex-1 flex-col gap-3 border-t border-line px-5 py-5" aria-busy aria-label={t('loading')}>
             <Skeleton className="h-10 w-full" />
             <Skeleton className="h-6 w-2/3" />
             <Skeleton className="h-6 w-1/2" />
@@ -254,16 +262,16 @@ export function MinistrySheet({ portfolioKey, structure, at, onClose, onEntity, 
 
         <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-line px-3 py-2">
           {prev ? (
-            <Button type="button" variant="ghost" size="sm" onClick={() => onNavigate(prev.portfolio_key)} className="min-w-0 max-w-[48%] justify-start max-sm:h-11" aria-label={`Previous ministry: ${prev.title}`}>
+            <Button type="button" variant="ghost" size="sm" onClick={() => onNavigate(prev.portfolio_key)} className="min-w-0 max-w-[48%] justify-start max-sm:h-11" aria-label={t('ministry.prev', { title: text(prev.title) })}>
               <ChevronLeft aria-hidden />
-              <span className="truncate">{shortOf(prev)}</span>
+              <span className="truncate"><L v={shortOf(prev)} marker={false} /></span>
             </Button>
           ) : (
             <span />
           )}
           {next ? (
-            <Button type="button" variant="ghost" size="sm" onClick={() => onNavigate(next.portfolio_key)} className="min-w-0 max-w-[48%] justify-end max-sm:h-11" aria-label={`Next ministry: ${next.title}`}>
-              <span className="truncate">{shortOf(next)}</span>
+            <Button type="button" variant="ghost" size="sm" onClick={() => onNavigate(next.portfolio_key)} className="min-w-0 max-w-[48%] justify-end max-sm:h-11" aria-label={t('ministry.next', { title: text(next.title) })}>
+              <span className="truncate"><L v={shortOf(next)} marker={false} /></span>
               <ChevronRight aria-hidden />
             </Button>
           ) : (

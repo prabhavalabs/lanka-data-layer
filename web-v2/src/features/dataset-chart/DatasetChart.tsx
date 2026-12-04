@@ -2,8 +2,9 @@
 // sentence about it, the numbers as a table, and where they come from. Data comes from `useDatasetSeries`.
 import { ArrowUpRight, CircleAlert, RotateCcw, X } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 import { MAX_COMPARE, useDatasetSeries, type ChartView } from './useDatasetSeries'
-import { humanise, valueLabel, LEVEL_PLURAL, LEVEL_SHORT, LEVEL_SINGULAR, periodDate, periodLabel, rankingReadout, trendReadout, valueFormat } from './format'
+import { dimLabel, valueLabel, levelPlural, levelShort, levelSingular, periodDate, periodLabel, rankingReadout, td, trendReadout, valueFormat } from './format'
 import { SampleMark } from '@/components/common/bits'
 import { Distribution } from '@/components/charts/Distribution'
 import { MultiLine, type LineSeries } from '@/components/charts/MultiLine'
@@ -14,18 +15,11 @@ import { Badge } from '@/components/ui/badge'
 import { Picker, Seg } from '@/features/workspace/inspector/controls'
 import { MiniTable, ViewToggle, type View } from '@/features/area/SectionCard'
 import { NATIONAL } from '@/api/real/series'
+import { useLang } from '@/i18n'
+import { fmtInt, fmtList, fmtPct } from '@/lib/format'
 import { useTheme } from '@/lib/hooks'
 import { categorical } from '@/lib/palettes'
 import { cn } from '@/lib/utils'
-
-const VIEW_LABEL: Record<ChartView, string> = { ranking: 'Ranking', trend: 'Trend', spread: 'Spread', makeup: 'Makeup', number: 'Figure' }
-const VIEW_HINT: Record<ChartView, string> = {
-  ranking: 'Every unit, highest first',
-  trend: 'Change over time',
-  spread: 'How values are spread across units',
-  makeup: 'What the total is made of',
-  number: 'The latest figure',
-}
 
 function Field({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
   return (
@@ -54,8 +48,9 @@ function Message({ icon, title, children, action }: { icon?: ReactNode; title: s
 }
 
 function Skeleton() {
+  const { t } = useTranslation('dataset')
   return (
-    <div aria-busy="true" aria-label="Loading chart" className="space-y-3">
+    <div aria-busy="true" aria-label={t('chart.skeleton')} className="space-y-3">
       <div className="skeleton h-4 w-3/4" />
       {Array.from({ length: 8 }, (_, i) => (
         <div key={i} className="grid grid-cols-[110px_1fr] gap-3">
@@ -84,25 +79,31 @@ export function DatasetChart({
   className?: string
 }) {
   const s = useDatasetSeries(datasetId, { indicator })
+  const { t } = useTranslation('dataset')
+  const lang = useLang()
   const [theme] = useTheme()
   const col = palette(theme)
   const [table, setTable] = useState<View>('chart')
   const [all, setAll] = useState<{ key: string; on: boolean }>({ key: '', on: false })
   const { ind } = s
-  const f = useMemo(() => (ind ? valueFormat(ind) : null), [ind])
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `lang` is in the list so the unit words follow a language switch
+  const f = useMemo(() => (ind ? valueFormat(ind) : null), [ind, lang])
 
-  if (s.metaError) return <Message title="No statistics on the live API for this dataset">{sample ? <SampleMark /> : 'Its tables and downloads are on this page.'}</Message>
-  if (!s.loading && !ind) return <Message title="This dataset has no statistics to chart">It holds places or boundaries rather than values by area; see the map.</Message>
+  if (s.metaError) return <Message title={t('chart.noStatsLive')}>{sample ? <SampleMark /> : t('chart.noStatsLiveHint')}</Message>
+  if (!s.loading && !ind) return <Message title={t('chart.noStats')}>{t('chart.noStatsHint')}</Message>
   if (!ind || !f || (s.loading && !s.view)) return <Skeleton />
 
   const view = s.view
   const key = `${ind.id}|${s.level}|${s.period}`
   const expanded = all.key === key && all.on
   const label = ind.label
-  const lvlName = LEVEL_SINGULAR[s.level]
+  const lvlName = levelSingular(s.level)
+  const lvlPlural = levelPlural(s.level)
+  const periodTxt = s.period ? periodLabel(s.period) : ''
+  const noData = t('chart.table.noData')
   const marks: Record<string, string> = Object.fromEntries(s.selected.map((id, i) => [id, col.compare[i % col.compare.length]]))
   const rankRows = s.sorted.map((r) => ({ id: r.pcode, label: r.name, value: r.value, href: s.level > 0 ? `/area/${r.pcode}` : undefined }))
-  const reference = s.national !== null && s.level > 0 && s.values.length > 0 && s.national <= 1.6 * Math.max(...s.values) && s.national >= Math.min(...s.values) / 1.6 ? { value: s.national, label: 'Sri Lanka' } : null
+  const reference = s.national !== null && s.level > 0 && s.values.length > 0 && s.national <= 1.6 * Math.max(...s.values) && s.national >= Math.min(...s.values) / 1.6 ? { value: s.national, label: t('chart.sriLanka') } : null
   const canCompare = s.views.includes('trend') || s.views.includes('makeup')
 
   /* ---------------- the body, its sentence, its table, its summary ---------------- */
@@ -115,11 +116,11 @@ export function DatasetChart({
 
   if (view === 'ranking' || view === 'spread') {
     const have = s.values.length
-    if (!s.rows.length || have === 0) empty = `No ${LEVEL_PLURAL[s.level]} have a value for ${label}${s.period ? ` in ${periodLabel(s.period)}` : ''}.`
+    if (!s.rows.length || have === 0) empty = s.period ? t('chart.empty.rankingPeriod', { level: lvlPlural, label, period: periodTxt }) : t('chart.empty.ranking', { level: lvlPlural, label })
     sentence = rankingReadout(s.rows, f, label, s.level, s.national, s.period ?? '')
-    summary = `${label} by ${lvlName}, ${s.period ? periodLabel(s.period) : ''}. ${sentence}`
-    tableHead = ['Rank', capitalise(lvlName), 'Code', `${label} (${f.unit})`]
-    tableRows = s.sorted.slice(0, 2000).map((r, i) => [r.value === null ? '' : i + 1, r.name, r.pcode, r.value === null ? 'no data' : f.full(r.value)])
+    summary = s.period ? t('chart.summary.ranking', { label, level: lvlName, period: periodTxt, sentence }) : t('chart.summary.rankingNoPeriod', { label, level: lvlName, sentence })
+    tableHead = [t('chart.table.rank'), capitalise(lvlName), t('chart.table.code'), t('chart.table.valueUnit', { label, unit: f.unit })]
+    tableRows = s.sorted.slice(0, 2000).map((r, i) => [r.value === null ? '' : fmtInt(i + 1), r.name, r.pcode, r.value === null ? noData : f.full(r.value)])
     if (!empty && view === 'ranking')
       body = (
         <RankBars
@@ -134,27 +135,27 @@ export function DatasetChart({
           unit={f.unit}
         />
       )
-    const hint = canCompare && view === 'ranking' ? `Click a bar to compare units in the ${[s.views.includes('trend') && 'Trend', s.views.includes('makeup') && 'Makeup'].filter(Boolean).join(' and ')} view.` : ''
+    const hint = canCompare && view === 'ranking' ? t('chart.rankHint', { views: fmtList([s.views.includes('trend') && t('chart.view.trend'), s.views.includes('makeup') && t('chart.view.makeup')].filter((x): x is string => !!x)) }) : ''
     if (hint && body) body = <>{body}<p className="mt-2 text-[12px] text-ink3">{hint}</p></>
     if (!empty && view === 'spread' && s.median !== null)
       body = (
-        <Distribution values={s.values} median={s.median} reference={reference} fmt={f.short} color={col.base} unit={f.unit} noun={LEVEL_PLURAL[s.level]} ariaLabel={`Spread of ${label} across ${s.values.length} ${LEVEL_PLURAL[s.level]}: lowest ${f.short(Math.min(...s.values))}, median ${f.short(s.median)}, highest ${f.short(Math.max(...s.values))}`} />
+        <Distribution values={s.values} median={s.median} reference={reference} fmt={f.short} color={col.base} unit={f.unit} noun={lvlPlural} ariaLabel={t('chart.summary.spread', { label, count: s.values.length, level: lvlPlural, min: f.short(Math.min(...s.values)), median: f.short(s.median), max: f.short(Math.max(...s.values)) })} />
       )
   } else if (view === 'number') {
     const v = s.rows[0]?.value ?? null
-    if (v === null) empty = `There is no national value for ${label}${s.period ? ` in ${periodLabel(s.period)}` : ''}.`
+    if (v === null) empty = s.period ? t('chart.empty.numberPeriod', { label, period: periodTxt }) : t('chart.empty.number', { label })
     else {
-      sentence = `${label} for Sri Lanka${s.period ? `, ${periodLabel(s.period)}` : ''}: ${f.say(v)}.`
+      sentence = s.period ? t('chart.number.sentencePeriod', { label, period: periodTxt, value: f.say(v) }) : t('chart.number.sentence', { label, value: f.say(v) })
       summary = sentence
-      tableHead = ['Period', `${label} (${f.unit})`]
-      tableRows = [[s.period ? periodLabel(s.period) : '', f.full(v)]]
+      tableHead = [t('chart.table.period'), t('chart.table.valueUnit', { label, unit: f.unit })]
+      tableRows = [[periodTxt, f.full(v)]]
       body = (
         <div className="py-6">
           <p className="t-num text-[clamp(2.4rem,8vw,4rem)] leading-none font-semibold tracking-[-0.04em] text-ink">{f.short(v)}</p>
           <p className="mt-2 text-[14px] text-ink2">
-            {f.unit !== 'percent' && `${f.unit}, `}Sri Lanka{s.period ? `, ${periodLabel(s.period)}` : ''}
+            {[f.isPct ? '' : f.unit, t('chart.sriLanka'), periodTxt].filter(Boolean).join(', ')}
           </p>
-          {s.periods.length > 1 && <p className="mt-1 text-[12.5px] text-ink3">{s.periods.length} periods are available; pick another above.</p>}
+          {s.periods.length > 1 && <p className="mt-1 text-[12.5px] text-ink3">{t('chart.number.periods', { count: s.periods.length, n: fmtInt(s.periods.length) })}</p>}
         </div>
       )
     }
@@ -171,16 +172,16 @@ export function DatasetChart({
         points: own(axis, sr.byPeriod).map((p) => ({ t: periodDate(p) ?? new Date(0), period: p, y: sr.byPeriod.get(p)?.value ?? null })),
       }
     })
-    if (!lines.length || axis.length < 2 || lines.every((l) => l.points.length === 0)) empty = `There are no values over time for ${label} with this selection.`
+    if (!lines.length || axis.length < 2 || lines.every((l) => l.points.length === 0)) empty = t('chart.empty.trend', { label })
     else {
       const first = series[0]
       sentence = [trendReadout(first.name, own(axis, first.byPeriod).map((p) => ({ period: p, value: first.byPeriod.get(p)?.value ?? null })), f, label)]
         .concat(series.slice(1, 2).map((x) => trendReadout(x.name, own(axis, x.byPeriod).map((p) => ({ period: p, value: x.byPeriod.get(p)?.value ?? null })), f, label)))
         .filter(Boolean)
         .join(' ')
-      summary = `${label} over time, ${periodLabel(axis[0])} to ${periodLabel(axis[axis.length - 1])}, for ${series.map((x) => x.name).join(', ')}. ${sentence}`
-      tableHead = ['Period', ...lines.map((l) => l.label)]
-      const rows = [...axis].reverse().map((p) => [periodLabel(p), ...series.map((x) => { const v = x.byPeriod.get(p)?.value; return v === null || v === undefined ? 'no data' : f.full(v) })])
+      summary = t('chart.summary.trend', { label, from: periodLabel(axis[0]), to: periodLabel(axis[axis.length - 1]), names: fmtList(series.map((x) => x.name)), sentence })
+      tableHead = [t('chart.table.period'), ...lines.map((l) => l.label)]
+      const rows = [...axis].reverse().map((p) => [periodLabel(p), ...series.map((x) => { const v = x.byPeriod.get(p)?.value; return v === null || v === undefined ? noData : f.full(v) })])
       tableRows = rows.slice(0, 600)
       body = (
         <>
@@ -189,13 +190,13 @@ export function DatasetChart({
           {s.level > 0 && (
             <div className="mt-3 flex flex-wrap items-center gap-2">
               {s.selected.map((id, i) => (
-                <button key={id} type="button" onClick={() => s.toggle(id)} className="pressable inline-flex min-h-8 items-center gap-1.5 rounded-full border border-line2 bg-bg3 px-2.5 text-[12.5px] text-ink max-md:min-h-10" aria-label={`Remove ${s.names.get(id) ?? id} from the chart`}>
+                <button key={id} type="button" onClick={() => s.toggle(id)} className="pressable inline-flex min-h-8 items-center gap-1.5 rounded-full border border-line2 bg-bg3 px-2.5 text-[12.5px] text-ink max-md:min-h-10" aria-label={t('chart.trendUi.remove', { name: s.names.get(id) ?? id })}>
                   <span className="size-2 rounded-full" style={{ background: col.compare[i % col.compare.length] }} />
                   {s.names.get(id) ?? id}
                   <X className="size-3 text-ink3" />
                 </button>
               ))}
-              <span className="text-[12px] text-ink3">{s.selected.length === 0 ? `Pick up to ${MAX_COMPARE} ${LEVEL_PLURAL[s.level]} to compare from the ranking.` : s.selected.length >= MAX_COMPARE ? `Up to ${MAX_COMPARE} units at once.` : ''}</span>
+              <span className="text-[12px] text-ink3">{s.selected.length === 0 ? t('chart.trendUi.pickUnits', { max: MAX_COMPARE, level: lvlPlural }) : s.selected.length >= MAX_COMPARE ? t('chart.trendUi.maxUnits', { max: MAX_COMPARE }) : ''}</span>
             </div>
           )}
         </>
@@ -203,20 +204,30 @@ export function DatasetChart({
     }
   } else if (view === 'makeup') {
     const sd = s.splitDim ?? ''
+    const dimName = dimLabel(sd).toLowerCase()
     const mk = s.makeup
     const sums = mk[0]?.segments.some((x) => x.value !== null)
     const additive = ind.measure_type !== 'share' || mk.every((m) => m.total > 95 && m.total < 105)
-    if (!mk.length || !sums) empty = `No ${humanise(sd).toLowerCase()} breakdown is available for ${label}${s.period ? ` in ${periodLabel(s.period)}` : ''} here.`
-    else if (!additive) empty = `The shares of ${label} by ${humanise(sd).toLowerCase()} do not add up to a whole, so they are not stacked. See the table.`
+    if (!mk.length || !sums) empty = s.period ? t('chart.empty.makeupPeriod', { dim: dimName, label, period: periodTxt }) : t('chart.empty.makeup', { dim: dimName, label })
+    else if (!additive) empty = t('chart.empty.notAdditive', { label, dim: dimName })
     const cats = mk[0]?.segments.map((x) => x.id) ?? []
     const colorOf = (id: string) => col.compare[cats.indexOf(id) % col.compare.length]
-    tableHead = [humanise(sd), ...mk.map((m) => m.name)]
-    tableRows = cats.map((c) => [valueLabel(c), ...mk.map((m) => { const v = m.segments.find((x) => x.id === c)?.value; return v === null || v === undefined ? 'no data' : `${f.full(v)}${m.total > 0 && v !== null ? ` (${((v / m.total) * 100).toFixed(1)}%)` : ''}` })])
+    tableHead = [dimLabel(sd), ...mk.map((m) => m.name)]
+    tableRows = cats.map((c) => [valueLabel(c), ...mk.map((m) => { const v = m.segments.find((x) => x.id === c)?.value; return v === null || v === undefined ? noData : `${f.full(v)}${m.total > 0 && v !== null ? ` (${fmtPct((v / m.total) * 100, 1)})` : ''}` })])
     if (mk[0]) {
       const top = [...mk[0].segments].filter((x) => x.value !== null).sort((a, b) => (b.value as number) - (a.value as number))
       if (top.length >= 2 && mk[0].total > 0)
-        sentence = `In ${mk[0].name}${s.period ? ` (${periodLabel(s.period)})` : ''}, ${valueLabel(top[0].label)} is the largest ${humanise(sd).toLowerCase()} group at ${(((top[0].value as number) / mk[0].total) * 100).toFixed(0)}% (${f.say(top[0].value as number)}), followed by ${valueLabel(top[1].label)} at ${(((top[1].value as number) / mk[0].total) * 100).toFixed(0)}%.`
-      summary = `${label} by ${humanise(sd).toLowerCase()}. ${sentence}`
+        sentence = t(s.period ? 'chart.makeupUi.sentencePeriod' : 'chart.makeupUi.sentence', {
+          name: mk[0].name,
+          period: periodTxt,
+          top: valueLabel(top[0].label),
+          dim: dimName,
+          topPct: fmtPct(((top[0].value as number) / mk[0].total) * 100, 0),
+          value: f.say(top[0].value as number),
+          second: valueLabel(top[1].label),
+          secondPct: fmtPct(((top[1].value as number) / mk[0].total) * 100, 0),
+        })
+      summary = t('chart.summary.makeup', { label, dim: dimName, sentence })
     }
     if (!empty)
       body = (
@@ -226,7 +237,7 @@ export function DatasetChart({
               <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-x-3 text-[13px]">
                 <span className="font-medium text-ink">{m.name}</span>
                 <span className="t-num text-ink3">
-                  total {f.short(m.total)}
+                  {t('chart.makeupUi.total', { value: f.short(m.total) })}
                 </span>
               </div>
               <StackBar
@@ -234,13 +245,13 @@ export function DatasetChart({
                 axisLabel={null}
                 showLabels={i === 0}
                 labelMin={9}
-                ariaLabel={`${m.name}: ${m.segments.map((x) => `${valueLabel(x.label)} ${x.value === null ? 'no data' : m.total ? ((x.value / m.total) * 100).toFixed(1) + '%' : ''}`).join(', ')}`}
+                ariaLabel={t('chart.summary.makeupBar', { name: m.name, segments: m.segments.map((x) => `${valueLabel(x.label)} ${x.value === null ? noData : m.total ? fmtPct((x.value / m.total) * 100, 1) : ''}`).join(', ') })}
               />
             </div>
           ))}
           <Legend items={cats.map((c) => ({ label: valueLabel(c), color: colorOf(c) }))} />
-          {mk[0].segments.some((x) => x.value === null) && <p className="text-[12px] text-ink3">A group with no value is left out of the bar, not counted as zero.</p>}
-          {s.level > 0 && <p className="text-[12px] text-ink3">{s.selected.length ? '' : 'Pick units in the ranking to compare their makeup.'}</p>}
+          {mk[0].segments.some((x) => x.value === null) && <p className="text-[12px] text-ink3">{t('chart.makeupUi.gapNote')}</p>}
+          {s.level > 0 && <p className="text-[12px] text-ink3">{s.selected.length ? '' : t('chart.makeupUi.pickUnits')}</p>}
         </div>
       )
   }
@@ -249,7 +260,7 @@ export function DatasetChart({
   const shownDims = ind.dims.filter((d) => (s.dimValues[d]?.length ?? 0) > 1 && !(view === 'makeup' && d === s.splitDim))
   const periodOpts = [...s.periods].reverse().slice(0, 400).map((p) => ({ value: p, label: periodLabel(p) }))
   const showPeriod = s.periods.length > 1 && view !== 'trend'
-  const caption = `${label} by ${lvlName}: the numbers behind the chart`
+  const caption = t('chart.table.caption', { label, level: lvlName })
   const marker = s.basis && s.basis !== 'reported' ? s.basis : null
   const m = s.meta
   const publishers = [...new Set((m?.sources ?? []).map((x) => x.publisher))]
@@ -258,37 +269,37 @@ export function DatasetChart({
     <div className={cn('surface overflow-hidden', className)} data-dataset-chart>
       <div className="space-y-3 border-b border-line p-4 sm:p-5">
         {s.indicators.length > 1 && (
-          <Field label="Indicator">
-            <Picker value={ind.id} onChange={s.setIndicator} label="Indicator" options={s.indicators.map((i) => ({ value: i.id, label: i.label }))} className="w-full" />
+          <Field label={t('chart.field.indicator')}>
+            <Picker value={ind.id} onChange={s.setIndicator} label={t('chart.field.indicator')} options={s.indicators.map((i) => ({ value: i.id, label: i.label }))} className="w-full" />
           </Field>
         )}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.4fr)_repeat(2,minmax(0,1fr))]">
           {s.levels.length > 1 && (
-            <Field label="Show by" className={s.levels.length > 3 ? 'sm:col-span-2 lg:col-span-1' : ''}>
-              <Seg value={String(s.level)} onChange={(v) => s.setLevel(Number(v))} label="Admin level" className="max-md:h-12" options={s.levels.map((l) => ({ value: String(l), label: LEVEL_SHORT[l] }))} />
+            <Field label={t('chart.field.showBy')} className={s.levels.length > 3 ? 'sm:col-span-2 lg:col-span-1' : ''}>
+              <Seg value={String(s.level)} onChange={(v) => s.setLevel(Number(v))} label={t('chart.field.adminLevel')} className="max-md:h-12" options={s.levels.map((l) => ({ value: String(l), label: levelShort(l) }))} />
             </Field>
           )}
           {shownDims.map((d) => (
-            <Field key={d} label={humanise(d)}>
-              <Picker value={s.dims[d]} onChange={(v) => s.setDim(d, v)} label={humanise(d)} options={(s.dimValues[d] ?? []).map((v) => ({ value: v, label: valueLabel(v) }))} className="w-full" />
+            <Field key={d} label={dimLabel(d)}>
+              <Picker value={s.dims[d]} onChange={(v) => s.setDim(d, v)} label={dimLabel(d)} options={(s.dimValues[d] ?? []).map((v) => ({ value: v, label: valueLabel(v) }))} className="w-full" />
             </Field>
           ))}
           {showPeriod && (
-            <Field label="Period">
-              <Picker value={s.period} onChange={s.setPeriod} label="Period" options={periodOpts} className="w-full" />
+            <Field label={t('chart.field.period')}>
+              <Picker value={s.period} onChange={s.setPeriod} label={t('chart.field.period')} options={periodOpts} className="w-full" />
             </Field>
           )}
           {view === 'makeup' && s.splitCandidates.length > 1 && (
-            <Field label="Split by">
-              <Picker value={s.splitDim} onChange={s.setSplit} label="Split by" options={s.splitCandidates.map((d) => ({ value: d, label: humanise(d) }))} className="w-full" />
+            <Field label={t('chart.field.splitBy')}>
+              <Picker value={s.splitDim} onChange={s.setSplit} label={t('chart.field.splitBy')} options={s.splitCandidates.map((d) => ({ value: d, label: dimLabel(d) }))} className="w-full" />
             </Field>
           )}
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
           {s.views.length > 1 ? (
-            <Seg value={view ?? 'ranking'} onChange={(v) => s.setView(v as ChartView)} label="Kind of chart" className="w-full max-md:h-12 sm:w-auto sm:min-w-[320px]" options={s.views.map((v) => ({ value: v, label: VIEW_LABEL[v], hint: undefined }))} />
+            <Seg value={view ?? 'ranking'} onChange={(v) => s.setView(v as ChartView)} label={t('chart.field.kind')} className="w-full max-md:h-12 sm:w-auto sm:min-w-[320px]" options={s.views.map((v) => ({ value: v, label: td(`chart.view.${v}`), hint: undefined }))} />
           ) : (
-            <span className="t-label">{view ? VIEW_HINT[view] : ''}</span>
+            <span className="t-label">{view ? td(`chart.viewHint.${view}`) : ''}</span>
           )}
           <ViewToggle value={table} onChange={setTable} label={label} />
         </div>
@@ -302,13 +313,13 @@ export function DatasetChart({
         )}
         <div className={cn('transition-opacity duration-150', s.fetching && 'opacity-60')}>
           {s.error ? (
-            <Message icon={<CircleAlert className="size-5 text-bad" />} title="These values could not be loaded" action={<button type="button" onClick={() => window.location.reload()} className="pressable inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-line2 px-3 text-[13px] text-ink hover:bg-bg3 max-md:min-h-10"><RotateCcw className="size-3.5" />Try again</button>}>
-              {s.error instanceof Error ? s.error.message : 'The API did not answer.'}
+            <Message icon={<CircleAlert className="size-5 text-bad" />} title={t('chart.error.title')} action={<button type="button" onClick={() => window.location.reload()} className="pressable inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-line2 px-3 text-[13px] text-ink hover:bg-bg3 max-md:min-h-10"><RotateCcw className="size-3.5" />{t('chart.error.retry')}</button>}>
+              {s.error instanceof Error ? s.error.message : t('chart.error.noAnswer')}
             </Message>
           ) : s.loading && !body && !empty ? (
             <Skeleton />
           ) : empty ? (
-            <Message icon={<CircleAlert className="size-5 text-ink3" />} title="Nothing to draw here">
+            <Message icon={<CircleAlert className="size-5 text-ink3" />} title={t('chart.empty.title')}>
               {empty}
             </Message>
           ) : table === 'table' ? (
@@ -319,33 +330,36 @@ export function DatasetChart({
             </div>
           )}
         </div>
-        {table === 'table' && tableRows.length >= 600 && <p className="mt-2 text-[12px] text-ink3">The first {tableRows.length.toLocaleString('en')} rows. The full series is in the download.</p>}
+        {table === 'table' && tableRows.length >= 600 && <p className="mt-2 text-[12px] text-ink3">{t('chart.table.truncated', { n: fmtInt(tableRows.length) })}</p>}
       </div>
 
       <footer className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 border-t border-line bg-bg3/45 px-4 py-3 sm:px-5">
         <div className="min-w-0 space-y-1.5">
           <p className="t-label leading-relaxed break-words">
-            Source: {publishers.join('; ') || 'see below'}
-            {m?.current && (
-              <>
-                {' · '}dataset version {m.current.dsv}
-                {m.current.vintage ? ` (${m.current.vintage})` : ''}
-              </>
-            )}
-            {s.dataVersion && <> · release {s.dataVersion}</>}
+            {[
+              t('chart.footer.source', { publishers: publishers.join('; ') || t('chart.footer.sourceNone') }),
+              m?.current ? (m.current.vintage ? t('chart.footer.versionVintage', { dsv: m.current.dsv, vintage: m.current.vintage }) : t('chart.footer.version', { dsv: m.current.dsv })) : '',
+              s.dataVersion ? t('chart.footer.release', { version: s.dataVersion }) : '',
+            ]
+              .filter(Boolean)
+              .join(' · ')}
           </p>
           <div className="flex flex-wrap items-center gap-1.5">
             {sample && <SampleMark />}
-            {marker && <Badge variant="warn" title="This figure was not reported by the publisher as it stands">{marker === 'estimated' ? 'estimated' : marker}</Badge>}
-            {s.provisional && <Badge variant="warn">provisional</Badge>}
-            {ind.class === 'derived' && <Badge variant="neutral">derived by Lanka Data Layer</Badge>}
-            {ind.class === 'third_party' && <Badge variant="outline">third-party data</Badge>}
+            {marker && (
+              <Badge variant="warn" title={t('chart.footer.basisTitle')}>
+                {/^[a-z_]+$/.test(marker) ? td(`chart.basis.${marker}`, { defaultValue: marker }) : marker}
+              </Badge>
+            )}
+            {s.provisional && <Badge variant="warn">{t('chart.footer.provisional')}</Badge>}
+            {ind.class === 'derived' && <Badge variant="neutral">{t('chart.footer.derived')}</Badge>}
+            {ind.class === 'third_party' && <Badge variant="outline">{t('chart.footer.thirdParty')}</Badge>}
             <span className="t-label">{ind.id}</span>
           </div>
         </div>
         {mapHref && (
           <a href={mapHref} target="_blank" rel="noopener" className="group pressable inline-flex min-h-9 items-center gap-1 text-[13px] font-medium text-brand-ink max-md:min-h-10">
-            <span className="link-draw">Open on the map</span>
+            <span className="link-draw">{t('chart.footer.openMap')}</span>
             <ArrowUpRight className="size-3.5" />
           </a>
         )}

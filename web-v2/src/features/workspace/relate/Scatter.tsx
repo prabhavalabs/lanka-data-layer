@@ -2,7 +2,9 @@
 // Above a few hundred units the marks become hexagonal bins of count: position is still read exactly,
 // overplotting is not.
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import type { RelateData } from '@/api/workspace'
+import { fmtInt } from '@/lib/format'
 import { rampAt, rampStops, rgbToHex } from '@/lib/palettes'
 import type { Theme } from '@/lib/hooks'
 import { olsBand } from '@/lib/stats'
@@ -20,6 +22,7 @@ function niceStep(span: number, target: number) {
 }
 
 export function Scatter({ data, mode, colors, scheme, hoverCode, onHover }: { data: RelateData; mode: 'points' | 'hexbin'; colors: string[]; scheme: Theme; hoverCode: string | null; onHover: (code: string | null) => void }) {
+  const { t } = useTranslation('inspector')
   // density is a magnitude: one hue, light to dark (mirrored on a dark panel)
   const density = useMemo(() => rampStops('ldl.seq.violet', scheme), [scheme])
   const wrap = useRef<HTMLDivElement>(null)
@@ -120,7 +123,7 @@ export function Scatter({ data, mode, colors, scheme, hoverCode, onHover }: { da
 
   return (
     <div ref={wrap} className="relative">
-      <svg width={W} height={H} className="ws-chart block touch-none select-none" role="img" aria-label={`Scatter of ${y.label} against ${x.label} for ${table.codes.length} units, with a fitted line`} onPointerMove={onMove} onPointerLeave={leave}>
+      <svg width={W} height={H} className="ws-chart block touch-none select-none" role="img" aria-label={t('scatter.aria', { y: y.label, x: x.label, n: fmtInt(table.codes.length) })} onPointerMove={onMove} onPointerLeave={leave}>
         {model.yt.map((v) => (
           <g key={v}>
             <line x1={M.l} x2={W - M.r} y1={model.py(v)} y2={model.py(v)} stroke="var(--chart-grid)" />
@@ -161,7 +164,7 @@ export function Scatter({ data, mode, colors, scheme, hoverCode, onHover }: { da
         <div className="absolute top-0 right-3 flex items-center gap-1.5 font-mono text-[10px] text-ink3" aria-hidden>
           1
           <span className="h-1.5 w-12 rounded-full" style={{ background: `linear-gradient(to right, ${density.slice(1).join(', ')})` }} />
-          {model.maxN} units
+          {t('scatter.maxUnits', { n: fmtInt(model.maxN) })}
         </div>
       )}
       {mark && (

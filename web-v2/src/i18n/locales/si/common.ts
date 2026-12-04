@@ -1,0 +1,43 @@
+import type { Namespace } from '../../types'
+
+const common: Namespace<'common'> = {
+  close: 'වසන්න',
+  back: 'ආපසු',
+  next: 'ඊළඟ',
+  previous: 'පෙර',
+  loading: 'පූරණය වෙමින්…',
+  retry: 'නැවත උත්සාහ කරන්න',
+  search: 'සොයන්න',
+  clear: 'මකන්න',
+  copy: 'පිටපත් කරන්න',
+  copied: 'පිටපත් කළා',
+  download: 'බාගන්න',
+  share: 'බෙදාගන්න',
+  more: 'තවත්',
+  less: 'අඩුවෙන්',
+  all: 'සියල්ල',
+  none: 'කිසිවක් නැත',
+  yes: 'ඔව්',
+  no: 'නැත',
+  unknown: 'නොදනී',
+  opensInNewTab: '(නව ටැබයක විවෘත වේ)',
+  language: {
+    label: 'භාෂාව',
+    switchTo: 'භාෂාව වෙනස් කරන්න',
+    machineTranslated: 'යන්ත්‍ර පරිවර්තනයකි; නිවැරදි කිරීම් සාදරයෙන් පිළිගනිමු.',
+    reportTranslation: 'පරිවර්තනයක් වාර්තා කරන්න',
+    englishOnly: 'ඉංග්‍රීසියෙන් පෙන්වයි: මෙම පෙළට සිංහල හෝ දෙමළ පරිවර්තනයක් තවම නැත.',
+    englishOnlyShort: 'EN',
+    englishPrevails: 'පරිවර්තනය සහ ඉංග්‍රීසි පිටපත අතර වෙනසක් ඇත්නම්, ඉංග්‍රීසි පිටපත බලපවත්වයි.',
+    helpTranslate: 'පරිවර්තනයට උදව් වන්න',
+    current: 'භාෂාව: {{name}}. භාෂාව වෙනස් කරන්න',
+    changedTo: 'භාෂාව {{name}} ලෙස වෙනස් විය',
+    translationNote: 'මෙම පරිවර්තනයේ වැරැද්දක් තිබේද? අපට දන්වන්න.',
+    publicForm: 'මෙය GitHub හි පොදු ආකෘතියක් විවෘත කරයි. පෞද්ගලික තොරතුරු ඇතුළත් නොකරන්න.',
+    untranslatedNote: 'නම් ඉංග්‍රීසි ගැසට් පත්‍රයේ මුද්‍රිත ආකාරයට දැක්වේ.',
+  },
+  theme: { toLight: 'ලා තේමාවට මාරු වන්න', toDark: 'අඳුරු තේමාවට මාරු වන්න' },
+  error: { generic: 'යම් දෙයක් වැරදී ගියා.', notFound: 'සොයාගත නොහැකිය.' },
+}
+
+export default common

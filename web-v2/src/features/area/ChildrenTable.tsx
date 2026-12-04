@@ -1,42 +1,65 @@
 import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
+import { Trans, useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
-import type { AreaProfile, ChildRow } from '@/api/types'
+import type { AreaProfile, ChildRow, Trilingual } from '@/api/types'
 import { Sparkline } from '@/components/charts/Sparkline'
 import { isSample } from '@/api/types'
 import { Eyebrow, PcodePlate, Reveal, SampleMark } from '@/components/common/bits'
+import { intlLocale, useLang, type Lang } from '@/i18n'
+import { L, pickLocalized, useLocalizedText } from '@/i18n/localized'
 import { fmt1, fmtInt, fmtSigned } from '@/lib/format'
 import { useTheme } from '@/lib/hooks'
 import { ramp } from '@/lib/palettes'
 import { cn } from '@/lib/utils'
-import { CHILD_LEVEL } from './AreaHeader'
+import { CHILD_KEYS } from './AreaHeader'
+import { unitLabel } from './labels'
 
 type Key = 'name' | 'population' | 'density' | 'change' | 'hospitalMin'
-const COLS: { key: Key; label: string; unit?: string; num: boolean }[] = [
-  { key: 'name', label: 'Name', num: false },
-  { key: 'population', label: 'Population', unit: '2024', num: true },
-  { key: 'density', label: 'Density', unit: 'per km²', num: true },
-  { key: 'change', label: 'Change', unit: '2012–24', num: true },
-  { key: 'hospitalMin', label: 'Hospital', unit: 'min', num: true },
+const COLS: { key: Key; label: 'colName' | 'colPopulation' | 'colDensity' | 'colChange' | 'colHospital'; unit?: string; num: boolean }[] = [
+  { key: 'name', label: 'colName', num: false },
+  { key: 'population', label: 'colPopulation', unit: '2024', num: true },
+  { key: 'density', label: 'colDensity', unit: 'per km²', num: true },
+  { key: 'change', label: 'colChange', unit: '2012–24', num: true },
+  { key: 'hospitalMin', label: 'colHospital', unit: 'min', num: true },
 ]
+
+/** The unit's name in the two languages the reader is not using, quietly under the main name. */
+function OtherNames({ name, lang }: { name: Trilingual; lang: Lang }) {
+  const items = (['en', 'si', 'ta'] as const).filter((c) => c !== lang && name[c])
+  if (!items.length) return null
+  return (
+    <div className="truncate text-[11.5px] text-ink3">
+      {items.map((c, i) => (
+        <Fragment key={c}>
+          {i > 0 && ' · '}
+          <span lang={c}>{name[c]}</span>
+        </Fragment>
+      ))}
+    </div>
+  )
+}
 
 export function ChildrenTable({ profile }: { profile: AreaProfile }) {
   const [theme] = useTheme()
+  const { t } = useTranslation('area')
+  const lang = useLang()
+  const text = useLocalizedText()
   const { area, children } = profile
   const [sort, setSort] = useState<{ key: Key; dir: 1 | -1 }>({ key: 'population', dir: -1 })
   const rows = useMemo(() => {
-    const get = (r: ChildRow) => (sort.key === 'name' ? r.name.en : r[sort.key])
+    const get = (r: ChildRow) => (sort.key === 'name' ? pickLocalized(r.name, lang).text : r[sort.key])
     return [...children].sort((a, b) => {
       const x = get(a)
       const y = get(b)
-      return (typeof x === 'string' ? x.localeCompare(y as string) : x - (y as number)) * sort.dir
+      return (typeof x === 'string' ? x.localeCompare(y as string, intlLocale(lang)) : x - (y as number)) * sort.dir
     })
-  }, [children, sort])
+  }, [children, sort, lang])
   const maxDensity = Math.max(...children.map((c) => c.density))
   const navigable = area.level < 2 || !!profile.real
   // change, hospital time and trend have no live source yet; population and density are live unless the child level lacks them
   const sampleCol = (key: string) => (key === 'change' || key === 'hospitalMin' ? isSample(profile.sample, 'children') : key === 'population' || key === 'density' ? isSample(profile.sample, 'children.values') : false)
-  const kind = CHILD_LEVEL[area.level]
+  const kind = t(`plural.${CHILD_KEYS[area.level]}`)
   const fill = ramp('people', theme)[3]
 
   return (
@@ -44,17 +67,17 @@ export function ChildrenTable({ profile }: { profile: AreaProfile }) {
       <Reveal>
         <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-2">
           <div>
-            <Eyebrow n="06">Sub-units</Eyebrow>
+            <Eyebrow n="06">{t('nav.subunits')}</Eyebrow>
             <h2 id="sub-units-title" className="t-h3 mt-3">
-              {children.length} {kind.startsWith('DS') ? kind : kind.toLowerCase()} in {area.name.en}
+              <Trans t={t} i18nKey="children.heading" values={{ n: fmtInt(children.length), kind }} components={{ 1: <L v={area.name} /> }} />
             </h2>
           </div>
-          <p className="t-label">{navigable ? 'Select a name to open its profile' : 'DS division profiles are not published yet'}</p>
+          <p className="t-label">{navigable ? t('children.openHint') : t('children.noProfiles')}</p>
         </div>
         <div className="surface scroll-thin mt-5 max-h-[620px] overflow-auto shadow-[var(--shadow-sm)]">
           <table className="w-full min-w-[760px] border-collapse text-[13.5px]">
             <caption className="sr-only">
-              {kind} of {area.name.en} with population, density, change and hospital access. Column headers sort the table.
+              {t('children.caption', { kind, name: text(area.name) })}
             </caption>
             <thead>
               <tr>
@@ -74,8 +97,8 @@ export function ChildrenTable({ profile }: { profile: AreaProfile }) {
                         className={cn('flex h-11 w-full items-center gap-1.5 px-4 text-[12px] whitespace-nowrap hover:text-ink', c.num && 'justify-end', on ? 'text-ink' : 'text-ink2')}
                       >
                         <span>
-                          {c.label}
-                          {c.unit && <span className="ml-1.5 font-normal text-ink3">{c.unit}</span>}
+                          {t(`children.${c.label}`)}
+                          {c.unit && <span className="ml-1.5 font-normal text-ink3">{unitLabel(t, c.unit)}</span>}
                         </span>
                         {sampleCol(c.key) && <SampleMark />}
                         <Icon className={cn('size-3 shrink-0', on ? 'text-ink' : 'text-ink3')} aria-hidden />
@@ -84,7 +107,7 @@ export function ChildrenTable({ profile }: { profile: AreaProfile }) {
                   )
                 })}
                 <th scope="col" className="sticky top-0 z-10 border-b border-line2 bg-bg3 px-4 text-right text-[12px] font-medium whitespace-nowrap text-ink2">
-                  Trend <span className="ml-1 font-normal text-ink3">2012–24</span>
+                  {t('children.colTrend')} <span className="ml-1 font-normal text-ink3">2012–24</span>
                   {isSample(profile.sample, 'children') && <SampleMark className="ml-1.5" />}
                 </th>
               </tr>
@@ -98,22 +121,14 @@ export function ChildrenTable({ profile }: { profile: AreaProfile }) {
                       <div className="min-w-0">
                         {navigable ? (
                           <Link to={`/area/${r.pcode}`} className="link-draw font-medium text-ink hover:text-brand-ink">
-                            {r.name.en}
+                            <L v={r.name} marker={false} />
                           </Link>
                         ) : (
-                          <span className="font-medium text-ink">{r.name.en}</span>
+                          <span className="font-medium text-ink">
+                            <L v={r.name} marker={false} />
+                          </span>
                         )}
-                        {r.name.si && (
-                          <div className="truncate text-[11.5px] text-ink3">
-                            <span lang="si">{r.name.si}</span>
-                            {r.name.ta && (
-                              <>
-                                {' · '}
-                                <span lang="ta">{r.name.ta}</span>
-                              </>
-                            )}
-                          </div>
-                        )}
+                        <OtherNames name={r.name} lang={lang} />
                       </div>
                     </div>
                   </th>

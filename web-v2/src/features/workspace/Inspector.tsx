@@ -3,12 +3,15 @@
 import { ChartScatter, Plus, TriangleAlert, Ungroup, X } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
+import { Trans, useTranslation } from 'react-i18next'
 import { adminLevelsQuery, featureMeta, gridMeta, INDICATOR_META, indicatorMeta, LEVELS, type FieldMeta, type LayerData } from '@/api/workspace'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
+import { i18n } from '@/i18n'
+import { fmtInt, fmtNum } from '@/lib/format'
 import type { Theme } from '@/lib/hooks'
 import { allLayers, clausesOf, DASH, dashKind, filterOf, isGroup, LAYER_TYPE_LABEL, resolvePeriod, type Clause, type FieldBinding, type Group, type Layer, type PeriodRef, type Source, type Stroke, type Style } from '@/lib/map-spec'
 import { BIVARIATE, bivariateColors } from '@/lib/palettes'
@@ -19,44 +22,52 @@ import { bivariateBreaks, columnAt, columnsOf, DEFAULT_FILL, filterFields, isBin
 import { gridSample } from './engine/raster'
 import { fmt, unitSuffix } from './format'
 import { Field, NumberSlider, Picker, RampPicker, Section, Seg, TonePicker, useLive } from './inspector/controls'
+import { levelPlural } from './inspector/levels'
 import { ScaleEditor } from './inspector/ScaleEditor'
 import { LayerThumb } from './LayerThumb'
 import { actions, useDoc, useNode, useWs } from './store'
 import { drawnFrom, useMapZoom, zoomLabel } from './zoom'
 
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
-const CLASS_NOTE: Record<string, { label: string; variant: 'neutral' | 'warn' | 'outline'; note: string }> = {
-  official: { label: 'Published', variant: 'outline', note: 'Values as published by the source' },
-  estimated: { label: 'Estimate', variant: 'neutral', note: 'Modelled or derived, not counted' },
-  synthetic: { label: 'Synthetic', variant: 'warn', note: 'Generated for demonstration; not real observations' },
+const CLASS_VARIANT = { official: 'outline', estimated: 'neutral', synthetic: 'warn' } as const
+/** What kind of values a source carries: published, estimated or synthetic. */
+function ClassBadge({ cls }: { cls: string }) {
+  const { t } = useTranslation('inspector')
+  const c = (cls in CLASS_VARIANT ? cls : 'official') as keyof typeof CLASS_VARIANT
+  return (
+    <Badge variant={CLASS_VARIANT[c]} title={t(`class.${c}.note`)}>
+      {t(`class.${c}.label`)}
+    </Badge>
+  )
 }
 
 /* ---------------- what the layer reads ---------------- */
 function PeriodField({ layer, source, periods }: { layer: Layer; source: Extract<Source, { period: PeriodRef }>; periods: string[] }) {
+  const { t } = useTranslation('inspector')
   const time = useWs((s) => s.doc!.time)
-  if (periods.length < 2) return <Field label="Period">{<span className="t-num font-mono text-[12px] text-ink2">{periods[0] ?? 'latest'}</span>}</Field>
+  if (periods.length < 2) return <Field label={t('period.label')}>{<span className="t-num font-mono text-[12px] text-ink2">{periods[0] ?? t('period.latest')}</span>}</Field>
   const bound = typeof source.period === 'object'
   const current = resolvePeriod(source.period, time, periods)
   const set = (period: PeriodRef) => {
     if (typeof period === 'object' && !time) actions.setTime({ cursor: current, range: [periods[0], periods[periods.length - 1]], freq: 'A', playback: { fps: 1.1, loop: true } })
-    actions.setSource(layer.id, (s) => ({ ...s, period }) as Source, 'Period changed')
+    actions.setSource(layer.id, (s) => ({ ...s, period }) as Source, t('period.changed'))
   }
   return (
     <>
-      <Field label="Period">
+      <Field label={t('period.label')}>
         <Seg
           value={bound ? 'time' : 'fixed'}
           onChange={(v) => set(v === 'time' ? { bind: 'time', match: 'asof' } : current)}
-          label="Period"
+          label={t('period.label')}
           options={[
-            { value: 'time', label: 'Timeline', hint: 'Follows the map’s time cursor' },
-            { value: 'fixed', label: 'Fixed', hint: 'Stays on one period while the timeline plays' },
+            { value: 'time', label: t('period.timeline'), hint: t('period.timelineHint') },
+            { value: 'fixed', label: t('period.fixed'), hint: t('period.fixedHint') },
           ]}
         />
       </Field>
       {!bound && (
-        <Field label="Year">
-          <Picker value={current} onChange={(p) => set(p)} label="Year" options={periods.map((p) => ({ value: p, label: p }))} />
+        <Field label={t('period.year')}>
+          <Picker value={current} onChange={(p) => set(p)} label={t('period.year')} options={periods.map((p) => ({ value: p, label: p }))} />
         </Field>
       )}
     </>
@@ -70,11 +81,11 @@ function PeriodField({ layer, source, periods }: { layer: Layer; source: Extract
  */
 function levelOptions(admin: Record<number, number> | null | undefined, opts: { has?: (l: number) => boolean; sample: boolean }) {
   return [1, 2, 3, 4].map((l) => {
-    const plural = LEVELS[l].plural.replace(/^./, (c) => c.toUpperCase())
+    const plural = levelPlural(l)
     const tiles = !admin || l in admin
     const has = opts.has ? opts.has(l) : true
     const from = admin?.[l] ?? 0
-    const hint = !tiles ? `${plural}: no boundaries for this level yet` : !has ? `${plural}: no data for this indicator` : opts.sample && l >= 3 ? `${plural}: Western Province only in the sample data` : from > 0 ? `${plural} · drawn from zoom ${from}` : plural
+    const hint = !tiles ? i18n.t('inspector:levels.noBoundaries', { name: plural }) : !has ? i18n.t('inspector:levels.noData', { name: plural }) : opts.sample && l >= 3 ? i18n.t('inspector:levels.sampleOnly', { name: plural }) : from > 0 ? i18n.t('inspector:levels.fromZoom', { name: plural, zoom: from }) : plural
     return { value: String(l), label: LEVELS[l].code, disabled: !tiles || !has, hint }
   })
 }
@@ -91,6 +102,7 @@ function boundaryName(layer: Layer, from: number, to: number): string | null {
 
 /** Said when the layer is on, but the map is zoomed out past where it draws: otherwise nothing tells why it is blank. */
 function ReachNotice({ layer, data, what }: { layer: Layer; data: LayerData | undefined; what: string }) {
+  const { t } = useTranslation('inspector')
   const zoom = useMapZoom()
   const { engine } = useWorkspace()
   const from = drawnFrom(layer, data)
@@ -99,21 +111,22 @@ function ReachNotice({ layer, data, what }: { layer: Layer; data: LayerData | un
     <div role="status" className="flex items-start gap-2.5 rounded-lg border border-warn/40 bg-warn/[0.07] px-2.5 py-2">
       <TriangleAlert className="mt-px size-3.5 shrink-0 text-warn" />
       <p className="min-w-0 flex-1 text-[12px] leading-[1.45] text-ink2">
-        <span className="font-medium text-ink">Not drawn at this zoom.</span> {what} draw from zoom {zoomLabel(from)}; the map is at {zoomLabel(zoom)}.
+        <span className="font-medium text-ink">{t('reach.title')}</span> {t('reach.body', { what, from: zoomLabel(from), at: zoomLabel(zoom) })}
       </p>
       <Button variant="outline" size="sm" onClick={() => engine.current?.zoomTo(from + 0.15)} className="h-7 shrink-0 px-2 text-[12px] max-md:h-9">
-        Zoom in
+        {t('reach.zoomIn')}
       </Button>
     </div>
   )
 }
 
 function SourceSection({ layer, source, data, onRelate }: { layer: Layer; source: Source; data: LayerData | undefined; onRelate: () => void }) {
+  const { t } = useTranslation('inspector')
   const sample = data?.origin === 'sample'
   const admin = useQuery(adminLevelsQuery()).data
   const sampleBadge = sample && (
-    <Badge variant="outline" title="Bundled sample data: the engine does not serve this source">
-      Sample
+    <Badge variant="outline" title={t('source.sampleTitle')}>
+      {t('source.sample')}
     </Badge>
   )
   if (source.kind === 'indicator') {
@@ -122,17 +135,17 @@ function SourceSection({ layer, source, data, onRelate }: { layer: Layer; source
     // the engine's indicators for a layer drawn from the engine; sample ones for a sample layer
     const options = INDICATOR_META.filter((m) => m.levels.includes(source.level) && !!m.real === real)
     return (
-      <Section title="Data" aside={<span className="flex gap-1.5">{sampleBadge}{meta && <Badge variant={CLASS_NOTE[meta.class].variant} title={CLASS_NOTE[meta.class].note}>{CLASS_NOTE[meta.class].label}</Badge>}</span>}>
+      <Section title={t('section.data')} aside={<span className="flex gap-1.5">{sampleBadge}{meta && <ClassBadge cls={meta.class} />}</span>}>
         {layer.type !== 'bivariate' && (
-          <Field label="Indicator" stack>
+          <Field label={t('source.indicator')} stack>
             <Picker
               value={meta?.id ?? source.indicator}
-              label="Indicator"
+              label={t('source.indicator')}
               className="h-9 text-[13px]"
               options={options.map((m) => ({ value: m.id, label: m.label }))}
               onChange={(id) => {
                 const next = indicatorMeta(id)!
-                actions.setSource(layer.id, (s) => ({ ...s, indicator: next.indicator ?? id, dims: next.dims ? { ...next.dims } : undefined, period: next.periods.length > 1 ? (s as typeof source).period : 'latest' }) as Source, 'Indicator changed')
+                actions.setSource(layer.id, (s) => ({ ...s, indicator: next.indicator ?? id, dims: next.dims ? { ...next.dims } : undefined, period: next.periods.length > 1 ? (s as typeof source).period : 'latest' }) as Source, t('source.indicatorChanged'))
                 if (layer.name === meta?.label) actions.rename(layer.id, next.label)
                 // a new variable starts on its own ramp, with breaks of its own
                 actions.setStyle(layer.id, (st) => (isBinding(st.fill) ? { ...st, fill: { ...st.fill, scale: { ...st.fill.scale, ramp: next.ramp, breaks: undefined, type: st.fill.scale.type === 'manual' ? 'quantile' : st.fill.scale.type } } } : st))
@@ -140,16 +153,16 @@ function SourceSection({ layer, source, data, onRelate }: { layer: Layer; source
             />
           </Field>
         )}
-        <Field label="Units">
+        <Field label={t('levels.units')}>
           <Seg
             value={String(source.level)}
-            label="Admin level"
-            onChange={(v) => actions.setSource(layer.id, (s) => ({ ...s, level: Number(v), ...(Number(v) >= 3 && !real ? { parent: 'LK1' } : { parent: undefined }) }) as Source, 'Admin level changed')}
+            label={t('levels.adminLevel')}
+            onChange={(v) => actions.setSource(layer.id, (s) => ({ ...s, level: Number(v), ...(Number(v) >= 3 && !real ? { parent: 'LK1' } : { parent: undefined }) }) as Source, t('levels.changed'))}
             options={levelOptions(real ? admin : null, { has: (l) => (meta?.levels ?? [1, 2]).includes(l), sample: !real })}
             className="[&_button]:font-mono [&_button]:text-[11px]"
           />
         </Field>
-        <ReachNotice layer={layer} data={data} what={LEVELS[source.level].plural.replace(/^./, (c) => c.toUpperCase())} />
+        <ReachNotice layer={layer} data={data} what={levelPlural(source.level)} />
         {layer.type !== 'bivariate' && <PeriodField layer={layer} source={source} periods={meta?.periods ?? []} />}
         {meta && <p className="text-[12px] leading-[1.5] text-ink3">{meta.description}</p>}
       </Section>
@@ -158,12 +171,12 @@ function SourceSection({ layer, source, data, onRelate }: { layer: Layer; source
   if (source.kind === 'grid') {
     const meta = gridMeta(source.grid)
     return (
-      <Section title="Data" aside={<span className="flex gap-1.5">{sampleBadge}{meta && <Badge variant={CLASS_NOTE[meta.class].variant} title={CLASS_NOTE[meta.class].note}>{CLASS_NOTE[meta.class].label}</Badge>}</span>}>
-        <Field label="Grid">
+      <Section title={t('section.data')} aside={<span className="flex gap-1.5">{sampleBadge}{meta && <ClassBadge cls={meta.class} />}</span>}>
+        <Field label={t('source.grid')}>
           <span className="truncate text-[12.5px] text-ink">{meta?.label ?? source.grid}</span>
         </Field>
         <PeriodField layer={layer} source={source} periods={meta?.periods ?? []} />
-        {meta && <p className="text-[12px] leading-[1.5] text-ink3">{meta.description} {data?.kind === 'values' ? 'Value tiles: the 0.001° cells themselves from zoom 10, coarser summaries below.' : data?.kind === 'dem' ? 'Terrain tiles, zoom 5 to 11.' : 'Shown at about 500 m.'}</p>}
+        {meta && <p className="text-[12px] leading-[1.5] text-ink3">{meta.description} {data?.kind === 'values' ? t('source.gridValues') : data?.kind === 'dem' ? t('source.gridDem') : t('source.gridDefault')}</p>}
       </Section>
     )
   }
@@ -171,39 +184,39 @@ function SourceSection({ layer, source, data, onRelate }: { layer: Layer; source
     const meta = featureMeta(source.dataset)
     const n = data?.kind === 'features' ? data.count ?? data.collection.features.length : 0
     return (
-      <Section title="Data" aside={<span className="flex gap-1.5">{sampleBadge}{meta && <Badge variant={CLASS_NOTE[meta.class].variant} title={CLASS_NOTE[meta.class].note}>{CLASS_NOTE[meta.class].label}</Badge>}</span>}>
-        <Field label="Features">
+      <Section title={t('section.data')} aside={<span className="flex gap-1.5">{sampleBadge}{meta && <ClassBadge cls={meta.class} />}</span>}>
+        <Field label={t('source.features')}>
           <span className="truncate text-[12.5px] text-ink">
             {meta?.label ?? source.dataset}
             {source.featureKind ? ` · ${source.featureKind.replace(/_/g, ' ')}` : ''}
           </span>
-          {n > 0 && <span className="t-label t-num shrink-0">{n.toLocaleString('en')}</span>}
+          {n > 0 && <span className="t-label t-num shrink-0">{fmtInt(n)}</span>}
         </Field>
-        {data?.kind === 'features' && data.tiles && <p className="text-[12px] leading-[1.5] text-ink3">Too many features for one request: drawn from vector tiles, so it has no histogram here.</p>}
-        <ReachNotice layer={layer} data={data} what={meta?.label ?? 'These features'} />
+        {data?.kind === 'features' && data.tiles && <p className="text-[12px] leading-[1.5] text-ink3">{t('source.tooMany')}</p>}
+        <ReachNotice layer={layer} data={data} what={meta?.label ?? t('reach.theseFeatures')} />
       </Section>
     )
   }
   if (source.kind === 'analysis')
     return (
-      <Section title="Data">
+      <Section title={t('section.data')}>
         <p className="text-[12.5px] leading-[1.5] text-ink2">
-          An output of the analysis in this map (<span className="font-mono text-[11.5px]">{source.ref}.{source.output}</span>). It recomputes when the analysis changes.
+          <Trans t={t} i18nKey="source.analysis" values={{ ref: `${source.ref}.${source.output}` }} components={{ 1: <span className="font-mono text-[11.5px]" /> }} />
         </p>
         <Button variant="outline" size="sm" onClick={onRelate} className="w-full max-md:h-10">
           <ChartScatter />
-          Open in Relate
+          {t('source.openInRelate')}
         </Button>
       </Section>
     )
   return (
-    <Section title="Data" aside={sampleBadge || undefined}>
-      <Field label="Units">
+    <Section title={t('section.data')} aside={sampleBadge || undefined}>
+      <Field label={t('levels.units')}>
         <Seg
           value={String(source.level)}
-          label="Admin level"
+          label={t('levels.adminLevel')}
           onChange={(v) => {
-            actions.setSource(layer.id, (s) => ({ ...s, level: Number(v), parent: Number(v) >= 3 && sample ? 'LK1' : undefined }) as Source, 'Admin level changed')
+            actions.setSource(layer.id, (s) => ({ ...s, level: Number(v), parent: Number(v) >= 3 && sample ? 'LK1' : undefined }) as Source, t('levels.changed'))
             // a layer still called what its level is called follows the level, so its name says what it draws
             const next = boundaryName(layer, source.level, Number(v))
             if (next) actions.rename(layer.id, next)
@@ -212,7 +225,7 @@ function SourceSection({ layer, source, data, onRelate }: { layer: Layer; source
           className="[&_button]:font-mono [&_button]:text-[11px]"
         />
       </Field>
-      {source.kind === 'boundaries' && <ReachNotice layer={layer} data={data} what={LEVELS[source.level].plural.replace(/^./, (c) => c.toUpperCase())} />}
+      {source.kind === 'boundaries' && <ReachNotice layer={layer} data={data} what={levelPlural(source.level)} />}
     </Section>
   )
 }
@@ -223,6 +236,7 @@ const fieldsOf = (data: LayerData | undefined): FieldMeta[] => (data?.kind === '
 
 /** A colour: none, one tone, or a field through a scale. */
 function ColorChannel({ value, onChange, data, scheme, allowNone = false, label }: { value: string | FieldBinding | undefined; onChange: (v: string | FieldBinding, key?: string) => void; data: LayerData | undefined; scheme: Theme; allowNone?: boolean; label: string }) {
+  const { t } = useTranslation('inspector')
   const fields = fieldsOf(data)
   const mode = isBinding(value) ? 'field' : value === 'none' ? 'none' : 'single'
   const field = isBinding(value) ? fields.find((f) => f.id === value.field) : undefined
@@ -235,13 +249,13 @@ function ColorChannel({ value, onChange, data, scheme, allowNone = false, label 
         value={mode}
         label={label}
         onChange={(m) => onChange(m === 'none' ? 'none' : m === 'single' ? 'ldl.tone.ink' : bind(fields[0]))}
-        options={[...(allowNone ? [{ value: 'none' as const, label: 'None' }] : []), { value: 'single' as const, label: 'One colour' }, { value: 'field' as const, label: 'By field', disabled: fields.length === 0 }]}
+        options={[...(allowNone ? [{ value: 'none' as const, label: t('channel.none') }] : []), { value: 'single' as const, label: t('channel.oneColour') }, { value: 'field' as const, label: t('channel.byField'), disabled: fields.length === 0 }]}
       />
       {mode === 'single' && <TonePicker value={typeof value === 'string' ? value : undefined} scheme={scheme} onChange={(t) => onChange(t)} label={label} extra={['paper']} />}
       {isBinding(value) && (
         <>
-          <Field label="Field">
-            <Picker value={value.field} label="Field" options={fields.map((f) => ({ value: f.id, label: f.label, note: f.kind === 'category' ? 'categories' : f.unit }))} onChange={(id) => onChange(bind(fields.find((f) => f.id === id)!))} />
+          <Field label={t('channel.field')}>
+            <Picker value={value.field} label={t('channel.field')} options={fields.map((f) => ({ value: f.id, label: f.label, note: f.kind === 'category' ? t('channel.categories') : f.unit }))} onChange={(id) => onChange(bind(fields.find((f) => f.id === id)!))} />
           </Field>
           {cats?.kind === 'categorical' ? (
             <ul className="grid grid-cols-2 gap-x-3 gap-y-1.5">
@@ -256,7 +270,7 @@ function ColorChannel({ value, onChange, data, scheme, allowNone = false, label 
             values.length ? (
               <ScaleEditor scale={value.scale} values={values} unit={field.unit ?? ''} scheme={scheme} smooth onChange={(scale, key) => onChange({ ...value, scale }, key)} />
             ) : (
-              <Field label="Ramp">
+              <Field label={t('channel.ramp')}>
                 <RampPicker value={value.scale.ramp ?? 'ldl.seq.orange'} reverse={!!value.scale.reverse} scheme={scheme} onChange={(ramp) => onChange({ ...value, scale: { ...value.scale, ramp } })} onReverse={(reverse) => onChange({ ...value, scale: { ...value.scale, reverse } })} />
               </Field>
             )
@@ -269,6 +283,7 @@ function ColorChannel({ value, onChange, data, scheme, allowNone = false, label 
 
 /** A size or a width: one number, or a field mapped onto a pixel range (or a number per category). */
 function SizeChannel({ value, onChange, data, min, max, step = 0.5, fallback, label, unit = 'px' }: { value: number | FieldBinding | undefined; onChange: (v: number | FieldBinding, key?: string) => void; data: LayerData | undefined; min: number; max: number; step?: number; fallback: number; label: string; unit?: string }) {
+  const { t } = useTranslation('inspector')
   const fields = fieldsOf(data)
   const bound = isBinding(value)
   const field = bound ? fields.find((f) => f.id === value.field) : undefined
@@ -282,8 +297,8 @@ function SizeChannel({ value, onChange, data, min, max, step = 0.5, fallback, la
         label={label}
         onChange={(m) => onChange(m === 'fixed' ? fallback : bind(fields.find((f) => f.kind === 'number') ?? fields[0]))}
         options={[
-          { value: 'fixed', label: 'Fixed' },
-          { value: 'field', label: 'By field', disabled: fields.length === 0 },
+          { value: 'fixed', label: t('channel.fixed') },
+          { value: 'field', label: t('channel.byField'), disabled: fields.length === 0 },
         ]}
       />
       {!bound && (
@@ -293,18 +308,18 @@ function SizeChannel({ value, onChange, data, min, max, step = 0.5, fallback, la
       )}
       {bound && (
         <>
-          <Field label="Field">
-            <Picker value={value.field} label="Field" options={fields.map((f) => ({ value: f.id, label: f.label, note: f.kind === 'category' ? 'categories' : f.unit }))} onChange={(id) => onChange(bind(fields.find((f) => f.id === id)!))} />
+          <Field label={t('channel.field')}>
+            <Picker value={value.field} label={t('channel.field')} options={fields.map((f) => ({ value: f.id, label: f.label, note: f.kind === 'category' ? t('channel.categories') : f.unit }))} onChange={(id) => onChange(bind(fields.find((f) => f.id === id)!))} />
           </Field>
           {field?.kind === 'category' && value.scale.mapping ? (
             Object.entries(value.scale.mapping).map(([k, v]) => (
               <Field key={k} label={k}>
-                <NumberSlider value={Number(v)} min={min} max={max} step={0.1} label={`${label} for ${k}`} format={(n) => `${n}${unit}`} onChange={(n) => onChange({ ...value, scale: { ...value.scale, mapping: { ...value.scale.mapping, [k]: n } } }, `size:${k}`)} />
+                <NumberSlider value={Number(v)} min={min} max={max} step={0.1} label={t('channel.forCategory', { label, category: k })} format={(n) => `${n}${unit}`} onChange={(n) => onChange({ ...value, scale: { ...value.scale, mapping: { ...value.scale.mapping, [k]: n } } }, `size:${k}`)} />
               </Field>
             ))
           ) : (
-            <Field label="Range" stack hint={`${range[0]} – ${range[1]} ${unit}`}>
-              <Slider className="max-md:h-8" min={min} max={max} step={step} minStepsBetweenThumbs={1} value={range} aria-label={`${label} range`} onValueChange={([a, b]) => onChange({ ...value, scale: { ...value.scale, range: [a, b] } }, 'range')} />
+            <Field label={t('channel.range')} stack hint={`${range[0]} – ${range[1]} ${unit}`}>
+              <Slider className="max-md:h-8" min={min} max={max} step={step} minStepsBetweenThumbs={1} value={range} aria-label={t('channel.rangeOf', { label })} onValueChange={([a, b]) => onChange({ ...value, scale: { ...value.scale, range: [a, b] } }, 'range')} />
             </Field>
           )}
         </>
@@ -313,44 +328,45 @@ function SizeChannel({ value, onChange, data, min, max, step = 0.5, fallback, la
   )
 }
 
-function OutlineSection({ layer, data, scheme, bindable = false, dash = false, title = 'Outline' }: { layer: Layer; data: LayerData | undefined; scheme: Theme; bindable?: boolean; dash?: boolean; title?: string }) {
+function OutlineSection({ layer, data, scheme, bindable = false, dash = false, title }: { layer: Layer; data: LayerData | undefined; scheme: Theme; bindable?: boolean; dash?: boolean; title?: string }) {
+  const { t } = useTranslation('inspector')
   const stroke = layer.style.stroke ?? {}
   const set = (patch: Partial<Stroke>, key?: string) => actions.setStyle(layer.id, (s) => ({ ...s, stroke: { ...s.stroke, ...patch } }), key)
   const [w, setW] = useLive(typeof stroke.width === 'number' ? stroke.width : 0.5)
   const fixedWidth = !isBinding(stroke.width)
   return (
-    <Section title={title} defaultOpen={bindable}>
+    <Section title={title ?? t('section.outline')} defaultOpen={bindable}>
       {bindable ? (
-        <ColorChannel value={stroke.color} onChange={(color, key) => set({ color }, key)} data={data} scheme={scheme} label="Colour" />
+        <ColorChannel value={stroke.color} onChange={(color, key) => set({ color }, key)} data={data} scheme={scheme} label={t('channel.colour')} />
       ) : (
-        <Field label="Colour" stack>
-          <TonePicker value={typeof stroke.color === 'string' ? stroke.color : undefined} scheme={scheme} onChange={(color) => set({ color })} label="Outline colour" extra={['paper']} />
+        <Field label={t('channel.colour')} stack>
+          <TonePicker value={typeof stroke.color === 'string' ? stroke.color : undefined} scheme={scheme} onChange={(color) => set({ color })} label={t('outline.colour')} extra={['paper']} />
         </Field>
       )}
       {bindable ? (
-        <SizeChannel value={stroke.width} onChange={(width, key) => set({ width }, key)} data={data} min={0.2} max={6} step={0.1} fallback={1.2} label="Width" />
+        <SizeChannel value={stroke.width} onChange={(width, key) => set({ width }, key)} data={data} min={0.2} max={6} step={0.1} fallback={1.2} label={t('channel.width')} />
       ) : (
         fixedWidth && (
-          <Field label="Width">
-            <NumberSlider value={w} min={0} max={3} step={0.1} label="Outline width" format={(v) => (v === 0 ? 'off' : `${v}px`)} onChange={(v) => (setW(v), set({ width: v }, 'width'))} />
+          <Field label={t('channel.width')}>
+            <NumberSlider value={w} min={0} max={3} step={0.1} label={t('outline.width')} format={(v) => (v === 0 ? t('outline.off') : `${v}px`)} onChange={(v) => (setW(v), set({ width: v }, 'width'))} />
           </Field>
         )
       )}
       {dash && (
         <>
-          <Field label="Line">
+          <Field label={t('section.line')}>
             <Seg
               value={dashKind(stroke.dash)}
               onChange={(d) => set({ dash: DASH[d] })}
-              label="Line style"
+              label={t('outline.lineStyle')}
               options={[
-                { value: 'solid', label: 'Solid' },
-                { value: 'dash', label: 'Dashed' },
-                { value: 'dot', label: 'Dotted' },
+                { value: 'solid', label: t('outline.solid') },
+                { value: 'dash', label: t('outline.dashed') },
+                { value: 'dot', label: t('outline.dotted') },
               ]}
             />
           </Field>
-          <Field label="Casing" htmlFor={`casing-${layer.id}`} hint="a light edge">
+          <Field label={t('outline.casing')} htmlFor={`casing-${layer.id}`} hint={t('outline.casingHint')}>
             <Switch id={`casing-${layer.id}`} checked={!!stroke['x-casing']} onCheckedChange={(v) => set({ 'x-casing': v })} />
           </Field>
         </>
@@ -361,6 +377,7 @@ function OutlineSection({ layer, data, scheme, bindable = false, dash = false, t
 
 /* ---------------- filter ---------------- */
 function FilterSection({ layer, data }: { layer: Layer; data: LayerData | undefined }) {
+  const { t } = useTranslation('inspector')
   const fields = useMemo(() => filterFields(layer, data), [layer.type, data])
   const clauses = clausesOf(layer.filter)
   const write = (next: Clause[]) => actions.setFilter(layer.id, filterOf(next))
@@ -369,13 +386,13 @@ function FilterSection({ layer, data }: { layer: Layer; data: LayerData | undefi
   const domainOf = (f: FieldMeta | undefined, c: Clause): [number, number] => f?.domain ?? (c.kind === 'range' ? [Math.min(0, c.range[0]), Math.max(1, c.range[1])] : [0, 1])
   return (
     <Section
-      title="Filter"
+      title={t('section.filter')}
       defaultOpen={clauses.length > 0}
       aside={
         unused.length > 0 && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button type="button" aria-label="Add a filter" className="pressable grid size-7 place-items-center rounded-md text-ink3 outline-none max-md:size-10 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-bg4 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink">
+              <button type="button" aria-label={t('filter.add')} className="pressable grid size-7 place-items-center rounded-md text-ink3 outline-none max-md:size-10 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-bg4 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink">
                 <Plus className="size-3.5" />
               </button>
             </DropdownMenuTrigger>
@@ -390,11 +407,11 @@ function FilterSection({ layer, data }: { layer: Layer; data: LayerData | undefi
         )
       }
     >
-      {clauses.length === 0 && <p className="text-[12.5px] leading-[1.5] text-ink3">Everything is drawn. Add a filter to keep only part of it.</p>}
+      {clauses.length === 0 && <p className="text-[12.5px] leading-[1.5] text-ink3">{t('filter.empty')}</p>}
       {clauses.map((c, i) => {
         const f = fields.find((x) => x.id === c.field)
         const remove = (
-          <button type="button" onClick={() => write(clauses.filter((_, k) => k !== i))} aria-label={`Remove the ${f?.label ?? c.field} filter`} className="pressable ml-auto grid size-6 shrink-0 place-items-center rounded-md text-ink3 outline-none max-md:size-9 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-bg4 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink">
+          <button type="button" onClick={() => write(clauses.filter((_, k) => k !== i))} aria-label={t('filter.remove', { field: f?.label ?? c.field })} className="pressable ml-auto grid size-6 shrink-0 place-items-center rounded-md text-ink3 outline-none max-md:size-9 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-bg4 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink">
             <X className="size-3" />
           </button>
         )
@@ -437,7 +454,7 @@ function FilterSection({ layer, data }: { layer: Layer; data: LayerData | undefi
               </span>
               {remove}
             </div>
-            <Slider className="mt-1 max-md:h-8" min={d0} max={d1} step={step} value={[lo, hi]} aria-label={`${f?.label ?? c.field} range`} onValueChange={([a, b]) => write(clauses.map((x, k) => (k === i ? { ...c, range: [a <= d0 ? -Infinity : a, b >= d1 ? Infinity : b] as [number, number] } : x)))} />
+            <Slider className="mt-1 max-md:h-8" min={d0} max={d1} step={step} value={[lo, hi]} aria-label={t('filter.rangeOf', { field: f?.label ?? c.field })} onValueChange={([a, b]) => write(clauses.map((x, k) => (k === i ? { ...c, range: [a <= d0 ? -Infinity : a, b >= d1 ? Infinity : b] as [number, number] } : x)))} />
           </div>
         )
       })}
@@ -450,6 +467,7 @@ type P = { layer: Layer; source: Source; data: LayerData | undefined; scheme: Th
 const setStyle = (layer: Layer) => (fn: (s: Style) => Style, key?: string) => actions.setStyle(layer.id, fn, key)
 
 function ChoroplethSections({ layer, source, data, scheme }: P) {
+  const { t } = useTranslation('inspector')
   const time = useWs((s) => s.doc!.time)
   const binding = isBinding(layer.style.fill) ? layer.style.fill : DEFAULT_FILL
   const frame = data?.kind === 'frame' ? data : null
@@ -463,15 +481,15 @@ function ChoroplethSections({ layer, source, data, scheme }: P) {
   const patch = setStyle(layer)
   return (
     <>
-      <Section title="Colour" aside={<span className="t-label">{unitSuffix(unit)}</span>}>
+      <Section title={t('section.colour')} aside={<span className="t-label">{unitSuffix(unit)}</span>}>
         {values.length ? <ScaleEditor scale={binding.scale} values={values} unit={unit} scheme={scheme} onChange={(scale, key) => patch((s) => ({ ...s, fill: { ...binding, scale } }), key)} /> : <div className="skeleton h-[68px]" />}
         {frame && columnsOf(frame, binding.field, source).length > 1 && (
-          <Field label="Breaks" htmlFor={`across-${layer.id}`} hint="same for every year">
+          <Field label={t('choropleth.breaks')} htmlFor={`across-${layer.id}`} hint={t('choropleth.breaksHint')}>
             <Switch id={`across-${layer.id}`} checked={(binding.scale.across ?? 'all_periods') === 'all_periods'} onCheckedChange={(v) => patch((s) => ({ ...s, fill: { ...binding, scale: { ...binding.scale, across: v ? 'all_periods' : 'period' } } }))} />
           </Field>
         )}
         {estimates && (
-          <Field label="Estimates" htmlFor={`hatch-${layer.id}`} hint="hatch modelled units">
+          <Field label={t('choropleth.estimates')} htmlFor={`hatch-${layer.id}`} hint={t('choropleth.hatchHint')}>
             <Switch id={`hatch-${layer.id}`} checked={layer.style.uncertainty === 'hatch'} onCheckedChange={(v) => patch((s) => ({ ...s, uncertainty: v ? 'hatch' : 'off' }))} />
           </Field>
         )}
@@ -482,6 +500,7 @@ function ChoroplethSections({ layer, source, data, scheme }: P) {
 }
 
 function BivariateSections({ layer, source, data, scheme }: P) {
+  const { t } = useTranslation('inspector')
   const time = useWs((s) => s.doc!.time)
   const frame = data?.kind === 'frame' ? data : null
   const fill = isBivariate(layer.style.fill) ? layer.style.fill.bivariate : null
@@ -493,25 +512,25 @@ function BivariateSections({ layer, source, data, scheme }: P) {
   const setVar = (axis: 'x' | 'y', id: string) => {
     if (source.kind !== 'indicator') return
     const other = axis === 'x' ? fill.y.field : fill.x.field
-    actions.setSource(layer.id, (s) => ({ ...s, indicator: axis === 'x' ? id : other, indicators: axis === 'x' ? [id, other] : [other, id] }) as Source, 'Variable changed')
+    actions.setSource(layer.id, (s) => ({ ...s, indicator: axis === 'x' ? id : other, indicators: axis === 'x' ? [id, other] : [other, id] }) as Source, t('bivariate.variableChanged'))
     patch((s) => ({ ...s, fill: { bivariate: { ...fill, [axis]: { field: id, scale: { type: 'quantile', classes: 3 } } } } }))
   }
   return (
     <>
-      <Section title="Variables">
+      <Section title={t('section.variables')}>
         {(['x', 'y'] as const).map((axis) => (
-          <Field key={axis} label={axis === 'x' ? 'Across (x)' : 'Up (y)'} stack>
-            {own ? <Picker value={fill[axis].field} label={`${axis} variable`} className="h-9 text-[13px]" options={options} onChange={(id) => setVar(axis, id)} /> : <div className="flex h-9 items-center rounded-lg border border-line bg-bg3/40 px-2.5 text-[13px] text-ink2">{b?.[axis].label ?? '…'}</div>}
+          <Field key={axis} label={axis === 'x' ? t('bivariate.across') : t('bivariate.up')} stack>
+            {own ? <Picker value={fill[axis].field} label={t('bivariate.variableAria', { axis })} className="h-9 text-[13px]" options={options} onChange={(id) => setVar(axis, id)} /> : <div className="flex h-9 items-center rounded-lg border border-line bg-bg3/40 px-2.5 text-[13px] text-ink2">{b?.[axis].label ?? '…'}</div>}
             {b && (
               <div className="t-num mt-1 font-mono text-[10.5px] text-ink3">
-                thirds at {fmt(b[axis === 'x' ? 'bx' : 'by'][0], b[axis].unit)} and {fmt(b[axis === 'x' ? 'bx' : 'by'][1], b[axis].unit)} {unitSuffix(b[axis].unit)}
+                {t('bivariate.thirds', { a: fmt(b[axis === 'x' ? 'bx' : 'by'][0], b[axis].unit), b: fmt(b[axis === 'x' ? 'bx' : 'by'][1], b[axis].unit), unit: unitSuffix(b[axis].unit) })}
               </div>
             )}
           </Field>
         ))}
       </Section>
-      <Section title="Palette">
-        <div role="radiogroup" aria-label="Bivariate palette" className="grid grid-cols-3 gap-2">
+      <Section title={t('section.palette')}>
+        <div role="radiogroup" aria-label={t('bivariate.paletteAria')} className="grid grid-cols-3 gap-2">
           {BIVARIATE.map((p) => {
             const cs = bivariateColors(p.name, scheme)
             const on = fill.palette === p.name
@@ -527,7 +546,7 @@ function BivariateSections({ layer, source, data, scheme }: P) {
             )
           })}
         </div>
-        <Field label="Estimates" htmlFor={`hatch-${layer.id}`} hint="hatch modelled units">
+        <Field label={t('choropleth.estimates')} htmlFor={`hatch-${layer.id}`} hint={t('choropleth.hatchHint')}>
           <Switch id={`hatch-${layer.id}`} checked={layer.style.uncertainty === 'hatch'} onCheckedChange={(v) => patch((s) => ({ ...s, uncertainty: v ? 'hatch' : 'off' }))} />
         </Field>
       </Section>
@@ -537,6 +556,7 @@ function BivariateSections({ layer, source, data, scheme }: P) {
 }
 
 function RasterSections({ layer, data, scheme }: P) {
+  const { t } = useTranslation('inspector')
   const grid = data?.kind === 'grid' || data?.kind === 'values' ? data : null
   const binding = isBinding(layer.style.fill) ? layer.style.fill : { field: 'value', scale: { type: 'continuous' as const, ramp: 'ldl.seq.blue' } }
   // value tiles carry a decoded overview of the island for this; the sample grid is sampled directly
@@ -554,16 +574,16 @@ function RasterSections({ layer, data, scheme }: P) {
   const from = (t: number) => d0 + (t / 1000) ** 2 * span
   return (
     <>
-      <Section title="Colour" aside={<span className="t-label">{unitSuffix(grid?.unit ?? '')}</span>}>
+      <Section title={t('section.colour')} aside={<span className="t-label">{unitSuffix(grid?.unit ?? '')}</span>}>
         {categorical ? (
-          <p className="text-[12px] leading-[1.5] text-ink3">Each class in its published colour; the key lists them.</p>
+          <p className="text-[12px] leading-[1.5] text-ink3">{t('raster.categorical')}</p>
         ) : grid && inRange.length ? (
           <ScaleEditor scale={binding.scale} values={inRange} unit={grid.unit} scheme={scheme} smooth onChange={(scale, key) => patch((s) => ({ ...s, fill: { ...binding, scale } }), key)} />
         ) : (
           <div className="skeleton h-[68px]" />
         )}
       </Section>
-      {!categorical && <Section title="Range" aside={grid && <span className="t-label t-num">{fmt(shown[0], grid.unit)} – {fmt(shown[1], grid.unit)}</span>}>
+      {!categorical && <Section title={t('section.range')} aside={grid && <span className="t-label t-num">{fmt(shown[0], grid.unit)} – {fmt(shown[1], grid.unit)}</span>}>
         <Slider
           className="max-md:h-8"
           min={0}
@@ -571,7 +591,7 @@ function RasterSections({ layer, data, scheme }: P) {
           step={1}
           minStepsBetweenThumbs={8}
           disabled={!grid}
-          aria-label="Value range drawn"
+          aria-label={t('raster.rangeAria')}
           value={[to(shown[0]), to(shown[1])]}
           onValueChange={([a, b]) => {
             const next: [number, number] = [from(a), from(b)]
@@ -580,26 +600,26 @@ function RasterSections({ layer, data, scheme }: P) {
           }}
           onValueCommit={endShown}
         />
-        <p className="text-[12px] leading-[1.5] text-ink3">Cells outside the range are not drawn, so what is below shows through.</p>
+        <p className="text-[12px] leading-[1.5] text-ink3">{t('raster.rangeNote')}</p>
       </Section>}
-      <Section title="Rendering">
-        <Field label="Cells">
+      <Section title={t('section.rendering')}>
+        <Field label={t('raster.cells')}>
           <Seg
             value={layer.style.resample ?? 'linear'}
             onChange={(r) => patch((s) => ({ ...s, resample: r }))}
-            label="Resampling"
+            label={t('raster.resampling')}
             options={[
-              { value: 'linear', label: 'Smooth', hint: 'Interpolated between cell centres' },
-              { value: 'nearest', label: 'Crisp', hint: 'Every cell as a square' },
+              { value: 'linear', label: t('raster.smooth'), hint: t('raster.smoothHint') },
+              { value: 'nearest', label: t('raster.crisp'), hint: t('raster.crispHint') },
             ]}
           />
         </Field>
         {grid?.kind === 'grid' ? (
-          <Field label="Relief" htmlFor={`relief-${layer.id}`} hint="shade with the terrain">
+          <Field label={t('raster.relief')} htmlFor={`relief-${layer.id}`} hint={t('raster.reliefHint')}>
             <Switch id={`relief-${layer.id}`} checked={!!layer.style['x-relief']} onCheckedChange={(v) => patch((s) => ({ ...s, 'x-relief': v }))} />
           </Field>
         ) : (
-          <p className="text-[12px] leading-[1.5] text-ink3">For relief, add Terrain relief above this layer with a multiply blend.</p>
+          <p className="text-[12px] leading-[1.5] text-ink3">{t('raster.reliefNote')}</p>
         )}
       </Section>
     </>
@@ -607,6 +627,7 @@ function RasterSections({ layer, data, scheme }: P) {
 }
 
 function PointSections({ layer, data, scheme }: P) {
+  const { t } = useTranslation('inspector')
   const patch = setStyle(layer)
   const clustered = layer.type === 'cluster'
   const [radius, setRadius] = useLive(layer.style.radius ?? 44)
@@ -614,25 +635,25 @@ function PointSections({ layer, data, scheme }: P) {
     <>
       {!clustered && (
         <>
-          <Section title="Colour">
-            <ColorChannel value={layer.style.fill as string | FieldBinding | undefined} onChange={(fill, key) => patch((s) => ({ ...s, fill }), key)} data={data} scheme={scheme} label="Colour" />
+          <Section title={t('section.colour')}>
+            <ColorChannel value={layer.style.fill as string | FieldBinding | undefined} onChange={(fill, key) => patch((s) => ({ ...s, fill }), key)} data={data} scheme={scheme} label={t('channel.colour')} />
           </Section>
-          <Section title="Size">
-            <SizeChannel value={layer.style.size} onChange={(size, key) => patch((s) => ({ ...s, size }), key)} data={data} min={1} max={18} fallback={4} label="Radius" />
+          <Section title={t('section.size')}>
+            <SizeChannel value={layer.style.size} onChange={(size, key) => patch((s) => ({ ...s, size }), key)} data={data} min={1} max={18} fallback={4} label={t('channel.radius')} />
           </Section>
         </>
       )}
-      <Section title="Clustering">
-        <Field label="Cluster" htmlFor={`cluster-${layer.id}`} hint="counts that split as you zoom">
+      <Section title={t('section.clustering')}>
+        <Field label={t('point.cluster')} htmlFor={`cluster-${layer.id}`} hint={t('point.clusterHint')}>
           <Switch id={`cluster-${layer.id}`} checked={clustered} onCheckedChange={(v) => actions.setType(layer.id, v ? 'cluster' : 'point', v ? { ...layer.style, radius: 44, aggregate: 'count', fill: typeof layer.style.fill === 'string' ? layer.style.fill : 'ldl.tone.teal' } : undefined)} />
         </Field>
         {clustered && (
           <>
-            <Field label="Reach">
-              <NumberSlider value={radius} min={20} max={90} step={2} label="Cluster radius" format={(v) => `${v}px`} onChange={setRadius} onCommit={(v) => patch((s) => ({ ...s, radius: v }))} />
+            <Field label={t('point.reach')}>
+              <NumberSlider value={radius} min={20} max={90} step={2} label={t('point.clusterRadius')} format={(v) => `${v}px`} onChange={setRadius} onCommit={(v) => patch((s) => ({ ...s, radius: v }))} />
             </Field>
-            <Field label="Colour" stack>
-              <TonePicker value={typeof layer.style.fill === 'string' ? layer.style.fill : undefined} scheme={scheme} onChange={(fill) => patch((s) => ({ ...s, fill }))} label="Cluster colour" />
+            <Field label={t('channel.colour')} stack>
+              <TonePicker value={typeof layer.style.fill === 'string' ? layer.style.fill : undefined} scheme={scheme} onChange={(fill) => patch((s) => ({ ...s, fill }))} label={t('point.clusterColour')} />
             </Field>
           </>
         )}
@@ -643,22 +664,23 @@ function PointSections({ layer, data, scheme }: P) {
 }
 
 function HeatSections({ layer, data, scheme }: P) {
+  const { t } = useTranslation('inspector')
   const patch = setStyle(layer)
   const [radius, setRadius] = useLive(layer.style.radius ?? 22)
   const [intensity, setIntensity] = useLive(layer.style.intensity ?? 1)
   const weights = fieldsOf(data).filter((f) => f.kind === 'number')
   return (
-    <Section title="Density">
-      <Field label="Radius">
-        <NumberSlider value={radius} min={6} max={60} step={1} label="Kernel radius" format={(v) => `${v}px`} onChange={(v) => (setRadius(v), patch((s) => ({ ...s, radius: v }), 'radius'))} />
+    <Section title={t('section.density')}>
+      <Field label={t('heat.radius')}>
+        <NumberSlider value={radius} min={6} max={60} step={1} label={t('heat.kernelRadius')} format={(v) => `${v}px`} onChange={(v) => (setRadius(v), patch((s) => ({ ...s, radius: v }), 'radius'))} />
       </Field>
-      <Field label="Intensity">
-        <NumberSlider value={intensity} min={0.2} max={3} step={0.1} label="Intensity" format={(v) => `${v.toFixed(1)}×`} onChange={(v) => (setIntensity(v), patch((s) => ({ ...s, intensity: v }), 'intensity'))} />
+      <Field label={t('heat.intensity')}>
+        <NumberSlider value={intensity} min={0.2} max={3} step={0.1} label={t('heat.intensity')} format={(v) => `${fmtNum(v, 1, 1)}×`} onChange={(v) => (setIntensity(v), patch((s) => ({ ...s, intensity: v }), 'intensity'))} />
       </Field>
-      <Field label="Weight">
-        <Picker value={layer.style.weight ?? '∅'} label="Weight field" options={[{ value: '∅', label: 'Each point counts once' }, ...weights.map((f) => ({ value: f.id, label: f.label }))]} onChange={(w) => patch((s) => ({ ...s, weight: w === '∅' ? null : w }))} />
+      <Field label={t('heat.weight')}>
+        <Picker value={layer.style.weight ?? '∅'} label={t('heat.weightAria')} options={[{ value: '∅', label: t('heat.eachOnce') }, ...weights.map((f) => ({ value: f.id, label: f.label }))]} onChange={(w) => patch((s) => ({ ...s, weight: w === '∅' ? null : w }))} />
       </Field>
-      <Field label="Ramp">
+      <Field label={t('channel.ramp')}>
         <RampPicker value={layer.style.ramp ?? 'ldl.seq.orange'} reverse={!!layer.style.reverse} scheme={scheme} onChange={(ramp) => patch((s) => ({ ...s, ramp }))} onReverse={(reverse) => patch((s) => ({ ...s, reverse }))} />
       </Field>
     </Section>
@@ -666,11 +688,12 @@ function HeatSections({ layer, data, scheme }: P) {
 }
 
 function PolygonSections({ layer, data, scheme }: P) {
+  const { t } = useTranslation('inspector')
   const patch = setStyle(layer)
   return (
     <>
-      <Section title="Fill">
-        <ColorChannel value={layer.style.fill as string | FieldBinding | undefined} onChange={(fill, key) => patch((s) => ({ ...s, fill }), key)} data={data} scheme={scheme} allowNone label="Fill" />
+      <Section title={t('section.fill')}>
+        <ColorChannel value={layer.style.fill as string | FieldBinding | undefined} onChange={(fill, key) => patch((s) => ({ ...s, fill }), key)} data={data} scheme={scheme} allowNone label={t('channel.fill')} />
       </Section>
       <OutlineSection layer={layer} data={data} scheme={scheme} bindable />
     </>
@@ -687,6 +710,7 @@ function colourBinding(layer: Layer): FieldBinding | undefined {
 
 /** Split a layer into one layer per category: each can then be recoloured, hidden or labelled on its own. */
 function SplitSection({ layer, data }: { layer: Layer; data: LayerData | undefined }) {
+  const { t } = useTranslation('inspector')
   const { scheme } = useWorkspace()
   const bound = colourBinding(layer)
   const fields = fieldsOf(data).filter((f) => f.kind === 'category' && (f.categories?.length ?? 0) >= 2)
@@ -709,10 +733,10 @@ function SplitSection({ layer, data }: { layer: Layer; data: LayerData | undefin
   if (!fields.length) return null
   const tooMany = parts.length > SPLIT_MAX
   return (
-    <Section title="Sub-layers" defaultOpen={false}>
-      <p className="text-[12px] leading-[1.5] text-ink3">One layer per value, grouped under this one, so each can have its own colour, labels and visibility.</p>
-      <Field label="Split by">
-        <Picker value={pick} label="Split by field" options={fields.map((f) => ({ value: f.id, label: f.label }))} onChange={setField} />
+    <Section title={t('section.subLayers')} defaultOpen={false}>
+      <p className="text-[12px] leading-[1.5] text-ink3">{t('split.body')}</p>
+      <Field label={t('split.splitBy')}>
+        <Picker value={pick} label={t('split.splitByAria')} options={fields.map((f) => ({ value: f.id, label: f.label }))} onChange={setField} />
       </Field>
       {parts.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
@@ -722,12 +746,12 @@ function SplitSection({ layer, data }: { layer: Layer; data: LayerData | undefin
               <span className="truncate">{p.name}</span>
             </span>
           ))}
-          {parts.length > 12 && <span className="text-[11.5px] text-ink3">+{parts.length - 12} more</span>}
+          {parts.length > 12 && <span className="text-[11.5px] text-ink3">{t('split.more', { n: fmtInt(parts.length - 12) })}</span>}
         </div>
       )}
       <Button variant="outline" size="sm" disabled={!meta || tooMany || parts.length < 2} onClick={() => meta && actions.split(layer.id, meta.id, parts)} className="w-full max-md:h-10">
         <Ungroup className="rotate-180" />
-        {tooMany ? `${parts.length} values: too many to split` : `Split into ${parts.length} layers`}
+        {tooMany ? t('split.tooMany', { n: fmtInt(parts.length) }) : t('split.split', { count: parts.length, n: fmtInt(parts.length) })}
       </Button>
     </Section>
   )
@@ -742,30 +766,31 @@ function keptField(f: Layer['filter']): string | undefined {
 }
 
 function LabelSection({ layer, data }: { layer: Layer; data: LayerData | undefined }) {
+  const { t } = useTranslation('inspector')
   const label = layer.style.label
   // a layer of one value is called by it ("CM02"): short enough to run along a winding line, where a long name does not fit
   const kept = keptField(layer.filter)
   const fallback = kept ? `{${kept}}` : '{name}'
   const patch = setStyle(layer)
   const [size, setSize] = useLive(label?.size ?? 11)
-  const fields = [{ value: '{name}', label: 'Name' }, ...(data?.kind === 'frame' || data?.kind === 'boundaries' ? [{ value: '{pcode}', label: 'P-code' }] : fieldsOf(data).map((f) => ({ value: `{${f.id}}`, label: f.label })))]
+  const fields = [{ value: '{name}', label: t('label.name') }, ...(data?.kind === 'frame' || data?.kind === 'boundaries' ? [{ value: '{pcode}', label: t('label.pcode') }] : fieldsOf(data).map((f) => ({ value: `{${f.id}}`, label: f.label })))]
   const own = layer.type === 'label'
   return (
-    <Section title="Labels" defaultOpen={own || !!label}>
+    <Section title={t('section.labels')} defaultOpen={own || !!label}>
       {!own && (
-        <Field label="Show" htmlFor={`label-${layer.id}`}>
+        <Field label={t('label.show')} htmlFor={`label-${layer.id}`}>
           <Switch id={`label-${layer.id}`} checked={!!label} onCheckedChange={(v) => patch((s) => ({ ...s, label: v ? { text: fallback, size: 11 } : undefined }))} />
         </Field>
       )}
       {(own || label) && (
         <>
-          <Field label="Text">
-            <Picker value={label?.text ?? '{name}'} label="Label text" options={fields} onChange={(text) => patch((s) => ({ ...s, label: { size: 11, ...s.label, text } }))} />
+          <Field label={t('label.text')}>
+            <Picker value={label?.text ?? '{name}'} label={t('label.textAria')} options={fields} onChange={(text) => patch((s) => ({ ...s, label: { size: 11, ...s.label, text } }))} />
           </Field>
-          <Field label="Size">
-            <NumberSlider value={size} min={8} max={18} step={0.5} label="Label size" format={(v) => `${v}px`} onChange={(v) => (setSize(v), patch((s) => ({ ...s, label: { text: '{name}', ...s.label, size: v } }), 'label'))} />
+          <Field label={t('label.size')}>
+            <NumberSlider value={size} min={8} max={18} step={0.5} label={t('label.sizeAria')} format={(v) => `${v}px`} onChange={(v) => (setSize(v), patch((s) => ({ ...s, label: { text: '{name}', ...s.label, size: v } }), 'label'))} />
           </Field>
-          <Field label="Halo" htmlFor={`halo-${layer.id}`}>
+          <Field label={t('label.halo')} htmlFor={`halo-${layer.id}`}>
             <Switch id={`halo-${layer.id}`} checked={label?.halo !== 'none'} onCheckedChange={(v) => patch((s) => ({ ...s, label: { text: '{name}', size: 11, ...s.label, halo: v ? undefined : 'none' } }))} />
           </Field>
         </>
@@ -775,16 +800,17 @@ function LabelSection({ layer, data }: { layer: Layer; data: LayerData | undefin
 }
 
 function LegendSection({ layer }: { layer: Layer }) {
+  const { t } = useTranslation('inspector')
   return (
-    <Section title="Legend" defaultOpen={false}>
-      <Field label="Show" htmlFor={`legend-${layer.id}`}>
+    <Section title={t('section.legend')} defaultOpen={false}>
+      <Field label={t('legend.show')} htmlFor={`legend-${layer.id}`}>
         <Switch id={`legend-${layer.id}`} checked={layer.legend.show} onCheckedChange={(show) => actions.setLegend(layer.id, { ...layer.legend, show })} />
       </Field>
-      <Field label="Title" stack>
+      <Field label={t('legend.title')} stack>
         <input
           value={layer.legend.title ?? ''}
           placeholder={layer.name}
-          aria-label="Legend title"
+          aria-label={t('legend.titleAria')}
           data-sheet-nodrag
           onChange={(e) => actions.setLegend(layer.id, { ...layer.legend, title: e.target.value || null })}
           className="h-8 w-full rounded-lg border border-line2 bg-bg2/60 px-2.5 text-[12.5px] text-ink outline-none placeholder:text-ink3 focus:border-ink3 max-md:h-10"
@@ -796,6 +822,7 @@ function LegendSection({ layer }: { layer: Layer }) {
 
 /* ---------------- shell ---------------- */
 function Header({ node, scheme, children }: { node: Layer | Group; scheme: Theme; children: ReactNode }) {
+  const { t } = useTranslation('inspector')
   return (
     <div className="flex items-start gap-3 px-4 pt-3.5 pb-3.5">
       <LayerThumb node={node} scheme={scheme} className="mt-0.5 size-8 rounded-lg" />
@@ -803,7 +830,7 @@ function Header({ node, scheme, children }: { node: Layer | Group; scheme: Theme
         <input
           key={node.id}
           defaultValue={node.name}
-          aria-label="Layer name"
+          aria-label={t('header.layerName')}
           data-sheet-nodrag
           disabled={node.locked}
           onBlur={(e) => (e.target.value.trim() ? actions.rename(node.id, e.target.value) : (e.target.value = node.name))}
@@ -817,6 +844,7 @@ function Header({ node, scheme, children }: { node: Layer | Group; scheme: Theme
 }
 
 function GroupInspector({ group, scheme }: { group: Group; scheme: Theme }) {
+  const { t } = useTranslation('inspector')
   const { engine } = useWorkspace()
   const [live, setLive, end] = useLive(Math.round(group.opacity * 100))
   const preview = useRafCallback((v: number) => engine.current?.previewOpacity(group.id, v))
@@ -824,15 +852,15 @@ function GroupInspector({ group, scheme }: { group: Group; scheme: Theme }) {
   return (
     <>
       <Header node={group} scheme={scheme}>
-        GROUP · {layers.length} {layers.length === 1 ? 'layer' : 'layers'}
+        {t('header.group', { count: layers.length, n: fmtInt(layers.length) })}
       </Header>
-      <Section title="Group">
-        <Field label="Opacity">
+      <Section title={t('section.group')}>
+        <Field label={t('group.opacity')}>
           <NumberSlider
             value={live}
             min={0}
             max={100}
-            label="Group opacity"
+            label={t('group.opacityAria')}
             format={(v) => `${v}%`}
             onChange={(v) => (setLive(v), preview(v / 100))}
             onCommit={(v) => {
@@ -843,10 +871,10 @@ function GroupInspector({ group, scheme }: { group: Group; scheme: Theme }) {
             }}
           />
         </Field>
-        <p className="text-[12px] leading-[1.5] text-ink3">A group fades as one image: its layers do not show through each other. Blend modes are set on the layers inside.</p>
+        <p className="text-[12px] leading-[1.5] text-ink3">{t('group.note')}</p>
         <Button variant="outline" size="sm" onClick={() => actions.ungroup(group.id)} disabled={group.locked} className="max-md:h-10">
           <Ungroup />
-          Ungroup
+          {t('group.ungroup')}
         </Button>
       </Section>
     </>
@@ -854,6 +882,7 @@ function GroupInspector({ group, scheme }: { group: Group; scheme: Theme }) {
 }
 
 export function Inspector({ onRelate }: { onRelate: () => void }) {
+  const { t } = useTranslation('inspector')
   const selected = useWs((s) => s.selected)
   const node = useNode(selected)
   const doc = useDoc()
@@ -862,8 +891,8 @@ export function Inspector({ onRelate }: { onRelate: () => void }) {
   if (!node || !doc)
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 px-8 pb-10 text-center">
-        <p className="text-[13.5px] font-medium text-ink">No layer selected</p>
-        <p className="text-[12.5px] leading-[1.5] text-ink3">Select a layer to change what it shows and how it is drawn. Click it in the list, or on the map.</p>
+        <p className="text-[13.5px] font-medium text-ink">{t('empty.title')}</p>
+        <p className="text-[12.5px] leading-[1.5] text-ink3">{t('empty.body')}</p>
       </div>
     )
   if (isGroup(node)) return <GroupInspector group={node} scheme={mapScheme} />
@@ -879,7 +908,7 @@ export function Inspector({ onRelate }: { onRelate: () => void }) {
       <Header node={node} scheme={mapScheme}>
         <span className="uppercase">{LAYER_TYPE_LABEL[node.type]}</span> · {id}
       </Header>
-      {node.locked && <p className="mx-4 mb-3 rounded-lg bg-bg3/60 px-3 py-2 text-[12px] text-ink2">Locked. Unlock the layer to edit it.</p>}
+      {node.locked && <p className="mx-4 mb-3 rounded-lg bg-bg3/60 px-3 py-2 text-[12px] text-ink2">{t('header.locked')}</p>}
       {problem && (
         <p className="mx-4 mb-3 flex gap-2 rounded-lg bg-warn-soft px-3 py-2 text-[12px] leading-[1.45] text-ink">
           <TriangleAlert className="mt-px size-3.5 shrink-0 text-warn" />
@@ -894,7 +923,7 @@ export function Inspector({ onRelate }: { onRelate: () => void }) {
       {source && (node.type === 'point' || node.type === 'cluster') && <PointSections {...p} />}
       {source && node.type === 'heatmap' && <HeatSections {...p} />}
       {source && node.type === 'polygon' && <PolygonSections {...p} />}
-      {node.type === 'line' && <OutlineSection layer={node} data={d} scheme={scheme} bindable dash title="Line" />}
+      {node.type === 'line' && <OutlineSection layer={node} data={d} scheme={scheme} bindable dash title={t('section.line')} />}
       <FilterSection layer={node} data={d} />
       {(node.type === 'line' || node.type === 'polygon' || node.type === 'point') && <SplitSection layer={node} data={d} />}
       {(node.type === 'choropleth' || node.type === 'bivariate' || node.type === 'point' || node.type === 'line' || node.type === 'polygon' || node.type === 'label') && <LabelSection layer={node} data={d} />}
@@ -904,13 +933,14 @@ export function Inspector({ onRelate }: { onRelate: () => void }) {
 }
 
 function HillshadeSection({ layer }: { layer: Layer }) {
+  const { t } = useTranslation('inspector')
   const [z, setZ] = useLive(layer.style.exaggeration ?? 1)
   return (
-    <Section title="Relief">
-      <Field label="Exaggeration">
-        <NumberSlider value={z} min={0.5} max={3} step={0.5} label="Vertical exaggeration" format={(v) => `${v}×`} onChange={setZ} onCommit={(v) => actions.setStyle(layer.id, (s) => ({ ...s, exaggeration: v }))} />
+    <Section title={t('section.relief')}>
+      <Field label={t('hillshade.exaggeration')}>
+        <NumberSlider value={z} min={0.5} max={3} step={0.5} label={t('hillshade.exaggerationAria')} format={(v) => `${fmtNum(v, 1, 1)}×`} onChange={setZ} onCommit={(v) => actions.setStyle(layer.id, (s) => ({ ...s, exaggeration: v }))} />
       </Field>
-      <p className="text-[12px] leading-[1.5] text-ink3">Lit from the north-west. Set the layer to Multiply to shade whatever is below it.</p>
+      <p className="text-[12px] leading-[1.5] text-ink3">{t('hillshade.note')}</p>
     </Section>
   )
 }

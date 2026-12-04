@@ -1,9 +1,12 @@
 import { lazy, Suspense, useEffect, useLayoutEffect } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router'
 import { CommandPaletteProvider } from '@/components/shell/CommandPalette'
 import { Footer } from '@/components/shell/Footer'
 import { TopNav } from '@/components/shell/TopNav'
 import { TooltipProvider } from '@/components/ui/tooltip'
+import { LangSync } from '@/i18n/LangSync'
+import { TranslationNote } from '@/i18n/notes'
 import { applyRouteDefaultTheme } from '@/lib/hooks'
 import Landing from '@/pages/Landing'
 
@@ -30,6 +33,7 @@ function PageFallback() {
 
 function Shell() {
   const { pathname, hash } = useLocation()
+  const { t } = useTranslation('shell')
   const immersive = pathname.startsWith('/explore') || pathname.startsWith('/m/')
   useLayoutEffect(() => applyRouteDefaultTheme(pathname), [pathname])
   useEffect(() => {
@@ -39,7 +43,7 @@ function Shell() {
   return (
     <>
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-lg focus:bg-ink focus:px-3 focus:py-2 focus:text-bg">
-        Skip to content
+        {t('skipToContent')}
       </a>
       <TopNav overlay={pathname === '/' || immersive} />
       <main id="main">
@@ -47,6 +51,7 @@ function Shell() {
           <Outlet />
         </Suspense>
       </main>
+      {!immersive && <TranslationNote />}
       {!immersive && <Footer />}
     </>
   )
@@ -55,6 +60,7 @@ function Shell() {
 export function App() {
   return (
     <TooltipProvider>
+      <LangSync />
       <CommandPaletteProvider>
         <Routes>
           <Route

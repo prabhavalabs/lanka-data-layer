@@ -1,6 +1,8 @@
 // The boxes of the chart: President, Cabinet, one ministry, and the focus panel that lists a ministry's institutions.
 import { ArrowRight, ChevronDown, Landmark } from 'lucide-react'
 import { useEffect, useState, type KeyboardEvent } from 'react'
+import { useTranslation } from 'react-i18next'
+import { L } from '@/i18n/localized'
 import type { PersonRef, StructureInstitution, StructurePortfolio } from '@/api/civic'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -10,6 +12,7 @@ import { cn } from '@/lib/utils'
 import { PresidentAvatar } from '../../PresidentAvatar'
 import type { MergedTerm } from '../../shared'
 import { capGroups, countLabel, groupByKind, nameOf } from './model'
+import { kindName } from '../kinds'
 import { KindBar, KindList, NewBadge } from './parts'
 
 /** What a tree item needs to take part in the roving tab stop. */
@@ -17,9 +20,8 @@ export type Rove = { active: string; onFocus(key: string): void }
 
 const NODE = 'flex h-[72px] min-w-0 flex-col justify-between rounded-lg border px-3 py-2 text-left outline-offset-2'
 
-const CONSTITUTION = 'The gazettes do not print this level. It is how the Constitution (Article 44) arranges it.'
-
 export function PresidentNode({ term, rove, onKey }: { term: MergedTerm | null; rove: Rove; onKey: (e: KeyboardEvent) => void }) {
+  const { t } = useTranslation('govdetail')
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -38,17 +40,18 @@ export function PresidentNode({ term, rove, onKey }: { term: MergedTerm | null; 
         >
           {term ? <PresidentAvatar person={term} size={40} /> : <Landmark className="size-6 shrink-0 text-ink3" aria-hidden />}
           <span className="min-w-0">
-            <span className="t-label block">President · from the Constitution</span>
-            <span className="block truncate text-sm font-semibold text-ink">{term ? term.name : 'Not in the record for this day'}</span>
+            <span className="t-label block">{t('orgchart.president')}</span>
+            <span className="block truncate text-sm font-semibold text-ink">{term ? <L v={term.name} marker={false} /> : t('orgchart.noPresident')}</span>
           </span>
         </div>
       </TooltipTrigger>
-      <TooltipContent>{CONSTITUTION}</TooltipContent>
+      <TooltipContent>{t('orgchart.constitution')}</TooltipContent>
     </Tooltip>
   )
 }
 
 export function CabinetNode({ count, pm, rove, onKey }: { count: number; pm: PersonRef | null; rove: Rove; onKey: (e: KeyboardEvent) => void }) {
+  const { t } = useTranslation('govdetail')
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -65,14 +68,14 @@ export function CabinetNode({ count, pm, rove, onKey }: { count: number; pm: Per
           onKeyDown={onKey}
           className={cn(NODE, 'mx-auto w-full max-w-[420px] justify-center gap-0.5 border-line2 bg-bg3')}
         >
-          <span className="t-label block">Cabinet of Ministers · from the Constitution</span>
+          <span className="t-label block">{t('orgchart.cabinet')}</span>
           <span className="block truncate text-sm font-semibold text-ink">
-            <span className="t-num">{fmtInt(count)}</span> {count === 1 ? 'ministry' : 'ministries'}
+            <span className="t-num">{fmtInt(count)}</span> {t('word.ministries', { count })}
           </span>
-          {pm && <span className="block truncate text-xs text-ink2">Prime Minister {pm.name}</span>}
+          {pm && <span className="block truncate text-xs text-ink2">{t('orgchart.primeMinister', { name: pm.name })}</span>}
         </div>
       </TooltipTrigger>
-      <TooltipContent>{CONSTITUTION}</TooltipContent>
+      <TooltipContent>{t('orgchart.constitution')}</TooltipContent>
     </Tooltip>
   )
 }
@@ -110,6 +113,7 @@ export function MinistryNode({
   onKey: (e: KeyboardEvent) => void
   onSheet: () => void
 }) {
+  const { t } = useTranslation('govdetail')
   const name = nameOf(p)
   return (
     <div
@@ -119,7 +123,7 @@ export function MinistryNode({
       aria-posinset={index + 1}
       aria-expanded={open}
       aria-owns={open ? panelId : undefined}
-      aria-label={`${name}, ${countLabel(count)}`}
+      aria-label={t('orgchart.ministryLabel', { name, items: countLabel(count) })}
       data-conn="m"
       data-key={p.portfolio_key}
       data-open={open}
@@ -138,7 +142,9 @@ export function MinistryNode({
       )}
     >
       <span className="flex items-start gap-1">
-        <span className="line-clamp-2 min-w-0 flex-1 text-[13px] leading-[1.2] font-medium text-ink">{name}</span>
+        <span className="line-clamp-2 min-w-0 flex-1 text-[13px] leading-[1.2] font-medium text-ink">
+          <L v={name} marker={false} />
+        </span>
         {fresh ? <NewBadge /> : <ChevronDown aria-hidden className={cn('mt-px size-3.5 shrink-0 text-ink3 transition-transform duration-[180ms] motion-reduce:transition-none', open && 'rotate-180 text-brand-ink')} />}
       </span>
       <span className="flex items-center gap-2">
@@ -185,6 +191,7 @@ export function FocusPanel({
   onEntity: (key: string) => void
   onMinistry: () => void
 }) {
+  const { t } = useTranslation('govdetail')
   const { groups, more } = capGroups(groupByKind(items))
   return (
     <div data-conn="panel" className="w-full">
@@ -192,13 +199,13 @@ export function FocusPanel({
         <div className="rounded-xl border border-line bg-bg2 p-4 sm:p-5">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
             <h3 className="text-sm font-semibold text-ink">
-              {nameOf(p)} <span className="font-normal text-ink2">· {countLabel(items.length)}</span>
+              <L v={nameOf(p)} /> <span className="font-normal text-ink2">· {countLabel(items.length)}</span>
             </h3>
             <Button type="button" variant="outline" size="sm" onClick={onMinistry} className="h-8">
-              Open the full list <ArrowRight aria-hidden />
+              {t('orgchart.openFull')} <ArrowRight aria-hidden />
             </Button>
           </div>
-          <div id={id} role="group" aria-label={`${nameOf(p)}: institutions`} className="columns-2 gap-x-7 [column-rule:1px_solid_var(--line)] lg:columns-4">
+          <div id={id} role="group" aria-label={t('card.group', { name: nameOf(p) })} className="columns-2 gap-x-7 [column-rule:1px_solid_var(--line)] lg:columns-4">
             <KindList
               groups={groups}
               theme={theme}
@@ -213,7 +220,7 @@ export function FocusPanel({
                     aria-selected={false}
                     data-key={key}
                     data-parent={p.portfolio_key}
-                    aria-label={`${i.text}, ${i.kind === 'other' ? 'not classified' : i.kind.replace('_', ' ')}`}
+                    aria-label={t('orgchart.institutionLabel', { name: i.text, kind: kindName(i.kind).toLocaleLowerCase() })}
                     tabIndex={rove.active === key ? 0 : -1}
                     onFocus={() => rove.onFocus(key)}
                     onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ' ? (e.preventDefault(), i.entity_key && onEntity(i.entity_key)) : onKey(e))}
@@ -227,7 +234,7 @@ export function FocusPanel({
             />
             {more > 0 && (
               <button type="button" onClick={onMinistry} className="mt-2 break-inside-avoid rounded text-[13px] font-medium text-brand-ink underline-offset-2 hover:underline">
-                +{more} more
+                {t('orgchart.more', { n: fmtInt(more) })}
               </button>
             )}
           </div>

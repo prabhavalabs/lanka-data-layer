@@ -2,6 +2,7 @@
 // plus a free date. Typing "2412", "2412/08", "nov 2024", "2024-11-25", "sirisena" or "full list" finds the right rows.
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useId, useMemo } from "react";
+import { useTranslation } from "react-i18next";
 import { instrumentsQuery, type Instrument } from "@/api/civic";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -11,6 +12,7 @@ import {
   type ComboItem,
 } from "@/components/ui/combobox";
 import { Label } from "@/components/ui/label";
+import { fmtDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { PresidentAvatar } from "./PresidentAvatar";
 import { fmtDay, isoDay, presidentAt, type MergedTerm } from "./shared";
@@ -46,11 +48,6 @@ const MONTHS = [
   "november",
   "december",
 ];
-const KIND_WORD: Record<Instrument["kind"], string> = {
-  baseline: "Full list",
-  supplement: "Additional list",
-  amendment: "Change",
-};
 const KIND_WORDS: Record<Instrument["kind"], string[]> = {
   baseline: ["full list", "full lists", "baseline", "list of ministries"],
   supplement: ["additional list", "supplement", "supplementary", "list"],
@@ -59,7 +56,7 @@ const KIND_WORDS: Record<Instrument["kind"], string[]> = {
 const pad = (n: number) => String(n).padStart(2, "0");
 
 /** Every spelling of a gazette a person might type. */
-function keywordsOf(i: Instrument, term: MergedTerm | null): string[] {
+function keywordsOf(i: Instrument, term: MergedTerm | null, kindWord: string): string[] {
   const [y, m, d] = i.effective_from.split("-").map(Number);
   const long = MONTHS[m - 1];
   const short = long.slice(0, 3);
@@ -80,6 +77,9 @@ function keywordsOf(i: Instrument, term: MergedTerm | null): string[] {
     `${short} ${d} ${y}`,
     i.effective_from,
     `${pad(d)}/${pad(m)}/${y}`,
+    fmtDate(i.effective_from, "medium"),
+    fmtDate(i.effective_from, "long"),
+    kindWord,
     `${short} ${y}`,
     `${long} ${y}`,
     String(y),
@@ -132,11 +132,6 @@ export function parseFreeDate(q: string): string | null {
   return isoDay(dt);
 }
 
-const years = (t: MergedTerm) =>
-  t.to
-    ? `${t.from.slice(0, 4)} to ${t.to.slice(0, 4)}`
-    : `since ${t.from.slice(0, 4)}`;
-
 export function GazettePicker({
   label,
   value,
@@ -145,7 +140,12 @@ export function GazettePicker({
   terms,
   onChange,
 }: GazettePickerProps) {
+  const { t } = useTranslation("government");
   const id = useId();
+  const years = (term: MergedTerm) =>
+    term.to
+      ? t("picker.years", { from: term.from.slice(0, 4), to: term.to.slice(0, 4) })
+      : t("picker.since", { from: term.from.slice(0, 4) });
   const all = useQuery(instrumentsQuery());
   const total = all.data?.data.length ?? null;
   const start = options.length
@@ -159,7 +159,7 @@ export function GazettePicker({
       const term = presidentAt(terms, inst.effective_from);
       const item: ComboItem<Choice> = {
         value: `${inst.number} ${fmtDay(inst.effective_from)}`,
-        keywords: keywordsOf(inst, term),
+        keywords: keywordsOf(inst, term, t(`picker.kind.${inst.kind}`)),
         disabled:
           inst.effective_from === other && inst.effective_from !== value,
         data: { iso: inst.effective_from, inst },
@@ -169,22 +169,22 @@ export function GazettePicker({
     }
     const out: ComboGroup<Choice>[] = [...terms]
       .sort((a, b) => b.from.localeCompare(a.from))
-      .filter((t) => byTerm.has(t.from))
-      .map((t) => ({
-        key: t.from,
+      .filter((x) => byTerm.has(x.from))
+      .map((x) => ({
+        key: x.from,
         heading: (
           <span className="flex items-center gap-2 font-sans text-xs tracking-normal text-ink normal-case">
-            <PresidentAvatar person={t} size={20} />
-            <span className="font-semibold">{t.name}</span>
-            <span className="font-normal text-ink3">{years(t)}</span>
+            <PresidentAvatar person={x} size={20} />
+            <span className="font-semibold">{x.name}</span>
+            <span className="font-normal text-ink3">{years(x)}</span>
           </span>
         ),
-        items: byTerm.get(t.from) ?? [],
+        items: byTerm.get(x.from) ?? [],
       }));
     if (loose.length)
-      out.push({ key: "other", heading: "Other gazettes", items: loose });
+      out.push({ key: "other", heading: t("picker.other"), items: loose });
     return out;
-  }, [options, terms, other, value]);
+  }, [options, terms, other, value, t]);
 
   // the first option on the chosen day (three gazettes can share one day)
   const selectedValue = useMemo(
@@ -206,13 +206,13 @@ export function GazettePicker({
         return [];
       return [
         {
-          value: `Use ${fmtDay(iso)} the government in force that day`,
+          value: t("picker.useValue", { date: fmtDay(iso) }),
           disabled: iso === other,
           data: { iso, inst: null },
         },
       ];
     },
-    [options, other, start],
+    [options, other, start, t],
   );
 
   const face = (iso: string) => {
@@ -231,15 +231,15 @@ export function GazettePicker({
         id={id}
         label={label}
         triggerLabel={`${label}, ${fmtDay(value)}`}
-        description={`Type a year, a gazette number, a president's name or a date, then choose the day to compare ${label.toLowerCase()}.`}
+        description={t("picker.desc", { label: label.toLowerCase() })}
         value={selectedValue}
         onChange={(it) => onChange(it.data.iso)}
         groups={groups}
         dynamicItems={dynamicItems}
         filter={pickerFilter}
-        placeholder="Search a date, a gazette number or a president"
-        emptyText="No gazette matches. Try a year, like 2019, or a number, like 2153/12."
-        footer={`Only gazettes we have fully read are listed${total ? ` (${options.length} of ${total})` : ""}.`}
+        placeholder={t("picker.placeholder")}
+        emptyText={t("picker.empty")}
+        footer={total ? t("picker.footerCount", { shown: options.length, total }) : t("picker.footer")}
         triggerClassName="h-11 sm:h-10 data-[state=open]:border-line2 data-[state=open]:ring-2 data-[state=open]:ring-ring/20"
         renderValue={(sel) => {
           const inst = sel?.data.inst ?? null;
@@ -251,10 +251,10 @@ export function GazettePicker({
               </span>
               {inst ? (
                 <span className="font-mono text-xs text-ink2">
-                  Gazette {inst.number}
+                  {t("stamp.name", { number: inst.number })}
                 </span>
               ) : (
-                <span className="text-xs text-ink2">any day</span>
+                <span className="text-xs text-ink2">{t("picker.anyDay")}</span>
               )}
             </>
           );
@@ -264,9 +264,9 @@ export function GazettePicker({
           if (!inst) {
             return (
               <span className="block">
-                <span className="font-medium text-ink">Use {fmtDay(iso)}</span>
+                <span className="font-medium text-ink">{t("picker.use", { date: fmtDay(iso) })}</span>
                 <span className="block text-xs text-ink2">
-                  The government in force that day
+                  {t("picker.useNote")}
                 </span>
               </span>
             );
@@ -281,7 +281,7 @@ export function GazettePicker({
                   {fmtDay(iso)}
                 </span>
                 <span className="font-mono text-xs text-ink2">
-                  Gazette {inst.number}
+                  {t("stamp.name", { number: inst.number })}
                 </span>
               </span>
               <span className="flex items-center gap-2">
@@ -292,12 +292,15 @@ export function GazettePicker({
                     inst.kind === "baseline" && "text-ink",
                   )}
                 >
-                  {KIND_WORD[inst.kind]}
+                  {t(`picker.kind.${inst.kind}`)}
                 </Badge>
                 <span className="text-right text-xs text-ink2 t-num">
                   {it.disabled
-                    ? "already chosen"
-                    : `${inst.portfolios} ministries · ${inst.institutions} institutions`}
+                    ? t("picker.chosen")
+                    : t("countPair", {
+                        ministries: t("count.ministries", { count: inst.portfolios }),
+                        institutions: t("count.institutions", { count: inst.institutions }),
+                      })}
                 </span>
               </span>
             </span>

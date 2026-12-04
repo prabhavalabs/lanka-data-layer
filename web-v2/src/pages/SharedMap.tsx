@@ -4,6 +4,7 @@
 // the map draws from exactly what the server resolved and asks for nothing twice.
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Link, useParams } from 'react-router'
 import { resolveKey } from '@/api/real/layers'
 import { fetchShared } from '@/api/real/share'
@@ -33,14 +34,15 @@ function useShared(id: string | undefined) {
 }
 
 function Missing({ embed }: { embed?: boolean }) {
+  const { t } = useTranslation('shared')
   return (
     <div className="grid h-[100dvh] place-items-center bg-bg px-6">
       <div className="max-w-sm text-center">
-        <h1 className="t-h3">This shared map could not be opened</h1>
-        <p className="mt-2 text-[14px] leading-[1.55] text-ink2">The link may be mistyped, or the map was withdrawn.</p>
+        <h1 className="t-h3">{t('missing.title')}</h1>
+        <p className="mt-2 text-[14px] leading-[1.55] text-ink2">{t('missing.body')}</p>
         {!embed && (
           <Link to="/explore" className="pressable mt-5 inline-block h-9 rounded-lg bg-ink px-4 py-2 text-[13.5px] font-medium text-bg">
-            Open the default map
+            {t('missing.openDefault')}
           </Link>
         )}
       </div>
@@ -50,23 +52,26 @@ function Missing({ embed }: { embed?: boolean }) {
 
 /** `/m/:id`: the snapshot in the full workspace. Edits stay in this browser; saving makes a copy. */
 export default function SharedMap() {
+  const { t } = useTranslation('shared')
   const { id } = useParams()
   const q = useShared(id)
   if (q.isError) return <Missing />
-  if (!q.data) return <div className="grid h-[100dvh] place-items-center bg-bg"><div className="skeleton h-1 w-40" role="status" aria-label="Opening the shared map" /></div>
+  if (!q.data) return <div className="grid h-[100dvh] place-items-center bg-bg"><div className="skeleton h-1 w-40" role="status" aria-label={t('opening')} /></div>
   return <Explore shared={q.data.doc} />
 }
 
 /** `/embed/m/:id`: the map alone, read-only, with its legend, attribution and notices. */
 export function EmbedMap() {
+  const { t } = useTranslation('shared')
   const { id } = useParams()
   const q = useShared(id)
   if (q.isError) return <Missing embed />
-  if (!q.data) return <div className="h-[100dvh] bg-bg" role="status" aria-label="Opening the map" />
+  if (!q.data) return <div className="h-[100dvh] bg-bg" role="status" aria-label={t('openingEmbed')} />
   return <Embedded doc={q.data.doc} />
 }
 
 function Embedded({ doc }: { doc: MapDocument }) {
+  const { t } = useTranslation('shared')
   const [theme] = useTheme()
   const desktop = useMediaQuery('(min-width: 768px)')
   const reducedMotion = useReducedMotion()
@@ -82,9 +87,9 @@ function Embedded({ doc }: { doc: MapDocument }) {
   const { data, failed, relief, resolved } = useLayerData(doc, null, null)
   const ctx = useMemo<WorkspaceCtx>(() => ({ engine, data, failed, scheme, tick, desktop }), [data, failed, scheme, tick, desktop])
   useEffect(() => {
-    const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
-    engine.current?.setAttribution([...(resolved?.notices ?? []).map((n) => `<strong>${esc(n.code)}:</strong> ${esc(n.text)}`), ...[...new Set((resolved?.attribution ?? []).map((a) => a.text))].map(esc), `<a href="/m/${esc(doc.id ?? '')}" target="_blank" rel="noopener">Lanka Data Layer</a>`])
-  }, [resolved, tick, doc.id])
+    const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
+    engine.current?.setAttribution([...(resolved?.notices ?? []).map((n) => `<strong>${esc(n.code)}:</strong> ${esc(n.text)}`), ...[...new Set((resolved?.attribution ?? []).map((a) => a.text))].map(esc), `<a href="/m/${esc(doc.id ?? '')}" target="_blank" rel="noopener">${esc(t('brand'))}</a>`])
+  }, [resolved, tick, doc.id, t])
   const padding = useMemo(() => ({ top: 16, bottom: 16, left: 16, right: 16 }), [])
   return (
     <WorkspaceContext.Provider value={ctx}>

@@ -2,12 +2,15 @@
 // institutions flowing in balanced columns inside. Rows are never side by side, so nothing can end at a different height.
 import { FileText } from 'lucide-react'
 import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import type { EntityKind } from '@/api/civic'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { Theme } from '@/lib/hooks'
+import { L } from '@/i18n/localized'
+import { fmtInt } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { GazetteStamp, KindDot } from '../shared'
 import { gazetteNumber } from '@/api/civic'
@@ -28,14 +31,15 @@ export const GROUPS_SHOWN = 12
 
 /** Moved rows: one small popover that names both pages. */
 function BothPages({ row, fromDoc, toDoc }: { row: Row; fromDoc: string; toDoc: string }) {
+  const { t } = useTranslation('govdetail')
   const f = row.from
-  const t = row.to
+  const tt = row.to
   const fd = f?.doc_id ?? fromDoc
-  const td = t?.doc_id ?? toDoc
-  if (!f && !t) return <span className="size-6 shrink-0" aria-hidden />
-  const line = (word: string, doc: string, page?: number | null) => (
+  const td = tt?.doc_id ?? toDoc
+  if (!f && !tt) return <span className="size-6 shrink-0" aria-hidden />
+  const line = (key: 'groups.pageBefore' | 'groups.pageNow', doc: string, page?: number | null) => (
     <li>
-      <GazetteStamp docId={doc} page={page} variant="inline" label={`${word}: Gazette ${gazetteNumber(doc)}${page ? `, page ${page}` : ''}`} className="block rounded px-1.5 py-1 text-sm hover:bg-bg3" />
+      <GazetteStamp docId={doc} page={page} variant="inline" label={t(key, { gazette: page ? t('gazettePage', { number: gazetteNumber(doc), page }) : t('gazette', { number: gazetteNumber(doc) }) })} className="block rounded px-1.5 py-1 text-sm hover:bg-bg3" />
     </li>
   )
   return (
@@ -43,17 +47,17 @@ function BothPages({ row, fromDoc, toDoc }: { row: Row; fromDoc: string; toDoc: 
       <Tooltip>
         <TooltipTrigger asChild>
           <PopoverTrigger asChild>
-            <button type="button" aria-label={`Where ${row.name} is printed: before and now`} className="pressable inline-flex size-6 shrink-0 items-center justify-center rounded-md text-ink3 hover:bg-bg4 hover:text-brand-ink">
+            <button type="button" aria-label={t('groups.pagesAria', { name: row.name })} className="pressable inline-flex size-6 shrink-0 items-center justify-center rounded-md text-ink3 hover:bg-bg4 hover:text-brand-ink">
               <FileText className="size-3.5" aria-hidden />
             </button>
           </PopoverTrigger>
         </TooltipTrigger>
-        <TooltipContent>Where it is printed</TooltipContent>
+        <TooltipContent>{t('groups.pagesTip')}</TooltipContent>
       </Tooltip>
       <PopoverContent align="end" className="w-auto min-w-56 p-1.5">
         <ul>
-          {f && line('Before', fd, f.page)}
-          {t && line('Now', td, t.page)}
+          {f && line('groups.pageBefore', fd, f.page)}
+          {tt && line('groups.pageNow', td, tt.page)}
         </ul>
       </PopoverContent>
     </Popover>
@@ -69,7 +73,7 @@ function Names({ rows, theme, onOpen, mode, fromDoc, toDoc }: { rows: Row[]; the
             <KindDot kind={r.kind} theme={theme} />
           </span>
           <button type="button" onClick={() => onOpen(r.entity_key)} className="min-w-0 flex-1 rounded text-left leading-snug text-ink hover:text-brand-ink">
-            {r.name}
+            <L v={r.name} marker={false} />
           </button>
           {mode === 'moved' ? (
             <BothPages row={r} fromDoc={fromDoc} toDoc={toDoc} />
@@ -114,6 +118,7 @@ export function GroupList({
   /** draw a bar under each row, its width the row's count over the largest (the phone's stand-in for the flow diagram) */
   bars?: boolean
 }) {
+  const { t } = useTranslation('govdetail')
   const [all, setAll] = useState(false)
   const top = Math.max(1, ...groups.map((g) => g.count))
   // a row that is open or picked is always shown, even past the first twelve
@@ -127,10 +132,10 @@ export function GroupList({
           {groups.length > 1 && (
             <div className="flex gap-1">
               <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(groups.map((g) => g.id))} disabled={open.length >= groups.length}>
-                Open all
+                {t('groups.openAll')}
               </Button>
               <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange([])} disabled={open.length === 0}>
-                Close all
+                {t('groups.closeAll')}
               </Button>
             </div>
           )}
@@ -146,8 +151,8 @@ export function GroupList({
                   <span className="flex min-w-0 items-center gap-4">
                     <span className="min-w-0 flex-1 text-sm leading-snug">{g.head}</span>
                     <span className="t-num shrink-0 text-sm font-semibold text-ink">
-                      {g.count}
-                      <span className="sr-only"> institutions</span>
+                      {fmtInt(g.count)}
+                      <span className="sr-only"> {t('word.institutions', { count: g.count })}</span>
                     </span>
                   </span>
                   {bars && (
@@ -166,7 +171,7 @@ export function GroupList({
       </Accordion>
       {(hidden > 0 || all) && groups.length > GROUPS_SHOWN && (
         <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => setAll(!all)}>
-          {all ? 'Show fewer pairs' : `Show ${hidden} more ${hidden === 1 ? 'pair' : 'pairs'}`}
+          {all ? t('groups.showFewerPairs') : t('groups.showMorePairs', { count: hidden, n: fmtInt(hidden) })}
         </Button>
       )}
     </div>

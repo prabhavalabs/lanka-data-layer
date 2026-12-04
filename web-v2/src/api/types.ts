@@ -58,7 +58,7 @@ export type Headline = {
   delta?: { value: number; since: number }
   observationId: string
   /** how the figure was arrived at, when it is not read from the source as published: `computed` (summed from the units below), `modelled (WorldPop)` */
-  basis?: { label: string; hint: string }
+  basis?: { kind: 'computed' | 'modelled'; label: string; hint: string }
 }
 
 export type RankItem = {
@@ -88,8 +88,8 @@ export type AreaProfile = {
   climate: { month: string; rain: number; lo: number; hi: number; temp: number }[]
   elections: { party: string; votes: number; share: number }[]
   children: ChildRow[]
-  postal: { code: string; name: string }[]
-  neighbours: { pcode: string; name: string }[]
+  postal: { code: string; name: Trilingual }[]
+  neighbours: { pcode: string; name: Trilingual }[]
   meta: Meta
   /** true when the profile was built from the live API */
   real?: boolean

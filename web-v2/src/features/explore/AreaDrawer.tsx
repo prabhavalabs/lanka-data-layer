@@ -1,14 +1,16 @@
 import { useQuery } from '@tanstack/react-query'
 import { ArrowDownRight, ArrowRight, ArrowUpRight, Equal, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type AnimationEvent, type ReactNode } from 'react'
+import { Trans, useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 import { areaProfileQuery, indicatorSeriesQuery } from '@/api/queries'
 import type { Area } from '@/api/types'
 import { PcodePlate } from '@/components/common/bits'
 import { Button } from '@/components/ui/button'
-import { fmtValue } from '@/lib/format'
+import { type Lang, useLang } from '@/i18n'
+import { fmtInt, fmtNum, fmtValue } from '@/lib/format'
 import { useReducedMotion, type Theme } from '@/lib/hooks'
-import { fmtBare, isSum, LEVEL_NAME, ordinal, SELECT_HEX, unitSuffix, type MapModel } from './model'
+import { fmtBare, isSum, LEVEL_KEY, SELECT_HEX, unitSuffix, type MapModel } from './model'
 import { sharesScale, TimeSeries } from './TimeSeries'
 import { useSheetDrag } from './useSheetDrag'
 
@@ -17,8 +19,13 @@ const siName = (s: string) => s.replace(/\s+(දිස්ත්|පළාත)\S*
 
 const taName = (s: string) => s.replace(/\s+(மாவட|மாகாண)\S*$/u, '')
 
+/** The area's name in one language (administrative suffix dropped), English when that language has none. */
+const STRIP: Record<Lang, (s: string) => string> = { en: (s) => s, si: siName, ta: taName }
+const nameIn = (a: Area, lang: Lang) => STRIP[lang](a.name[lang] ?? '').trim() || a.name.en
+
 /** Every sibling as a dot along the value axis; the selected one carries the selection accent. */
 function RankStrip({ model, pcode, theme }: { model: MapModel; pcode: string; theme: Theme }) {
+  const { t } = useTranslation('explore')
   const { min, max, data } = model
   const unit = model.indicator.unit
   const at = (v: number) => `${((v - min) / (max - min || 1)) * 100}%`
@@ -28,7 +35,7 @@ function RankStrip({ model, pcode, theme }: { model: MapModel; pcode: string; th
     <div>
       <div className="relative mx-1 h-5">
         <span className="absolute inset-x-0 top-1/2 h-px bg-line2" />
-        {showNational && <span className="absolute top-[3px] h-[14px] w-px bg-ink3" style={{ left: at(data.national) }} title="National" />}
+        {showNational && <span className="absolute top-[3px] h-[14px] w-px bg-ink3" style={{ left: at(data.national) }} title={t('drawer.national')} />}
         {data.pcodes.map((p, i) =>
           p === pcode ? null : <span key={p} className="absolute top-1/2 size-[5px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-ink3/80" style={{ left: at(data.values[i]) }} />,
         )}
@@ -48,6 +55,8 @@ function RankStrip({ model, pcode, theme }: { model: MapModel; pcode: string; th
 }
 
 function Body({ pcode, model, areas, theme, year, onYear }: { pcode: string; model: MapModel | null; areas: Map<string, Area> | undefined; theme: Theme; year: number; onYear: (y: number) => void }) {
+  const { t } = useTranslation('explore')
+  const lang = useLang()
   const profile = useQuery(areaProfileQuery(pcode))
   const indicator = model?.indicator
   const series = useQuery(indicatorSeriesQuery(indicator?.id ?? '', indicator ? [pcode, 'LK'] : []))
@@ -68,8 +77,8 @@ function Body({ pcode, model, areas, theme, year, onYear }: { pcode: string; mod
         <div className="t-label flex h-8 items-center tracking-[0.08em] uppercase">
           {area ? (
             <>
-              {LEVEL_NAME[area.level as 1 | 2] ?? 'Area'}
-              {parent && parent.pcode !== 'LK' && <span className="text-ink3/80">&nbsp;·&nbsp;{parent.name.en} Province</span>}
+              {t(`drawer.level.${LEVEL_KEY[area.level as 1 | 2] ?? 'area'}`)}
+              {parent && parent.pcode !== 'LK' && <span className="text-ink3/80">&nbsp;·&nbsp;{t('drawer.provinceOf', { name: nameIn(parent, lang) })}</span>}
             </>
           ) : (
             <span className="skeleton h-3 w-32" />
@@ -77,13 +86,20 @@ function Body({ pcode, model, areas, theme, year, onYear }: { pcode: string; mod
         </div>
         {area ? (
           <>
-            <h2 className="mt-0.5 text-[28px] leading-[1.1] font-semibold tracking-[-0.035em] text-ink">{area.name.en}</h2>
+            <h2 lang={lang} className="mt-0.5 text-[28px] leading-[1.1] font-semibold tracking-[-0.035em] text-ink">{nameIn(area, lang)}</h2>
             <p className="mt-1.5 flex flex-wrap items-baseline gap-x-2.5 text-[14.5px] text-ink2">
-              <span lang="si">{siName(area.name.si)}</span>
-              <span className="text-ink3" aria-hidden>
-                /
-              </span>
-              <span lang="ta">{taName(area.name.ta)}</span>
+              {(['en', 'si', 'ta'] as const)
+                .filter((l) => l !== lang)
+                .map((l, i) => (
+                  <span key={l} className="contents">
+                    {i > 0 && (
+                      <span className="text-ink3" aria-hidden>
+                        /
+                      </span>
+                    )}
+                    <span lang={l}>{nameIn(area, l)}</span>
+                  </span>
+                ))}
             </p>
             <div className="mt-3">
               <PcodePlate code={area.pcode} copyable />
@@ -100,7 +116,7 @@ function Body({ pcode, model, areas, theme, year, onYear }: { pcode: string; mod
 
       <section className="border-t border-glass-line px-5 py-4">
         <div className="t-label flex items-center justify-between tracking-[0.08em] uppercase">
-          <span className="truncate">{indicator?.label ?? 'Indicator'}</span>
+          <span className="truncate">{indicator?.label ?? t('drawer.indicator')}</span>
           <span className="t-num shrink-0">{model?.data.year}</span>
         </div>
         {self && indicator ? (
@@ -114,23 +130,23 @@ function Body({ pcode, model, areas, theme, year, onYear }: { pcode: string; mod
                 {level ? <Equal className="size-3.5 text-ink" /> : delta > 0 ? <ArrowUpRight className="size-3.5 text-ink" /> : <ArrowDownRight className="size-3.5 text-ink" />}
                 <span className="t-num font-medium text-ink">
                   {level ? '' : delta > 0 ? '+' : '−'}
-                  {Math.abs(delta).toFixed(Math.abs(delta) >= 100 ? 0 : 1)}
-                  {unit === '%' ? ' pp' : '%'}
+                  {fmtNum(Math.abs(delta), Math.abs(delta) >= 100 ? 0 : 1, Math.abs(delta) >= 100 ? 0 : 1)}
+                  {unit === '%' ? ` ${t('drawer.pp')}` : '%'}
                 </span>
                 <span>
-                  vs national <span className="t-num text-ink">{fmtValue(national, unit)}</span>
+                  <Trans t={t} i18nKey="drawer.vsNational" values={{ value: fmtValue(national, unit) }} components={{ 1: <span className="t-num text-ink" /> }} />
                 </span>
               </p>
             )}
             <div className="mt-4 flex items-baseline justify-between text-[12.5px] text-ink2">
               <span>
-                <span className="t-num text-[15px] font-semibold text-ink">{ordinal(self.rank)}</span> of {model.data.pcodes.length}
+                <Trans t={t} i18nKey="drawer.rankOf" values={{ rank: fmtInt(self.rank), total: fmtInt(model.data.pcodes.length) }} components={{ 1: <span className="t-num text-[15px] font-semibold text-ink" /> }} />
               </span>
               <span className="t-label inline-flex items-center gap-1.5">
                 {!isSum(unit) && (
                   <>
                     <span className="h-3 w-px bg-ink3" />
-                    national
+                    {t('drawer.nationalLower')}
                   </>
                 )}
               </span>
@@ -150,16 +166,16 @@ function Body({ pcode, model, areas, theme, year, onYear }: { pcode: string; mod
 
       <section className="border-t border-glass-line px-5 py-4">
         <div className="t-label mb-2 flex items-center justify-between tracking-[0.08em] uppercase">
-          <span>Over time</span>
+          <span>{t('drawer.overTime')}</span>
           {sharesScale(areaPoints, nationalPoints) && (
             <span className="inline-flex items-center gap-1.5 tracking-normal normal-case">
               <span className="w-4 border-t border-dashed border-[var(--chart-axis)]" />
-              national
+              {t('drawer.nationalLower')}
             </span>
           )}
         </div>
         {areaPoints && indicator && model ? (
-          <TimeSeries points={areaPoints} reference={nationalPoints} year={year} unit={unit} color={model.colors[theme === 'dark' ? 4 : 5]} label={`${indicator.label} in ${area?.name.en ?? pcode}`} onYear={onYear} />
+          <TimeSeries points={areaPoints} reference={nationalPoints} year={year} unit={unit} color={model.colors[theme === 'dark' ? 4 : 5]} label={t('drawer.seriesLabel', { indicator: indicator.label, area: area ? nameIn(area, lang) : pcode })} onYear={onYear} />
         ) : (
           <div className="skeleton h-[132px] w-full" />
         )}
@@ -167,8 +183,8 @@ function Body({ pcode, model, areas, theme, year, onYear }: { pcode: string; mod
 
       <section className="border-t border-glass-line px-5 py-4">
         <div className="t-label mb-3 flex items-center justify-between">
-          <span className="tracking-[0.08em] uppercase">At a glance</span>
-          <span>p = provisional</span>
+          <span className="tracking-[0.08em] uppercase">{t('drawer.atAGlance')}</span>
+          <span>{t('drawer.provisionalKey')}</span>
         </div>
         <dl className="grid grid-cols-2 gap-x-6 gap-y-4">
           {others
@@ -176,7 +192,7 @@ function Body({ pcode, model, areas, theme, year, onYear }: { pcode: string; mod
                 <div key={h.id} className="min-w-0">
                   <dt className="flex items-baseline justify-between gap-2 text-[12px] text-ink2">
                     <span className="truncate">{h.label}</span>
-                    <span className="t-label t-num shrink-0" title={h.status === 'provisional' ? 'Provisional figure' : undefined}>
+                    <span className="t-label t-num shrink-0" title={h.status === 'provisional' ? t('drawer.provisionalTitle') : undefined}>
                       {h.year}
                       {h.status === 'provisional' && ' p'}
                     </span>
@@ -222,6 +238,7 @@ export function AreaDrawer({
   onYear: (y: number) => void
   onClose: () => void
 }) {
+  const { t } = useTranslation('explore')
   // keep the last area mounted while the exit animation plays
   const [shown, setShown] = useState<string | null>(pcode)
   const [instant, setInstant] = useState(false)
@@ -252,7 +269,7 @@ export function AreaDrawer({
     if (e.target === e.currentTarget && !pcode) setShown(null)
   }
   const close = (
-    <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close area details" className="absolute top-3.5 right-3.5 z-10 max-md:size-11 max-md:top-2 max-md:right-2">
+    <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label={t('drawer.close')} className="absolute top-3.5 right-3.5 z-10 max-md:size-11 max-md:top-2 max-md:right-2">
       <X />
     </Button>
   )
@@ -261,7 +278,7 @@ export function AreaDrawer({
     <div className="border-t border-glass-line px-5 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
       <Button asChild size="lg" className="w-full">
         <Link to={`/area/${shown}`}>
-          Open profile
+          {t('drawer.openProfile')}
           <ArrowRight />
         </Link>
       </Button>
@@ -274,7 +291,7 @@ export function AreaDrawer({
       </AreaSheet>
     )
   return (
-    <aside data-state={state} onAnimationEnd={onAnimationEnd} aria-label="Area details" className="explore-drawer glass absolute top-[68px] right-4 bottom-4 z-40 flex w-[380px] flex-col overflow-hidden rounded-2xl">
+    <aside data-state={state} onAnimationEnd={onAnimationEnd} aria-label={t('drawer.label')} className="explore-drawer glass absolute top-[68px] right-4 bottom-4 z-40 flex w-[380px] flex-col overflow-hidden rounded-2xl">
       {close}
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">{body}</div>
       {footer}
@@ -287,6 +304,7 @@ export function AreaDrawer({
  * content once that is scrolled to the start; let go past half-way, or flick it, and it leaves.
  */
 function AreaSheet({ state, onAnimationEnd, onDismiss, close, footer, children }: { state: 'open' | 'closed'; onAnimationEnd: (e: AnimationEvent<HTMLElement>) => void; onDismiss: () => void; close: ReactNode; footer: ReactNode; children: ReactNode }) {
+  const { t } = useTranslation('explore')
   const sheet = useRef<HTMLElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const reducedMotion = useReducedMotion()
@@ -303,7 +321,7 @@ function AreaSheet({ state, onAnimationEnd, onDismiss, close, footer, children }
       ref={sheet}
       data-state={state}
       onAnimationEnd={onAnimationEnd}
-      aria-label="Area details"
+      aria-label={t('drawer.label')}
       {...handlers}
       className="explore-sheet explore-solid glass fixed inset-x-0 bottom-0 z-40 flex h-[62dvh] flex-col overflow-hidden rounded-t-[20px] border-x-0 border-b-0 will-change-transform"
     >

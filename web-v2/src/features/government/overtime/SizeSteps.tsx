@@ -1,8 +1,10 @@
 // "Has the government grown or shrunk?": two small step charts, each from zero, on one time axis with the presidents behind them (design spec 8.1).
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Trans, useTranslation } from 'react-i18next'
 import type { Instrument } from '@/api/civic'
 import { Button } from '@/components/ui/button'
 import { PanArea } from '@/components/ui/pan-area'
+import { fmtInt } from '@/lib/format'
 import { useMediaQuery } from '@/lib/hooks'
 import { PresidentAvatar } from '../PresidentAvatar'
 import { PresidentCard } from '../PresidentCard'
@@ -24,11 +26,12 @@ type Props = {
   onCompare(from: string, to: string): void
 }
 
-type Metric = { key: 'ministries' | 'institutions'; title: string; max: number }
+type Metric = { key: 'ministries' | 'institutions'; max: number }
 
 const niceMax = (v: number, step: number) => Math.max(step, Math.ceil((v * 1.04) / step) * step)
 
 export function SizeSteps({ instruments, terms, today, onAt, onCompare }: Props) {
+  const { t } = useTranslation('govdetail')
   const phone = useMediaQuery('(max-width: 639.98px)')
   const holder = useRef<HTMLDivElement | null>(null)
   const scroller = useRef<HTMLDivElement | null>(null)
@@ -59,25 +62,25 @@ export function SizeSteps({ instruments, terms, today, onAt, onCompare }: Props)
 
   const metrics: Metric[] = useMemo(
     () => [
-      { key: 'ministries', title: 'Ministries', max: niceMax(Math.max(...pts.map((p) => p.ministries), 1), 10) },
-      { key: 'institutions', title: 'Institutions listed', max: niceMax(Math.max(...pts.map((p) => p.institutions), 1), 100) },
+      { key: 'ministries', max: niceMax(Math.max(...pts.map((p) => p.ministries), 1), 10) },
+      { key: 'institutions', max: niceMax(Math.max(...pts.map((p) => p.institutions), 1), 100) },
     ],
     [pts],
   )
 
-  if (!pts.length) return <StateBox title="No full lists in the record yet">Nothing has been read from the gazettes so far. Please check again later.</StateBox>
+  if (!pts.length) return <StateBox title={t('steps.emptyTitle')}>{t('steps.emptyBody')}</StateBox>
 
   const first = line[0]
   const last = line[line.length - 1]
-  const note = `${first.ministries} ministries in ${first.date.slice(0, 4)}, ${last.ministries} today. ${first.institutions} institutions listed in ${first.date.slice(0, 4)}, ${last.institutions} today.`
+  const note = t('steps.note', { ministries1: fmtInt(first.ministries), ministries2: fmtInt(last.ministries), institutions1: fmtInt(first.institutions), institutions2: fmtInt(last.institutions), year1: first.date.slice(0, 4) })
 
   // president bands, clipped to the chart's years
   const bands = terms
-    .filter((t) => (t.to ?? today) > DOMAIN_START)
-    .map((t) => {
-      const l = xOf(t.from < DOMAIN_START ? DOMAIN_START : t.from)
-      const r = t.to === null || t.to > today ? xEnd : xOf(t.to)
-      return { t, l, w: r - l }
+    .filter((x) => (x.to ?? today) > DOMAIN_START)
+    .map((x) => {
+      const l = xOf(x.from < DOMAIN_START ? DOMAIN_START : x.from)
+      const r = x.to === null || x.to > today ? xEnd : xOf(x.to)
+      return { t: x, l, w: r - l }
     })
 
   const go = (p: SizePoint) => onAt(p.date)
@@ -113,9 +116,9 @@ export function SizeSteps({ instruments, terms, today, onAt, onCompare }: Props)
 
   return (
     <section aria-labelledby="size-h" className="flex flex-col gap-4">
-      <Question id="size-h" title="Has the government grown or shrunk?" note={note} />
+      <Question id="size-h" title={t('steps.title')} note={note} />
       <div ref={holder} className="surface min-w-0 overflow-hidden rounded-2xl">
-        <PanArea label="Number of ministries and institutions over time" viewportRef={scroller} fades={false} drag={false}>
+        <PanArea label={t('steps.pan')} viewportRef={scroller} fades={false} drag={false}>
           <div className="relative" style={{ width: W || '100%' }}>
             {cw > 0 && (
               <>
@@ -135,7 +138,7 @@ export function SizeSteps({ instruments, terms, today, onAt, onCompare }: Props)
                           <div className="h-0.5 bg-line2" />
                         ) : (
                           <div className="sticky left-1 z-10 flex h-full w-fit max-w-full items-center">
-                            <PresidentCard term={b.t} instruments={instruments} onShowTerm={(t) => onAt(termLanding(t, instruments, DOMAIN_START))} onCompareTerm={(t) => { const c = termCompare(t, instruments); if (c) onCompare(c[0], c[1]) }}>
+                            <PresidentCard term={b.t} instruments={instruments} onShowTerm={(x) => onAt(termLanding(x, instruments, DOMAIN_START))} onCompareTerm={(x) => { const c = termCompare(x, instruments); if (c) onCompare(c[0], c[1]) }}>
                               <button type="button" aria-label={b.t.name} className="pressable flex max-w-full items-center gap-1.5 rounded-full py-1 pr-2 pl-1 hover:bg-bg2/70">
                                 <PresidentAvatar person={b.t} size={phone ? 20 : 28} />
                                 {chip !== 'face' && <span className="truncate text-xs font-semibold text-ink">{chip === 'full' ? b.t.name : b.t.short_name}</span>}
@@ -152,7 +155,7 @@ export function SizeSteps({ instruments, terms, today, onAt, onCompare }: Props)
                   className="relative cursor-crosshair outline-offset-[-2px] focus-visible:outline-2 focus-visible:outline-brand"
                   role="group"
                   tabIndex={0}
-                  aria-label="Size of the government at each gazette. Use the left and right arrow keys to move between gazettes and Enter to see that day."
+                  aria-label={t('steps.chart')}
                   onKeyDown={onKey}
                   onFocus={() => setActive((a) => a ?? pts.length - 1)}
                   onBlur={() => !pinned && setActive(null)}
@@ -196,7 +199,7 @@ export function SizeSteps({ instruments, terms, today, onAt, onCompare }: Props)
                     return (
                       <div key={m.key}>
                         <div className="sticky left-3 z-10 w-fit px-0 pt-1.5 pb-0.5" style={{ height: LABEL_H }}>
-                          <span className="t-label">{m.title}</span>
+                          <span className="t-label">{t(`steps.${m.key}`)}</span>
                         </div>
                         <div className="relative">
                           {/* y labels stay at the left edge while a phone chart scrolls */}
@@ -260,19 +263,24 @@ export function SizeSteps({ instruments, terms, today, onAt, onCompare }: Props)
                       onClick={(e) => e.stopPropagation()}
                     >
                       <p className="font-medium text-ink">
-                        <span className="t-num">{fmtDay(ap.date)}</span> <span className="font-mono text-ink2">· Gazette {ap.number}</span>
+                        <span className="t-num">{fmtDay(ap.date)}</span> <span className="font-mono text-ink2">· {t('gazette', { number: ap.number })}</span>
                       </p>
                       <p className="mt-1 text-ink">
-                        <span className="t-num font-semibold">{ap.ministries}</span> ministries · <span className="t-num font-semibold">{ap.institutions}</span> institutions
+                        <Trans
+                          t={t}
+                          i18nKey="steps.tipCounts"
+                          values={{ ministries: fmtInt(ap.ministries), institutions: fmtInt(ap.institutions) }}
+                          components={{ 0: <span className="t-num font-semibold" /> }}
+                        />
                       </p>
-                      {ap.interim && <p className="mt-1 text-ink2">Interim list, in force {ap.inForce} days</p>}
-                      {ap.partial && <p className="mt-1 text-ink2">Partial: lists issued one by one</p>}
+                      {ap.interim && <p className="mt-1 text-ink2">{t('steps.interimTip', { days: t('count.days', { count: ap.inForce ?? 0, n: fmtInt(ap.inForce ?? 0) }) })}</p>}
+                      {ap.partial && <p className="mt-1 text-ink2">{t('steps.partialTip')}</p>}
                       {pinned ? (
                         <Button size="sm" variant="outline" className="mt-2 h-8 w-full" onClick={() => go(ap)}>
-                          See this day
+                          {t('steps.seeDay')}
                         </Button>
                       ) : (
-                        <p className="mt-1 text-ink3">Click to see this day</p>
+                        <p className="mt-1 text-ink3">{t('steps.clickSee')}</p>
                       )}
                     </div>
                   )}
@@ -288,25 +296,25 @@ export function SizeSteps({ instruments, terms, today, onAt, onCompare }: Props)
           <svg width="22" height="8">
             <line x1="0" x2="22" y1="4" y2="4" className="stroke-ink" strokeWidth={2} strokeDasharray="5 4" />
           </svg>
-          Partial: lists issued one by one
+          {t('steps.legendPartial')}
         </span>
         <span className="inline-flex items-center gap-1.5">
           <svg width="10" height="10">
             <circle cx="5" cy="5" r="3" className="fill-bg2 stroke-ink" strokeWidth={1.5} />
           </svg>
-          Interim list, replaced within 30 days
+          {t('steps.legendInterim')}
         </span>
       </div>
       <div className="sr-only">
       <table>
-        <caption>Ministries and institutions in each full list or applied change</caption>
+        <caption>{t('steps.caption')}</caption>
         <thead>
           <tr>
-            <th>Date</th>
-            <th>Gazette</th>
-            <th>Ministries</th>
-            <th>Institutions</th>
-            <th>Note</th>
+            <th>{t('steps.colDate')}</th>
+            <th>{t('steps.colGazette')}</th>
+            <th>{t('steps.colMinistries')}</th>
+            <th>{t('steps.colInstitutions')}</th>
+            <th>{t('steps.colNote')}</th>
           </tr>
         </thead>
         <tbody>
@@ -314,9 +322,9 @@ export function SizeSteps({ instruments, terms, today, onAt, onCompare }: Props)
             <tr key={p.doc_id}>
               <td>{fmtDay(p.date)}</td>
               <td>{p.number}</td>
-              <td>{p.ministries}</td>
-              <td>{p.institutions}</td>
-              <td>{p.interim ? `Interim list, in force ${p.inForce} days` : p.partial ? 'Partial: lists issued one by one' : ''}</td>
+              <td>{fmtInt(p.ministries)}</td>
+              <td>{fmtInt(p.institutions)}</td>
+              <td>{p.interim ? t('steps.interimTip', { days: t('count.days', { count: p.inForce ?? 0, n: fmtInt(p.inForce ?? 0) }) }) : p.partial ? t('steps.partialTip') : ''}</td>
             </tr>
           ))}
         </tbody>

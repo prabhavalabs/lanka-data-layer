@@ -1,19 +1,23 @@
 import { useQuery } from '@tanstack/react-query'
 import { ArrowUpRight, FileText, Fingerprint, ScanSearch, UserCheck } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import { provenanceQuery } from '@/api/queries'
 import type { Provenance } from '@/api/types'
 import { LicenceLight } from '@/components/common/bits'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
+import { fmtDay, fmtUtc } from '@/features/dataset-chart/format'
+import { fmtInt } from '@/lib/format'
 import { useIsDesktop } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 
 /** A rendered "crop" of the source page: the printed table with the cell we read highlighted. */
 export function PageCrop({ p, className }: { p: Pick<Provenance, 'crop' | 'locator' | 'document'>; className?: string }) {
+  const { t } = useTranslation('dataset')
   return (
     <figure className={cn('overflow-hidden rounded-lg border border-line2 bg-[#f4f1ea] text-[#2a2620] shadow-[inset_0_0_40px_rgba(120,100,60,0.12)]', className)}>
       <div className="flex items-center justify-between border-b border-black/10 px-3 py-1.5 font-mono text-[10px] text-black/45">
-        <span>{p.locator.table} · Population by district and sex</span>
-        <span>{p.locator.page ? `p. ${p.locator.page}` : p.locator.table}</span>
+        <span>{p.locator.table} · {t('provenance.cropTitle')}</span>
+        <span>{p.locator.page ? t('provenance.pageShort', { page: fmtInt(p.locator.page) }) : p.locator.table}</span>
       </div>
       <table className="w-full border-collapse font-serif text-[12.5px] leading-tight">
         <thead>
@@ -59,15 +63,16 @@ function Row({ icon: Icon, label, children }: { icon: typeof FileText; label: st
 
 /** "Every number traceable": value → document → page and cell → file hash → review. */
 export function ProvenanceDrawer({ observationId, onClose, title }: { observationId: string | null; onClose: () => void; title?: string }) {
+  const { t } = useTranslation('dataset')
   const desktop = useIsDesktop()
   const { data: p, isPending } = useQuery(provenanceQuery(observationId))
   return (
     <Sheet open={!!observationId} onOpenChange={(o) => !o && onClose()}>
       <SheetContent side={desktop ? 'right' : 'bottom'} aria-describedby={undefined}>
         <div className="border-b border-line px-5 pt-5 pb-4">
-          <div className="t-label mb-1.5">Provenance · {observationId}</div>
-          <SheetTitle className="t-h3">{title ?? p?.indicator ?? 'Observation'}</SheetTitle>
-          <SheetDescription className="sr-only">Source document, locator, hash and review record for this value</SheetDescription>
+          <div className="t-label mb-1.5">{t('provenance.label')} · {observationId}</div>
+          <SheetTitle className="t-h3">{title ?? p?.indicator ?? t('provenance.observation')}</SheetTitle>
+          <SheetDescription className="sr-only">{t('provenance.description')}</SheetDescription>
         </div>
         <div className="scroll-thin flex-1 overflow-y-auto px-5 pb-6">
           {isPending || !p ? (
@@ -80,47 +85,48 @@ export function ProvenanceDrawer({ observationId, onClose, title }: { observatio
             <div className="divide-y divide-line">
               <div className="flex items-end justify-between gap-4 py-4">
                 <div>
-                  <div className="t-label mb-1">Value we serve</div>
+                  <div className="t-label mb-1">{t('provenance.valueServed')}</div>
                   <div className="t-num text-[28px] leading-none font-semibold tracking-[-0.03em]">{p.value}</div>
                 </div>
                 <div className="text-right">
-                  <div className="t-label mb-1">Printed in source</div>
+                  <div className="t-label mb-1">{t('provenance.printed')}</div>
                   <div className="t-num font-mono text-[15px] text-ink2">“{p.verbatim}”</div>
                 </div>
               </div>
               <div className="py-4">
                 <PageCrop p={p} />
                 <p className="mt-2 text-xs text-ink3">
-                  {p.locator.page ? `Rendered crop of page ${p.locator.page}.` : 'Source table.'} Row “{p.locator.row}”, column “{p.locator.column}”.
+                  {p.locator.page ? t('provenance.cropPage', { page: fmtInt(p.locator.page) }) : t('provenance.cropTable')} {t('provenance.cropCell', { row: p.locator.row, column: p.locator.column })}
                 </p>
               </div>
-              <Row icon={FileText} label="Source document">
+              <Row icon={FileText} label={t('provenance.document')}>
                 <a href={p.document.url} target="_blank" rel="noreferrer" className="inline-flex items-start gap-1 font-medium hover:text-brand-ink">
                   {p.document.title} <ArrowUpRight className="mt-0.5 size-3.5 shrink-0" />
                 </a>
                 <div className="mt-0.5 text-ink2">
-                  {p.document.publisher} · published {p.document.published} {p.document.pages ? `· ${p.document.pages} pages` : ''}
+                  {t('provenance.publishedBy', { publisher: p.document.publisher, date: fmtDay(p.document.published) })}
+                  {p.document.pages ? ` · ${t('provenance.pages', { count: p.document.pages, n: fmtInt(p.document.pages) })}` : ''}
                 </div>
               </Row>
-              <Row icon={ScanSearch} label="Locator">
+              <Row icon={ScanSearch} label={t('provenance.locator')}>
                 <span className="font-mono text-[12.5px]">
-                  {p.locator.page ? `page ${p.locator.page} › ` : ''}{p.locator.table} › row “{p.locator.row}” › col “{p.locator.column}”
+                  {[p.locator.page ? t('provenance.locatorPage', { page: fmtInt(p.locator.page) }) : '', p.locator.table, t('provenance.locatorRow', { row: p.locator.row }), t('provenance.locatorColumn', { column: p.locator.column })].filter(Boolean).join(' › ')}
                 </span>
               </Row>
-              <Row icon={Fingerprint} label="File hash (SHA-256)">
+              <Row icon={Fingerprint} label={t('provenance.hash')}>
                 <span className="font-mono text-[12px] break-all text-ink2">{p.sha256}</span>
-                <div className="mt-1 text-xs text-ink3">Retrieved {p.retrieved.replace('T', ' ').replace('Z', ' UTC')}</div>
+                <div className="mt-1 text-xs text-ink3">{t('provenance.retrieved', { when: fmtUtc(p.retrieved) })}</div>
               </Row>
-              <Row icon={UserCheck} label="Review">
+              <Row icon={UserCheck} label={t('provenance.review')}>
                 {p.review.method}
                 <div className="mt-0.5 text-ink2">
-                  Checked by {p.review.reviewer}, {p.review.date}
+                  {t('provenance.checkedBy', { reviewer: p.review.reviewer, date: fmtDay(p.review.date) })}
                 </div>
               </Row>
               <div className="pt-4">
                 <LicenceLight status={p.licence.status} label={p.licence.label} />
                 <p className="mt-2 text-xs leading-relaxed text-ink3">
-                  We show the source and its status as we found it. Where a publisher states no licence, we say so and keep the dataset out of the open bundle.
+                  {t('provenance.licenceNote')}
                 </p>
               </div>
             </div>

@@ -5,11 +5,14 @@
 import { linkHorizontal } from 'd3-shape'
 import { X } from 'lucide-react'
 import { useMemo } from 'react'
+import { useTranslation } from 'react-i18next'
 import { shortOf, type Moved } from '@/api/civic'
 import { useMeasure } from '@/components/charts/chartKit'
 import { Button } from '@/components/ui/button'
 import { PanArea } from '@/components/ui/pan-area'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { i18n } from '@/i18n'
+import { L } from '@/i18n/localized'
 import { cn } from '@/lib/utils'
 
 export type Pair = { id: string; from: { key: string; title: string }; to: { key: string; title: string }; items: Moved[] }
@@ -44,8 +47,8 @@ const RIBBON_MIN = 2
 export const nodeSel = (side: 'L' | 'R', key: string) => `${side}:${key}`
 export const matchesSel = (p: Pair, sel: string | null) => !!sel && (sel === p.id || sel === nodeSel('L', p.from.key) || sel === nodeSel('R', p.to.key))
 
-const inst = (n: number) => `${n} ${n === 1 ? 'institution' : 'institutions'}`
-const describePair = (p: Pair) => `${inst(p.items.length)} moved from ${p.from.title} to ${p.to.title}`
+const inst = (n: number) => i18n.t('government:count.institutions', { count: n })
+const describePair = (p: Pair) => i18n.t('government:flow.pair', { institutions: inst(p.items.length), from: p.from.title, to: p.to.title })
 
 /** One sentence for the picked ribbon or ministry (also the live caption under the chart). */
 export function describeSel(pairs: Pair[], sel: string | null): string | null {
@@ -53,9 +56,9 @@ export function describeSel(pairs: Pair[], sel: string | null): string | null {
   const picked = pairs.filter((p) => matchesSel(p, sel))
   if (!picked.length) return null
   if (sel.includes(':')) {
-    const side = sel.startsWith('L:') ? 'out of' : 'into'
+    const out = sel.startsWith('L:')
     const n = picked.reduce((s, p) => s + p.items.length, 0)
-    return `${inst(n)} moved ${side} ${sel.startsWith('L:') ? picked[0].from.title : picked[0].to.title}`
+    return i18n.t(out ? 'government:flow.outOf' : 'government:flow.into', { institutions: inst(n), ministry: out ? picked[0].from.title : picked[0].to.title })
   }
   return describePair(picked[0])
 }
@@ -63,6 +66,7 @@ export function describeSel(pairs: Pair[], sel: string | null): string | null {
 type Node = { key: string; title: string; count: number; y: number; h: number; slotY: number; slotH: number }
 
 export function FlowDiagram({ pairs, selected, onSelect }: { pairs: Pair[]; selected: string | null; onSelect: (id: string | null) => void }) {
+  const { t } = useTranslation('government')
   const [ref, boxW] = useMeasure<HTMLDivElement>(MIN_W + BOX_PAD)
   const w = Math.max(boxW - BOX_PAD, MIN_W)
   const labelW = Math.round(w * LABEL_SHARE)
@@ -140,25 +144,25 @@ export function FlowDiagram({ pairs, selected, onSelect }: { pairs: Pair[]; sele
 
   const label = (n: Node, side: 'L' | 'R') => {
     const on = selected === nodeSel(side, n.key)
-    const sentence = `${inst(n.count)} moved ${side === 'L' ? 'out of' : 'into'} ${n.title}`
+    const sentence = t(side === 'L' ? 'flow.outOf' : 'flow.into', { institutions: inst(n.count), ministry: n.title })
     return (
       <Tooltip key={`${side}${n.key}`} delayDuration={150}>
         <TooltipTrigger asChild>
           <button
             type="button"
             aria-pressed={on}
-            aria-label={`${sentence}. Select to list them.`}
+            aria-label={t('flow.select', { sentence })}
             onClick={() => onSelect(on ? null : nodeSel(side, n.key))}
             className={cn('absolute flex items-center rounded-md px-2 hover:bg-bg3', side === 'L' ? 'justify-end text-right' : 'text-left', on && 'bg-brand-soft hover:bg-brand-soft')}
             style={{ left: side === 'L' ? 0 : xr + NODE_W, width: labelW, top: n.slotY, height: n.slotH }}
           >
             <span className="line-clamp-3 text-xs leading-tight font-medium text-ink">
-              {n.title} <span className="t-num font-normal text-ink3">{n.count}</span>
+              <L v={n.title} marker={false} /> <span className="t-num font-normal text-ink3">{n.count}</span>
             </span>
           </button>
         </TooltipTrigger>
         <TooltipContent side={side === 'L' ? 'right' : 'left'} className="max-w-xs">
-          <span className="font-medium">{n.title}</span>
+          <span className="font-medium"><L v={n.title} marker={false} /></span>
           <span className="block text-ink2">{sentence}</span>
         </TooltipContent>
       </Tooltip>
@@ -174,9 +178,9 @@ export function FlowDiagram({ pairs, selected, onSelect }: { pairs: Pair[]; sele
       }}
     >
       {drawn.length > 0 && (
-        <PanArea label="Flow of institutions between ministries. Tab through the bands and ministries; Enter selects, Escape clears.">
+        <PanArea label={t('flow.pan')}>
           <div style={{ width: w }} className="relative" onClick={(e) => e.target === e.currentTarget && onSelect(null)}>
-            <svg width={w} height={layout.height} viewBox={`0 0 ${w} ${layout.height}`} className="block" role="group" aria-label="Flow of institutions between ministries" onClick={(e) => e.target === e.currentTarget && onSelect(null)}>
+            <svg width={w} height={layout.height} viewBox={`0 0 ${w} ${layout.height}`} className="block" role="group" aria-label={t('flow.group')} onClick={(e) => e.target === e.currentTarget && onSelect(null)}>
               {layout.left.map((n) => (
                 <rect key={n.key} x={xl} y={n.y} width={NODE_W} height={n.h} rx={3} className={cn('transition-[fill] duration-180', nodeOn('L', n.key) ? 'fill-brand' : 'fill-ink2')} />
               ))}
@@ -195,7 +199,7 @@ export function FlowDiagram({ pairs, selected, onSelect }: { pairs: Pair[]; sele
                         role="button"
                         tabIndex={0}
                         aria-pressed={selected === p.id}
-                        aria-label={`${describePair(p)}. Select to list them.`}
+                        aria-label={t('flow.select', { sentence: describePair(p) })}
                         className={cn('group/rib cursor-pointer outline-none transition-opacity duration-180', dim && 'opacity-50')}
                         onClick={(e) => (e.stopPropagation(), onSelect(selected === p.id ? null : p.id))}
                         onKeyDown={(e) => {
@@ -224,8 +228,7 @@ export function FlowDiagram({ pairs, selected, onSelect }: { pairs: Pair[]; sele
                         {p.from.title} → {p.to.title}
                       </span>
                       <span className="block text-ink2">
-                        {names.join(', ')}
-                        {p.items.length > names.length ? `, and ${p.items.length - names.length} more` : ''}
+                        {p.items.length > names.length ? t('flow.more', { names: names.join(', '), n: p.items.length - names.length }) : names.join(', ')}
                       </span>
                     </TooltipContent>
                   </Tooltip>
@@ -240,15 +243,15 @@ export function FlowDiagram({ pairs, selected, onSelect }: { pairs: Pair[]; sele
       <div className={cn('flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-ink2', drawn.length > 0 && 'mt-3')} aria-live="polite">
         <p>
           {drawn.length === 0
-            ? 'Every move here is a single institution, so there are no bands to draw. They are listed below.'
+            ? t('flow.noBands')
             : singles > 0
-              ? `${singles} single ${singles === 1 ? 'move is' : 'moves are'} in the list below.`
+              ? t('flow.singles', { count: singles })
               : null}
         </p>
         {caption && (
           <p className="flex items-center gap-1 text-ink">
-            <span className="font-medium">{caption}.</span> <span className="text-ink2">Listed below.</span>
-            <Button type="button" variant="ghost" size="icon-sm" onClick={() => onSelect(null)} aria-label="Clear selection" className="size-6 text-ink3">
+            <span className="font-medium">{caption}.</span> <span className="text-ink2">{t('flow.listed')}</span>
+            <Button type="button" variant="ghost" size="icon-sm" onClick={() => onSelect(null)} aria-label={t('flow.clear')} className="size-6 text-ink3">
               <X className="size-3.5" />
             </Button>
           </p>

@@ -1,4 +1,7 @@
 // The timeline's one coordinate system: days since 1 Jan 2010 times pixels-per-day, plus the fixed row geometry.
+import { lazyMap } from '@/api/civic'
+import { i18n, intlLocale } from '@/i18n'
+import { fmtDate } from '@/lib/format'
 import { fmtDay, isoDay, parseDay } from '../shared'
 import type { Zoom } from '../state'
 
@@ -9,15 +12,15 @@ export const PAD_L = 24
 export const PAD_R = 30
 const YEAR_DAYS = 365.25
 /** pixels per year at `era` and `close`; `all` fits the box */
-export const PX_PER_YEAR: Record<Exclude<Zoom, 'all'>, number> = { era: 180, close: 420 }
 export const ZOOMS: Zoom[] = ['all', 'era', 'close']
-export const ZOOM_LABEL: Record<Zoom, string> = { all: 'All years', era: 'By term', close: 'By month' }
+export const PX_PER_YEAR: Record<Exclude<Zoom, 'all'>, number> = { era: 180, close: 420 }
+export const ZOOM_LABEL: Record<Zoom, string> = lazyMap(ZOOMS, (z) => i18n.t(`government:timeline.zoom.${z}`))
 
 const START = parseDay(START_ISO)
 export const dayIndex = (iso: string) => Math.round((+parseDay(iso) - +START) / DAY)
 export const addDays = (iso: string, n: number) => isoDay(new Date(+parseDay(iso) + n * DAY))
 /** "4 December 2026", for screen readers */
-export const longDay = (iso: string) => parseDay(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
+export const longDay = (iso: string) => fmtDate(iso, 'long')
 
 export type Scale = {
   ppd: number
@@ -60,13 +63,24 @@ export const geoFor = (compact: boolean): Geo => {
 }
 
 export type Quarter = { key: string; from: string; to: string; label: string; ids: string[]; applied: string[]; pending: string[] }
-const MONTH = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+/** "Jan", "Feb" ... for month 0 to 11, in the active language. */
+const monthNames = new Map<string, string[]>()
+function monthShort(m: number): string {
+  const locale = intlLocale()
+  let names = monthNames.get(locale)
+  if (!names) {
+    const f = new Intl.DateTimeFormat(locale, { month: 'short', timeZone: 'UTC' })
+    names = Array.from({ length: 12 }, (_, i) => f.format(new Date(Date.UTC(2020, i, 1))))
+    monthNames.set(locale, names)
+  }
+  return names[m]
+}
 export function quarterOf(iso: string) {
   const y = Number(iso.slice(0, 4))
   const q = Math.floor((Number(iso.slice(5, 7)) - 1) / 3)
   const start = `${y}-${String(q * 3 + 1).padStart(2, '0')}-01`
   const next = q === 3 ? `${y + 1}-01-01` : `${y}-${String(q * 3 + 4).padStart(2, '0')}-01`
-  return { key: `${y}-Q${q + 1}`, from: start, to: next, label: `${MONTH[q * 3]} to ${MONTH[q * 3 + 2]} ${y}` }
+  return { key: `${y}-Q${q + 1}`, from: start, to: next, label: i18n.t('government:timeline.quarter', { from: monthShort(q * 3), to: monthShort(q * 3 + 2), year: y }) }
 }
 
 export type Tick = { iso: string; label?: string; major: boolean }
@@ -79,7 +93,7 @@ export function axisTicks(zoom: Zoom, endIso: string): Tick[] {
       for (let m = 0; m < 12; m++) {
         const iso = `${y}-${String(m + 1).padStart(2, '0')}-01`
         if (iso > endIso) break
-        out.push({ iso, label: m === 0 ? String(y) : MONTH[m], major: m === 0 })
+        out.push({ iso, label: m === 0 ? String(y) : monthShort(m), major: m === 0 })
       }
     } else if (zoom === 'era') {
       for (let m = 0; m < 12; m += 3) {
@@ -93,4 +107,4 @@ export function axisTicks(zoom: Zoom, endIso: string): Tick[] {
 }
 
 /** The tooltip and readout sentence for a span of days, e.g. "27 Sep 2024 to 25 Nov 2024". */
-export const spanText = (a: string, b: string) => `${fmtDay(a)} to ${fmtDay(b)}`
+export const spanText = (a: string, b: string) => i18n.t('government:timeline.span', { from: fmtDay(a), to: fmtDay(b) })

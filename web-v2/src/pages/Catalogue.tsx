@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
 import { ArrowUpRight, ChevronLeft, ChevronRight, LayoutGrid, List, Search, SlidersHorizontal, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Link, useSearchParams } from 'react-router'
 import { datasetsQuery, themesQuery } from '@/api/queries'
-import { isSample, type Dataset, type LicenceStatus } from '@/api/types'
+import { isSample, type Dataset, type LicenceStatus, type ThemeId } from '@/api/types'
 import { Sparkline } from '@/components/charts/Sparkline'
 import { Eyebrow, FreshnessDot, LicenceLight, SampleMark } from '@/components/common/bits'
 import { Badge } from '@/components/ui/badge'
@@ -12,15 +13,14 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { fmtCompact, fmtInt } from '@/lib/format'
+import { fmtCompact, fmtDate, fmtInt } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 type FacetKey = 'theme' | 'licence' | 'level' | 'publisher' | 'format'
 type Filters = Record<FacetKey, string[]>
 const EMPTY: Filters = { theme: [], licence: [], level: [], publisher: [], format: [] }
 
-const LICENCE_LABEL: Record<LicenceStatus, string> = { open: 'Open', attribution: 'Open with attribution', unclear: 'Permission unclear' }
-const PUBLISHER_LABEL: Record<Dataset['publisherType'], string> = { government: 'Government', multilateral: 'Multilateral', community: 'Community', research: 'Research', derived: 'Derived by us' }
+const PUBLISHER_TYPES: Dataset['publisherType'][] = ['government', 'multilateral', 'community', 'research', 'derived']
 const LEVELS = ['ADM0', 'ADM1', 'ADM2', 'ADM3', 'ADM4', 'Grid', 'Point', 'Line', 'Polygon']
 
 /** 'ADM1–ADM3' covers ADM1, ADM2 and ADM3; 'Grid 100 m' covers Grid. */
@@ -29,6 +29,7 @@ const covers = (x: string, l: string) => {
   const n = /^ADM(\d)$/.exec(l)
   return r && n ? Number(n[1]) >= Number(r[1]) && Number(n[1]) <= Number(r[2]) : x.startsWith(l)
 }
+const GEO_LEVELS = ['Grid', 'Point', 'Line', 'Polygon'] as const
 const levelsOf = (d: Dataset) => LEVELS.filter((l) => d.levels.some((x) => covers(x, l)))
 const facetValues = (d: Dataset): Filters => ({ theme: [d.theme], licence: [d.licence.status], level: levelsOf(d), publisher: [d.publisherType], format: d.formats })
 const matches = (d: Dataset, f: Filters, skip?: FacetKey) => {
@@ -36,13 +37,16 @@ const matches = (d: Dataset, f: Filters, skip?: FacetKey) => {
   return (Object.keys(f) as FacetKey[]).every((k) => k === skip || f[k].length === 0 || f[k].some((x) => v[k].includes(x)))
 }
 
-function Facets({ data, filters, toggle, themeLabel }: { data: Dataset[]; filters: Filters; toggle: (k: FacetKey, v: string) => void; themeLabel: (id: string) => string }) {
+type Labels = { theme: (id: string) => string; level: (v: string) => string; publisher: (v: string) => string; licence: (v: string) => string }
+
+function Facets({ data, filters, toggle, labels }: { data: Dataset[]; filters: Filters; toggle: (k: FacetKey, v: string) => void; labels: Labels }) {
+  const { t } = useTranslation('catalogue')
   const groups: { key: FacetKey; title: string; options: string[]; label: (v: string) => React.ReactNode }[] = [
-    { key: 'theme', title: 'Theme', options: [...new Set(data.map((d) => d.theme))], label: themeLabel },
-    { key: 'licence', title: 'Licence status', options: ['open', 'attribution', 'unclear'], label: (v) => <LicenceLight status={v as LicenceStatus} className="bg-transparent p-0" /> },
-    { key: 'level', title: 'Geography', options: LEVELS, label: (v) => v },
-    { key: 'publisher', title: 'Publisher type', options: Object.keys(PUBLISHER_LABEL), label: (v) => PUBLISHER_LABEL[v as Dataset['publisherType']] },
-    { key: 'format', title: 'Format', options: [...new Set(data.flatMap((d) => d.formats))].sort(), label: (v) => <span className="font-mono text-[12.5px]">{v}</span> },
+    { key: 'theme', title: t('facets.theme'), options: [...new Set(data.map((d) => d.theme))], label: labels.theme },
+    { key: 'licence', title: t('facets.licence'), options: ['open', 'attribution', 'unclear'], label: (v) => <LicenceLight status={v as LicenceStatus} className="bg-transparent p-0" /> },
+    { key: 'level', title: t('facets.level'), options: LEVELS, label: labels.level },
+    { key: 'publisher', title: t('facets.publisher'), options: PUBLISHER_TYPES, label: labels.publisher },
+    { key: 'format', title: t('facets.format'), options: [...new Set(data.flatMap((d) => d.formats))].sort(), label: (v) => <span className="font-mono text-[12.5px]">{v}</span> },
   ]
   return (
     <div className="divide-y divide-line">
@@ -76,18 +80,23 @@ function Facets({ data, filters, toggle, themeLabel }: { data: Dataset[]; filter
 type View = 'list' | 'grid'
 
 function ListRow({ d, themeLabel }: { d: Dataset; themeLabel: (id: string) => string }) {
+  const { t } = useTranslation('catalogue')
   return (
     <li className="border-b border-line last:border-0">
       <Link to={`/data/${d.id}`} className="group grid grid-cols-1 gap-x-6 gap-y-3 p-5 transition-colors duration-150 hover:bg-bg3/50 md:grid-cols-[1fr_210px]">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-[16px] font-semibold tracking-[-0.015em] text-ink">{d.title}</h2>
+            <h2 lang="en" className="text-[16px] font-semibold tracking-[-0.015em] text-ink">
+              {d.title}
+            </h2>
             <ArrowUpRight className="size-4 text-ink3 transition-transform duration-200 ease-[var(--ease-out)] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-ink" />
           </div>
-          <p className="mt-1.5 max-w-[68ch] text-[14px] leading-relaxed text-ink2">{d.summary}</p>
+          <p lang="en" className="mt-1.5 max-w-[68ch] text-[14px] leading-relaxed text-ink2">
+            {d.summary}
+          </p>
           <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-[12.5px] text-ink3">
             <LicenceLight status={d.licence.status} label={d.licence.label} />
-            <span>{d.publisher}</span>
+            <span lang="en">{d.publisher}</span>
             <span className="text-line2">·</span>
             <span>{d.vintage}</span>
           </div>
@@ -102,12 +111,12 @@ function ListRow({ d, themeLabel }: { d: Dataset; themeLabel: (id: string) => st
         </div>
         <dl className="grid grid-cols-2 content-start gap-x-4 gap-y-2.5 border-t border-line pt-3 text-[12.5px] md:border-t-0 md:border-l md:pt-0 md:pl-6">
           <div>
-            <dt className="text-ink3">Rows</dt>
+            <dt className="text-ink3">{t('row.rows')}</dt>
             <dd className="t-num mt-0.5 text-[14px] font-medium text-ink">{fmtCompact(d.rows)}</dd>
           </div>
           <div>
-            <dt className="text-ink3">Updated</dt>
-            <dd className="t-num mt-0.5 text-[13px] text-ink">{d.updated}</dd>
+            <dt className="text-ink3">{t('row.updated')}</dt>
+            <dd className="t-num mt-0.5 text-[13px] text-ink">{d.updated ? fmtDate(d.updated, 'medium') : '—'}</dd>
           </div>
           <div className="col-span-2 flex items-center justify-between">
             <FreshnessDot state={d.freshness} />
@@ -122,6 +131,7 @@ function ListRow({ d, themeLabel }: { d: Dataset; themeLabel: (id: string) => st
 
 /** A card: the same facts as a row, with the tags up front, for scanning many at once. */
 function GridCard({ d, themeLabel }: { d: Dataset; themeLabel: (id: string) => string }) {
+  const { t } = useTranslation('catalogue')
   const levels = d.levels.slice(0, 3)
   return (
     <li className="min-w-0">
@@ -136,18 +146,24 @@ function GridCard({ d, themeLabel }: { d: Dataset; themeLabel: (id: string) => s
           {d.levels.length > levels.length && <Badge variant="mono">+{d.levels.length - levels.length}</Badge>}
         </div>
         <h2 className="mt-3 flex items-start gap-1.5 text-[15px] leading-snug font-semibold tracking-[-0.015em] text-ink">
-          <span className="line-clamp-2 min-w-0 flex-1">{d.title}</span>
+          <span lang="en" className="line-clamp-2 min-w-0 flex-1">
+            {d.title}
+          </span>
           <ArrowUpRight className="mt-0.5 size-4 shrink-0 text-ink3 transition-transform duration-200 ease-[var(--ease-out)] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-ink" />
         </h2>
-        <p className="mt-1.5 line-clamp-3 text-[13px] leading-relaxed text-ink2">{d.summary}</p>
+        <p lang="en" className="mt-1.5 line-clamp-3 text-[13px] leading-relaxed text-ink2">
+          {d.summary}
+        </p>
         <div className="mt-auto pt-4">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[12px] text-ink3">
             <LicenceLight status={d.licence.status} label={d.licence.label} />
             <FreshnessDot state={d.freshness} />
           </div>
           <div className="mt-3 flex items-center justify-between gap-3 border-t border-line pt-3 text-[12px]">
-            <span className="min-w-0 truncate text-ink3">{d.publisher}</span>
-            <span className="t-num shrink-0 font-medium text-ink">{fmtCompact(d.rows)} rows</span>
+            <span lang="en" className="min-w-0 truncate text-ink3">
+              {d.publisher}
+            </span>
+            <span className="t-num shrink-0 font-medium text-ink">{t('card.rows', { count: d.rows, n: fmtCompact(d.rows) })}</span>
           </div>
         </div>
       </Link>
@@ -157,25 +173,26 @@ function GridCard({ d, themeLabel }: { d: Dataset; themeLabel: (id: string) => s
 
 /** Pages of the list: first, last, the current one and its neighbours, with gaps between. */
 function Pager({ page, pages, total, size, onPage }: { page: number; pages: number; total: number; size: number; onPage: (n: number) => void }) {
+  const { t } = useTranslation('catalogue')
   const shown = [...new Set([1, page - 1, page, page + 1, pages])].filter((n) => n >= 1 && n <= pages).sort((a, b) => a - b)
   return (
-    <nav aria-label="Pages" className="mt-6 flex flex-wrap items-center justify-between gap-3">
+    <nav aria-label={t('pager.label')} className="mt-6 flex flex-wrap items-center justify-between gap-3">
       <span className="t-num text-[12.5px] text-ink3">
-        {(page - 1) * size + 1}–{Math.min(page * size, total)} of {total}
+        {t('pager.range', { from: fmtInt((page - 1) * size + 1), to: fmtInt(Math.min(page * size, total)), total: fmtInt(total) })}
       </span>
       <div className="flex items-center gap-1">
-        <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => onPage(page - 1)} aria-label="Previous page" className="h-8 w-8 p-0 max-md:h-10 max-md:w-10">
+        <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => onPage(page - 1)} aria-label={t('pager.previous')} className="h-8 w-8 p-0 max-md:h-10 max-md:w-10">
           <ChevronLeft />
         </Button>
         {shown.map((n, i) => (
           <span key={n} className="flex items-center gap-1">
             {i > 0 && n - shown[i - 1] > 1 && <span className="px-1 text-[12.5px] text-ink3">…</span>}
             <Button variant={n === page ? 'primary' : 'outline'} size="sm" onClick={() => onPage(n)} aria-current={n === page ? 'page' : undefined} className="t-num h-8 min-w-8 px-2 text-[12.5px] max-md:h-10 max-md:min-w-10">
-              {n}
+              {fmtInt(n)}
             </Button>
           </span>
         ))}
-        <Button variant="outline" size="sm" disabled={page >= pages} onClick={() => onPage(page + 1)} aria-label="Next page" className="h-8 w-8 p-0 max-md:h-10 max-md:w-10">
+        <Button variant="outline" size="sm" disabled={page >= pages} onClick={() => onPage(page + 1)} aria-label={t('pager.next')} className="h-8 w-8 p-0 max-md:h-10 max-md:w-10">
           <ChevronRight />
         </Button>
       </div>
@@ -184,6 +201,8 @@ function Pager({ page, pages, total, size, onPage }: { page: number; pages: numb
 }
 
 export default function Catalogue() {
+  const { t } = useTranslation('catalogue')
+  const { t: td } = useTranslation('dataset')
   const { data = [], isPending } = useQuery(datasetsQuery())
   const { data: themes = [] } = useQuery(themesQuery())
   const [params, setParams] = useSearchParams()
@@ -205,7 +224,14 @@ export default function Catalogue() {
       { replace: true },
     )
 
-  const themeLabel = (id: string) => themes.find((t) => t.id === id)?.label ?? id
+  // themes are named by id; a theme we have no words for keeps the label the API gives it
+  const themeLabel = (id: string) => td(`theme.${id as ThemeId}`, { defaultValue: themes.find((x) => x.id === id)?.label ?? id })
+  const labels: Labels = {
+    theme: themeLabel,
+    level: (v) => ((GEO_LEVELS as readonly string[]).includes(v) ? t(`levels.${v as (typeof GEO_LEVELS)[number]}`) : v),
+    publisher: (v) => t(`publishers.${v as Dataset['publisherType']}`),
+    licence: (v) => td(`licence.${v as LicenceStatus}`),
+  }
   const toggle = (k: FacetKey, v: string) => {
     setFilters((f) => ({ ...f, [k]: f[k].includes(v) ? f[k].filter((x) => x !== v) : [...f[k], v] }))
     if (k === 'theme' && params.has('theme')) setParam('theme', null)
@@ -238,23 +264,22 @@ export default function Catalogue() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [narrowed])
 
-  const facets = <Facets data={data} filters={filters} toggle={toggle} themeLabel={themeLabel} />
+  const chip = (k: FacetKey, v: string) => (k === 'theme' ? labels.theme(v) : k === 'licence' ? labels.licence(v) : k === 'publisher' ? labels.publisher(v) : k === 'level' ? labels.level(v) : v)
+  const facets = <Facets data={data} filters={filters} toggle={toggle} labels={labels} />
 
   return (
     <div className="mx-auto max-w-[1240px] px-5 pt-28 pb-24 sm:px-8 sm:pt-32">
       <header className="grid grid-cols-1 gap-8 border-b border-line pb-10 lg:grid-cols-[1.2fr_1fr] lg:items-end">
         <div>
-          <Eyebrow>Data catalogue</Eyebrow>
-          <h1 className="t-h1 mt-5">Every dataset, with its licence and its limits.</h1>
-          <p className="t-lead mt-5 max-w-[52ch]">
-            {data.length || 20} datasets keyed to official p-codes or the canonical grid. Each one states where it came from, what you may do with it, and what it cannot tell you.
-          </p>
+          <Eyebrow>{t('hero.eyebrow')}</Eyebrow>
+          <h1 className="t-h1 mt-5">{t('hero.title')}</h1>
+          <p className="t-lead mt-5 max-w-[52ch]">{t('hero.lead', { count: data.length || 20, n: fmtInt(data.length || 20) })}</p>
         </div>
         <dl className="grid grid-cols-3 gap-px overflow-hidden rounded-xl border border-line bg-line text-sm">
           {[
-            ['Rows held', fmtCompact(data.reduce((s, d) => s + d.rows, 0))],
-            ['Indicators', fmtInt(data.reduce((s, d) => s + d.indicators, 0))],
-            ['Fresh sources', `${data.filter((d) => d.freshness === 'fresh').length} of ${data.length}`],
+            [t('hero.rowsHeld'), fmtCompact(data.reduce((s, d) => s + d.rows, 0))],
+            [t('hero.indicators'), fmtInt(data.reduce((s, d) => s + d.indicators, 0))],
+            [t('hero.freshSources'), t('hero.freshOf', { fresh: fmtInt(data.filter((d) => d.freshness === 'fresh').length), total: fmtInt(data.length) })],
           ].map(([k, v]) => (
             <div key={k} className="bg-bg2 px-4 py-3.5">
               <dt className="text-[12px] text-ink3">{k}</dt>
@@ -278,40 +303,40 @@ export default function Catalogue() {
                 onChange={(e) => setQ(e.target.value)}
                 type="search"
                 enterKeyHint="search"
-                placeholder="Filter by name, publisher or id"
-                aria-label="Filter datasets"
+                placeholder={t('toolbar.filterPlaceholder')}
+                aria-label={t('toolbar.filterLabel')}
                 className="h-10 w-full rounded-lg border border-line2 bg-bg2 pr-3 pl-9 text-[14px] text-ink outline-none placeholder:text-ink3 focus-visible:border-ink3"
               />
             </label>
             <Sheet>
               <SheetTrigger asChild>
                 <Button variant="outline" className="h-10 lg:hidden">
-                  <SlidersHorizontal /> Filters{active.length ? ` · ${active.length}` : ''}
+                  <SlidersHorizontal /> {active.length ? t('toolbar.filtersCount', { count: active.length }) : t('toolbar.filters')}
                 </Button>
               </SheetTrigger>
               <SheetContent side="bottom" aria-describedby={undefined}>
-                <SheetTitle className="px-5 pt-5 text-[17px] font-semibold">Filters</SheetTitle>
-                <SheetDescription className="sr-only">Narrow the dataset list</SheetDescription>
+                <SheetTitle className="px-5 pt-5 text-[17px] font-semibold">{t('toolbar.filtersTitle')}</SheetTitle>
+                <SheetDescription className="sr-only">{t('toolbar.filtersDescription')}</SheetDescription>
                 <div className="scroll-thin overflow-x-hidden overflow-y-auto px-5 pt-4 pb-6">{facets}</div>
               </SheetContent>
             </Sheet>
-            <ToggleGroup type="single" value={view} onValueChange={(v) => v && setParam('view', v === 'grid' ? 'grid' : null)} aria-label="Layout" className="h-10 w-[84px] shrink-0">
-              <ToggleGroupItem value="list" aria-label="List" title="List">
+            <ToggleGroup type="single" value={view} onValueChange={(v) => v && setParam('view', v === 'grid' ? 'grid' : null)} aria-label={t('toolbar.layout')} className="h-10 w-[84px] shrink-0">
+              <ToggleGroupItem value="list" aria-label={t('toolbar.list')} title={t('toolbar.list')}>
                 <List />
               </ToggleGroupItem>
-              <ToggleGroupItem value="grid" aria-label="Grid" title="Grid">
+              <ToggleGroupItem value="grid" aria-label={t('toolbar.grid')} title={t('toolbar.grid')}>
                 <LayoutGrid />
               </ToggleGroupItem>
             </ToggleGroup>
-            <div className="w-[168px]">
+            <div className="w-[168px] sm:w-[220px]">
               <Select value={sort} onValueChange={setSort}>
-                <SelectTrigger className="h-10" aria-label="Sort">
+                <SelectTrigger className="h-10" aria-label={t('toolbar.sort')}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="updated">Recently updated</SelectItem>
-                  <SelectItem value="title">Name</SelectItem>
-                  <SelectItem value="rows">Most rows</SelectItem>
+                  <SelectItem value="updated">{t('toolbar.sortUpdated')}</SelectItem>
+                  <SelectItem value="title">{t('toolbar.sortTitle')}</SelectItem>
+                  <SelectItem value="rows">{t('toolbar.sortRows')}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -319,22 +344,26 @@ export default function Catalogue() {
 
           <div className="mt-4 flex min-h-7 flex-wrap items-center gap-1.5">
             <span className="t-num mr-1 text-[13px] text-ink2">
-              {isPending ? 'Loading…' : rows.length > size ? `${(page - 1) * size + 1}–${Math.min(page * size, rows.length)} of ${rows.length} datasets${rows.length < data.length ? ` (${data.length} in all)` : ''}` : `${rows.length} of ${data.length} datasets`}
+              {isPending
+                ? t('summary.loading')
+                : rows.length > size
+                  ? t(rows.length < data.length ? 'summary.pagedOfAll' : 'summary.paged', { from: fmtInt((page - 1) * size + 1), to: fmtInt(Math.min(page * size, rows.length)), total: fmtInt(rows.length), all: fmtInt(data.length) })
+                  : t('summary.count', { shown: fmtInt(rows.length), all: fmtInt(data.length) })}
             </span>
             {data.some((d) => isSample(d.sample, 'spark')) && (
               <span className="order-last ml-auto inline-flex items-center gap-1.5 text-[12px] text-ink3">
-                Sparklines <SampleMark title="Trend sparklines are illustrative: per-dataset API read counts are not served yet" />
+                {t('summary.sparklines')} <SampleMark title={t('summary.sparklinesNote')} />
               </span>
             )}
             {active.map(([k, v]) => (
-              <button key={k + v} type="button" onClick={() => toggle(k, v)} className="pressable inline-flex h-6 items-center gap-1 rounded-full border border-line2 bg-bg3 pr-1.5 pl-2.5 text-[12px] text-ink hover:border-ink3" aria-label={`Remove filter ${v}`}>
-                {k === 'theme' ? themeLabel(v) : k === 'licence' ? LICENCE_LABEL[v as LicenceStatus] : k === 'publisher' ? PUBLISHER_LABEL[v as Dataset['publisherType']] : v}
+              <button key={k + v} type="button" onClick={() => toggle(k, v)} className="pressable inline-flex h-6 items-center gap-1 rounded-full border border-line2 bg-bg3 pr-1.5 pl-2.5 text-[12px] text-ink hover:border-ink3" aria-label={t('summary.removeFilter', { name: chip(k, v) })}>
+                {chip(k, v)}
                 <X className="size-3 text-ink3" />
               </button>
             ))}
             {active.length > 0 && (
               <button type="button" onClick={() => setFilters(EMPTY)} className="ml-1 text-[12.5px] text-brand-ink hover:underline">
-                Clear all
+                {t('summary.clearAll')}
               </button>
             )}
           </div>
@@ -342,10 +371,10 @@ export default function Catalogue() {
           <div ref={top} className="scroll-mt-28" />
           {!isPending && rows.length === 0 ? (
             <div className="mt-4 rounded-2xl border border-line bg-bg2 px-5 py-16 text-center">
-              <p className="text-[15px] font-medium">No dataset matches those filters.</p>
-              <p className="mt-1 text-sm text-ink2">We may simply not hold it yet. Clear a filter, or check the roadmap.</p>
+              <p className="text-[15px] font-medium">{t('empty.title')}</p>
+              <p className="mt-1 text-sm text-ink2">{t('empty.hint')}</p>
               <Button variant="outline" className="mt-5" onClick={() => (setFilters(EMPTY), setQ(''))}>
-                Clear filters
+                {t('empty.clear')}
               </Button>
             </div>
           ) : view === 'list' ? (

@@ -1,5 +1,6 @@
 import { ArrowRight, BarChart3, Table2 } from 'lucide-react'
 import type { ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 import { Eyebrow, Reveal, SampleMark } from '@/components/common/bits'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
@@ -8,15 +9,16 @@ import { cn } from '@/lib/utils'
 export type View = 'chart' | 'table'
 
 export function ViewToggle({ value, onChange, label }: { value: View; onChange: (v: View) => void; label: string }) {
+  const { t } = useTranslation('area')
   return (
-    <ToggleGroup type="single" value={value} onValueChange={(v) => v && onChange(v as View)} aria-label={`${label}: chart or table`} className="shrink-0 max-md:h-12">
+    <ToggleGroup type="single" value={value} onValueChange={(v) => v && onChange(v as View)} aria-label={t('card.viewAria', { label })} className="shrink-0 max-md:h-12">
       <ToggleGroupItem value="chart">
         <BarChart3 />
-        Chart
+        {t('card.chart')}
       </ToggleGroupItem>
       <ToggleGroupItem value="table">
         <Table2 />
-        Table
+        {t('card.table')}
       </ToggleGroupItem>
     </ToggleGroup>
   )
@@ -33,7 +35,7 @@ export function SectionCard({
   children,
   source,
   href,
-  hrefLabel = 'See indicator',
+  hrefLabel,
   sample = false,
 }: {
   id: string
@@ -49,6 +51,7 @@ export function SectionCard({
   /** the whole section still shows bundled sample values */
   sample?: boolean
 }) {
+  const { t } = useTranslation('area')
   return (
     <section id={id} aria-labelledby={`${id}-title`} className="scroll-mt-24">
       <Reveal>
@@ -70,7 +73,7 @@ export function SectionCard({
           <footer className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-line bg-bg3/45 px-5 py-3 sm:px-7">
             <p className="t-label leading-relaxed">{source}</p>
             <Link to={href} className="group inline-flex items-center gap-1 text-[13px] font-medium text-brand-ink">
-              <span className="link-draw">{hrefLabel}</span>
+              <span className="link-draw">{hrefLabel ?? t('card.seeIndicator')}</span>
               <ArrowRight className="size-3.5 transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:translate-x-0.5" />
             </Link>
           </footer>

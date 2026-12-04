@@ -1,8 +1,10 @@
 // Ministries as ranked bars: the phone's Sizes view, the "Show as a list" on desktop, and the table a screen reader reads. One row per ministry.
+import { useTranslation } from 'react-i18next'
 import { KINDS, shortOf, type EntityKind, type StructurePortfolio } from '@/api/civic'
 import { useTheme, type Theme } from '@/lib/hooks'
 import { fmtInt } from '@/lib/format'
-import { KIND_PLAIN, kindFill } from '../shared'
+import { kindFill } from '../shared'
+import { kindSentence } from './kinds'
 
 export type SizeRow = { key: string; name: string; counts: [EntityKind, number][]; total: number; seq: number }
 
@@ -15,11 +17,10 @@ export function sizeRows(portfolios: StructurePortfolio[]): SizeRow[] {
     .sort((a, b) => b.total - a.total || a.seq - b.seq)
 }
 
-const sentence = (counts: [EntityKind, number][]) => counts.map(([k, n]) => `${n} ${KIND_PLAIN[k].toLowerCase()}`).join(', ')
-
 function Bar({ row, max, theme }: { row: SizeRow; max: number; theme: Theme }) {
+  const { t } = useTranslation('govdetail')
   return (
-    <div role="img" aria-label={sentence(row.counts) || 'No institutions'} className="h-2.5 overflow-hidden rounded-full bg-bg3">
+    <div role="img" aria-label={kindSentence(row.counts) || t('sizes.none')} className="h-2.5 overflow-hidden rounded-full bg-bg3">
       <div className="flex h-full gap-px" style={{ width: `${max ? Math.max(1.5, (row.total / max) * 100) : 0}%` }}>
         {row.counts.map(([k, n]) => (
           <span key={k} style={{ flex: `${n} 1 0%`, ...kindFill(k, theme) }} className="min-w-[2px]" />
@@ -30,16 +31,17 @@ function Bar({ row, max, theme }: { row: SizeRow; max: number; theme: Theme }) {
 }
 
 export function SizeBars({ portfolios, onMinistry }: { portfolios: StructurePortfolio[]; onMinistry(key: string): void }) {
+  const { t } = useTranslation('govdetail')
   const [theme] = useTheme()
   const rows = sizeRows(portfolios)
   const max = rows[0]?.total ?? 0
   return (
-    <table role="table" aria-label="Ministries by number of institutions, largest first" className="block w-full text-left">
+    <table role="table" aria-label={t('sizes.tableLabel')} className="block w-full text-left">
       <thead role="rowgroup" className="sr-only">
         <tr role="row">
-          <th role="columnheader">Ministry</th>
-          <th role="columnheader">Institutions</th>
-          <th role="columnheader">By kind</th>
+          <th role="columnheader">{t('sizes.colMinistry')}</th>
+          <th role="columnheader">{t('sizes.colInstitutions')}</th>
+          <th role="columnheader">{t('sizes.colByKind')}</th>
         </tr>
       </thead>
       <tbody role="rowgroup" className="block">
@@ -51,7 +53,7 @@ export function SizeBars({ portfolios, onMinistry }: { portfolios: StructurePort
               </button>
             </td>
             <td role="cell" className="t-num text-sm font-semibold text-ink">
-              {fmtInt(r.total)} <span className="sr-only">institutions</span>
+              {fmtInt(r.total)} <span className="sr-only">{t('word.institutions', { count: r.total })}</span>
             </td>
             <td role="cell" className="col-span-2 block">
               <Bar row={r} max={max} theme={theme} />

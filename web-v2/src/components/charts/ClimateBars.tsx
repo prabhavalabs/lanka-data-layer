@@ -2,6 +2,8 @@ import { extent } from 'd3-array'
 import { scaleLinear } from 'd3-scale'
 import { line as d3line } from 'd3-shape'
 import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { fmt1, fmtInt } from '@/lib/format'
 import { AXIS_TEXT, ChartTip, TipRow, TipTitle, useMeasure, vbar } from './chartKit'
 
 export type ClimateMonth = { month: string; rain: number; lo: number; hi: number; temp: number }
@@ -11,6 +13,7 @@ export type ClimateMonth = { month: string; rain: number; lo: number; hi: number
  * chart underneath on the same month grid. Two charts, two axes — never dual.
  */
 export function ClimateBars({ data, rain, temp, band = 'var(--ink3)' }: { data: ClimateMonth[]; rain: string; temp: string; band?: string }) {
+  const { t } = useTranslation('dataset')
   const [ref, w] = useMeasure<HTMLDivElement>()
   const [hi, setHi] = useState<number | null>(null)
   const m = { l: 40, r: 6 }
@@ -50,7 +53,7 @@ export function ClimateBars({ data, rain, temp, band = 'var(--ink3)' }: { data: 
       }}
       onPointerLeave={() => setHi(null)}
     >
-      <svg viewBox={`0 0 ${w} ${H1}`} width="100%" height={H1} role="img" aria-label="Monthly rainfall in millimetres against the 1991–2020 normal range" className="block">
+      <svg viewBox={`0 0 ${w} ${H1}`} width="100%" height={H1} role="img" aria-label={t('charts.climate.rainAria')} className="block">
         <text x={0} y={10} {...AXIS_TEXT}>
           mm
         </text>
@@ -71,7 +74,7 @@ export function ClimateBars({ data, rain, temp, band = 'var(--ink3)' }: { data: 
         ))}
         {months(H1 - 6)}
       </svg>
-      <svg viewBox={`0 0 ${w} ${H2}`} width="100%" height={H2} role="img" aria-label="Mean monthly temperature in degrees Celsius" className="mt-3 block">
+      <svg viewBox={`0 0 ${w} ${H2}`} width="100%" height={H2} role="img" aria-label={t('charts.climate.tempAria')} className="mt-3 block">
         <text x={0} y={10} {...AXIS_TEXT}>
           °C
         </text>
@@ -100,9 +103,9 @@ export function ClimateBars({ data, rain, temp, band = 'var(--ink3)' }: { data: 
                 body: (
                   <>
                     <TipTitle>{h.month}</TipTitle>
-                    <TipRow color={rain} label="Rainfall" value={`${Math.round(h.rain)} mm`} />
-                    <TipRow color={band} mark="outline" label="Normal range" value={`${Math.round(h.lo)}–${Math.round(h.hi)} mm`} />
-                    <TipRow color={temp} mark="line" label="Mean temperature" value={`${h.temp.toFixed(1)} °C`} />
+                    <TipRow color={rain} label={t('charts.climate.rainfall')} value={`${fmtInt(h.rain)} mm`} />
+                    <TipRow color={band} mark="outline" label={t('charts.climate.normalRange')} value={`${fmtInt(h.lo)}–${fmtInt(h.hi)} mm`} />
+                    <TipRow color={temp} mark="line" label={t('charts.climate.meanTemp')} value={`${fmt1(h.temp)} °C`} />
                   </>
                 ),
               }

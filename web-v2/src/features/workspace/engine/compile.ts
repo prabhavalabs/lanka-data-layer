@@ -3,6 +3,8 @@
 import type { Feature, FeatureCollection } from 'geojson'
 import type { BoundariesPayload, DemPayload, FeaturesPayload, FieldMeta, FrameColumn, FramePayload, GridPayload, LayerData, ValuesPayload } from '@/api/workspace'
 import { WORLDCOVER } from '@/api/real/registry'
+import { currentLang, i18n } from '@/i18n'
+import { pickLocalized } from '@/i18n/localized'
 import { registerPaint, valueAt } from '@/api/real/valueTiles'
 import type { AdminTiles, TileRef } from '@/mocks/layers'
 import type { Theme } from '@/lib/hooks'
@@ -165,9 +167,11 @@ const all = (...fs: (Expr | undefined)[]): Expr | undefined => {
 }
 
 /* ---------------- shared pieces ---------------- */
-const textField = (template: string): Expr | string => {
+const textField = (template: string, lang?: 'si' | 'ta'): Expr | string => {
   const parts = template.split(/(\{[^}]+\})/).filter(Boolean)
-  const exprs = parts.map((p) => (p.startsWith('{') ? (['to-string', ['get', p.slice(1, -1)]] as Expr) : p))
+  // a unit's name in the reader's language when the tile carries it, else English
+  const get = (p: string): Expr => (lang && p === '{name_en}' ? ['coalesce', ['get', `name_${lang}`], ['get', 'name_en']] : ['get', p.slice(1, -1)])
+  const exprs = parts.map((p) => (p.startsWith('{') ? (['to-string', get(p)] as Expr) : p))
   return exprs.length === 1 ? (typeof exprs[0] === 'string' ? exprs[0] : exprs[0]) : ['concat', ...exprs]
 }
 function labelLayer(layer: Layer, source: string, env: Env, sortField?: string, offset = 0, tiled?: { sourceLayer: string; filter?: Expr }): MlLayer[] {
@@ -183,7 +187,7 @@ function labelLayer(layer: Layer, source: string, env: Env, sortField?: string, 
       source,
       paint: { 'text-color': ink, 'text-halo-color': l.halo && l.halo !== 'none' ? toneColor(l.halo, env.scheme) : paperColor(env.scheme), 'text-halo-width': l.halo === 'none' ? 0 : 1.4, 'text-halo-blur': 0.4 },
       layout: {
-        'text-field': textField(text),
+        'text-field': textField(text, tiled && currentLang() !== 'en' ? (currentLang() as 'si' | 'ta') : undefined),
         'text-font': env.font,
         'text-size': ['interpolate', ['linear'], ['zoom'], 6, l.size * 0.9, 11, l.size * 1.15],
         'text-anchor': offset ? 'top' : 'center',
@@ -203,6 +207,11 @@ const strokeColor = (layer: Layer, env: Env, fallback: 'ink' | 'paper' = 'ink') 
   return typeof c === 'string' ? toneColor(c, env.scheme) : toneColor(fallback, env.scheme)
 }
 const titleCase = (s: string) => s.replace(/^./, (c) => c.toUpperCase())
+/** A boundary feature's name in the reader's language (the tiles carry `name_en`, and `name_si` / `name_ta` where they exist). */
+const nameOf = (p: Record<string, unknown>): string | undefined => {
+  const s = (v: unknown) => (typeof v === 'string' ? v : undefined)
+  return pickLocalized({ en: s(p.name_en), si: s(p.name_si), ta: s(p.name_ta) }, currentLang()).text || undefined
+}
 
 /* ---------------- frames: choropleth and bivariate ---------------- */
 /** The columns of one variable of a frame, all periods. `value` means the source's own indicator. */
@@ -321,7 +330,7 @@ const frameLookup = (data: FramePayload) => {
 function choropleth(layer: Layer, source: Source | undefined, data: FramePayload, env: Env): Compiled {
   const binding = isBinding(layer.style.fill) ? layer.style.fill : DEFAULT_FILL
   const { cols, col } = columnAt(data, binding.field, source, env.time)
-  if (!col) return { ...EMPTY, problem: 'This source has no values at this level.' }
+  if (!col) return { ...EMPTY, problem: i18n.t('inspector:engine.noValues') }
   const pool = (binding.scale.across ?? 'all_periods') === 'all_periods' ? cols.flatMap((c) => c.values) : col.values
   const scale = resolveScale(pool.filter(num), binding.scale, env.scheme)
   const at = new Map(data.codes.map((c, i) => [c, i]))
@@ -344,8 +353,8 @@ function choropleth(layer: Layer, source: Source | undefined, data: FramePayload
       if (i === undefined) return null
       const v = col.values[i]
       const rows = [{ label: cols.length > 1 ? `${col.label} · ${col.period}` : col.label, value: fmtWith(v, col.unit) }]
-      if (col.n) rows.push({ label: 'Listings', value: String(col.n[i]) })
-      return { title: String(p.name_en ?? data.names[i] ?? data.codes[i]), code: data.codes[i], swatch: colors[i] ?? NODATA[env.scheme], rows, note: col.basis?.[i] === 'estimated' && col.n ? 'Modelled: fewer than three listings' : undefined }
+      if (col.n) rows.push({ label: i18n.t('inspector:engine.listings'), value: String(col.n[i]) })
+      return { title: String(nameOf(p) ?? data.names[i] ?? data.codes[i]), code: data.codes[i], swatch: colors[i] ?? NODATA[env.scheme], rows, note: col.basis?.[i] === 'estimated' && col.n ? i18n.t('inspector:engine.modelledTip') : undefined }
     },
   }
 }
@@ -362,7 +371,7 @@ export function bivariateBreaks(layer: Layer, data: FramePayload, source: Source
 }
 function bivariate(layer: Layer, source: Source | undefined, data: FramePayload, env: Env): Compiled {
   const b = bivariateBreaks(layer, data, source, env.time)
-  if (!b) return { ...EMPTY, problem: 'A bivariate layer needs two variables on one support.' }
+  if (!b) return { ...EMPTY, problem: i18n.t('inspector:engine.bivariateNeeds') }
   const palette = bivariateColors(b.palette, env.scheme)
   const at = new Map(data.codes.map((c, i) => [c, i]))
   const estimated: string[] = [], dimmed: string[] = []
@@ -373,7 +382,7 @@ function bivariate(layer: Layer, source: Source | undefined, data: FramePayload,
     if (!matches(layer.filter, { x: vx, y: vy, name: data.names[i], pcode: code })) dimmed.push(code)
     return palette[classIndex(vy, b.by) * 3 + classIndex(vx, b.bx)]
   })
-  const short = (c: FrameColumn) => c.label.replace(/^Median /, '').replace(/^Population in the flood zone$/, 'Flood exposure')
+  const short = (c: FrameColumn) => c.label.replace(/^Median /, '').replace(/^Population in the flood zone$/, i18n.t('inspector:engine.floodExposure'))
   return {
     ...frameBase(layer, data, env, colors, dimmed, estimated),
     areal: true,
@@ -387,8 +396,8 @@ function bivariate(layer: Layer, source: Source | undefined, data: FramePayload,
         { label: short(b.x), value: fmtWith(b.x.values[i], b.x.unit) },
         { label: short(b.y), value: fmtWith(b.y.values[i], b.y.unit) },
       ]
-      if (b.y.n) rows.push({ label: 'Listings', value: String(b.y.n[i]) })
-      return { title: String(p.name_en ?? data.names[i] ?? data.codes[i]), code: data.codes[i], swatch: colors[i] ?? NODATA[env.scheme], rows, note: b.y.basis?.[i] === 'estimated' && b.y.n ? 'Price modelled: fewer than three listings' : undefined }
+      if (b.y.n) rows.push({ label: i18n.t('inspector:engine.listings'), value: String(b.y.n[i]) })
+      return { title: String(nameOf(p) ?? data.names[i] ?? data.codes[i]), code: data.codes[i], swatch: colors[i] ?? NODATA[env.scheme], rows, note: b.y.basis?.[i] === 'estimated' && b.y.n ? i18n.t('inspector:engine.priceModelled') : undefined }
     },
   }
 }
@@ -413,7 +422,7 @@ function boundLegend(v: Vector, b: ReturnType<typeof boundColor>, shape: LegendI
   return { kind: 'ramp', stops: b.scale.stops, domain: b.scale.domain, unit: meta?.unit ?? '', note: meta?.label }
 }
 const featureTip = (v: Vector, layerName: string, env: Env, colorOf?: (p: Record<string, unknown>) => string | undefined) => (p: Record<string, unknown>): Tip | null => {
-  const title = v.title && p[v.title] != null ? String(p[v.title]) : layerName
+  const title = v.title === 'name_en' && nameOf(p) ? nameOf(p)! : v.title && p[v.title] != null ? String(p[v.title]) : layerName
   const rows = v.fields
     .filter((f) => f.id !== v.title && p[f.id] != null)
     .slice(0, 4)
@@ -507,7 +516,7 @@ function line(layer: Layer, source: Source | undefined, v: Vector, env: Env): Co
   layers.push(...labelLayer(layer, s.id, env).map((l) => ({ ...l, sourceLayer: s.sourceLayer, filter, layout: { ...l.layout, 'symbol-placement': 'line', 'symbol-spacing': 320, 'text-max-angle': 45, 'text-anchor': 'center', 'text-offset': [0, 0] } })))
   const widthMeta = isBinding(stroke.width) ? v.fields.find((f) => f.id === (stroke.width as FieldBinding).field) : undefined
   const legend = boundLegend(v, c, dashKind(stroke.dash) === 'solid' ? 'line' : 'dash', layer.name)
-  return { layers, sources: [s.source], areal: false, overlap: false, legend: legend && widthMeta ? { ...legend, note: `Width: ${widthMeta.label.toLowerCase()}` } : legend, tip: v.fields.length ? featureTip(v, layer.name, env) : undefined }
+  return { layers, sources: [s.source], areal: false, overlap: false, legend: legend && widthMeta ? { ...legend, note: i18n.t('inspector:engine.width', { what: widthMeta.label.toLowerCase() }) } : legend, tip: v.fields.length ? featureTip(v, layer.name, env) : undefined }
 }
 
 function point(layer: Layer, source: Source | undefined, v: Vector, env: Env): Compiled {
@@ -544,7 +553,7 @@ function point(layer: Layer, source: Source | undefined, v: Vector, env: Env): C
     sources: [{ id: src, kind: 'geojson', data: v.collection }],
     areal: false,
     overlap: true,
-    legend: legend && sizeMeta ? { ...legend, note: [legend.note, `Size: ${sizeMeta.label.toLowerCase()}`].filter(Boolean).join(' · ') } : legend,
+    legend: legend && sizeMeta ? { ...legend, note: [legend.note, i18n.t('inspector:engine.size', { what: sizeMeta.label.toLowerCase() })].filter(Boolean).join(' · ') } : legend,
     tip: featureTip(v, layer.name, env, scale && fill.field ? (p) => colorAt(scale, p[fill.field!] as number | string) : () => fill.paint as string),
   }
 }
@@ -580,7 +589,7 @@ function cluster(layer: Layer, v: Vector, env: Env): Compiled {
     sources: [{ id: src, kind: 'geojson', data: v.collection, options: { cluster: true, clusterRadius: layer.style.radius ?? 44, clusterMaxZoom: 11 } }],
     areal: false,
     overlap: true,
-    legend: { kind: 'categories', items: [{ label: 'Count in the cluster', color, shape: 'dot' }] },
+    legend: { kind: 'categories', items: [{ label: i18n.t('inspector:engine.clusterCount'), color, shape: 'dot' }] },
     tip: featureTip(v, layer.name, env, () => color),
   }
 }
@@ -614,7 +623,7 @@ function heatmap(layer: Layer, source: Source | undefined, v: Vector, env: Env):
     sources: [{ id: sid(layer.id), kind: 'geojson', data: v.collection }],
     areal: false,
     overlap: false,
-    legend: { kind: 'heat', stops, note: meta ? `Weighted by ${meta.label.toLowerCase()}` : 'Density of points' },
+    legend: { kind: 'heat', stops, note: meta ? i18n.t('inspector:engine.weightedBy', { what: meta.label.toLowerCase() }) : i18n.t('inspector:engine.pointDensity') },
   }
 }
 
@@ -624,13 +633,13 @@ function label(layer: Layer, data: LayerData, env: Env): Compiled {
     const style = layer.style.label ?? { text: '{name}', size: 11 }
     const src = sid(layer.id)
     const layers = labelLayer({ ...layer, style: { ...layer.style, label: style } }, src, env, undefined, 0, { sourceLayer: admin.centroidsLayer, filter: all(['==', ['get', 'level'], admin.level], parentFilter(admin), cqlToMl(layer.filter)) })
-    return { layers, sources: [{ id: src, kind: 'vector', tiles: admin.tiles, minzoom: admin.minzoom, maxzoom: admin.maxzoom }], areal: false, overlap: false, legend: null, problem: env.glyphs ? undefined : 'Labels need the basemap fonts, which are offline.' }
+    return { layers, sources: [{ id: src, kind: 'vector', tiles: admin.tiles, minzoom: admin.minzoom, maxzoom: admin.maxzoom }], areal: false, overlap: false, legend: null, problem: env.glyphs ? undefined : i18n.t('inspector:engine.labelsOffline') }
   }
   const pts: FeatureCollection | null = data.kind === 'boundaries' ? data.centroids : data.kind === 'features' && data.geometry === 'point' ? data.collection : data.kind === 'frame' ? { type: 'FeatureCollection', features: data.codes.map((c, i) => ({ type: 'Feature', properties: { pcode: c, name: data.names[i] }, geometry: { type: 'Point', coordinates: data.centroids[i] } })) } : null
-  if (!pts) return { ...EMPTY, problem: 'Labels need points or areas.' }
+  if (!pts) return { ...EMPTY, problem: i18n.t('inspector:engine.labelsNeed') }
   const style = layer.style.label ?? { text: '{name}', size: 11 }
   const layers = labelLayer({ ...layer, style: { ...layer.style, label: style } }, sid(layer.id), env, 'rank').map((l) => ({ ...l, filter: cqlToMl(layer.filter) }))
-  return { layers, sources: [{ id: sid(layer.id), kind: 'geojson', data: pts }], areal: false, overlap: false, legend: null, problem: env.glyphs ? undefined : 'Labels need the basemap fonts, which are offline.' }
+  return { layers, sources: [{ id: sid(layer.id), kind: 'geojson', data: pts }], areal: false, overlap: false, legend: null, problem: env.glyphs ? undefined : i18n.t('inspector:engine.labelsOffline') }
 }
 
 /* ---------------- grids ---------------- */
@@ -649,7 +658,7 @@ const gridKey = (g: Grid | null | undefined) => {
 }
 function raster(layer: Layer, data: GridPayload, env: Env): Compiled {
   const { scale } = rasterScale(layer, data, env.scheme)
-  if (scale.kind === 'categorical') return { ...EMPTY, problem: 'A raster needs a numeric scale.' }
+  if (scale.kind === 'categorical') return { ...EMPTY, problem: i18n.t('inspector:engine.rasterNumeric') }
   const relief = layer.style['x-relief'] ? (env.relief(1) ?? null) : null
   const smooth = layer.style.resample !== 'nearest'
   const range = layer.style.range ?? [null, null]
@@ -778,20 +787,20 @@ export function compileLayer(layer: Layer, source: Source | undefined, data: Lay
   if (!data) return EMPTY
   const env = { ...mapEnv, scheme: layerScheme(layer.blend, mapEnv.scheme) }
   const v = vectorOf(data)
-  const wrong = (needs: string): Compiled => ({ ...EMPTY, problem: `${titleCase(layer.type)} layers need ${needs}.` })
+  const wrong = (needs: 'values' | 'twoVariables' | 'valueGrid' | 'elevationGrid' | 'linesOrAreas' | 'points' | 'polygons'): Compiled => ({ ...EMPTY, problem: i18n.t('inspector:engine.wrong', { type: i18n.t(`inspector:layerTypeOne.${layer.type}`), needs: i18n.t(`inspector:engine.needs.${needs}`) }) })
   switch (layer.type) {
     case 'choropleth':
-      return data.kind === 'frame' ? choropleth(layer, source, data, env) : wrong('values on admin units')
+      return data.kind === 'frame' ? choropleth(layer, source, data, env) : wrong('values')
     case 'bivariate':
-      return data.kind === 'frame' ? bivariate(layer, source, data, env) : wrong('two variables on admin units')
+      return data.kind === 'frame' ? bivariate(layer, source, data, env) : wrong('twoVariables')
     case 'raster':
-      return data.kind === 'grid' ? raster(layer, data, env) : data.kind === 'values' ? valuesRaster(layer, data, env) : wrong('a value grid')
+      return data.kind === 'grid' ? raster(layer, data, env) : data.kind === 'values' ? valuesRaster(layer, data, env) : wrong('valueGrid')
     case 'hillshade':
-      return data.kind === 'grid' ? hillshade(layer, data, env) : data.kind === 'dem' ? demHillshade(layer, data, env) : wrong('an elevation grid')
+      return data.kind === 'grid' ? hillshade(layer, data, env) : data.kind === 'dem' ? demHillshade(layer, data, env) : wrong('elevationGrid')
     case 'polygon':
       return v && (data.kind !== 'features' || data.geometry === 'polygon') ? polygon(layer, source, v, env) : wrong('polygons')
     case 'line':
-      return v && (data.kind !== 'features' || data.geometry !== 'point') ? line(layer, source, v, env) : wrong('lines or areas')
+      return v && (data.kind !== 'features' || data.geometry !== 'point') ? line(layer, source, v, env) : wrong('linesOrAreas')
     case 'point':
       return data.kind === 'features' && data.geometry === 'point' ? point(layer, source, data, env) : wrong('points')
     case 'cluster':
@@ -805,7 +814,7 @@ export function compileLayer(layer: Layer, source: Source | undefined, data: Lay
 /** Fields a filter can be written on, for a layer's data. */
 export function filterFields(layer: Layer, data: LayerData | undefined): FieldMeta[] {
   if (!data) return []
-  if (data.kind === 'frame') return layer.type === 'bivariate' ? [] : [{ id: 'value', label: data.columns[0]?.label ?? 'Value', kind: 'number', unit: data.columns[0]?.unit, domain: extent(data.columns.flatMap((c) => c.values).filter(num)) }]
+  if (data.kind === 'frame') return layer.type === 'bivariate' ? [] : [{ id: 'value', label: data.columns[0]?.label ?? i18n.t('inspector:engine.value'), kind: 'number', unit: data.columns[0]?.unit, domain: extent(data.columns.flatMap((c) => c.values).filter(num)) }]
   if (data.kind === 'features') return data.fields
   return []
 }

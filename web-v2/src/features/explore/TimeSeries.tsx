@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next'
 import { fmtBare } from './model'
 
 type Point = { year: number; value: number }
@@ -31,6 +32,7 @@ export function TimeSeries({
   label: string
   onYear: (year: number) => void
 }) {
+  const { t } = useTranslation('explore')
   const W = 332
   const H = 132
   const m = { l: 44, r: 12, t: 10, b: 22 }
@@ -57,7 +59,7 @@ export function TimeSeries({
   const step = (W - m.l - m.r) / (points.length - 1)
 
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="block w-full overflow-visible" role="img" aria-label={`${label}, ${first} to ${last}. ${fmtBare(points[0].value, unit)} in ${first}, ${fmtBare(points[points.length - 1].value, unit)} in ${last}.`}>
+    <svg viewBox={`0 0 ${W} ${H}`} className="block w-full overflow-visible" role="img" aria-label={t('series.aria', { label, first, last, firstValue: fmtBare(points[0].value, unit), lastValue: fmtBare(points[points.length - 1].value, unit) })}>
       {[hi, (hi + lo) / 2, lo].map((v, i) => (
         <g key={i}>
           <line x1={m.l} x2={W - m.r} y1={y(v)} y2={y(v)} stroke="var(--chart-grid)" strokeWidth={1} />

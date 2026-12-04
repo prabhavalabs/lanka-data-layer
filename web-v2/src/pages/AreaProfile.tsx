@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { Trans, useTranslation } from 'react-i18next'
 import { Link, useParams } from 'react-router'
 import { areaProfileQuery } from '@/api/queries'
 import { Button } from '@/components/ui/button'
@@ -12,6 +13,7 @@ import { SectionNav } from '@/features/area/SectionNav'
 import { AccessSection, ClimateSection, ElectionsSection, LandSection, PeopleSection } from '@/features/area/sections'
 
 export default function AreaProfile() {
+  const { t } = useTranslation('area')
   const { pcode = 'LK' } = useParams()
   const { data, isPending, isError, refetch } = useQuery(areaProfileQuery(pcode.toUpperCase()))
 
@@ -21,16 +23,16 @@ export default function AreaProfile() {
         <AreaSkeleton />
       ) : isError || !data ? (
         <div className="surface mx-auto mt-10 max-w-md p-8 text-center">
-          <h1 className="t-h3">This area could not be loaded</h1>
+          <h1 className="t-h3">{t('error.title')}</h1>
           <p className="mt-2 text-sm text-ink2">
-            No profile came back for <span className="font-mono text-ink">{pcode}</span>.
+            <Trans t={t} i18nKey="error.body" values={{ pcode }} components={{ 1: <span className="font-mono text-ink" /> }} />
           </p>
           <div className="mt-5 flex justify-center gap-2">
             <Button variant="outline" onClick={() => void refetch()}>
-              Try again
+              {t('error.retry')}
             </Button>
             <Button asChild>
-              <Link to="/area/LK">Sri Lanka</Link>
+              <Link to="/area/LK">{t('error.home')}</Link>
             </Button>
           </div>
         </div>

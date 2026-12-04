@@ -3,6 +3,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Check, CircleDot, Grid3x3, Hexagon, Plus, Search, Spline } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { paintTile, islandTiles } from '@/api/real/valueTiles'
 import { catalogueQuery, layerDataQuery, reliefQuery, type CatalogueItem, type LayerData, type Preset } from '@/api/workspace'
 import { LicenceLight } from '@/components/common/bits'
@@ -21,11 +22,12 @@ import { resolvedFor, useResolved } from './context'
 import { actions } from './store'
 
 const SHAPE_ICON = { Areas: Hexagon, Grid: Grid3x3, Points: CircleDot, Lines: Spline, Polygons: Hexagon }
-const CLASS_BADGE: Record<string, { label: string; variant: 'neutral' | 'warn' | 'outline' }> = { official: { label: 'Published', variant: 'outline' }, estimated: { label: 'Estimate', variant: 'neutral' }, synthetic: { label: 'Synthetic', variant: 'warn' } }
+const CLASS_BADGE: Record<string, { label: 'official' | 'estimated' | 'synthetic'; variant: 'neutral' | 'warn' | 'outline' }> = { official: { label: 'official', variant: 'outline' }, estimated: { label: 'estimated', variant: 'neutral' }, synthetic: { label: 'synthetic', variant: 'warn' } }
 const mercY = (lat: number) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360))
 
 /** The dataset in miniature: the same compile step the map uses, drawn onto a small canvas. */
 function Preview({ preset, scheme: mapScheme }: { preset: Preset; scheme: Theme }) {
+  const { t: tr } = useTranslation('workspace')
   const canvas = useRef<HTMLCanvasElement>(null)
   const sources = useMemo(() => ({ p: preset.source }), [preset.source])
   const resolution = useResolved({ sources, pin: 'latest' })
@@ -100,10 +102,10 @@ function Preview({ preset, scheme: mapScheme }: { preset: Preset; scheme: Theme 
     ctx.lineWidth = 0.8
     ctx.stroke()
   }, [data, country, relief, preset, scheme, mapScheme, tiles, outlines])
-  const tiledNote = data && ((data.kind === 'features' && data.tiles) || (data.kind === 'boundaries' && data.tiles) || (data.kind === 'frame' && data.tiles && data.support.level >= 4)) ? (data.kind === 'features' ? 'drawn from vector tiles on the map' : 'drawn on the boundary tiles on the map') : data?.kind === 'dem' ? 'shaded from the terrain tiles on the map' : null
+  const tiledNote = data && ((data.kind === 'features' && data.tiles) || (data.kind === 'boundaries' && data.tiles) || (data.kind === 'frame' && data.tiles && data.support.level >= 4)) ? (data.kind === 'features' ? tr('add.tiled.features') : tr('add.tiled.boundaries')) : data?.kind === 'dem' ? tr('add.tiled.dem') : null
   return (
     <div className="relative overflow-hidden rounded-xl border border-line bg-bg3/50">
-      <canvas ref={canvas} className="block h-[236px] w-full" role="img" aria-label={`Preview of ${preset.name}`} />
+      <canvas ref={canvas} className="block h-[236px] w-full" role="img" aria-label={tr('add.previewOf', { name: preset.name })} />
       {!data && <div className="skeleton absolute inset-0 rounded-none opacity-60" />}
       {tiledNote && <p className="absolute inset-x-0 bottom-2 text-center font-mono text-[10.5px] text-ink3">{tiledNote}</p>}
     </div>
@@ -193,6 +195,7 @@ function draw(ctx: CanvasRenderingContext2D, preset: Preset, data: LayerData, sc
 }
 
 export function AddLayerDialog({ open, onOpenChange, scheme }: { open: boolean; onOpenChange: (open: boolean) => void; scheme: Theme }) {
+  const { t } = useTranslation('workspace')
   const { data: catalogue } = useQuery({ ...catalogueQuery(scheme), enabled: open })
   const [q, setQ] = useState('')
   const [itemId, setItemId] = useState<string | null>(null)
@@ -231,9 +234,9 @@ export function AddLayerDialog({ open, onOpenChange, scheme }: { open: boolean; 
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent aria-describedby="add-layer-desc" className="top-[9vh] flex h-[min(620px,82vh)] max-w-[880px] flex-col overflow-hidden max-md:top-0 max-md:h-[100dvh] max-md:w-screen max-md:max-w-none max-md:rounded-none max-md:border-0">
         <div className="px-5 pt-4 pb-3 max-md:pt-[max(16px,env(safe-area-inset-top))]">
-          <DialogTitle className="text-[15px] font-semibold tracking-[-0.015em] text-ink">Add layer</DialogTitle>
+          <DialogTitle className="text-[15px] font-semibold tracking-[-0.015em] text-ink">{t('add.title')}</DialogTitle>
           <DialogDescription id="add-layer-desc" className="mt-0.5 text-[12.5px] text-ink3">
-            Any dataset, indicator or grid in the catalogue. It goes above the selected layer.
+            {t('add.description')}
           </DialogDescription>
           <div className="relative mt-3">
             <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink3" />
@@ -247,16 +250,16 @@ export function AddLayerDialog({ open, onOpenChange, scheme }: { open: boolean; 
                   move(e.key === 'ArrowDown' ? 1 : -1)
                 } else if (e.key === 'Enter') add()
               }}
-              placeholder="Search flood, prices, hospitals, rail…"
-              aria-label="Search the catalogue"
+              placeholder={t('add.searchPlaceholder')}
+              aria-label={t('add.searchLabel')}
               className="h-10 w-full rounded-lg border border-line2 bg-bg3/50 pr-3 pl-9 text-[14px] text-ink outline-none placeholder:text-ink3 focus:border-ink3 max-md:h-11"
             />
           </div>
         </div>
         <div className="flex min-h-0 flex-1 border-t border-line max-md:flex-col">
-          <div ref={list} role="listbox" aria-label="Datasets" className="scroll-thin min-h-0 w-[340px] shrink-0 overflow-y-auto p-2 max-md:w-full max-md:flex-1">
+          <div ref={list} role="listbox" aria-label={t('add.datasets')} className="scroll-thin min-h-0 w-[340px] shrink-0 overflow-y-auto p-2 max-md:w-full max-md:flex-1">
             {!catalogue && Array.from({ length: 8 }, (_, i) => <div key={i} className="skeleton mx-1 my-2 h-10" />)}
-            {catalogue && hits.length === 0 && <p className="px-3 py-10 text-center text-[13px] text-ink3">Nothing in the catalogue matches “{q}”.</p>}
+            {catalogue && hits.length === 0 && <p className="px-3 py-10 text-center text-[13px] text-ink3">{t('add.empty', { q })}</p>}
             {groups.map((g) => (
               <div key={g.theme} className="mb-1">
                 <div className="t-label px-2.5 pt-2.5 pb-1.5 tracking-[0.08em] uppercase">{g.theme}</div>
@@ -280,9 +283,9 @@ export function AddLayerDialog({ open, onOpenChange, scheme }: { open: boolean; 
                       <Icon className={cn('size-4 shrink-0', on ? 'text-ink2' : 'text-ink3')} strokeWidth={1.7} />
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-[13.5px] leading-tight font-medium">{c.title}</span>
-                        <span className="mt-0.5 block truncate text-[11.5px] text-ink3">{c.sample ? `Sample data · ${c.publisher}` : c.publisher}</span>
+                        <span className="mt-0.5 block truncate text-[11.5px] text-ink3">{c.sample ? t('add.sampleBy', { publisher: c.publisher }) : c.publisher}</span>
                       </span>
-                      <span className="shrink-0 font-mono text-[10.5px] text-ink3">{c.shape}</span>
+                      <span className="shrink-0 font-mono text-[10.5px] text-ink3">{t(`add.shape.${c.shape}`)}</span>
                     </button>
                   )
                 })}
@@ -300,31 +303,31 @@ export function AddLayerDialog({ open, onOpenChange, scheme }: { open: boolean; 
                     <div className="flex items-center gap-2">
                       <h3 className="min-w-0 truncate text-[16px] font-semibold tracking-[-0.02em] text-ink">{item.title}</h3>
                       <Badge variant={CLASS_BADGE[item.class].variant} className="shrink-0">
-                        {CLASS_BADGE[item.class].label}
+                        {t(`add.class.${CLASS_BADGE[item.class].label}`)}
                       </Badge>
                       {item.sample && item.class !== 'synthetic' && (
-                        <Badge variant="outline" className="shrink-0" title="Bundled sample data: the engine does not serve this dataset">
-                          Sample
+                        <Badge variant="outline" className="shrink-0" title={t('add.sampleTitle')}>
+                          {t('add.sampleBadge')}
                         </Badge>
                       )}
                     </div>
                     <p className="mt-1.5 text-[13px] leading-[1.5] text-ink2">{item.summary}</p>
                     <dl className="mt-3.5 grid grid-cols-[76px_1fr] gap-x-3 gap-y-1.5 text-[12.5px] max-md:hidden">
-                      <dt className="text-ink3">Publisher</dt>
+                      <dt className="text-ink3">{t('add.publisher')}</dt>
                       <dd className="truncate text-ink2">{item.publisher}</dd>
-                      <dt className="text-ink3">Licence</dt>
+                      <dt className="text-ink3">{t('add.licence')}</dt>
                       <dd>
                         <LicenceLight status={item.licence.status} label={item.licence.label} />
                       </dd>
-                      <dt className="text-ink3">Coverage</dt>
+                      <dt className="text-ink3">{t('add.coverage')}</dt>
                       <dd className="text-ink2">{item.coverage}</dd>
-                      <dt className="text-ink3">Updated</dt>
+                      <dt className="text-ink3">{t('add.updated')}</dt>
                       <dd className="t-num font-mono text-[11.5px] text-ink2">{item.updated}</dd>
                     </dl>
                   </div>
                 </div>
-                <div className="t-label mt-5 mb-2 tracking-[0.08em] uppercase max-md:mt-3">Draw as</div>
-                <div role="radiogroup" aria-label="How to draw it" className="grid grid-cols-2 gap-2 max-md:grid-cols-1">
+                <div className="t-label mt-5 mb-2 tracking-[0.08em] uppercase max-md:mt-3">{t('add.drawAs')}</div>
+                <div role="radiogroup" aria-label={t('add.howToDraw')} className="grid grid-cols-2 gap-2 max-md:grid-cols-1">
                   {item.presets.map((p) => {
                     const on = p.id === preset.id
                     return (
@@ -344,11 +347,11 @@ export function AddLayerDialog({ open, onOpenChange, scheme }: { open: boolean; 
               </div>
               <div className="flex items-center gap-3 border-t border-line px-5 py-3 max-md:px-4 max-md:pb-[max(12px,env(safe-area-inset-bottom))]">
                 <span className="min-w-0 flex-1 truncate text-[12px] text-ink3">
-                  Adds “{preset.name}”{preset.blend && preset.blend !== 'normal' ? `, blended ${preset.blend}` : ''}
+                  {preset.blend && preset.blend !== 'normal' ? t('add.addsBlended', { name: preset.name, blend: preset.blend }) : t('add.adds', { name: preset.name })}
                 </span>
                 <Button variant="primary" size="md" onClick={() => add()} className="max-md:h-11">
                   <Plus />
-                  Add layer
+                  {t('add.title')}
                 </Button>
               </div>
             </div>

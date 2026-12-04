@@ -1,5 +1,6 @@
 import { Check, Copy, WrapText } from 'lucide-react'
 import { Fragment, useState, type ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 import { useCopy } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 
@@ -116,6 +117,7 @@ export function CodeBlock({
   copy?: boolean
   wrap?: boolean
 }) {
+  const { t } = useTranslation('dataset')
   const [copied, doCopy] = useCopy()
   const [wrap, setWrap] = useState(wrapDefault)
   return (
@@ -128,8 +130,8 @@ export function CodeBlock({
             type="button"
             onClick={() => setWrap((w) => !w)}
             aria-pressed={wrap}
-            aria-label={wrap ? 'Scroll long lines' : 'Wrap long lines'}
-            title={wrap ? 'Scroll long lines' : 'Wrap long lines'}
+            aria-label={wrap ? t('code.scroll') : t('code.wrap')}
+            title={wrap ? t('code.scroll') : t('code.wrap')}
             className={cn(iconBtn, wrap && 'bg-code-line text-code-ink')}
           >
             <WrapText className="size-3.5" />
@@ -138,8 +140,8 @@ export function CodeBlock({
             <button
               type="button"
               onClick={() => doCopy(code.replace(/^[$›]\s/gm, ''))}
-              aria-label={copied ? 'Copied' : 'Copy code'}
-              title={copied ? 'Copied' : 'Copy'}
+              aria-label={copied ? t('actions.copied') : t('code.copyCode')}
+              title={copied ? t('actions.copied') : t('actions.copy')}
               className={cn(iconBtn, 'relative')}
             >
               <span className={cn('absolute transition-[opacity,filter,transform] duration-200', copied ? 'scale-90 opacity-0 blur-[2px]' : 'opacity-100')}>
