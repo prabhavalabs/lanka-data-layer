@@ -14,10 +14,20 @@
 //! | [`consolidate`] | the build's first step: every amendment applied in date order |
 //! | [`build`] | assignments with continuous intervals; the diff of two dates |
 //! | [`persons`] | C3 (§2.3): persons, offices and tenures from the registry; eras |
+//! | [`appoint`] | C3 (§2.4): pure parser of appointment, resignation and removal gazettes |
+//! | [`appoint_match`] | C3: printed names to persons, printed titles to offices (pure) |
+//! | [`appoint_run`] | C3: discover, read, parse and match into `civic.appointment_rows` |
+//! | [`appoint_build`] | C3: tenures of the minister offices, portfolio families |
+//! | [`appoint_review`] | C3: what a person has to look at |
 //! | [`portraits`] | C3: pinned Commons portraits through a licence allow-list, as square WebP |
 
 pub mod amend;
 pub mod apply;
+pub mod appoint;
+pub mod appoint_build;
+pub mod appoint_match;
+pub mod appoint_review;
+pub mod appoint_run;
 pub mod build;
 pub mod consolidate;
 pub mod discover;

@@ -10,6 +10,10 @@
 //! | `GET /v2/civic/entities?q=&limit=` | institutions by name |
 //! | `GET /v2/civic/entities/{key}` | one institution and the ministries it sat under |
 //! | `GET /v2/civic/presidents` | the presidents since 1978, with term, evidence and portrait (13 §2.3) |
+//! | `GET /v2/civic/offices?at=` | everyone in office on a date: the Cabinet slot by slot with its holder and state, state and deputy ministers (13 §2.4) |
+//! | `GET /v2/civic/offices/counts?from=&to=` | how many people hold each kind of ministerial office, as a step series |
+//! | `GET /v2/civic/tenures?office=\|person=\|family=` | the tenures of an office, a person, or a ministry over its renames |
+//! | `GET /v2/civic/portfolio-families` | the ministries that are one over time |
 //! | `GET /v2/civic/lineage?from=&to=` | one column per full list of ministries and the ribbons between consecutive lists |
 //! | `GET /v2/civic/eras?from=&to=` | the spine: intervals of constant president, prime minister and structure |
 //! | `GET /v2/civic/persons/{key}` | one person: portrait and every tenure |
@@ -37,6 +41,9 @@ use lanka_core::civic::{
     self, AmendmentChanges, Diff, Document, EntityDetail, EntityRow, InstrumentRow, Lineage,
     Structure,
 };
+use lanka_core::civic_ministers::{
+    self, CountPoint, Family, OfficesAt, TenureQuery, TenuresResponse,
+};
 use lanka_core::civic_offices::{self, EraRow, PersonDetail, Portrait, PresidentRow};
 use lanka_core::envelope::Link;
 use lanka_core::{CoreError, Envelope, Meta};
@@ -48,7 +55,7 @@ use crate::{ApiError, ApiResult, AppState, CACHE_FLOATING, ErrorBody};
 
 #[derive(OpenApi)]
 #[openapi(
-    paths(instruments, amendment_changes, structure, diff, lineage, entities, entity, presidents, eras, person, portrait, document, document_pdf),
+    paths(instruments, amendment_changes, structure, diff, lineage, entities, entity, presidents, eras, person, portrait, offices, offices_counts, tenures, portfolio_families, document, document_pdf),
     tags(
         (name = "civic", description = "Ministries and the institutions in their charge, over time (Article 44 gazettes)"),
         (name = "documents", description = "The archived gazettes: record, files, PDF"),
@@ -70,6 +77,10 @@ pub fn routes() -> Router<AppState> {
         .route("/v2/civic/entities/{key}", get(entity))
         .route("/v2/civic/presidents", get(presidents))
         .route("/v2/civic/eras", get(eras))
+        .route("/v2/civic/offices", get(offices))
+        .route("/v2/civic/offices/counts", get(offices_counts))
+        .route("/v2/civic/tenures", get(tenures))
+        .route("/v2/civic/portfolio-families", get(portfolio_families))
         .route("/v2/civic/persons/{key}", get(person))
         .route("/v2/civic/persons/{key}/portrait/{file}", get(portrait))
         .route("/v2/documents/{doc_id}", get(document))
@@ -179,7 +190,7 @@ async fn structure(
         Some(v) => parse_date(&st, "at", v)?,
         None => today(),
     };
-    let s = match civic::structure(&st.pool, at).await {
+    let s = match civic::structure_with_holders(&st.pool, at).await {
         Ok(s) => s,
         Err(e) => return Err(fail_dated(&st, e).await),
     };
@@ -187,7 +198,23 @@ async fn structure(
         "document",
         format!("/v2/documents/{}", s.instrument.doc_id),
     )];
-    respond_payload(&headers, s, meta(&st, next))
+    let mut m = meta(&st, next);
+    let holders: Vec<&civic_ministers::Holder> = s
+        .portfolios
+        .iter()
+        .filter_map(|p| p.holders.as_ref())
+        .flat_map(|h| {
+            h.holder
+                .iter()
+                .chain(h.other_holders.iter())
+                .chain(h.deputies.iter())
+                .chain(h.state_ministers.iter())
+                .chain(h.non_cabinet_ministers.iter())
+        })
+        .collect();
+    let portraits = civic_ministers::portraits_of(holders.iter().copied());
+    civic_offices::offices_meta(&mut m, false, &portraits);
+    respond_payload(&headers, s, m)
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -437,6 +464,167 @@ async fn eras(
     let mut m = meta(&st, vec![Link::new("presidents", "/v2/civic/presidents")]);
     civic_offices::offices_meta(&mut m, true, &[]);
     respond_payload(&headers, rows, m)
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+pub struct OfficesParams {
+    /// `YYYY-MM-DD`; default today.
+    pub at: Option<String>,
+}
+
+/// Everyone in ministerial office on a date. `cabinet` has one slot for each
+/// heading of the structure in force, in the gazette's order, each with its
+/// `holder_state` (`known`, `none_found`, `vacant`, `multiple`,
+/// `held_by_president`, `not_covered`), the holder, and the deputy and state
+/// ministers matched to it by their words; the ones that match no heading are
+/// in `unmatched`. A heading with no matched holder has `holder: null`: it is
+/// never a guess.
+#[utoipa::path(get, path = "/v2/civic/offices", tag = "civic", params(OfficesParams),
+    responses((status = 200, body = Envelope<OfficesAt>), (status = 400, body = ErrorBody)))]
+async fn offices(
+    State(st): State<AppState>,
+    Query(p): Query<OfficesParams>,
+    headers: HeaderMap,
+) -> ApiResult {
+    let at = match p.at.as_deref().filter(|s| !s.is_empty()) {
+        Some(v) => parse_date(&st, "at", v)?,
+        None => today(),
+    };
+    let o = civic_ministers::offices(&st.pool, at)
+        .await
+        .map_err(|e| fail(&st, e))?;
+    let mut m = meta(
+        &st,
+        vec![
+            Link::new("structure", format!("/v2/civic/structure?at={at}")),
+            Link::new("counts", "/v2/civic/offices/counts"),
+        ],
+    );
+    let all = civic_ministers::all_holders(&o);
+    let portraits = civic_ministers::portraits_of(all.iter().copied());
+    civic_offices::offices_meta(
+        &mut m,
+        all.iter().any(|h| !h.verified && h.evidence.is_none()),
+        &portraits,
+    );
+    respond_payload(&headers, o, m)
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+pub struct CountsParams {
+    /// `YYYY-MM-DD`: the series starts with the value in force on this date.
+    pub from: Option<String>,
+    /// `YYYY-MM-DD`
+    pub to: Option<String>,
+}
+
+/// How many people hold each kind of ministerial office, as a step series:
+/// one point on each date a number changes. Acting appointments are left out.
+#[utoipa::path(get, path = "/v2/civic/offices/counts", tag = "civic", params(CountsParams),
+    responses((status = 200, body = Envelope<Vec<CountPoint>>), (status = 400, body = ErrorBody)))]
+async fn offices_counts(
+    State(st): State<AppState>,
+    Query(p): Query<CountsParams>,
+    headers: HeaderMap,
+) -> ApiResult {
+    let date = |name: &str, v: &Option<String>| -> Result<Option<NaiveDate>, ApiError> {
+        v.as_deref()
+            .filter(|s| !s.is_empty())
+            .map(|s| parse_date(&st, name, s))
+            .transpose()
+    };
+    let (from, to) = (date("from", &p.from)?, date("to", &p.to)?);
+    if let (Some(f), Some(t)) = (from, to)
+        && f > t
+    {
+        return Err(bad(&st, "from must not be after to"));
+    }
+    let rows = civic_ministers::counts(&st.pool, from, to)
+        .await
+        .map_err(|e| fail(&st, e))?;
+    respond_payload(
+        &headers,
+        rows,
+        meta(&st, vec![Link::new("offices", "/v2/civic/offices")]),
+    )
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+pub struct TenuresParams {
+    /// An office key, e.g. `minister:finance` or `state-minister:health`.
+    pub office: Option<String>,
+    /// A person key.
+    pub person: Option<String>,
+    /// A ministry family key (`/v2/civic/portfolio-families`): who was minister of this subject over its renames.
+    pub family: Option<String>,
+}
+
+/// The tenures of one office, one person, or one ministry family. Give exactly
+/// one of `office`, `person`, `family`. With `family` the payload is
+/// `{family_key, label, periods, tenures, gaps}`: the printed ministry title in
+/// each period, every kind of minister, and the stretches of two days or more
+/// with no Cabinet minister on record. Otherwise it is a list, oldest first.
+#[utoipa::path(get, path = "/v2/civic/tenures", tag = "civic", params(TenuresParams),
+    responses((status = 200, body = Envelope<TenuresResponse>), (status = 400, body = ErrorBody),
+              (status = 404, body = ErrorBody)))]
+async fn tenures(
+    State(st): State<AppState>,
+    Query(p): Query<TenuresParams>,
+    headers: HeaderMap,
+) -> ApiResult {
+    fn given(v: &Option<String>) -> Option<&str> {
+        v.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    }
+    let (office, person, family) = (given(&p.office), given(&p.person), given(&p.family));
+    let n = [office, person, family]
+        .iter()
+        .filter(|x| x.is_some())
+        .count();
+    if n != 1 {
+        return Err(bad(
+            &st,
+            "give exactly one of office, person, family: /v2/civic/tenures?office=minister:finance",
+        ));
+    }
+    let body = if let Some(f) = family {
+        TenuresResponse::Family(
+            civic_ministers::family_tenures(&st.pool, f)
+                .await
+                .map_err(|e| fail(&st, e))?,
+        )
+    } else {
+        let q = match (office, person) {
+            (Some(o), _) => TenureQuery::Office(o),
+            (_, Some(pk)) => TenureQuery::Person(pk),
+            _ => unreachable!("one of them is given"),
+        };
+        TenuresResponse::Items(
+            civic_ministers::tenures(&st.pool, q)
+                .await
+                .map_err(|e| fail(&st, e))?,
+        )
+    };
+    let mut m = meta(
+        &st,
+        vec![Link::new("families", "/v2/civic/portfolio-families")],
+    );
+    let ports: Vec<&Portrait> = match &body {
+        TenuresResponse::Items(v) => civic_ministers::portraits_of(v.iter().map(|t| &t.holder)),
+        TenuresResponse::Family(f) => civic_ministers::portraits_of(f.tenures.iter()),
+    };
+    civic_offices::offices_meta(&mut m, false, &ports);
+    respond_payload(&headers, body, m)
+}
+
+/// The ministries that are one over time: renamed, never split or merged.
+/// `family_key` is what `/v2/civic/tenures?family=` takes.
+#[utoipa::path(get, path = "/v2/civic/portfolio-families", tag = "civic",
+    responses((status = 200, body = Envelope<Vec<Family>>)))]
+async fn portfolio_families(State(st): State<AppState>, headers: HeaderMap) -> ApiResult {
+    let f = civic_ministers::families(&st.pool)
+        .await
+        .map_err(|e| fail(&st, e))?;
+    respond_payload(&headers, f, meta(&st, Vec::new()))
 }
 
 /// One person: the portrait, aliases and every tenure with its evidence.
@@ -801,6 +989,10 @@ mod tests {
             "/v2/civic/presidents",
             "/v2/civic/eras",
             "/v2/civic/persons/{key}",
+            "/v2/civic/offices",
+            "/v2/civic/offices/counts",
+            "/v2/civic/tenures",
+            "/v2/civic/portfolio-families",
             "/v2/civic/persons/{key}/portrait/{size}.webp",
             "/v2/documents/{doc_id}",
             "/v2/documents/{doc_id}/{lang}.pdf",
@@ -1428,6 +1620,267 @@ mod tests {
             StatusCode::SERVICE_UNAVAILABLE
         );
         let _ = std::fs::remove_dir_all(&store);
+    }
+
+    /// Ministers (13 §2.4): holders on the structure, the offices on a date,
+    /// the counts, the tenures of an office, a person and a ministry family.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn minister_endpoints_serve_who_held_each_ministry() {
+        let Ok(admin_url) = std::env::var("LANKA_TEST_DATABASE_URL") else {
+            eprintln!("skipping: LANKA_TEST_DATABASE_URL not set");
+            return;
+        };
+        let db = format!("lanka_it_ministers_{}", std::process::id());
+        let mut admin = PgConnection::connect(&admin_url).await.expect("admin");
+        let drop = format!("DROP DATABASE IF EXISTS {db} WITH (FORCE)");
+        admin
+            .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(drop.clone())))
+            .await
+            .expect("drop");
+        admin
+            .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+                "CREATE DATABASE {db}"
+            ))))
+            .await
+            .expect("create");
+        let base = admin_url
+            .rsplit_once('/')
+            .map_or(admin_url.as_str(), |(b, _)| b);
+        let result = tokio::spawn(run_ministers(format!("{base}/{db}"))).await;
+        admin
+            .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(drop)))
+            .await
+            .expect("drop");
+        if let Err(e) = result {
+            std::panic::resume_unwind(e.into_panic());
+        }
+    }
+
+    async fn run_ministers(url: String) {
+        let pool = lanka_core::db::connect(&url, lanka_core::db::PoolRole::Ingest)
+            .await
+            .expect("pool");
+        lanka_core::db::migrate(&pool).await.expect("migrate");
+        let sql = |q: &'static str| sqlx::query(q);
+        for (id, num, date) in [
+            ("gze-1000-01", "1000", "2020-01-01"),
+            ("gze-1100-01", "1100", "2020-02-01"),
+            ("gze-1100-02", "1100", "2020-03-01"),
+            ("gze-1100-03", "1100", "2020-09-01"),
+            ("gze-1100-04", "1100", "2020-04-01"),
+        ] {
+            sql("INSERT INTO docs.documents (doc_id, collection, number, sub_number, issued_on, title, upstream_id, meta_hash)
+                 VALUES ($1, 'lk-gazette-extraordinary', $2, '01', $3::date, $4, $1, 'h')")
+                .bind(id).bind(num).bind(date)
+                .bind(serde_json::json!({"en": format!("Presidential Secretariat - {id}"), "si": "", "ta": ""}))
+                .execute(&pool).await.expect("document");
+        }
+        sql(
+            "INSERT INTO civic.instruments (doc_id, kind, effective_from, parser, status)
+             VALUES ('gze-1000-01', 'baseline', '2020-01-01', 't', 'validated')",
+        )
+        .execute(&pool)
+        .await
+        .expect("instruments");
+        sql("INSERT INTO civic.portfolios (doc_id, seq, title, portfolio_key, first_page) VALUES
+              ('gze-1000-01', 1, 'Minister of Alpha', 'alpha', 2), ('gze-1000-01', 2, 'Minister of Beta', 'beta', 4),
+              ('gze-1000-01', 3, 'Minister of Gamma', 'gamma', 6), ('gze-1000-01', 4, 'Minister of Delta', 'delta', 8)")
+            .execute(&pool).await.expect("portfolios");
+        sql("INSERT INTO civic.persons (person_key, name, short_name, aliases) VALUES
+              ('alice-one', 'Alice One', 'A. One', '{}'), ('bob-two', 'Bob Two', 'B. Two', '{}'),
+              ('carol-three', 'Carol Three', 'C. Three', '{}'), ('dan-four', 'Dan Four', 'D. Four', '{}'),
+              ('the-president', 'The President', 'President', '{}'), ('lonely', 'Lonely Person', 'Lonely', '{}')")
+            .execute(&pool).await.expect("persons");
+        sql("INSERT INTO civic.offices (office_key, kind, title, portfolio_key, rank) VALUES
+              ('president', 'head_of_state', 'President', NULL, 1), ('prime-minister', 'head_of_government', 'Prime Minister', NULL, 2),
+              ('minister:alpha', 'cabinet_minister', 'Minister of Alpha', 'alpha', 10),
+              ('minister:beta', 'cabinet_minister', 'Minister of Beta', 'beta', 10),
+              ('minister:gamma', 'cabinet_minister', 'Minister of Gamma', 'gamma', 10),
+              ('state-minister:alpha', 'state_minister', 'State Minister of Alpha', NULL, 30),
+              ('deputy-minister:space-tourism', 'deputy_minister', 'Deputy Minister of Space Tourism', NULL, 40)")
+            .execute(&pool).await.expect("offices");
+        sql("INSERT INTO civic.portfolio_families (portfolio_key, family_key, label, first_seen, last_seen) VALUES
+              ('alpha', 'alpha', 'Alpha', '2020-01-01', NULL), ('beta', 'beta', 'Beta', '2020-01-01', NULL),
+              ('gamma', 'gamma', 'Gamma', '2020-01-01', NULL), ('delta', 'delta', 'Delta', '2020-01-01', NULL)")
+            .execute(&pool).await.expect("families");
+        sql("INSERT INTO civic.tenures (office_key, person_key, valid_from, valid_to, basis, ended_by, title_printed,
+                evidence_doc, evidence_page, evidence_quote, end_evidence_doc, end_evidence_page, contested, note, source, status) VALUES
+              ('president', 'the-president', '2019-01-01', NULL, 'elected', NULL, NULL, NULL, NULL, NULL, NULL, NULL, false, NULL, 'seed', 'needs_review'),
+              ('minister:alpha', 'alice-one', '2020-02-01', NULL, 'appointed', NULL, 'Minister of Alpha',
+                'gze-1100-01', 1, 'Hon. Alice One, M.P. - Minister of Alpha', NULL, NULL, false, NULL, 'gazette', 'validated'),
+              ('minister:beta', 'bob-two', '2020-02-01', '2020-09-01', 'appointed', 'resigned', 'Minister of Beta',
+                'gze-1100-01', 1, 'Hon. Bob Two, M.P. - Minister of Beta', 'gze-1100-03', 1, false, NULL, 'gazette', 'validated'),
+              ('minister:gamma', 'the-president', '2020-02-01', NULL, 'appointed', NULL, 'Minister of Gamma',
+                'gze-1100-04', 1, 'Minister of Gamma', NULL, NULL, false, 'In the President''s charge (Article 44).', 'gazette', 'validated'),
+              ('state-minister:alpha', 'carol-three', '2020-03-01', NULL, 'appointed', NULL, 'State Minister of Alpha',
+                'gze-1100-02', 1, 'Hon. Carol Three - State Minister of Alpha', NULL, NULL, false, NULL, 'gazette', 'needs_review'),
+              ('deputy-minister:space-tourism', 'dan-four', '2020-03-01', NULL, 'appointed', NULL, 'Deputy Minister of Space Tourism',
+                'gze-1100-02', 1, 'Hon. Dan Four - Deputy Minister of Space Tourism', NULL, NULL, false, NULL, 'gazette', 'validated')")
+            .execute(&pool).await.expect("tenures");
+
+        let app = crate::router(state(pool.clone(), None));
+
+        // the structure on 2020-06-01: each heading with its holder state
+        let (status, h, body) = get(&app, "/v2/civic/structure?at=2020-06-01").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(h.get(header::ETAG).is_some());
+        let p = &json(&body)["payload"];
+        let by = |key: &str| {
+            p["portfolios"]
+                .as_array()
+                .expect("portfolios")
+                .iter()
+                .find(|x| x["portfolio_key"] == key)
+                .expect("heading")
+                .clone()
+        };
+        let alpha = by("alpha");
+        assert_eq!(alpha["holder_state"], "known");
+        assert_eq!(alpha["holder"]["person_key"], "alice-one");
+        assert_eq!(alpha["holder"]["short_name"], "A. One");
+        assert_eq!(alpha["holder"]["initials"], "AO");
+        assert_eq!(alpha["holder"]["office_kind"], "cabinet_minister");
+        assert_eq!(alpha["holder"]["verified"], true);
+        assert_eq!(alpha["holder"]["evidence"]["doc_id"], "gze-1100-01");
+        assert_eq!(alpha["holder"]["evidence"]["number"], "1100/01");
+        assert_eq!(
+            alpha["holder"]["evidence"]["quote"],
+            "Hon. Alice One, M.P. - Minister of Alpha"
+        );
+        assert_eq!(alpha["family_key"], "alpha");
+        // the state minister is matched to its ministry by its words, and is not verified yet
+        assert_eq!(alpha["state_ministers"][0]["person_key"], "carol-three");
+        assert_eq!(alpha["state_ministers"][0]["verified"], false);
+        assert_eq!(alpha["state_ministers"][0]["status"], "needs_review");
+        assert_eq!(by("gamma")["holder_state"], "held_by_president");
+        // nobody is named for delta: not a guess
+        assert_eq!(by("delta")["holder_state"], "none_found");
+        assert!(by("delta")["holder"].is_null());
+        assert_eq!(p["holders_coverage"]["ministries"], 4);
+        assert_eq!(p["holders_coverage"]["with_holder"], 3);
+        assert_eq!(p["holders_coverage"]["from"], "2020-02-01");
+        // after beta's minister resigned: vacant, with the last holder and the gazette that ended it
+        let (_, _, body) = get(&app, "/v2/civic/structure?at=2020-10-01").await;
+        let beta = json(&body)["payload"]["portfolios"][1].clone();
+        assert_eq!(beta["holder_state"], "vacant");
+        assert_eq!(beta["last_holder"]["person_key"], "bob-two");
+        assert_eq!(beta["last_holder"]["ended_by"], "resigned");
+        assert_eq!(beta["last_holder"]["end_evidence"]["doc_id"], "gze-1100-03");
+        // before appointments were read
+        let (_, _, body) = get(&app, "/v2/civic/structure?at=2020-01-15").await;
+        assert_eq!(
+            json(&body)["payload"]["portfolios"][0]["holder_state"],
+            "not_covered"
+        );
+
+        // offices on a date
+        let (status, _, body) = get(&app, "/v2/civic/offices?at=2020-06-01").await;
+        assert_eq!(status, StatusCode::OK);
+        let o = &json(&body)["payload"];
+        assert_eq!(o["at"], "2020-06-01");
+        assert_eq!(o["president"]["person_key"], "the-president");
+        assert!(o["prime_minister"].is_null());
+        assert_eq!(o["cabinet"].as_array().expect("cabinet").len(), 4);
+        assert_eq!(o["cabinet"][0]["office_key"], "minister:alpha");
+        assert_eq!(o["cabinet"][0]["holder_state"], "known");
+        assert_eq!(o["state_ministers"].as_array().expect("state").len(), 1);
+        // a deputy that matches no heading is listed, not attached to a guess
+        assert_eq!(
+            o["unmatched"]["deputy_ministers"][0]["person_key"],
+            "dan-four"
+        );
+        assert_eq!(o["coverage"]["with_holder"], 3);
+        assert_eq!(
+            get(&app, "/v2/civic/offices?at=nope").await.0,
+            StatusCode::BAD_REQUEST
+        );
+
+        // counts: a step series, changes only
+        let (status, _, body) = get(&app, "/v2/civic/offices/counts").await;
+        assert_eq!(status, StatusCode::OK);
+        let c = json(&body)["payload"].clone();
+        let c = c.as_array().expect("counts");
+        assert_eq!(c[0]["date"], "2020-02-01");
+        assert_eq!(c[0]["cabinet"], 3);
+        assert_eq!(c[1]["date"], "2020-03-01");
+        assert_eq!(
+            (c[1]["state"].as_i64(), c[1]["deputy"].as_i64()),
+            (Some(1), Some(1))
+        );
+        assert_eq!(c[2]["date"], "2020-09-01");
+        assert_eq!(c[2]["cabinet"], 2);
+        assert_eq!(
+            get(
+                &app,
+                "/v2/civic/offices/counts?from=2021-01-01&to=2020-01-01"
+            )
+            .await
+            .0,
+            StatusCode::BAD_REQUEST
+        );
+
+        // tenures of an office, of a person, of a family
+        let (status, _, body) = get(&app, "/v2/civic/tenures?office=minister:beta").await;
+        assert_eq!(status, StatusCode::OK);
+        let t = &json(&body)["payload"][0];
+        assert_eq!(t["person_key"], "bob-two");
+        assert_eq!(t["from"], "2020-02-01");
+        assert_eq!(t["to"], "2020-09-01");
+        assert_eq!(t["ended_by"], "resigned");
+        assert_eq!(t["portfolio_key"], "beta");
+        assert_eq!(t["family_key"], "beta");
+        let (_, _, body) = get(&app, "/v2/civic/tenures?person=alice-one").await;
+        assert_eq!(json(&body)["payload"][0]["office_key"], "minister:alpha");
+        let (_, _, body) = get(&app, "/v2/civic/tenures?family=alpha").await;
+        let f = &json(&body)["payload"];
+        assert_eq!(f["family_key"], "alpha");
+        assert_eq!(f["label"], "Alpha");
+        assert_eq!(f["periods"][0]["title_printed"], "Minister of Alpha");
+        let kinds: Vec<&str> = f["tenures"]
+            .as_array()
+            .expect("tenures")
+            .iter()
+            .map(|h| h["office_kind"].as_str().expect("kind"))
+            .collect();
+        assert_eq!(kinds, ["cabinet_minister", "state_minister"]);
+        for bad in [
+            "/v2/civic/tenures",
+            "/v2/civic/tenures?office=minister:alpha&person=alice-one",
+        ] {
+            assert_eq!(get(&app, bad).await.0, StatusCode::BAD_REQUEST, "{bad}");
+        }
+        for missing in [
+            "/v2/civic/tenures?family=nope",
+            "/v2/civic/tenures?office=minister:nope",
+            "/v2/civic/tenures?person=nobody",
+        ] {
+            assert_eq!(
+                get(&app, missing).await.0,
+                StatusCode::NOT_FOUND,
+                "{missing}"
+            );
+        }
+        // the families
+        let (_, _, body) = get(&app, "/v2/civic/portfolio-families").await;
+        let fam = json(&body)["payload"].clone();
+        assert_eq!(fam.as_array().expect("families").len(), 4);
+        assert_eq!(fam[0]["current"], true);
+
+        // a person with offices: every tenure with its kind and ministry; one with none is not a record
+        let (status, _, body) = get(&app, "/v2/civic/persons/alice-one").await;
+        assert_eq!(status, StatusCode::OK);
+        let pp = &json(&body)["payload"];
+        assert_eq!(pp["tenures"][0]["office_kind"], "cabinet_minister");
+        assert_eq!(pp["tenures"][0]["portfolio_key"], "alpha");
+        assert_eq!(pp["tenures"][0]["family_key"], "alpha");
+        assert_eq!(pp["tenures"][0]["title_printed"], "Minister of Alpha");
+        assert_eq!(pp["tenures"][0]["short_title"], "Alpha");
+        assert_eq!(pp["first_gazetted"], "2020-02-01");
+        assert_eq!(pp["current"][0]["office_key"], "minister:alpha");
+        assert_eq!(
+            get(&app, "/v2/civic/persons/lonely").await.0,
+            StatusCode::NOT_FOUND
+        );
     }
 
     async fn app_pool(url: &str) -> sqlx::PgPool {

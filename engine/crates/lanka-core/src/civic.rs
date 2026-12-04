@@ -128,6 +128,10 @@ pub struct PortfolioOut {
     pub functions: Vec<TextItem>,
     pub institutions: Vec<InstitutionItem>,
     pub laws: Vec<TextItem>,
+    /// Who held the ministry on the date: `holder_state`, `holder`, `deputies`, ...
+    /// (13 §2.4). Absent from [`structure`], filled by [`structure_with_holders`].
+    #[serde(flatten)]
+    pub holders: Option<crate::civic_ministers::PortfolioHolders>,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -142,6 +146,9 @@ pub struct Structure {
     /// yet, or waiting for review).
     pub amendments_since: Vec<AmendmentRef>,
     pub portfolios: Vec<PortfolioOut>,
+    /// How many headings have a holder (absent from [`structure`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub holders_coverage: Option<crate::civic_ministers::HoldersCoverage>,
 }
 
 /// The served structures over time (baselines, runs of supplements, and
@@ -189,6 +196,50 @@ pub async fn structure_dates(pool: &PgPool) -> CoreResult<Vec<(NaiveDate, String
         .await?
         .into_iter()
         .map(|s| (s.effective_from, s.latest))
+        .collect())
+}
+
+/// One served structure with its minister headings, for matching what the
+/// appointment gazettes print (13 §2.4). No institutions or functions.
+#[derive(Debug, Clone)]
+pub struct StepHeadings {
+    pub effective_from: NaiveDate,
+    /// The latest gazette the structure is made of.
+    pub latest: String,
+    /// `(portfolio_key, printed title)`, in the order of the gazette.
+    pub headings: Vec<(String, String)>,
+}
+
+/// The served structures over time, oldest first, with their headings.
+pub async fn step_headings(pool: &PgPool) -> CoreResult<Vec<StepHeadings>> {
+    let all = steps(pool).await?;
+    let docs: Vec<String> = all
+        .iter()
+        .flat_map(|s| s.headings.iter().map(|h| h.doc_id.clone()))
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let titles: Vec<(String, i32, String)> =
+        sqlx::query_as("SELECT doc_id, seq, title FROM civic.portfolios WHERE doc_id = ANY($1)")
+            .bind(&docs)
+            .fetch_all(pool)
+            .await?;
+    Ok(all
+        .into_iter()
+        .map(|s| StepHeadings {
+            effective_from: s.effective_from,
+            latest: s.latest,
+            headings: s
+                .headings
+                .iter()
+                .filter_map(|h| {
+                    titles
+                        .iter()
+                        .find(|t| t.0 == h.doc_id && t.1 == h.seq)
+                        .map(|t| (h.portfolio_key.clone(), t.2.clone()))
+                })
+                .collect(),
+        })
         .collect())
 }
 
@@ -269,6 +320,7 @@ pub async fn structure(pool: &PgPool, at: NaiveDate) -> CoreResult<Structure> {
                 functions: Vec::new(),
                 institutions: Vec::new(),
                 laws: Vec::new(),
+                holders: None,
             });
         }
     }
@@ -336,7 +388,28 @@ pub async fn structure(pool: &PgPool, at: NaiveDate) -> CoreResult<Structure> {
             .collect(),
         amendments_since,
         portfolios,
+        holders_coverage: None,
     })
+}
+
+/// [`structure`] with, on each heading, who held the ministry that day (13 §2.4).
+pub async fn structure_with_holders(pool: &PgPool, at: NaiveDate) -> CoreResult<Structure> {
+    let mut s = structure(pool, at).await?;
+    let headings: Vec<crate::civic_ministers::HeadingRef> = s
+        .portfolios
+        .iter()
+        .map(|p| crate::civic_ministers::HeadingRef {
+            portfolio_key: p.portfolio_key.clone(),
+            title: p.title.clone(),
+        })
+        .collect();
+    let (mut by, _unmatched, coverage) =
+        crate::civic_ministers::holders(pool, at, &headings).await?;
+    for p in &mut s.portfolios {
+        p.holders = by.remove(&p.portfolio_key);
+    }
+    s.holders_coverage = Some(coverage);
+    Ok(s)
 }
 
 // ───────────────────────────── an amendment's changes ──────────────────────

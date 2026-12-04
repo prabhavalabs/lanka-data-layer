@@ -1,0 +1,2511 @@
+# Names read in appointment gazettes that matched nobody in persons.yaml (13 §2.4).
+#
+# `lanka civic persons suggest` writes this file; a person decides each entry,
+# nothing is applied automatically. Public office holders only.
+#
+#   decision: approve   a new person: `key` and `name` become a person, `aliases` their other printed forms
+#             alias     the same person as `alias_of` (a person_key): name and aliases are added to them
+#             reject    not a public office holder, or not a name: rows with it are set aside
+#             pending   not decided yet; the rows stay in review
+#   candidates: existing persons the name could also be (check them first)
+- key: senanayake-senevirathna
+  name: Senanayake Senevirathna Herath Mudiyanselage Welakonawaththe Gedara Madhura Daham Bandara Senevirathna
+  short_name: B. Senevirathna
+  seen_in:
+  - gze-2412-23
+  rows: 1
+  decision: approve
+- key: seetha-arambepola
+  name: Seetha Arambepola
+  aliases:
+  - Wijayapala Sri Narayana Wasala Bandaranayake Mohottalalage Seetha Kumari Arambepola
+  short_name: S. Arambepola
+  seen_in:
+  - gze-2276-64
+  - gze-2297-46
+  - gze-2401-32
+  - gze-2188-43
+  rows: 7
+  decision: approve
+- key: arachchige-wijesekara
+  name: Arachchige Ganepola Dulip Pandula Perera Wijesekara
+  short_name: P. Wijesekara
+  seen_in:
+  - gze-1932-69
+  - gze-2043-01
+  rows: 2
+  decision: approve
+- key: indika-anurudhdha
+  name: Indika Anurudhdha
+  aliases:
+  - Herath Hitihami Appuhamilage Don Indika Anurudhdha
+  short_name: I. Anurudhdha
+  seen_in:
+  - gze-2276-64
+  - gze-2297-46
+  - gze-2400-41
+  - gze-2188-43
+  rows: 5
+  decision: approve
+- key: m-gunawardana
+  name: M. K. A. D. S. Gunawardana
+  aliases:
+  - M. K. A. D. S. Gunawardena
+  short_name: M. K. A. D. S. Gunawardana
+  seen_in:
+  - gze-1897-16
+  - gze-1932-07
+  rows: 2
+  candidates:
+  - dinesh-gunawardena
+  decision: approve
+- key: naligama-lal
+  name: Naligama Hewage Asela Naleen De Lal
+  short_name: N. Lal
+  seen_in:
+  - gze-2412-23
+  rows: 1
+  decision: approve
+- key: eric-weerawardhana
+  name: Eric Weerawardhana
+  aliases:
+  - R. R. M. Erik Prasanna Weerawardhana
+  short_name: E. Weerawardhana
+  seen_in:
+  - gze-1919-48
+  - gze-1926-52
+  rows: 2
+  decision: approve
+- key: abayarathna-abayarathna
+  name: Abayarathna Herath Mudiyanselage Harischandra Abayarathna
+  short_name: H. Abayarathna
+  seen_in:
+  - gze-2411-10
+  rows: 1
+  decision: approve
+- key: mohan-priyadarshana-de-silva
+  name: Mohan Priyadarshana De Silva
+  aliases:
+  - Agampodi Mohan Priyadarshana de Silva
+  - Agampodi Mohan Priyadarshana Silva
+  short_name: Mohan Silva
+  seen_in:
+  - gze-2297-46
+  - gze-2400-41
+  - gze-2276-63
+  - gze-2236-57
+  rows: 7
+  decision: approve
+- key: ameer-ali-shihabdeen
+  name: Ameer Ali Shihabdeen
+  aliases:
+  - Ameer Ali Seyad Mohammad Sihabdeen
+  - Ameer Ali Seyed Mohammad Sihabdeen
+  short_name: A. Shihabdeen
+  seen_in:
+  - gze-2069-23
+  - gze-1932-69
+  - gze-2103-14
+  - gze-2135-35
+  rows: 6
+  decision: approve
+- key: athukoralalage-athukorala
+  name: Athukoralalage Pelawatthe Kapila Nuwan Athukorala
+  short_name: N. Athukorala
+  seen_in:
+  - gze-2276-64
+  rows: 1
+  decision: approve
+- key: basnayake-basnayake
+  name: Basnayake Mudiyanselage Dilhan Tharanath Basnayake
+  short_name: T. Basnayake
+  seen_in:
+  - gze-1932-69
+  - gze-2069-23
+  rows: 2
+  decision: approve
+- key: don-dasanayake
+  name: Don Arthar Chamara Sampath Dasanayake
+  short_name: S. Dasanayake
+  seen_in:
+  - gze-2297-46
+  rows: 1
+  decision: approve
+- key: ekanayake-ekanayake
+  name: Ekanayake Mudiyanselage Mahinda Nandimithra Ekanayake
+  aliases:
+  - M. Nadimithra Ekanayake
+  short_name: N. Ekanayake
+  seen_in:
+  - gze-1896-24
+  - gze-1897-16
+  rows: 2
+  decision: approve
+- key: harsha-de-silva
+  name: Harsha de Silva
+  aliases:
+  - G. M. Harsha de Silva
+  short_name: H. Silva
+  seen_in:
+  - gze-1897-16
+  - gze-1932-69
+  - gze-2021-53
+  - gze-2062-26
+  rows: 9
+  decision: approve
+- key: h-kumara
+  name: H.M. Dinindu Saman Kumara
+  short_name: H. M. Kumara
+  seen_in:
+  - gze-2457-36
+  rows: 1
+  decision: approve
+- key: h-abeysena
+  name: H. T. Krishantha Silva Abeysena
+  short_name: H. T. Abeysena
+  seen_in:
+  - gze-2411-10
+  rows: 1
+  decision: approve
+- key: kulappu-perera
+  name: Kulappu Arachchige Don Dhammika Perera
+  short_name: Dhammika Perera
+  seen_in:
+  - gze-2286-11
+  rows: 1
+  decision: approve
+- key: m-hizbullah
+  name: M. L. A. M. Hizbullah
+  aliases:
+  - M. L. A. M. Hisbulla
+  - M.L.A.M. Hisbullah
+  short_name: M. L. A. M. Hizbullah
+  seen_in:
+  - gze-2096-64
+  - gze-1932-69
+  - gze-2069-23
+  - gze-2095-17
+  rows: 5
+  decision: approve
+- key: manusha-nanayakkara
+  name: Manusha Nanayakkara
+  aliases:
+  - Maligaspe Koralege Naleen Manusha Nanayakkara
+  - Maligaspe Koralege Nalin Manusha Nanayakkara
+  short_name: M. Nanayakkara
+  seen_in:
+  - gze-1962-08
+  - gze-2281-09
+  - gze-2069-23
+  - gze-2095-17
+  rows: 6
+  decision: approve
+- key: medage-gunasena
+  name: Medage Manjula Prasanna Kumara Gunasena
+  short_name: K. Gunasena
+  seen_in:
+  - gze-2412-23
+  rows: 1
+  decision: approve
+- key: ali-sabry
+  name: Ali Sabry
+  aliases:
+  - Mohomed Uwais Mohomed Ali Sabri
+  short_name: A. Sabry
+  seen_in:
+  - gze-2397-33
+  - gze-2188-42
+  - gze-2274-25
+  - gze-2274-26
+  rows: 4
+  decision: approve
+- key: r-rathnayake
+  name: R. M. C. B. Rathnayake
+  aliases:
+  - C. B. Rathnayake
+  short_name: R. M. C. B. Rathnayake
+  seen_in:
+  - gze-2188-42
+  - gze-2270-17
+  - gze-2274-25
+  - gze-1916-38
+  rows: 6
+  decision: approve
+- key: rathnayaka-bandara
+  name: Rathnayaka Mudiyanselage Ranjith Madduma Bandara
+  aliases:
+  - Rathnayake Mudiyanselage Ranjith Madduma Bandara
+  short_name: M. Bandara
+  seen_in:
+  - gze-1932-07
+  - gze-2069-17
+  - gze-2102-39
+  - gze-2126-15
+  rows: 11
+  decision: approve
+- key: s-jayasinghe
+  name: S.P.S. Mahindawansha Jayasinghe
+  short_name: S. P. S. Jayasinghe
+  seen_in:
+  - gze-2412-23
+  rows: 1
+  decision: approve
+- key: champika-premadasa
+  name: Champika Premadasa
+  aliases:
+  - A.D. Champika Premadasa
+  - Abatenna Devayalage Champika Premadasa
+  short_name: C. Premadasa
+  seen_in:
+  - gze-1932-69
+  - gze-2069-23
+  - gze-1897-16
+  - gze-2103-14
+  rows: 5
+  decision: approve
+- key: susil-premajayantha
+  name: Susil Premajayantha
+  aliases:
+  - A. D. Susil Premajayantha
+  - Achchige Don Susil Premajayanth
+  short_name: S. Premajayantha
+  seen_in:
+  - gze-2067-09
+  - gze-2191-34
+  - gze-2261-16
+  - gze-2281-09
+  rows: 8
+  decision: approve
+- key: a-h-m-fouzie
+  name: A. H. M. Fouzie
+  aliases:
+  - A. H. M. Fouzi
+  - A. H. M. Fowzie
+  short_name: A. H. M. Fouzie
+  seen_in:
+  - gze-2071-59
+  - gze-1932-69
+  - gze-2096-16
+  rows: 4
+  decision: approve
+- key: abathul-rauf-hakeem
+  name: Abathul Rauf Hakeem
+  aliases:
+  - A. Ibathul Rauff Hakeem
+  - Ibathul Rauff Hakeem
+  short_name: A. Hakeem
+  seen_in:
+  - gze-1932-07
+  - gze-2102-39
+  - gze-2135-35
+  - gze-1897-16
+  rows: 5
+  decision: approve
+- key: a-p-jagath-pushpakumara
+  name: A.P. Jagath Pushpakumara
+  short_name: A. P. Pushpakumara
+  seen_in:
+  - gze-2297-46
+  rows: 1
+  decision: approve
+- key: abdul-haleem-mohamed-hasheem
+  name: Abdul Haleem Mohamed Hasheem
+  aliases:
+  - Abdul Haleem Mohomad Hasheem
+  short_name: M. Hasheem
+  seen_in:
+  - gze-1898-70
+  - gze-1932-07
+  - gze-2102-39
+  - gze-2129-71
+  rows: 4
+  decision: approve
+- key: abdullah-maharoof-mohammadu-mohammadu
+  name: Abdullah Maharoof Mohammadu Mohammadu
+  short_name: M. Mohammadu
+  seen_in:
+  - gze-2107-44
+  - gze-2135-35
+  rows: 2
+  decision: approve
+- key: patali-champika-ranawaka
+  name: Patali Champika Ranawaka
+  aliases:
+  - Achchige Patali Champika Ranawaka
+  short_name: P. Ranawaka
+  seen_in:
+  - gze-1932-07
+  - gze-1897-16
+  - gze-2102-39
+  rows: 3
+  decision: approve
+- key: ali-zahir-moulana-seyed
+  name: Ali Zahir Moulana Seyed
+  aliases:
+  - Ali Zahir Moulana Seiyad
+  short_name: M. Seyed
+  seen_in:
+  - gze-2398-46
+  - gze-2069-23
+  - gze-2103-14
+  - gze-2139-62
+  rows: 4
+  decision: approve
+- key: amara-dharmavijaya-wijesekara-dahanayaka
+  name: Amara Dharmavijaya Wijesekara Dahanayaka
+  short_name: W. Dahanayaka
+  seen_in:
+  - gze-1919-48
+  rows: 1
+  decision: approve
+- key: amarathunga-john-anthony-emmanuel
+  name: Amarathunga John Anthony Emmanuel
+  aliases:
+  - John Anthony Emmanuel Amarathunga
+  short_name: A. Emmanuel
+  seen_in:
+  - gze-1932-07
+  - gze-1957-20
+  - gze-1897-16
+  - gze-2102-39
+  rows: 4
+  decision: approve
+- key: dilum-amunugama
+  name: Dilum Amunugama
+  aliases:
+  - Amunugama Dilum Suraj Bandara
+  short_name: D. Amunugama
+  seen_in:
+  - gze-2276-63
+  - gze-2297-46
+  - gze-2188-43
+  - gze-2226-60
+  rows: 8
+  decision: approve
+- key: anthonige-anil-jayantha-fernando
+  name: Anthonige Anil Jayantha Fernando
+  short_name: Jayantha Fernando
+  seen_in:
+  - gze-2411-10
+  - gze-2412-23
+  - gze-2457-36
+  rows: 4
+  decision: approve
+- key: nimal-lanza
+  name: Nimal Lanza
+  aliases:
+  - Antony Nimal Lansa Warnakulasuriya
+  - W. A. Nimal Lansa
+  short_name: N. Lanza
+  seen_in:
+  - gze-1932-69
+  - gze-2055-10
+  - gze-2188-43
+  rows: 3
+  decision: approve
+- key: anuradha-jayaratne
+  name: Anuradha Jayaratne
+  aliases:
+  - Anuradha Lanka Pradeep Jayarathne
+  - Anuradha Lanka Pradeep Jayaratne
+  - Anuradha Jayarathna
+  short_name: A. Jayaratne
+  seen_in:
+  - gze-1932-69
+  - gze-2069-23
+  - gze-2297-46
+  - gze-2188-43
+  rows: 6
+  decision: approve
+- key: roshan-ranasinghe
+  name: Roshan Ranasinghe
+  aliases:
+  - Anuruddha Ranasinghe Arachchige Roshan
+  short_name: R. Ranasinghe
+  seen_in:
+  - gze-2281-31
+  - gze-2360-23
+  - gze-2188-43
+  - gze-2215-45
+  rows: 7
+  decision: approve
+- key: chakrawarthi-pandukabhaya-dias-bandaranayaka
+  name: Chakrawarthi Pandukabhaya Dias Bandaranayaka
+  short_name: D. Bandaranayaka
+  seen_in:
+  - gze-1918-09
+  rows: 1
+  decision: approve
+- key: denagama-vitharanage-chanaka
+  name: Denagama Vitharanage Chanaka
+  aliases:
+  - Denagama Vitharanage Chanaka Dinushan
+  - D. V. Chanaka
+  short_name: D. Chanaka
+  seen_in:
+  - gze-2401-18
+  - gze-2188-43
+  - gze-2276-62
+  - gze-2297-46
+  rows: 6
+  decision: approve
+- key: vijith-wijayamuni-zoysa
+  name: Vijith Wijayamuni Zoysa
+  aliases:
+  - Gamini Vijith Vijayamuni Zoysa
+  short_name: V. Zoysa
+  seen_in:
+  - gze-1932-69
+  - gze-2069-17
+  - gze-2095-04
+  rows: 4
+  decision: approve
+- key: gardihewa-sarath-chandralal-fonseka
+  name: Gardihewa Sarath Chandralal Fonseka
+  short_name: C. Fonseka
+  seen_in:
+  - gze-1956-23
+  - gze-2069-17
+  rows: 3
+  decision: approve
+- key: herath-mudiyanselage-vijitha-herath
+  name: Herath Mudiyanselage Vijitha Herath
+  aliases:
+  - H. M. Vijitha Herath
+  short_name: V. Herath
+  seen_in:
+  - gze-2411-10
+  - gze-2403-39
+  rows: 7
+  decision: approve
+- key: habeeb-mohamed-mohamed-harees
+  name: Habeeb Mohamed Mohamed Harees
+  short_name: M. Harees
+  seen_in:
+  - gze-1932-69
+  - gze-2069-23
+  - gze-2103-14
+  rows: 4
+  decision: approve
+- key: halkandaliya-lekamalage-premalal-jayasekara
+  name: Halkandaliya Lekamalage Premalal Jayasekara
+  short_name: P. Jayasekara
+  seen_in:
+  - gze-2297-61
+  rows: 1
+  decision: approve
+- key: herath-mudiyanselage-susil-ranasingha
+  name: Herath Mudiyanselage Susil Ranasingha
+  short_name: S. Ranasingha
+  seen_in:
+  - gze-2412-23
+  - gze-2457-36
+  rows: 3
+  decision: approve
+- key: herath-mudiyanselage-wasantha-samarasingha
+  name: Herath Mudiyanselage Wasantha Samarasingha
+  short_name: W. Samarasingha
+  seen_in:
+  - gze-2411-10
+  rows: 1
+  decision: approve
+- key: piyasena-gamage
+  name: Piyasena Gamage
+  aliases:
+  - Ihala Medagama Piyasena Gamage
+  - Ihala Medagamage Piyasena Gamage
+  short_name: P. Gamage
+  seen_in:
+  - gze-2054-25
+  - gze-2069-23
+  - gze-2095-17
+  - gze-2062-26
+  rows: 6
+  decision: approve
+- key: k-m-ananda-wijepala
+  name: K.M. Ananda Wijepala
+  short_name: K. M. Wijepala
+  seen_in:
+  - gze-2411-10
+  rows: 1
+  decision: approve
+- key: k-v-samantha-vidyarathna
+  name: K. V. Samantha Vidyarathna
+  short_name: K. V. Vidyarathna
+  seen_in:
+  - gze-2411-10
+  rows: 1
+  decision: approve
+- key: mohamed-hashim-mohamed-kabir
+  name: Mohamed Hashim Mohamed Kabir
+  aliases:
+  - Kabeer Mohomed Hasheem Mohomed
+  short_name: M. Kabir
+  seen_in:
+  - gze-1897-16
+  - gze-1932-07
+  - gze-2062-26
+  - gze-2062-27
+  rows: 8
+  decision: approve
+- key: kachchakaduge-nalin-ruwanjiwa-fernando
+  name: Kachchakaduge Nalin Ruwanjiwa Fernando
+  short_name: R. Fernando
+  seen_in:
+  - gze-2281-09
+  rows: 1
+  decision: approve
+- key: chandrani-bandara
+  name: Chandrani Bandara
+  aliases:
+  - Kulatunga Mudiyanselage Chandrani Bandara
+  short_name: C. Bandara
+  seen_in:
+  - gze-1897-16
+  - gze-1932-07
+  - gze-2102-39
+  rows: 3
+  decision: approve
+- key: kuragamage-don-lal-kantha
+  name: Kuragamage Don Lal Kantha
+  short_name: L. Kantha
+  seen_in:
+  - gze-2411-10
+  rows: 1
+  decision: approve
+- key: lakshman-senewiratna
+  name: Lakshman Senewiratna
+  aliases:
+  - Lakshman Pinto Jayathilaka Senewiratne
+  - Lakshman Senewirathne
+  - Lakshman Senewiratne
+  short_name: L. Senewiratna
+  seen_in:
+  - gze-1962-08
+  - gze-2069-23
+  - gze-2095-17
+  rows: 4
+  decision: approve
+- key: lankapeli-gedara-wasantha-piyathissa
+  name: Lankapeli Gedara Wasantha Piyathissa
+  short_name: W. Piyathissa
+  seen_in:
+  - gze-2412-23
+  rows: 1
+  decision: approve
+- key: m-m-mohamad-muneer
+  name: M.M. Mohamad Muneer
+  short_name: M. M. Muneer
+  seen_in:
+  - gze-2412-23
+  - gze-2457-36
+  rows: 3
+  decision: approve
+- key: gamini-jayawickrema-perera
+  name: Gamini Jayawickrema Perera
+  aliases:
+  - Mallawaarachchige Gamini Jayawickrema Perera
+  short_name: G. Perera
+  seen_in:
+  - gze-1897-16
+  - gze-2036-30
+  - gze-1932-07
+  - gze-1933-17
+  rows: 6
+  decision: approve
+- key: mohomed-casim-mohomed-faizal
+  name: Mohomed Casim Mohomed Faizal
+  short_name: M. Faizal
+  seen_in:
+  - gze-1932-69
+  - gze-2103-14
+  - gze-2139-62
+  rows: 3
+  decision: approve
+- key: mohomed-thambi-hassan-ali
+  name: Mohomed Thambi Hassan Ali
+  short_name: H. Ali
+  seen_in:
+  - gze-1898-70
+  rows: 1
+  decision: approve
+- key: muhammadu-ilyas-muhammadu-arkam
+  name: Muhammadu Ilyas Muhammadu Arkam
+  short_name: M. Arkam
+  seen_in:
+  - gze-2457-36
+  rows: 2
+  decision: approve
+- key: harin-fernando
+  name: Harin Fernando
+  aliases:
+  - Nalaka Jude Hareen Fernando
+  short_name: H. Fernando
+  seen_in:
+  - gze-2281-09
+  - gze-2290-17
+  - gze-2360-60
+  - gze-1932-07
+  rows: 9
+  decision: approve
+- key: nimal-siripala-de-silva
+  name: Nimal Siripala de Silva
+  short_name: N. Silva
+  seen_in:
+  - gze-1932-07
+  - gze-1938-14
+  - gze-2095-04
+  - gze-2151-38
+  rows: 9
+  decision: approve
+- key: piyal-nishantha-de-silva
+  name: Piyal Nishantha De Silva
+  short_name: P. Silva
+  seen_in:
+  - gze-2188-43
+  rows: 1
+  decision: approve
+- key: punya-sri-kumara-jayakodi
+  name: Punya Sri Kumara Jayakodi
+  aliases:
+  - Punya Sri Kumara Jayakody
+  short_name: K. Jayakodi
+  seen_in:
+  - gze-2411-10
+  - gze-2485-15
+  rows: 2
+  decision: approve
+- key: ashoka-priyantha
+  name: Ashoka Priyantha
+  aliases:
+  - R. D. Ashoka Priyantha
+  short_name: A. Priyantha
+  seen_in:
+  - gze-2096-16
+  - gze-2276-64
+  - gze-2297-46
+  rows: 3
+  decision: approve
+- key: radampala-gamage-sriyani-wijewickrama
+  name: Radampala Gamage Sriyani Wijewickrama
+  aliases:
+  - Radampala Gamage Sriyani Wijewickrema
+  short_name: S. Wijewickrama
+  seen_in:
+  - gze-2050-47
+  - gze-2069-23
+  - gze-2095-17
+  rows: 4
+  decision: approve
+- key: rathnayaka-hettige-upali-samarasingha
+  name: Rathnayaka Hettige Upali Samarasingha
+  short_name: U. Samarasingha
+  seen_in:
+  - gze-2412-23
+  rows: 1
+  decision: approve
+- key: safiul-muthunabeen-mohamed-muszhaaraff
+  name: Safiul Muthunabeen Mohamed Muszhaaraff
+  short_name: M. Muszhaaraff
+  seen_in:
+  - gze-2276-64
+  rows: 1
+  decision: approve
+- key: sarath-amunugama
+  name: Sarath Amunugama
+  aliases:
+  - Sarath Leelananda Bandara Amunugama
+  short_name: S. Amunugama
+  seen_in:
+  - gze-1937-36
+  - gze-2069-17
+  - gze-2067-09
+  - gze-2095-04
+  rows: 8
+  decision: approve
+- key: wasantha-naresh-parakrama-senanayaka
+  name: Wasantha Naresh Parakrama Senanayaka
+  aliases:
+  - Senanayake Wasantha Naresh Parakkrama
+  - Wasantha Naresh Parakkarma Senanayake
+  - Wasantha Naresh Parakkrama Senanayake
+  - Wasantha Naresh Prakkrama Senanayaka
+  short_name: P. Senanayaka
+  seen_in:
+  - gze-1897-16
+  - gze-2021-53
+  - gze-1932-69
+  - gze-2095-04
+  rows: 6
+  decision: approve
+- key: thiththagalla-gamage-rathna-gamage
+  name: Thiththagalla Gamage Rathna Gamage
+  short_name: R. Gamage
+  seen_in:
+  - gze-2412-23
+  rows: 1
+  decision: approve
+- key: uduwatuge-janathpriya-thilanga-sumathipala
+  name: Uduwatuge Janathpriya Thilanga Sumathipala
+  short_name: T. Sumathipala
+  seen_in:
+  - gze-1919-48
+  rows: 1
+  decision: approve
+- key: w-d-j-senevirathna
+  name: W. D. J. Senevirathna
+  aliases:
+  - W. D. J. Seneviratne
+  short_name: W. D. J. Senevirathna
+  seen_in:
+  - gze-2067-09
+  - gze-1932-07
+  - gze-2020-76
+  rows: 4
+  decision: approve
+- key: lasantha-alagiyawanna
+  name: Lasantha Alagiyawanna
+  aliases:
+  - A. Alagiyawanna Lasantha
+  short_name: L. Alagiyawanna
+  seen_in:
+  - gze-2297-46
+  - gze-1932-69
+  - gze-2021-53
+  - gze-2188-43
+  rows: 6
+  decision: approve
+- key: a-aravind-kumar
+  name: A. Aravind Kumar
+  aliases:
+  - A. Arvind Kumar
+  short_name: A. Kumar
+  seen_in:
+  - gze-2276-64
+  - gze-2297-46
+  rows: 2
+  decision: approve
+- key: abdul-rishad-bathiudeen
+  name: Abdul Rishad Bathiudeen
+  short_name: A. Bathiudeen
+  seen_in:
+  - gze-1897-16
+  - gze-1932-07
+  - gze-2102-39
+  - gze-2135-35
+  rows: 4
+  decision: approve
+- key: lakshman-yapa-abewardana
+  name: Lakshman Yapa Abewardana
+  aliases:
+  - Abeywardana Lakshman Yapa
+  - Lakshman Yapa Abeywardana
+  short_name: L. Abewardana
+  seen_in:
+  - gze-1918-09
+  - gze-1932-69
+  - gze-2069-23
+  - gze-2021-53
+  rows: 5
+  decision: approve
+- key: ahamed-zenulabdeen-naseer
+  name: Ahamed Zenulabdeen Naseer
+  short_name: A. Naseer
+  seen_in:
+  - gze-2276-63
+  - gze-2281-31
+  rows: 2
+  decision: approve
+- key: ajith-nivard-cabraal
+  name: Ajith Nivard Cabraal
+  short_name: A. Cabraal
+  seen_in:
+  - gze-2188-43
+  rows: 1
+  decision: approve
+- key: ajith-pathmakantha-perera
+  name: Ajith Pathmakantha Perera
+  aliases:
+  - Ajith P. Perera
+  short_name: A. Perera
+  seen_in:
+  - gze-2103-14
+  - gze-1897-16
+  - gze-1932-69
+  - gze-2062-26
+  rows: 5
+  decision: approve
+- key: akila-viraj-kariyawasam
+  name: Akila Viraj Kariyawasam
+  aliases:
+  - Akila Viraj Kariyaswasam
+  short_name: A. Kariyawasam
+  seen_in:
+  - gze-1932-07
+  - gze-1897-16
+  - gze-2102-39
+  rows: 3
+  decision: approve
+- key: aluthgamage-ananda-aluthgamage
+  name: Aluthgamage Ananda Aluthgamage
+  short_name: A. Aluthgamage
+  seen_in:
+  - gze-2095-04
+  rows: 1
+  decision: approve
+- key: amith-thenuka-vidanagamage
+  name: Amith Thenuka Vidanagamage
+  aliases:
+  - Thenuka Vidanagamage
+  short_name: A. Vidanagamage
+  seen_in:
+  - gze-2276-63
+  - gze-2297-46
+  - gze-2401-18
+  - gze-2188-43
+  rows: 5
+  decision: approve
+- key: anton-sarath-jayakodi
+  name: Anton Sarath Jayakodi
+  short_name: A. Jayakodi
+  seen_in:
+  - gze-2412-23
+  rows: 1
+  decision: approve
+- key: anupa-pium-pasqual
+  name: Anupa Pium Pasqual
+  short_name: A. Pasqual
+  seen_in:
+  - gze-2297-46
+  rows: 1
+  decision: approve
+- key: anura-priyadarshana-yapa
+  name: Anura Priyadarshana Yapa
+  short_name: A. Yapa
+  seen_in:
+  - gze-1932-07
+  - gze-2067-09
+  - gze-2096-58
+  rows: 3
+  decision: approve
+- key: appuhamilage-nalinda-jayathissa
+  name: Appuhamilage Nalinda Jayathissa
+  short_name: A. Jayathissa
+  seen_in:
+  - gze-2411-10
+  rows: 1
+  decision: approve
+- key: arachchilage-sisira-jayakody
+  name: Arachchilage Sisira Jayakody
+  aliases:
+  - Sisira Jayakody
+  short_name: A. Jayakody
+  seen_in:
+  - gze-2276-64
+  - gze-2297-46
+  - gze-2188-43
+  - gze-2276-62
+  rows: 5
+  decision: approve
+- key: aravinda-senarath-vitharana
+  name: Aravinda Senarath Vitharana
+  short_name: A. Vitharana
+  seen_in:
+  - gze-2457-36
+  rows: 1
+  decision: approve
+- key: arjuna-sujeewa-senasinghe
+  name: Arjuna Sujeewa Senasinghe
+  short_name: A. Senasinghe
+  seen_in:
+  - gze-1897-16
+  - gze-1932-69
+  - gze-2103-14
+  rows: 3
+  decision: approve
+- key: asanka-shehan-semasingha
+  name: Asanka Shehan Semasingha
+  aliases:
+  - Asanka Shehan Semasinghe
+  - Shehan Semasinghe
+  short_name: A. Semasingha
+  seen_in:
+  - gze-2297-46
+  - gze-2276-63
+  - gze-2188-43
+  - gze-2196-26
+  rows: 8
+  decision: approve
+- key: basnayaka-yasarathnalage-gunapala-rathnasekara
+  name: Basnayaka Yasarathnalage Gunapala Rathnasekara
+  short_name: G. Rathnasekara
+  seen_in:
+  - gze-2276-64
+  rows: 1
+  decision: approve
+- key: bernadeen-rose-senanayake
+  name: Bernadeen Rose Senanayake
+  short_name: B. Senanayake
+  seen_in:
+  - gze-1897-16
+  rows: 1
+  decision: approve
+- key: bimal-niroshan-rathnayaka
+  name: Bimal Niroshan Rathnayaka
+  short_name: B. Rathnayaka
+  seen_in:
+  - gze-2411-10
+  - gze-2457-36
+  rows: 3
+  decision: approve
+- key: cader-cader-masthan
+  name: Cader Cader Masthan
+  aliases:
+  - Kader Kader Masthan
+  - Khadar Khadar Masthan
+  short_name: C. Masthan
+  seen_in:
+  - gze-2095-17
+  - gze-2078-14
+  - gze-2276-64
+  - gze-2297-46
+  rows: 4
+  decision: approve
+- key: channa-sudath-jayasumana
+  name: Channa Sudath Jayasumana
+  aliases:
+  - Channa Jayasumana
+  short_name: C. Jayasumana
+  seen_in:
+  - gze-2276-63
+  - gze-2188-43
+  - gze-2276-62
+  rows: 3
+  decision: approve
+- key: d-b-herath
+  name: D. B. Herath
+  short_name: D. B. Herath
+  seen_in:
+  - gze-2188-43
+  - gze-2276-62
+  - gze-2276-64
+  - gze-2297-46
+  rows: 4
+  decision: approve
+- key: d-m-swaminathan
+  name: D. M. Swaminathan
+  short_name: D. M. Swaminathan
+  seen_in:
+  - gze-1897-16
+  - gze-1929-15
+  - gze-1932-07
+  - gze-2069-17
+  rows: 5
+  decision: approve
+- key: dinedra-ruwan-wijewardana
+  name: Dinedra Ruwan Wijewardana
+  aliases:
+  - Dinendra Ruwan Wijayawardene
+  - Dinendra Ruwan Wijewardana
+  short_name: D. Wijewardana
+  seen_in:
+  - gze-1897-16
+  - gze-1932-69
+  - gze-2103-14
+  - gze-2112-12
+  rows: 4
+  decision: approve
+- key: eranga-udesh-weerarathna
+  name: Eranga Udesh Weerarathna
+  short_name: E. Weerarathna
+  seen_in:
+  - gze-2412-23
+  rows: 1
+  decision: approve
+- key: eranjan-navin-dissanayake
+  name: Eranjan Navin Dissanayake
+  aliases:
+  - Navin Dissanayake
+  short_name: E. Dissanayake
+  seen_in:
+  - gze-2102-39
+  - gze-1897-16
+  - gze-1932-07
+  rows: 3
+  decision: approve
+- key: gamini-lakshman-pieris
+  name: Gamini Lakshman Pieris
+  aliases:
+  - G. L. Peiris
+  short_name: G. Pieris
+  seen_in:
+  - gze-2188-42
+  - gze-2244-15
+  - gze-2272-04
+  - gze-2274-25
+  rows: 8
+  decision: approve
+- key: geetha-samanmalee-kumarasingha
+  name: Geetha Samanmalee Kumarasingha
+  short_name: G. Kumarasingha
+  seen_in:
+  - gze-2276-64
+  - gze-2297-46
+  - gze-2401-18
+  rows: 3
+  decision: approve
+- key: hettithanthri-patabendige-dammika
+  name: Hettithanthri Patabendige Dammika
+  short_name: H. Dammika
+  seen_in:
+  - gze-2411-10
+  rows: 1
+  decision: approve
+- key: hiniduma-sunil-senevi
+  name: Hiniduma Sunil Senevi
+  short_name: H. Senevi
+  seen_in:
+  - gze-2411-10
+  rows: 1
+  decision: approve
+- key: j-c-alawathuwala
+  name: J. C. Alawathuwala
+  short_name: J. C. Alawathuwala
+  seen_in:
+  - gze-2062-27
+  - gze-2080-41
+  - gze-2103-14
+  rows: 4
+  decision: approve
+- key: janaka-bandara-tennakoon
+  name: Janaka Bandara Tennakoon
+  aliases:
+  - Janaka Bandara Thennakoon
+  short_name: J. Tennakoon
+  seen_in:
+  - gze-1926-52
+  - gze-2151-38
+  - gze-2188-42
+  - gze-2274-25
+  rows: 4
+  decision: approve
+- key: janith-ruwan-kodithuwakku
+  name: Janith Ruwan Kodithuwakku
+  short_name: J. Kodithuwakku
+  seen_in:
+  - gze-2412-23
+  rows: 1
+  decision: approve
+- key: joseph-michael-perera
+  name: Joseph Michael Perera
+  short_name: J. Perera
+  seen_in:
+  - gze-1897-16
+  rows: 1
+  decision: approve
+- key: lakshman-wasantha-perera
+  name: Lakshman Wasantha Perera
+  short_name: L. Perera
+  seen_in:
+  - gze-1932-69
+  - gze-2069-23
+  - gze-2096-58
+  rows: 3
+  decision: approve
+- key: mahinda-yapa-abeywardana
+  name: Mahinda Yapa Abeywardana
+  aliases:
+  - Mahinda Yapa Abeywardena
+  short_name: M. Abeywardana
+  seen_in:
+  - gze-1916-38
+  - gze-2096-64
+  rows: 2
+  decision: approve
+- key: mangala-pinsiri-samaraweera
+  name: Mangala Pinsiri Samaraweera
+  aliases:
+  - Mangala Samaraweera
+  short_name: M. Samaraweera
+  seen_in:
+  - gze-1897-16
+  - gze-1929-15
+  - gze-2020-76
+  - gze-2102-39
+  rows: 7
+  decision: approve
+- key: mohammadu-shareef-thoufeek
+  name: Mohammadu Shareef Thoufeek
+  short_name: M. Thoufeek
+  seen_in:
+  - gze-1898-70
+  rows: 1
+  decision: approve
+- key: mohan-de-silva
+  name: Mohan De Silva
+  short_name: Mohan Silva
+  seen_in:
+  - gze-2188-43
+  rows: 1
+  decision: approve
+- key: mohan-lal-grero
+  name: Mohan Lal Grero
+  short_name: M. Grero
+  seen_in:
+  - gze-1932-69
+  - gze-1938-14
+  - gze-2069-23
+  - gze-2095-17
+  rows: 5
+  decision: approve
+- key: mohomod-faiszer-musthapha
+  name: Mohomod Faiszer Musthapha
+  aliases:
+  - Faiszer Musthapha
+  - Faizer Musthapa
+  - Fiszer Musthapha
+  short_name: M. Musthapha
+  seen_in:
+  - gze-1897-16
+  - gze-1932-69
+  - gze-2067-09
+  - gze-2069-17
+  rows: 8
+  decision: approve
+- key: muditha-hansaka-wijemuni
+  name: Muditha Hansaka Wijemuni
+  short_name: M. Wijemuni
+  seen_in:
+  - gze-2412-23
+  - gze-2457-36
+  rows: 3
+  decision: approve
+- key: nalin-bandara-jayamaha
+  name: Nalin Bandara Jayamaha
+  short_name: N. Jayamaha
+  seen_in:
+  - gze-2078-14
+  - gze-2103-14
+  rows: 2
+  decision: approve
+- key: namal-sudarshana-lakshamana
+  name: Namal Sudarshana Lakshamana
+  short_name: N. Lakshamana
+  seen_in:
+  - gze-2412-23
+  rows: 1
+  decision: approve
+- key: palitha-kumara-thevarapperuma
+  name: Palitha Kumara Thevarapperuma
+  short_name: P. Thevarapperuma
+  seen_in:
+  - gze-1962-08
+  - gze-2069-23
+  - gze-2103-14
+  rows: 4
+  decision: approve
+- key: palitha-ranga-bandara
+  name: Palitha Ranga Bandara
+  aliases:
+  - Palitha Range Bandara
+  short_name: P. Bandara
+  seen_in:
+  - gze-1897-16
+  - gze-1932-69
+  - gze-2021-53
+  - gze-2069-23
+  rows: 7
+  decision: approve
+- key: pavithra-devi-vanniarachchi
+  name: Pavithra Devi Vanniarachchi
+  aliases:
+  - Pavithra Devi Wanniarachchi
+  - Vanniarachchi Pavithra Devi
+  - Pavithradevi Wanniarachchi
+  short_name: P. Vanniarachchi
+  seen_in:
+  - gze-2188-42
+  - gze-2274-25
+  - gze-2096-24
+  - gze-2151-38
+  rows: 11
+  decision: approve
+- key: prabha-ruwan-senarath
+  name: Prabha Ruwan Senarath
+  short_name: P. Senarath
+  seen_in:
+  - gze-2412-23
+  rows: 1
+  decision: approve
+- key: prasanna-ranaweera-bulathwalage
+  name: Prasanna Ranaweera Bulathwalage
+  aliases:
+  - Prasanna Ranaweera
+  short_name: P. Bulathwalage
+  seen_in:
+  - gze-2276-64
+  - gze-2297-46
+  - gze-2401-18
+  - gze-2188-43
+  rows: 5
+  decision: approve
+- key: r-m-jayawardhana
+  name: R.M. Jayawardhana
+  short_name: R. M. Jayawardhana
+  seen_in:
+  - gze-2412-23
+  rows: 1
+  decision: approve
+- key: ruwan-chaminda-ranasingha
+  name: Ruwan Chaminda Ranasingha
+  short_name: R. Ranasingha
+  seen_in:
+  - gze-2412-23
+  rows: 1
+  decision: approve
+- key: s-b-dissanayake
+  name: S. B. Dissanayake
+  aliases:
+  - S.B. Dissanayaka
+  short_name: S. B. Dissanayake
+  seen_in:
+  - gze-2270-17
+  - gze-1932-07
+  - gze-2020-76
+  - gze-2067-09
+  rows: 7
+  decision: approve
+- key: s-b-nawinna
+  name: S. B. Nawinna
+  aliases:
+  - S. B. Nawinne
+  short_name: S. B. Nawinna
+  seen_in:
+  - gze-2069-17
+  - gze-2096-16
+  - gze-1932-07
+  rows: 4
+  decision: approve
+- key: s-m-chandrasena
+  name: S. M. Chandrasena
+  short_name: S. M. Chandrasena
+  seen_in:
+  - gze-2096-58
+  - gze-2096-64
+  - gze-2151-38
+  - gze-2188-42
+  rows: 6
+  decision: approve
+- key: sagala-gajendra-ratnayaka
+  name: Sagala Gajendra Ratnayaka
+  aliases:
+  - Sagala Gajendra Rathnayaka
+  - Sagala Gajendra Rathnayake
+  short_name: S. Ratnayaka
+  seen_in:
+  - gze-2062-26
+  - gze-2069-17
+  - gze-2062-27
+  - gze-1932-07
+  rows: 6
+  decision: approve
+- key: saroja-savithri-paulraj
+  name: Saroja Savithri Paulraj
+  short_name: S. Paulraj
+  seen_in:
+  - gze-2411-10
+  rows: 1
+  decision: approve
+- key: seduvel-sami-radhakrishnan
+  name: Seduvel Sami Radhakrishnan
+  short_name: S. Radhakrishnan
+  seen_in:
+  - gze-1897-16
+  rows: 1
+  decision: approve
+- key: sumedha-g-jayasena
+  name: Sumedha G Jayasena
+  short_name: S. Jayasena
+  seen_in:
+  - gze-1932-69
+  - gze-1933-17
+  - gze-2069-23
+  rows: 3
+  decision: approve
+- key: sunil-kumara-gamage
+  name: Sunil Kumara Gamage
+  short_name: S. Gamage
+  seen_in:
+  - gze-2411-10
+  rows: 1
+  decision: approve
+- key: susantha-galgamuwa-punchinilame
+  name: Susantha Galgamuwa Punchinilame
+  short_name: S. Punchinilame
+  seen_in:
+  - gze-1932-69
+  - gze-2069-23
+  rows: 2
+  decision: approve
+- key: t-b-ekanayake
+  name: T.B. Ekanayake
+  short_name: T. B. Ekanayake
+  seen_in:
+  - gze-1932-69
+  - gze-2069-23
+  rows: 2
+  decision: approve
+- key: tennakoon-pramitha-bandara
+  name: Tennakoon Pramitha Bandara
+  aliases:
+  - Thennakoon Pramitha Bandara
+  short_name: T. Bandara
+  seen_in:
+  - gze-2297-46
+  - gze-2276-63
+  rows: 2
+  decision: approve
+- key: thilak-janaka-marapana
+  name: Thilak Janaka Marapana
+  short_name: T. Marapana
+  seen_in:
+  - gze-1932-07
+  - gze-2020-76
+  - gze-2036-30
+  - gze-2102-39
+  rows: 4
+  decision: approve
+- key: tikiri-bandalage-sarath
+  name: Tikiri Bandalage Sarath
+  short_name: T. Sarath
+  seen_in:
+  - gze-2412-23
+  - gze-2457-36
+  rows: 3
+  decision: approve
+- key: udeiappan-palani-digambaram
+  name: Udeiappan Palani Digambaram
+  aliases:
+  - U. Palani Thigambaram
+  - Udeiappan Palani Thigambaram
+  short_name: U. Digambaram
+  seen_in:
+  - gze-2102-39
+  - gze-1932-07
+  - gze-1897-16
+  rows: 3
+  decision: approve
+- key: udaya-prabath-gammanpila
+  name: Udaya Prabath Gammanpila
+  aliases:
+  - Udaya Prabhath Gammanpila
+  - Udaya Gammanpila
+  short_name: U. Gammanpila
+  seen_in:
+  - gze-2270-05
+  - gze-2188-42
+  - gze-2096-64
+  rows: 3
+  decision: approve
+- key: weera-kumar-dissanayaka
+  name: Weera Kumar Dissanayaka
+  short_name: W. Dissanayaka
+  seen_in:
+  - gze-2069-23
+  rows: 1
+  decision: approve
+- key: ajith-mannapperuma
+  name: Ajith Mannapperuma
+  short_name: A. Mannapperuma
+  seen_in:
+  - gze-2078-14
+  - gze-2103-14
+  - gze-2111-49
+  rows: 4
+  decision: approve
+- key: aluvihare-wasantha
+  name: Aluvihare Wasantha
+  aliases:
+  - Wasantha Aluvihare
+  - Wasantha Aluwihare
+  short_name: A. Wasantha
+  seen_in:
+  - gze-1898-70
+  - gze-2103-14
+  - gze-1932-69
+  rows: 3
+  decision: approve
+- key: amaraweera-mahinda
+  name: Amaraweera Mahinda
+  aliases:
+  - Mahinda Amaraweera
+  short_name: A. Mahinda
+  seen_in:
+  - gze-2281-31
+  - gze-2290-17
+  - gze-2315-34
+  - gze-2355-08
+  rows: 19
+  decision: approve
+- key: angajan-ramanadan
+  name: Angajan Ramanadan
+  aliases:
+  - Angajan Ramanathan
+  short_name: A. Ramanadan
+  seen_in:
+  - gze-2095-17
+  - gze-2078-14
+  rows: 2
+  decision: approve
+- key: anoma-gamage
+  name: Anoma Gamage
+  short_name: A. Gamage
+  seen_in:
+  - gze-1897-16
+  - gze-1932-69
+  - gze-1933-17
+  - gze-2103-14
+  rows: 6
+  decision: approve
+- key: anura-karunathilaka
+  name: Anura Karunathilaka
+  short_name: A. Karunathilaka
+  seen_in:
+  - gze-2411-10
+  - gze-2457-36
+  - gze-2485-15
+  rows: 4
+  decision: approve
+- key: arjuna-ranatunga
+  name: Arjuna Ranatunga
+  short_name: A. Ranatunga
+  seen_in:
+  - gze-1897-16
+  - gze-1932-07
+  - gze-2020-76
+  - gze-2102-39
+  rows: 5
+  decision: approve
+- key: arumuga-thondaman
+  name: Arumuga Thondaman
+  aliases:
+  - Arumugan Thondaman
+  short_name: A. Thondaman
+  seen_in:
+  - gze-2095-04
+  - gze-2151-38
+  rows: 2
+  decision: approve
+- key: arun-hemachandra
+  name: Arun Hemachandra
+  short_name: A. Hemachandra
+  seen_in:
+  - gze-2412-23
+  rows: 1
+  decision: approve
+- key: aruna-jayasekara
+  name: Aruna Jayasekara
+  short_name: A. Jayasekara
+  seen_in:
+  - gze-2412-23
+  rows: 1
+  decision: approve
+- key: arundika-fernando
+  name: Arundika Fernando
+  short_name: A. Fernando
+  seen_in:
+  - gze-1932-69
+  - gze-2036-20
+  - gze-2188-43
+  - gze-2196-26
+  rows: 10
+  decision: approve
+- key: ashok-abeysinghe
+  name: Ashok Abeysinghe
+  aliases:
+  - Ashoka Abeysinghe
+  short_name: A. Abeysinghe
+  seen_in:
+  - gze-2103-14
+  - gze-1932-69
+  - gze-1938-14
+  rows: 3
+  decision: approve
+- key: bandula-gunawardana
+  name: Bandula Gunawardana
+  aliases:
+  - Bandula Gunawardena
+  - Bandula Gunawardhana
+  short_name: B. Gunawardana
+  seen_in:
+  - gze-2151-38
+  - gze-2159-12
+  - gze-2188-42
+  - gze-2274-25
+  rows: 11
+  decision: approve
+- key: basheer-segudawood
+  name: Basheer Segudawood
+  short_name: B. Segudawood
+  seen_in:
+  - gze-1895-45
+  rows: 1
+  decision: approve
+- key: basil-rajapaksa
+  name: Basil Rajapaksa
+  short_name: B. Rajapaksa
+  seen_in:
+  - gze-2236-56
+  - gze-2274-25
+  rows: 2
+  decision: approve
+- key: buddhika-pathirana
+  name: Buddhika Pathirana
+  short_name: B. Pathirana
+  seen_in:
+  - gze-2078-14
+  - gze-2103-14
+  - gze-2135-35
+  rows: 4
+  decision: approve
+- key: chamal-rajapaksa
+  name: Chamal Rajapaksa
+  aliases:
+  - Chamal Rajapaksha
+  short_name: C. Rajapaksa
+  seen_in:
+  - gze-2151-38
+  - gze-2188-42
+  - gze-2188-43
+  - gze-2203-33
+  rows: 15
+  decision: approve
+- key: chandima-weerakkody
+  name: Chandima Weerakkody
+  short_name: C. Weerakkody
+  seen_in:
+  - gze-1932-07
+  - gze-1933-17
+  - gze-2020-76
+  - gze-2067-09
+  rows: 5
+  decision: approve
+- key: chandrasiri-sooriyaarachchi
+  name: Chandrasiri Sooriyaarachchi
+  short_name: C. Sooriyaarachchi
+  seen_in:
+  - gze-1918-09
+  rows: 1
+  decision: approve
+- key: chathuranga-abeysingha
+  name: Chathuranga Abeysingha
+  short_name: C. Abeysingha
+  seen_in:
+  - gze-2412-23
+  rows: 1
+  decision: approve
+- key: dalas-alahapperuma
+  name: Dalas Alahapperuma
+  aliases:
+  - Dulas Alahapperuma
+  - Dullas Alahapperuma
+  short_name: D. Alahapperuma
+  seen_in:
+  - gze-2188-42
+  - gze-2151-38
+  - gze-2244-15
+  - gze-2274-25
+  rows: 5
+  decision: approve
+- key: daya-gamage
+  name: Daya Gamage
+  short_name: Daya Gamage
+  seen_in:
+  - gze-1932-07
+  - gze-2069-17
+  - gze-2102-39
+  - gze-2107-43
+  rows: 6
+  decision: approve
+- key: dayasiri-jayasekara
+  name: Dayasiri Jayasekara
+  short_name: D. Jayasekara
+  seen_in:
+  - gze-1932-07
+  - gze-2067-09
+  - gze-2095-17
+  - gze-2188-43
+  rows: 5
+  decision: approve
+- key: diana-gamage
+  name: Diana Gamage
+  short_name: Diana Gamage
+  seen_in:
+  - gze-2297-46
+  rows: 1
+  decision: approve
+- key: dilan-perera
+  name: Dilan Perera
+  short_name: Dilan Perera
+  seen_in:
+  - gze-1916-38
+  - gze-1932-69
+  - gze-2069-23
+  rows: 3
+  decision: approve
+- key: dilip-wedaarachchi
+  name: Dilip Wedaarachchi
+  short_name: D. Wedaarachchi
+  seen_in:
+  - gze-1897-16
+  - gze-2069-23
+  - gze-2103-14
+  rows: 4
+  decision: approve
+- key: dissanayaka-wimalaweera
+  name: Dissanayaka Wimalaweera
+  aliases:
+  - Wimalaweera Dissanayaka Date of Appointment
+  - Wimalaweera Dissanayaka
+  short_name: D. Wimalaweera
+  seen_in:
+  - gze-2276-63
+  - gze-2270-17
+  - gze-2188-43
+  - gze-2276-62
+  rows: 4
+  decision: approve
+- key: douglas-devananda
+  name: Douglas Devananda
+  aliases:
+  - Douglas Thevaanantha
+  short_name: D. Devananda
+  seen_in:
+  - gze-2188-42
+  - gze-2274-25
+  - gze-2276-63
+  - gze-2281-31
+  rows: 7
+  decision: approve
+- key: duminda-dissanayaka
+  name: Duminda Dissanayaka
+  aliases:
+  - Duminda Dissanayake
+  short_name: D. Dissanayaka
+  seen_in:
+  - gze-2188-43
+  - gze-2276-61
+  - gze-1897-16
+  - gze-1932-07
+  rows: 7
+  decision: approve
+- key: dunesh-gankanda
+  name: Dunesh Gankanda
+  short_name: D. Gankanda
+  seen_in:
+  - gze-1897-16
+  - gze-1932-69
+  - gze-2069-23
+  rows: 4
+  decision: approve
+- key: edward-gunasekara
+  name: Edward Gunasekara
+  short_name: Edward Gunasekara
+  seen_in:
+  - gze-2078-14
+  - gze-2103-14
+  rows: 2
+  decision: approve
+- key: eran-wickramaratne
+  name: Eran Wickramaratne
+  aliases:
+  - Eran Wickremarathna
+  - Eran Wickremaratna
+  - Iran Wickramarathne
+  short_name: E. Wickramaratne
+  seen_in:
+  - gze-1897-16
+  - gze-1932-69
+  - gze-2021-53
+  - gze-2103-14
+  rows: 5
+  decision: approve
+- key: eranga-gunasekara
+  name: Eranga Gunasekara
+  short_name: Eranga Gunasekara
+  seen_in:
+  - gze-2412-23
+  - gze-2457-36
+  rows: 3
+  decision: approve
+- key: gamagedara-dissanayake
+  name: Gamagedara Dissanayake
+  short_name: G. Dissanayake
+  seen_in:
+  - gze-2412-23
+  rows: 1
+  decision: approve
+- key: gamalath-siripala
+  name: Gamalath Siripala
+  aliases:
+  - Siripala Gamalath
+  short_name: G. Siripala
+  seen_in:
+  - gze-2276-64
+  - gze-2297-46
+  - gze-2400-41
+  - gze-2188-43
+  rows: 6
+  decision: approve
+- key: gamini-lokuge
+  name: Gamini Lokuge
+  short_name: G. Lokuge
+  seen_in:
+  - gze-2096-64
+  - gze-2188-42
+  - gze-2244-15
+  - gze-2270-17
+  rows: 8
+  decision: approve
+- key: gayantha-karunatilake
+  name: Gayantha Karunatilake
+  aliases:
+  - Gayantha Karunathilaka
+  short_name: G. Karunatilake
+  seen_in:
+  - gze-1897-16
+  - gze-1932-07
+  - gze-2020-76
+  - gze-2102-39
+  rows: 5
+  decision: approve
+- key: gayashan-nawananda
+  name: Gayashan Nawananda
+  short_name: G. Nawananda
+  seen_in:
+  - gze-2276-64
+  rows: 1
+  decision: approve
+- key: harshana-nanayakkara
+  name: Harshana Nanayakkara
+  short_name: H. Nanayakkara
+  seen_in:
+  - gze-2411-10
+  rows: 1
+  decision: approve
+- key: harshana-sooriyapperuma
+  name: Harshana Sooriyapperuma
+  short_name: H. Sooriyapperuma
+  seen_in:
+  - gze-2412-23
+  rows: 1
+  decision: approve
+- key: hemal-gunasekara
+  name: Hemal Gunasekara
+  short_name: H. Gunasekara
+  seen_in:
+  - gze-1918-09
+  rows: 1
+  decision: approve
+- key: indika-bandaranayaka
+  name: Indika Bandaranayaka
+  aliases:
+  - Indika Bandaranayake
+  short_name: I. Bandaranayaka
+  seen_in:
+  - gze-1932-69
+  - gze-2095-17
+  rows: 2
+  decision: approve
+- key: janaka-wakkumbura
+  name: Janaka Wakkumbura
+  short_name: J. Wakkumbura
+  seen_in:
+  - gze-2188-43
+  - gze-2276-62
+  - gze-2276-63
+  - gze-2297-46
+  rows: 7
+  decision: approve
+- key: jayantha-samaraweera
+  name: Jayantha Samaraweera
+  short_name: J. Samaraweera
+  seen_in:
+  - gze-2188-43
+  - gze-2270-22
+  rows: 2
+  decision: approve
+- key: jeevan-thondaman
+  name: Jeevan Thondaman
+  short_name: J. Thondaman
+  seen_in:
+  - gze-2188-43
+  - gze-2315-34
+  rows: 2
+  decision: approve
+- key: jhonston-fernando
+  name: Jhonston Fernando
+  aliases:
+  - Johnston Fernando
+  short_name: Jhonston Fernando
+  seen_in:
+  - gze-2188-42
+  - gze-2274-25
+  - gze-2274-26
+  - gze-2276-42
+  rows: 7
+  decision: approve
+- key: kanaka-herath
+  name: Kanaka Herath
+  short_name: K. Herath
+  seen_in:
+  - gze-2188-43
+  - gze-2196-26
+  - gze-2276-62
+  - gze-2276-63
+  rows: 6
+  decision: approve
+- key: kanchana-wijesekera
+  name: Kanchana Wijesekera
+  short_name: K. Wijesekera
+  seen_in:
+  - gze-2188-43
+  - gze-2276-62
+  - gze-2276-63
+  - gze-2279-30
+  rows: 5
+  decision: approve
+- key: karu-jayasooriya
+  name: Karu Jayasooriya
+  short_name: K. Jayasooriya
+  seen_in:
+  - gze-1897-16
+  rows: 2
+  decision: approve
+- key: karunarathna-paranavithanage
+  name: Karunarathna Paranavithanage
+  aliases:
+  - Karunarathna Paranawithanage
+  short_name: K. Paranavithanage
+  seen_in:
+  - gze-1932-69
+  - gze-1945-40
+  - gze-2069-23
+  - gze-2103-14
+  rows: 8
+  decision: approve
+- key: karupiah-velaudan
+  name: Karupiah Velaudan
+  short_name: K. Velaudan
+  seen_in:
+  - gze-1897-16
+  rows: 1
+  decision: approve
+- key: kaushalya-ariyarathna
+  name: Kaushalya Ariyarathna
+  short_name: K. Ariyarathna
+  seen_in:
+  - gze-2457-36
+  rows: 1
+  decision: approve
+- key: keheliya-rambukwella
+  name: Keheliya Rambukwella
+  short_name: K. Rambukwella
+  seen_in:
+  - gze-2096-16
+  - gze-2188-42
+  - gze-2244-15
+  - gze-2274-25
+  rows: 13
+  decision: approve
+- key: lakshman-kiriella
+  name: Lakshman Kiriella
+  short_name: L. Kiriella
+  seen_in:
+  - gze-1897-16
+  - gze-1932-07
+  - gze-1938-14
+  - gze-2062-26
+  rows: 8
+  decision: approve
+- key: lohan-ratwatta
+  name: Lohan Ratwatta
+  aliases:
+  - Lohan Rathwaththe
+  short_name: L. Ratwatta
+  seen_in:
+  - gze-2188-43
+  - gze-2204-28
+  - gze-2248-08
+  - gze-2271-29
+  rows: 9
+  decision: approve
+- key: lucky-jayawardana
+  name: Lucky Jayawardana
+  aliases:
+  - Lucky Jayawardane
+  - Lucky Jayewardana
+  short_name: L. Jayawardana
+  seen_in:
+  - gze-2078-14
+  - gze-2080-41
+  - gze-2138-21
+  - gze-2103-14
+  rows: 6
+  decision: approve
+- key: mahinda-samarasinghe
+  name: Mahinda Samarasinghe
+  short_name: M. Samarasinghe
+  seen_in:
+  - gze-1932-07
+  - gze-2020-76
+  - gze-2095-04
+  rows: 4
+  decision: approve
+- key: mahindananda-aluthgamage
+  name: Mahindananda Aluthgamage
+  short_name: M. Aluthgamage
+  seen_in:
+  - gze-2161-41
+  - gze-2188-42
+  - gze-2274-25
+  rows: 4
+  decision: approve
+- key: malik-samarawickrama
+  name: Malik Samarawickrama
+  aliases:
+  - Malik Samarawickrema
+  short_name: M. Samarawickrama
+  seen_in:
+  - gze-1932-69
+  - gze-2102-39
+  - gze-2103-13
+  - gze-2067-09
+  rows: 8
+  decision: approve
+- key: mano-ganesan
+  name: Mano Ganesan
+  aliases:
+  - Mano Ganeshan
+  short_name: M. Ganesan
+  seen_in:
+  - gze-1945-40
+  - gze-2102-39
+  - gze-1932-07
+  - gze-2069-17
+  rows: 5
+  decision: approve
+- key: nalaka-godahewa
+  name: Nalaka Godahewa
+  short_name: N. Godahewa
+  seen_in:
+  - gze-2188-43
+  - gze-2236-57
+  - gze-2276-62
+  - gze-2276-63
+  rows: 5
+  decision: approve
+- key: namal-karunarathne
+  name: Namal Karunarathne
+  short_name: N. Karunarathne
+  seen_in:
+  - gze-2412-23
+  rows: 1
+  decision: approve
+- key: namal-rajapaksa
+  name: Namal Rajapaksa
+  short_name: N. Rajapaksa
+  seen_in:
+  - gze-2188-42
+  - gze-2231-09
+  - gze-2244-15
+  - gze-2274-25
+  rows: 10
+  decision: approve
+- key: niroshan-perera
+  name: Niroshan Perera
+  short_name: N. Perera
+  seen_in:
+  - gze-1897-16
+  - gze-1932-69
+  - gze-2103-14
+  rows: 3
+  decision: approve
+- key: nishantha-muthuhettigama
+  name: Nishantha Muthuhettigama
+  aliases:
+  - Nishantha Muthuhettigamage
+  short_name: N. Muthuhettigama
+  seen_in:
+  - gze-2095-17
+  - gze-1932-69
+  rows: 2
+  decision: approve
+- key: pelisge-harisan
+  name: Pelisge Harisan
+  aliases:
+  - Pelisge Harison
+  short_name: P. Harisan
+  seen_in:
+  - gze-1897-16
+  - gze-1932-07
+  - gze-2069-17
+  - gze-2102-39
+  rows: 9
+  decision: approve
+- key: piyankara-jayaratna
+  name: Piyankara Jayaratna
+  aliases:
+  - Piyankara Jayarathna
+  - Piyankara Jayarathne
+  short_name: P. Jayaratna
+  seen_in:
+  - gze-1947-10
+  - gze-2002-20
+  - gze-2276-61
+  - gze-1932-69
+  rows: 7
+  decision: approve
+- key: prasanna-ranatunga
+  name: Prasanna Ranatunga
+  aliases:
+  - Prasanna Ranathunga
+  short_name: P. Ranatunga
+  seen_in:
+  - gze-2188-42
+  - gze-2274-25
+  - gze-2276-63
+  - gze-2279-30
+  rows: 8
+  decision: approve
+- key: rajitha-senaratne
+  name: Rajitha Senaratne
+  aliases:
+  - Rajitha Senarathne
+  short_name: R. Senaratne
+  seen_in:
+  - gze-1897-16
+  - gze-1932-07
+  - gze-2102-39
+  rows: 3
+  decision: approve
+- key: rajiva-wijesinha
+  name: Rajiva Wijesinha
+  aliases:
+  - Rajiva Wijesinghe
+  short_name: R. Wijesinha
+  seen_in:
+  - gze-1897-16
+  - gze-1907-57
+  rows: 2
+  decision: approve
+- key: ramalingam-chandrasekar
+  name: Ramalingam Chandrasekar
+  short_name: R. Chandrasekar
+  seen_in:
+  - gze-2411-10
+  rows: 1
+  decision: approve
+- key: ramesh-pathirana
+  name: Ramesh Pathirana
+  short_name: R. Pathirana
+  seen_in:
+  - gze-2151-38
+  - gze-2188-42
+  - gze-2274-25
+  - gze-2276-63
+  rows: 11
+  decision: approve
+- key: ranjan-ramanayaka
+  name: Ranjan Ramanayaka
+  aliases:
+  - Ranjan Ramanayake
+  short_name: R. Ramanayaka
+  seen_in:
+  - gze-2021-53
+  - gze-2103-14
+  - gze-1898-70
+  - gze-1932-69
+  rows: 7
+  decision: approve
+- key: ranjith-aluvihare
+  name: Ranjith Aluvihare
+  aliases:
+  - Ranjith Aluwihare
+  short_name: R. Aluvihare
+  seen_in:
+  - gze-2103-14
+  - gze-2107-43
+  - gze-2107-44
+  - gze-2078-14
+  rows: 4
+  decision: approve
+- key: ranjith-siyambalapitiya
+  name: Ranjith Siyambalapitiya
+  short_name: R. Siyambalapitiya
+  seen_in:
+  - gze-1918-09
+  - gze-1932-07
+  - gze-2067-09
+  - gze-2069-17
+  rows: 7
+  decision: approve
+- key: ravi-karunanayaka
+  name: Ravi Karunanayaka
+  aliases:
+  - Ravi Karunanayake
+  short_name: R. Karunanayaka
+  seen_in:
+  - gze-2033-42
+  - gze-1897-16
+  - gze-1932-07
+  - gze-2020-76
+  rows: 6
+  decision: approve
+- key: ravindra-samaraweera
+  name: Ravindra Samaraweera
+  short_name: R. Samaraweera
+  seen_in:
+  - gze-1932-69
+  - gze-2062-26
+  - gze-2062-27
+  - gze-2069-17
+  rows: 6
+  decision: approve
+- key: rohana-dissanayaka
+  name: Rohana Dissanayaka
+  short_name: R. Dissanayaka
+  seen_in:
+  - gze-2276-64
+  - gze-2297-46
+  rows: 2
+  decision: approve
+- key: rohitha-abegunawardhana
+  name: Rohitha Abegunawardhana
+  short_name: R. Abegunawardhana
+  seen_in:
+  - gze-2188-42
+  - gze-2274-25
+  rows: 2
+  decision: approve
+- key: sajith-premadasa
+  name: Sajith Premadasa
+  short_name: S. Premadasa
+  seen_in:
+  - gze-1897-16
+  - gze-1932-07
+  - gze-2102-39
+  rows: 3
+  decision: approve
+- key: salinda-dissanayake
+  name: Salinda Dissanayake
+  short_name: S. Dissanayake
+  seen_in:
+  - gze-2096-58
+  rows: 1
+  decision: approve
+- key: sanath-jayasooriya
+  name: Sanath Jayasooriya
+  short_name: S. Jayasooriya
+  seen_in:
+  - gze-1919-48
+  rows: 1
+  decision: approve
+- key: sanath-nishantha
+  name: Sanath Nishantha
+  short_name: S. Nishantha
+  seen_in:
+  - gze-2188-43
+  - gze-2276-62
+  - gze-2276-64
+  - gze-2297-46
+  rows: 4
+  decision: approve
+- key: sarath-weerasekara
+  name: Sarath Weerasekara
+  short_name: S. Weerasekara
+  seen_in:
+  - gze-2188-43
+  - gze-2203-33
+  - gze-2274-25
+  rows: 4
+  decision: approve
+- key: sarathi-dushmantha
+  name: Sarathi Dushmantha
+  short_name: S. Dushmantha
+  seen_in:
+  - gze-1932-69
+  - gze-1947-10
+  - gze-2069-23
+  - gze-2095-17
+  rows: 5
+  decision: approve
+- key: sathasivam-viyalendran
+  name: Sathasivam Viyalendran
+  aliases:
+  - Sathasivam Viyalendiran
+  short_name: S. Viyalendran
+  seen_in:
+  - gze-2096-16
+  - gze-2188-43
+  - gze-2196-26
+  - gze-2276-62
+  rows: 8
+  decision: approve
+- key: shantha-bandara
+  name: Shantha Bandara
+  short_name: S. Bandara
+  seen_in:
+  - gze-2276-64
+  - gze-2297-46
+  rows: 2
+  decision: approve
+- key: shashindra-rajapaksa
+  name: Shashindra Rajapaksa
+  short_name: S. Rajapaksa
+  seen_in:
+  - gze-2188-43
+  - gze-2236-57
+  - gze-2297-46
+  - gze-2370-07
+  rows: 7
+  decision: approve
+- key: sivalingam-muththu
+  name: Sivalingam Muththu
+  short_name: S. Muththu
+  seen_in:
+  - gze-2060-16
+  - gze-2069-23
+  rows: 3
+  decision: approve
+- key: sivanesathurai-chandrakanthan
+  name: Sivanesathurai Chandrakanthan
+  short_name: S. Chandrakanthan
+  seen_in:
+  - gze-2276-64
+  - gze-2297-46
+  rows: 2
+  decision: approve
+- key: sudarshani-fernandopulle
+  name: Sudarshani Fernandopulle
+  aliases:
+  - Sudarshini Fernandopulle
+  short_name: S. Fernandopulle
+  seen_in:
+  - gze-2204-28
+  - gze-1932-69
+  - gze-2069-23
+  - gze-2188-43
+  rows: 6
+  decision: approve
+- key: sugath-thilakarathna
+  name: Sugath Thilakarathna
+  short_name: S. Thilakarathna
+  seen_in:
+  - gze-2412-23
+  rows: 1
+  decision: approve
+- key: sundaralingam-pradeep
+  name: Sundaralingam Pradeep
+  short_name: S. Pradeep
+  seen_in:
+  - gze-2412-23
+  rows: 1
+  decision: approve
+- key: sunil-handunneththi
+  name: Sunil Handunneththi
+  short_name: S. Handunneththi
+  seen_in:
+  - gze-2411-10
+  rows: 1
+  decision: approve
+- key: sunil-watagala
+  name: Sunil Watagala
+  short_name: S. Watagala
+  seen_in:
+  - gze-2412-23
+  rows: 1
+  decision: approve
+- key: surendra-ragawan
+  name: Surendra Ragawan
+  short_name: S. Ragawan
+  seen_in:
+  - gze-2276-64
+  - gze-2297-46
+  rows: 2
+  decision: approve
+- key: thalatha-atukorala
+  name: Thalatha Atukorala
+  aliases:
+  - Thalatha Athukorala
+  short_name: T. Atukorala
+  seen_in:
+  - gze-1932-07
+  - gze-2036-30
+  - gze-2062-26
+  - gze-2069-17
+  rows: 7
+  decision: approve
+- key: tharaka-balasuriya
+  name: Tharaka Balasuriya
+  aliases:
+  - Tharaka Balasooriya
+  short_name: T. Balasuriya
+  seen_in:
+  - gze-2297-46
+  - gze-2188-43
+  - gze-2276-62
+  - gze-2276-64
+  rows: 4
+  decision: approve
+- key: tiran-alles
+  name: Tiran Alles
+  short_name: T. Alles
+  seen_in:
+  - gze-2281-09
+  rows: 1
+  decision: approve
+- key: upali-pannilage
+  name: Upali Pannilage
+  short_name: U. Pannilage
+  seen_in:
+  - gze-2411-10
+  rows: 1
+  decision: approve
+- key: v-radhakrishnan
+  name: V. Radhakrishnan
+  short_name: V. Radhakrishnan
+  seen_in:
+  - gze-1932-69
+  - gze-2107-44
+  rows: 2
+  decision: approve
+- key: vadivelu-sures
+  name: Vadivelu Sures
+  aliases:
+  - Vadivelu Suresh
+  short_name: V. Sures
+  seen_in:
+  - gze-2095-04
+  - gze-2103-14
+  - gze-2398-47
+  rows: 3
+  decision: approve
+- key: vajira-abeywardena
+  name: Vajira Abeywardena
+  aliases:
+  - Vajira Abeywardhana
+  short_name: V. Abeywardena
+  seen_in:
+  - gze-1932-07
+  - gze-2102-39
+  rows: 2
+  decision: approve
+- key: vasudeva-nanayakkara
+  name: Vasudeva Nanayakkara
+  short_name: V. Nanayakkara
+  seen_in:
+  - gze-2096-16
+  - gze-2188-42
+  - gze-2274-25
+  rows: 3
+  decision: approve
+- key: vidura-wikramanayaka
+  name: Vidura Wikramanayaka
+  short_name: V. Wikramanayaka
+  seen_in:
+  - gze-2188-43
+  - gze-2276-62
+  - gze-2276-63
+  - gze-2281-31
+  rows: 4
+  decision: approve
+- key: vijayakala-maheswaran
+  name: Vijayakala Maheswaran
+  aliases:
+  - Maheswaran Vijayakala
+  - Maheswaran Wijayakala
+  short_name: V. Maheswaran
+  seen_in:
+  - gze-1897-16
+  - gze-2079-41
+  - gze-2103-14
+  - gze-1932-69
+  rows: 4
+  decision: approve
+- key: vijitha-berugoda
+  name: Vijitha Berugoda
+  short_name: V. Berugoda
+  seen_in:
+  - gze-2188-43
+  - gze-2196-26
+  - gze-2276-62
+  - gze-2276-64
+  rows: 6
+  decision: approve
+- key: wijayadasa-rajapaksa
+  name: Wijayadasa Rajapaksa
+  aliases:
+  - Wijayadasa Rajapaksha
+  - Wijeyadasa Rajapakshe
+  short_name: W. Rajapaksa
+  seen_in:
+  - gze-1897-16
+  - gze-1929-15
+  - gze-1932-07
+  - gze-2069-17
+  rows: 19
+  decision: approve
+- key: wimal-weerawansa
+  name: Wimal Weerawansa
+  aliases:
+  - Wimal Weerawansha
+  short_name: W. Weerawansa
+  seen_in:
+  - gze-2151-38
+  - gze-2270-05
+  - gze-2096-60
+  - gze-2188-42
+  rows: 5
+  decision: approve
+- key: basnayakayasarathnalage-gunapala-rathnasekara
+  name: BasnayakaYasarathnalage Gunapala Rathnasekara
+  seen_in:
+  - gze-2276-64
+  rows: 1
+  decision: alias
+  alias_of: basnayaka-yasarathnalage-gunapala-rathnasekara
+- key: denagamavitharanage-chanaka-dinushan
+  name: DenagamaVitharanage Chanaka Dinushan
+  seen_in:
+  - gze-2276-64
+  rows: 2
+  decision: alias
+  alias_of: denagama-vitharanage-chanaka
+- key: dinesh-gunawardana
+  name: Dinesh Gunawardana
+  aliases:
+  - Dinesh Gunawardhane
+  seen_in:
+  - gze-2151-38
+  - gze-2096-16
+  rows: 3
+  candidates:
+  - dinesh-gunawardena
+  - m-gunawardana
+  decision: alias
+  alias_of: dinesh-gunawardena
+- key: janakawakkumbura
+  name: JanakaWakkumbura
+  seen_in:
+  - gze-2373-08
+  rows: 1
+  decision: alias
+  alias_of: janaka-wakkumbura
+- key: sathasivamviyalendiran
+  name: SathasivamViyalendiran
+  seen_in:
+  - gze-2276-64
+  rows: 1
+  decision: alias
+  alias_of: sathasivam-viyalendran

@@ -27,6 +27,7 @@
 //! lanka docs prune-local [<collection>] [--month YYYY-MM]... [--limit N] [--dry-run]
 //! lanka docs status [<collection>] [--json] | search <query> [--limit N]
 //! lanka civic discover | extract <doc_id>|--all | approve|reject <doc_id> --by NAME | build | show [--at YYYY-MM-DD]
+//! lanka civic appointments extract --all|--doc ID | build | review [--out F] | coverage; civic persons suggest
 //! lanka grid lookups | list | parity --v1-dir DIR [--v1-geojson FILE] | reverse-check [--n 100000]
 //! ```
 

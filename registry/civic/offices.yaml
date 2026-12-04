@@ -1,0 +1,44 @@
+# Office titles that appointment gazettes print differently from the structure in force (13 §2.4).
+#
+# `lanka civic appointments extract` matches a printed title to a heading of
+# the structure in force on the effective date (or the next one within 30 days)
+# by its words: the same words are an exact match, an overlap of at least 0.8 is
+# a close match marked for review. A title that matches no heading is listed by
+# `lanka civic appointments review` under `titles_to_map`; map it here when it
+# is the same ministry under another name, a misprint in a gazette, or a title
+# the appointment used before the Article 44 gazette gave it its final form.
+#
+#   title       the title as printed (compared by its words; case, "&" and
+#               punctuation do not matter)
+#   portfolio   the portfolio_key of the heading it is
+#   from, to    the days the alias holds, when it only holds for a time
+#   note        why
+#
+# Never map a title to a ministry that took over only part of it.
+- title: Minister of National Dialogue
+  portfolio: national-integration-and-reconciliation
+  from: 2015-09-01
+  to: 2015-09-20
+  note: The 4 September 2015 appointment (Gazette 1932/7) names it before the list of 21 September (1933/13) titles it.
+- title: Minister of Rural Economy
+  portfolio: rural-economic-affairs
+  from: 2015-09-01
+  to: 2015-09-20
+  note: Same appointment, same list.
+- title: Minister of Internal Affairs, Wayamba Development and Cultural Affairs
+  portfolio: internal-affairs-waymba-development-and-cultural-affairs
+  note: The Article 44 list misprints Wayamba as Waymba (Gazette 1933/13).
+- title: Minister of Tourism & Wild Life
+  portfolio: tourism-and-wildlife
+  note: Printed "Wild Life" in the appointment (Gazette 2095/4), "Wildlife" in the list.
+- title: Minister of Justice, Prison Affairs and Constitutional Reforms
+  portfolio: justice-prisions-affairs-and-constitutional-reforms
+  note: The Article 44 list misprints Prison as Prisions (Gazette 2281/41).
+- title: Minister of Finance, Economy and Policy Development
+  portfolio: finance-economic-and-policy-development
+  note: Economy in the appointment (Gazette 2151/38), Economic in the list (2153/12).
+- title: Minister of Foreign Affairs
+  portfolio: foreign-minister
+  from: 2020-08-09
+  to: 2022-05-24
+  note: The August 2020 list titles the office "Foreign Minister"; the appointments of 2022 say Minister of Foreign Affairs (Gazettes 2272/4, 2274/26).
