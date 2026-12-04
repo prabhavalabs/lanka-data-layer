@@ -28,7 +28,7 @@ unreviewed**; the footer and the language menu say so and link to the correction
   follow. `main.tsx` waits for the chosen language before the first render, so there is no flash of English.
 - Typography per script is in the `:lang(si)` / `:lang(ta)` block at the end of `src/index.css` (line-heights, no negative tracking, display sizes).
 - Namespaces: `common`, `shell` (nav, footer, command palette), `landing`, `explore`, `workspace`, `inspector`, `shared`, `catalogue`,
-  `dataset`, `area`, `government`, `govdetail`, `credits`, `terms`, `developers`. Add a namespace by adding it to
+  `dataset`, `area`, `government`, `govdetail`, `gazettes`, `credits`, `terms`, `developers`. Add a namespace by adding it to
   `src/i18n/locales/*/index.ts` (all three languages).
 
 ### Add a string

@@ -5,16 +5,18 @@ import { Link, NavLink, useLocation } from 'react-router'
 import { Kbd, Logo } from '@/components/common/bits'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
+import { useLang } from '@/i18n'
 import { useTheme } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 import { useCommandPalette } from './CommandPalette'
 import { LanguageSwitcher } from './LanguageSwitcher'
 
-const LINKS: readonly { to: string; key: 'explore' | 'areas' | 'data' | 'government' | 'developers'; match?: string }[] = [
+const LINKS: readonly { to: string; key: 'explore' | 'areas' | 'data' | 'government' | 'gazettes' | 'developers'; match?: string }[] = [
   { to: '/explore', key: 'explore' },
   { to: '/area/LK11', key: 'areas', match: '/area' },
   { to: '/data', key: 'data' },
   { to: '/government', key: 'government' },
+  { to: '/gazettes', key: 'gazettes' },
   { to: '/developers', key: 'developers' },
 ]
 
@@ -26,6 +28,8 @@ export function TopNav({ overlay = false }: { overlay?: boolean }) {
   const [theme, setTheme] = useTheme()
   const { open } = useCommandPalette()
   const { pathname } = useLocation()
+  // six links no longer fit at 768px, and the Sinhala and Tamil labels are wider: the search field folds into its icon until xl
+  const wideLabels = useLang() !== 'en'
 
   useEffect(() => {
     const on = () => setScrolled(window.scrollY > 12)
@@ -40,7 +44,7 @@ export function TopNav({ overlay = false }: { overlay?: boolean }) {
       <div
         className={cn(
           'pointer-events-auto relative mx-auto flex h-[46px] items-center gap-1 rounded-[14px] pr-1.5 pl-3.5 transition-[max-width] duration-500 ease-[var(--ease-out)]',
-          solid ? 'max-w-[1080px]' : 'max-w-[1320px]',
+          solid ? 'max-w-[1160px]' : 'max-w-[1320px]',
         )}
       >
         {/* material layer: fades and settles in rather than snapping */}
@@ -54,7 +58,7 @@ export function TopNav({ overlay = false }: { overlay?: boolean }) {
         <Link to="/" className="relative mr-3 rounded-md" aria-label={t('nav.homeLabel')}>
           <Logo />
         </Link>
-        <nav className="relative hidden items-center md:flex" aria-label={t('nav.primary')}>
+        <nav className="relative hidden items-center lg:flex" aria-label={t('nav.primary')}>
           {LINKS.map((l) => {
             const active = pathname.startsWith(l.match ?? l.to)
             return (
@@ -72,7 +76,10 @@ export function TopNav({ overlay = false }: { overlay?: boolean }) {
           <button
             type="button"
             onClick={open}
-            className="pressable hidden h-8 w-[220px] items-center gap-2 rounded-lg border border-glass-line bg-bg3/50 px-2.5 text-[13px] text-ink3 hover:border-line2 hover:text-ink2 lg:flex"
+            className={cn(
+              'pressable hidden h-8 w-[220px] items-center gap-2 rounded-lg border border-glass-line bg-bg3/50 px-2.5 text-[13px] text-ink3 hover:border-line2 hover:text-ink2',
+              wideLabels ? 'xl:flex' : 'lg:flex',
+            )}
           >
             <Search className="size-3.5" />
             <span className="flex-1 text-left">{t('nav.searchPlaceholder')}</span>
@@ -81,7 +88,7 @@ export function TopNav({ overlay = false }: { overlay?: boolean }) {
               <Kbd>K</Kbd>
             </span>
           </button>
-          <Button variant="ghost" size="icon-sm" className="lg:hidden" onClick={open} aria-label={t('nav.search')}>
+          <Button variant="ghost" size="icon-sm" className={wideLabels ? 'xl:hidden' : 'lg:hidden'} onClick={open} aria-label={t('nav.search')}>
             <Search />
           </Button>
           <LanguageSwitcher />
@@ -95,7 +102,7 @@ export function TopNav({ overlay = false }: { overlay?: boolean }) {
           </Button>
           <Sheet>
             <SheetTrigger asChild>
-              <Button variant="ghost" size="icon-sm" className="md:hidden" aria-label={t('nav.menu')}>
+              <Button variant="ghost" size="icon-sm" className="lg:hidden" aria-label={t('nav.menu')}>
                 <Menu />
               </Button>
             </SheetTrigger>

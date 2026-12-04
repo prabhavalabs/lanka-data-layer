@@ -15,6 +15,7 @@ const AreaProfile = lazy(() => import('@/pages/AreaProfile'))
 const Catalogue = lazy(() => import('@/pages/Catalogue'))
 const DatasetPage = lazy(() => import('@/pages/Dataset'))
 const Government = lazy(() => import('@/pages/Government'))
+const Gazettes = lazy(() => import('@/pages/Gazettes'))
 const Developers = lazy(() => import('@/pages/Developers'))
 const SharedMap = lazy(() => import('@/pages/SharedMap'))
 const Credits = lazy(() => import('@/pages/Credits'))
@@ -79,6 +80,7 @@ export function App() {
             <Route path="data" element={<Catalogue />} />
             <Route path="data/:id" element={<DatasetPage />} />
             <Route path="government" element={<Government />} />
+            <Route path="gazettes" element={<Gazettes />} />
             <Route path="developers" element={<Developers />} />
             <Route path="credits" element={<Credits />} />
             <Route path="terms" element={<Terms />} />

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { BookOpen, Database, LineChart, Map as MapIcon, MapPin, Moon, Scale, Sun, Terminal } from 'lucide-react'
+import { BookOpen, Database, FileText, LineChart, Map as MapIcon, MapPin, Moon, Scale, Sun, Terminal } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
@@ -8,6 +8,7 @@ import type { SearchHit } from '@/api/types'
 import { PcodePlate } from '@/components/common/bits'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from '@/components/ui/command'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
+import { NUMBER_RE, tidyNumber } from '@/features/gazettes/state'
 import { useTheme } from '@/lib/hooks'
 
 const Ctx = createContext<{ open: () => void }>({ open: () => {} })
@@ -81,6 +82,13 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
                   </CommandGroup>
                 )
               })}
+              {NUMBER_RE.test(q.trim()) && (
+                <CommandGroup>
+                  <CommandItem value="open-gazette" onSelect={() => go(`/gazettes?no=${encodeURIComponent(tidyNumber(q))}`)}>
+                    <FileText /> {t('palette.openGazette', { number: tidyNumber(q) })}
+                  </CommandItem>
+                </CommandGroup>
+              )}
               {!q && (
                 <CommandGroup heading={t('palette.goTo')}>
                   <CommandItem value="go-explore" onSelect={() => go('/explore')}>
@@ -88,6 +96,9 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
                   </CommandItem>
                   <CommandItem value="go-data" onSelect={() => go('/data')}>
                     <Database /> {t('palette.dataCatalogue')}
+                  </CommandItem>
+                  <CommandItem value="go-gazettes" onSelect={() => go('/gazettes')}>
+                    <FileText /> {t('palette.searchGazettes')}
                   </CommandItem>
                   <CommandItem value="go-dev" onSelect={() => go('/developers')}>
                     <Terminal /> {t('palette.developers')}
