@@ -19,6 +19,9 @@
 //! | [`appoint_run`] | C3: discover, read, parse and match into `civic.appointment_rows` |
 //! | [`appoint_build`] | C3: tenures of the minister offices, portfolio families |
 //! | [`appoint_review`] | C3: what a person has to look at |
+//! | [`place_offices`] | §2.5: pure parser of the Governor and Chief Secretary gazettes |
+//! | [`issuers`] | §2.5: the body a gazette's title opens with (pure) |
+//! | [`place_run`] | §2.5: place office rows, place tenures, gazette issuers |
 //! | [`portraits`] | C3: pinned Commons portraits through a licence allow-list, as square WebP |
 
 pub mod amend;
@@ -35,7 +38,10 @@ pub mod entity;
 pub mod exceptions;
 pub mod extract;
 pub mod instrument;
+pub mod issuers;
 pub mod persons;
+pub mod place_offices;
+pub mod place_run;
 pub mod portraits;
 pub mod schedule;
 pub mod schedule_b;

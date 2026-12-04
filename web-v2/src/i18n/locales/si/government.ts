@@ -223,6 +223,7 @@ const government: Namespace<'government'> = {
     setOut: '<1/> හි දක්වා ඇති අතර {{date}} දින බලපැවැත්වේ',
     notInForce: '{{date}} දින බලපැවැත්වූයේ නැත.',
     loading: 'මෙම අමාත්‍යාංශය පූරණය වෙමින්.',
+    places: { label: 'එහි ගැසට් පත්‍ර අදාළ වන ස්ථාන', note: 'එහි ගැසට් පත්‍ර {{total}}න් {{placed}}ක ස්ථානයක් නම් කර ඇත, {{from}} සිට {{to}} දක්වා' },
     tabs: { institutions: 'ආයතන', functions: 'කාර්යයන්', laws: 'නීති', people: 'පුද්ගලයෝ' },
     find: 'මෙම අමාත්‍යාංශයේ සොයන්න',
     clear: 'සෙවුම මකන්න',

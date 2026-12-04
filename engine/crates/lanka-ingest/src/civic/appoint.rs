@@ -119,7 +119,7 @@ static CELL_HEAD: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// The lines of the text with page numbers, page furniture removed.
-fn lines(text: &str) -> Vec<(i32, String)> {
+pub(super) fn lines(text: &str) -> Vec<(i32, String)> {
     let mut out = Vec::new();
     for (i, page) in text.split('\u{c}').enumerate() {
         let n = i32::try_from(i + 1).unwrap_or(i32::MAX);

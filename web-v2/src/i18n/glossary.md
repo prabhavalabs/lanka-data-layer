@@ -59,6 +59,14 @@ Source of truth: the designer's glossary, `/Volumes/externalSSD/lanka-data/plans
 | Lineage (of a ministry through renames and mergers) | පරම්පරාව | வழித்தொடர் | **(?)** |
 | Renamed / Merged / Split | නම වෙනස් කළා / ඒකාබද්ධ කළා / බෙදා වෙන් කළා | பெயர் மாற்றப்பட்டது / இணைக்கப்பட்டது / பிரிக்கப்பட்டது | |
 | Takedown request | ඉවත් කිරීමේ ඉල්ලීම | நீக்கக் கோரிக்கை | |
+| Governor (of a province) | ආණ්ඩුකාර (a person: ආණ්ඩුකාරවරයා) | ஆளுநர் | Article 154B |
+| Chief Secretary (of a province) | ප්‍රධාන ලේකම් | பிரதம செயலாளர் | **(?)** |
+| District Secretary / Divisional Secretary | දිස්ත්‍රික් ලේකම් / ප්‍රාදේශීය ලේකම් | மாவட்டச் செயலாளர் / பிரதேச செயலாளர் | the person; the office is the Secretariat row below |
+| District Secretariat / Divisional Secretariat | දිස්ත්‍රික් ලේකම් කාර්යාලය / ප්‍රාදේශීය ලේකම් කාර්යාලය | மாவட்டச் செயலகம் / பிரதேச செயலகம் | |
+| Presidential Secretariat | ජනාධිපති ලේකම් කාර්යාලය | சனாதிபதி செயலகம் | |
+| Office holder | ධුරධාරියා | பதவியாளர் | **(?)** |
+| Title only (a gazette found by title, number, date and place) | මාතෘකාව පමණි | தலைப்பு மட்டும் | |
+| Issuing body (of a gazette) | නිකුත් කළ ආයතනය | வெளியிட்ட நிறுவனம் | **(?)** |
 
 Key interface labels (designer-fixed): Explore ගවේෂණය / ஆராய்க; Areas ප්‍රදේශ / பிரதேசங்கள்; Data දත්ත / தரவு; Government රජය / அரசாங்கம்;
 Gazettes ගැසට් / வர்த்தமானி; Developers සංවර්ධකයින් / உருவாக்குநர்கள்; Status තත්ත්වය / நிலை; Search සොයන්න / தேடுக; Language භාෂාව / மொழி;

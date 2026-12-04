@@ -8,13 +8,15 @@ export const SECTIONS = [
   { id: 'land', label: 'land' },
   { id: 'climate', label: 'climate' },
   { id: 'elections', label: 'elections' },
+  { id: 'government', label: 'government' },
   { id: 'sub-units', label: 'subunits' },
 ] as const
 
-/** Sticky side rail with scroll-spy (desktop only). */
-export function SectionNav() {
+/** Sticky side rail with scroll-spy (desktop only). `omit`: sections this area does not have. */
+export function SectionNav({ omit = [] }: { omit?: readonly string[] }) {
   const { t } = useTranslation('area')
   const [active, setActive] = useState<string>(SECTIONS[0].id)
+  const sections = SECTIONS.filter((s) => !omit.includes(s.id))
   useEffect(() => {
     const els = SECTIONS.map((s) => document.getElementById(s.id)).filter((e): e is HTMLElement => !!e)
     const io = new IntersectionObserver(
@@ -30,7 +32,7 @@ export function SectionNav() {
     <nav aria-label={t('nav.onThisPage')} className="sticky top-24 hidden self-start lg:block">
       <div className="t-label mb-3 pl-3.5">{t('nav.onThisPage')}</div>
       <ol className="border-l border-line">
-        {SECTIONS.map((s, i) => {
+        {sections.map((s, i) => {
           const on = active === s.id
           return (
             <li key={s.id}>

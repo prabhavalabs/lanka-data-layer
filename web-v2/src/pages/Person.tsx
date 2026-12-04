@@ -15,6 +15,7 @@ import { TODAY } from '@/features/government/state'
 import { AboutPerson } from '@/features/people/AboutPerson'
 import { OfficeLedger } from '@/features/people/OfficeLedger'
 import { PersonHeader } from '@/features/people/PersonHeader'
+import { PlaceOffices } from '@/features/people/PlaceOffices'
 import { useLang } from '@/i18n'
 
 function PersonSkeleton() {
@@ -104,6 +105,7 @@ export default function PersonPage() {
         <div className="mt-8 flex flex-col gap-10">
           <PersonHeader person={person} />
           <OfficeLedger person={person} today={TODAY} />
+          <PlaceOffices person={person} today={TODAY} />
           <AboutPerson person={person} />
         </div>
       )}

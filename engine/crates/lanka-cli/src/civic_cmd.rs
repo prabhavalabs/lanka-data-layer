@@ -1,6 +1,7 @@
 //! `lanka civic discover | extract | approve | reject | build | show | changes` (13 §2.1, §2.2):
 //! ministries and the institutions in their charge, over time; and
 //! `lanka civic seed | portraits fetch` (13 §2.3): presidents and prime ministers; and
+//! `lanka civic places extract | build | issuers` (13 §2.5): government linked to places;
 //! `lanka civic appointments extract | build | review | coverage`, `lanka civic persons suggest`
 //! (13 §2.4): who held each ministry.
 
@@ -19,6 +20,7 @@ use lanka_ingest::civic::entity::Aliases;
 use lanka_ingest::civic::exceptions::Exceptions;
 use lanka_ingest::civic::extract::{self, ExtractError, Extracted};
 use lanka_ingest::civic::persons::{self, Registry};
+use lanka_ingest::civic::place_run;
 use lanka_ingest::civic::portraits;
 use lanka_ingest::civic::suggest;
 use lanka_ingest::civic::validate::Check;
@@ -98,6 +100,10 @@ pub enum CivicCmd {
     /// Reviewed names of the people in the gazettes.
     #[command(subcommand)]
     Persons(PersonsCmd),
+    /// Government linked to places: Provincial Governors and Chief
+    /// Secretaries, and the body that issued each gazette (13 §2.5).
+    #[command(subcommand)]
+    Places(PlacesCmd),
     /// Print the structure in force on a date.
     Show {
         /// `YYYY-MM-DD` (default: today).
@@ -150,6 +156,41 @@ pub enum AppointCmd {
         /// Write the YAML here instead of printing it.
         #[arg(long)]
         out: Option<std::path::PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum PlacesCmd {
+    /// Read the Presidential Secretariat gazettes that appoint a Provincial
+    /// Governor or Chief Secretary, or print a Governor's resignation or
+    /// removal, into `civic.place_office_rows` (idempotent).
+    Extract {
+        /// One gazette, e.g. `gze-2403-50`.
+        #[arg(long, conflicts_with = "all")]
+        doc: Option<String>,
+        /// Every candidate gazette.
+        #[arg(long)]
+        all: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Turn the validated rows into `civic.place_tenures`: one holder per
+    /// office at a time; what the archive does not print stays unknown
+    /// (idempotent).
+    Build {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Derive `civic.gazette_issuers`: the body each gazette's title opens
+    /// with, matched to the ministry in force and to the institutions. Only
+    /// gazettes that are new or whose title changed, unless `--all`.
+    Issuers {
+        /// Derive every gazette again (after `civic build` or
+        /// `civic appointments build` changed the ministries).
+        #[arg(long)]
+        all: bool,
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -529,6 +570,66 @@ pub async fn run(g: &Global, cmd: CivicCmd) -> Result<()> {
             );
             for n in r.incomplete_notices.iter().take(20) {
                 println!("  not paired: {n}");
+            }
+            Ok(())
+        }
+        CivicCmd::Places(PlacesCmd::Extract { doc, all, json }) => {
+            let dir = find_registry(g.registry.as_deref())?;
+            let st = store(g, &dir);
+            let pool = pool(g, PoolRole::Ingest).await?;
+            if doc.is_none() && !all {
+                bail!("give --doc <doc_id> or --all");
+            }
+            let r = place_run::extract(&pool, &st, &place_run::ExtractOptions { doc, since: None })
+                .await?;
+            if json {
+                return print_json(&r);
+            }
+            println!(
+                "{} gazettes read, {} with notices ({} notices); {} rows: {} validated, {} needs_review; {} names linked to a person",
+                r.documents,
+                r.with_notices,
+                r.notices,
+                r.rows,
+                r.validated,
+                r.needs_review,
+                r.persons_linked
+            );
+            for d in &r.unread {
+                println!("  no English text: {d}");
+            }
+            for n in &r.unpaired {
+                println!("  not paired: {n}");
+            }
+            Ok(())
+        }
+        CivicCmd::Places(PlacesCmd::Build { json }) => {
+            let pool = pool(g, PoolRole::Ingest).await?;
+            let r = place_run::build(&pool).await?;
+            if json {
+                return print_json(&r);
+            }
+            println!(
+                "{} offices, {} tenures ({} in office, {} with no start in the archive, {} with an unknown end); {} rows wait for review",
+                r.offices, r.tenures, r.in_office, r.start_unknown, r.end_unknown, r.rows_waiting
+            );
+            for e in &r.ends_without_start {
+                println!("  end without a start: {e}");
+            }
+            Ok(())
+        }
+        CivicCmd::Places(PlacesCmd::Issuers { all, json }) => {
+            let pool = pool(g, PoolRole::Ingest).await?;
+            let r = place_run::issuers(&pool, all).await?;
+            if json {
+                return print_json(&r);
+            }
+            println!(
+                "{} gazettes derived, {} name a body; {} ministries ({} matched to the structure in force); {} institutions matched",
+                r.derived, r.with_issuer, r.ministries, r.ministries_resolved, r.entities_resolved
+            );
+            for (k, n) in &r.by_kind {
+                println!("  {k}: {n}");
             }
             Ok(())
         }

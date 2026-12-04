@@ -7,6 +7,7 @@ import { i18n, type Lang } from '@/i18n'
 import type { Trilingual } from '@/i18n/localized'
 import { mockCivic } from '@/mocks/civic'
 import { apiAvailable, apiUrl, ApiError, getJson } from './http'
+import type { PersonPlaceOffice } from './places'
 
 export type EntityKind = 'department' | 'statutory_body' | 'corporation' | 'company' | 'fund' | 'university' | 'force' | 'other'
 export type InstrumentStatus = 'validated' | 'needs_review' | 'approved' | 'rejected'
@@ -213,6 +214,8 @@ export type Person = {
   /** offices held today */
   current?: Holder[]
   first_gazetted?: string | null
+  /** offices of a place (Provincial Governor, Chief Secretary); missing on an older engine */
+  place_offices?: PersonPlaceOffice[]
 }
 /* ---------------- ministers (live shapes, 2026-12-04) ---------------- */
 
@@ -305,7 +308,7 @@ export type Lineage = { columns: LineageColumn[]; links: LineageLink[]; interim?
 export type Civic<T> = { data: T; sample: boolean }
 
 /** Engine first; sample when the engine is unreachable, answers 404 (the route is not there yet) or fails on its side. */
-async function read<T>(path: string, params: Record<string, string | number | undefined>, fallback: () => T | Promise<T>): Promise<Civic<T>> {
+export async function read<T>(path: string, params: Record<string, string | number | undefined>, fallback: () => T | Promise<T>): Promise<Civic<T>> {
   if (await apiAvailable()) {
     try {
       return { data: await getJson<T>(path, params), sample: false }

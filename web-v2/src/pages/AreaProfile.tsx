@@ -1,12 +1,14 @@
 import { useQuery } from '@tanstack/react-query'
 import { Trans, useTranslation } from 'react-i18next'
 import { Link, useParams } from 'react-router'
+import { hasPlaceGovernment } from '@/api/places'
 import { areaProfileQuery } from '@/api/queries'
 import { Button } from '@/components/ui/button'
 import { PostalAndNeighbours, SourcesAndLimits } from '@/features/area/Appendix'
 import { AreaHeader } from '@/features/area/AreaHeader'
 import { AreaSkeleton } from '@/features/area/AreaSkeleton'
 import { ChildrenTable } from '@/features/area/ChildrenTable'
+import { GovernmentSection } from '@/features/area/GovernmentSection'
 import { HeadlineStrip } from '@/features/area/HeadlineStrip'
 import { RankSection } from '@/features/area/RankSection'
 import { SectionNav } from '@/features/area/SectionNav'
@@ -46,13 +48,14 @@ export default function AreaProfile() {
             <RankSection profile={data} />
           </div>
           <div className="mt-16 grid grid-cols-1 gap-x-10 lg:grid-cols-[132px_minmax(0,1fr)]">
-            <SectionNav />
+            <SectionNav omit={hasPlaceGovernment(data.area.level) ? [] : ['government']} />
             <div className="flex min-w-0 flex-col gap-8">
               <PeopleSection profile={data} />
               <AccessSection profile={data} />
               <LandSection profile={data} />
               <ClimateSection profile={data} />
               <ElectionsSection profile={data} />
+              <GovernmentSection profile={data} n="06" />
               <div className="mt-8">
                 <ChildrenTable profile={data} />
               </div>

@@ -223,6 +223,7 @@ const government = {
     setOut: 'Set out in <1/> and in force on {{date}}',
     notInForce: 'Not in force on {{date}}.',
     loading: 'Loading this ministry.',
+    places: { label: 'Where its gazettes act', note: '{{placed}} of its {{total}} gazettes name a place, {{from}} to {{to}}' },
     tabs: { institutions: 'Institutions', functions: 'Functions', laws: 'Laws', people: 'People' },
     find: 'Find in this ministry',
     clear: 'Clear search',

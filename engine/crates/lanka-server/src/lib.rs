@@ -40,6 +40,7 @@ pub mod frame_codec;
 pub mod grids;
 pub mod monitor;
 pub mod openapi;
+pub mod places_api;
 pub mod points;
 pub mod units_api;
 
@@ -1281,6 +1282,7 @@ async fn openapi_json() -> Response {
     doc.merge(units_api::UnitsDoc::openapi());
     doc.merge(civic_api::CivicDoc::openapi());
     doc.merge(docs_api::GazettesDoc::openapi());
+    doc.merge(places_api::PlacesDoc::openapi());
     let mut res = axum::Json(doc).into_response();
     res.headers_mut().insert(
         header::CACHE_CONTROL,
@@ -1338,6 +1340,7 @@ pub fn router(state: AppState) -> Router {
         .merge(units_api::routes())
         .merge(civic_api::routes())
         .merge(docs_api::routes())
+        .merge(places_api::routes())
         .fallback(fallback)
         .with_state(state)
         .layer(

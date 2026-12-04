@@ -654,7 +654,86 @@ A deputy, state or non-Cabinet minister is attached to a heading when the words 
 - Structure amendments that are `needs_review` (67 of 76) are not served, so appointments to a ministry renamed by one of them cannot match a heading (67 distinct titles); they are in `titles_to_map`. The chain of a ministry is therefore thin in 2016 to 2018 and in 2020 to 2022 until those amendments are approved.
 - A new structure can take effect days before the Cabinet is sworn in (2020-08-09, appointments 2020-08-12; 2024-09-27, appointments 2024-09-24): the holders on the structure's own date are carried over (`succession`, needs_review) or absent.
 - The state and deputy ministers of a government end with its Prime Minister; a gazette that removes one early is read, but one that was never gazetted is not known.
-- Ministry secretaries, Governors and Chief Ministers are not read.
+- Ministry secretaries and Chief Ministers are not read. Provincial Governors and Chief Secretaries are read by the place offices build (§2.5), into their own tables.
+
+### 2.5 Government linked to places (binding contract)
+
+An area profile answers two more questions: **who governs here**, and **what has the government said about this place**. Both come from the gazette archive and join to places by p-code only (`geo.units.code`, `docs.documents.place_codes`, `civic.place_tenures.pcode`); a name is resolved to a p-code once, when a row is read, and nothing joins on a name at read time.
+
+**What the archive supports (read on the local database, 2026-12-04, 39,576 gazettes).**
+
+| Question | Finding | Served |
+|---|---|---|
+| Gazettes about a place | 23,898 gazettes name a district, division or province in their title (`place_codes`, §1.5): 14,096 land title settlement, 8,660 land acquisition, 512 other, 303 regulations, 232 appointments, 95 elections | yes: by kind and by year, the newest of each kind |
+| Who issues them | 29,397 titles open with a body (`Ministry of Lands - ...`). 10,179 do not: almost all are land acquisition notices, whose title opens with `Land Acquisition -` | yes: `civic.gazette_issuers` |
+| Provincial Governors | appointed, resigned and removed by Presidential Secretariat gazettes (Article 154B): 32 gazettes, all nine provinces from 2015 on, some from 2010 | yes: `civic.place_tenures` |
+| Provincial Chief Secretaries | appointed by Presidential Secretariat gazettes (Provincial Councils Act, No. 42 of 1987, s. 31): 41 gazettes, all nine provinces | yes: `civic.place_tenures` |
+| District Secretaries (Government Agents), Divisional Secretaries | **not appointed by gazette**. The archive has 82 and 140 gazettes whose title names them, all issued *by* their offices (pilgrimage and festival regulations, land notices), none appointing a holder | no holder; the response lists them in `not_gazetted`, and their offices appear among the issuers |
+| Chief Ministers, provincial ministers | 49 gazettes, 2010 to 2019, issued by the provinces with free-form titles (many acting appointments); no provincial council has sat since 2019 | not read (future) |
+| Mayors, chairmen of local authorities | named in Election Commission and provincial Local Government gazettes (90 titles) as lists per council | not read (future; needs local-authority codes, which are not admin p-codes) |
+| Ministries with a place in their remit | the title of a ministry sometimes names a region (`... and Sabaragamuwa Development`, `Wayamba Development`, `Megapolis and Western Development`, `Northern Province development`); the Article 44 schedule does not bind the ministry to a unit | not derived: a region word in a ministry's name is not a p-code. What is served instead is where a ministry's gazettes act (`/v2/civic/portfolio-families/{family_key}/places`) |
+| Members of Parliament by electoral district | no MP or seat data in the repository (`civic.parliaments` and `civic.seats` are a later build, §2.3) | no (future, with the elections phase) |
+
+**Principles.** Evidence or nothing: every term carries the gazette that began it and the one that ended it, when there is one. What the archive does not print is not filled in: a term can have an unknown start or an unknown end, and the response says so. Public office holders only: the names are those of Governors and Chief Secretaries as the Presidential Secretariat prints them; a name is linked to a person of `civic.persons` only when exactly one matches (the reviewed registry of §2.3 is not extended by this build). The privacy rule of §1.5 holds by construction: a gazette is served here with its title, number, date and kind, never with body text or an excerpt, and the issuers are bodies, never people.
+
+**Schema** (migration `0026_civic_place_government.sql`; owner and grants through `civic.apply_grants()`):
+
+```sql
+civic.place_office_rows (doc_id text references docs.documents, notice int, seq int,   -- pk; the review ledger
+  act text check (act in ('appoint','resign','remove')),
+  office_kind text check (office_kind in ('governor','chief_secretary')),
+  name_printed text,                     -- null: the notice did not pair
+  place_printed text, pcode text,        -- 'North Western', 'LK6'
+  effective_date date, effective_printed boolean,
+  page int, quote text, layout text,     -- sentence | rows | columns | unpaired
+  person_key text references civic.persons, person_match text check (person_match in ('exact','spelling')),
+  checks jsonb, status text check (status in ('validated','needs_review','approved','rejected')), parsed_at timestamptz)
+civic.place_tenures (office_kind text, pcode text, seq int,                             -- pk; derived
+  name text, person_key text references civic.persons,
+  valid_from date,                       -- null: the start is not in the archive
+  valid_to date,                         -- null: in office, as far as the gazettes say
+  end_known boolean,                     -- false: valid_to is the day by which the term had ended
+  ended_by text check (ended_by in ('resigned','removed','replaced','unknown')),
+  evidence_doc text references docs.documents, evidence_page int, evidence_quote text,
+  end_evidence_doc text references docs.documents, end_evidence_page int, end_evidence_quote text, built_at timestamptz)
+civic.gazette_issuers (doc_id text primary key references docs.documents on delete cascade,
+  title_hash text,                       -- md5 of the English title the row was derived from
+  issuer text, issuer_key text,          -- 'Ministry of Lands', 'ministry-of-lands'; null: the title names no body
+  body_kind text check (body_kind in ('ministry','department','presidential_secretariat','elections','provincial',
+                                      'district_secretariat','divisional_secretariat','local_authority','other')),
+  portfolio_key text, family_key text,   -- the heading of the structure in force on the issue date, and its family (§2.4)
+  entity_key text, derived_at timestamptz)   -- the institution of civic.entities
+```
+
+`civic.gazette_issuers` is a table of its own and not columns of `docs.documents`, so the documents pipeline (harvest, excerpts) and this derivation never write the same row.
+
+**Place offices (`lanka civic places extract [--all | --doc DOC_ID]`, `lanka civic places build`).** Candidates are the gazettes whose title opens with the Presidential Secretariat (under its spellings) and names a Governor or a Chief Secretary. The English text is read through the read-through (`civic::discover::read_text`), and `civic::place_offices` (pure) parses it: a gazette holds notices, each from "It is hereby notified" to "By order of"; a notice about a Governor (it cites Article 154B or says Provincial Governor; never the Governor of the Central Bank) or a Chief Secretary appoints, accepts resignations or removes. The names (an honorific or a rank opens one), the provinces and the dates of a notice are read as ordered lists and paired by position, as in §2.4: a printed table pairs row by row, and one the text layer read a column at a time keeps the order. Lists of different length pair nothing: the notice becomes one `unpaired` row with `needs_review`. A row is `validated` when its province resolves to a level-1 unit, its date was printed (a date per row, or one date for the notice), the notice paired, the name has at least two words, and the date is within two years before and 60 days after the gazette; an appointment "for the period of" is `needs_review`.
+
+`build` reads the validated and approved rows in date order (ends before starts on the same day) and makes one holder per office at a time: an appointment opens a term and ends the one before it (`replaced`, no end evidence); a resignation or removal by the holder (the same person key, the same name, or a strong match of the name tokens, so `Thiyagarajah` and `Thiagarajah` are one) ends the term with its gazette; a resignation by someone the archive never saw appointed makes a term with `valid_from` null, and ends the open term of another name at an unknown day (`end_known = false`, `ended_by = 'unknown'`). A second appointment of the holder while in office changes nothing.
+
+**Issuing bodies (`lanka civic places issuers [--all]`).** `civic::issuers` (pure) reads the part of the English title before the first separator (a dash with a space on a side, a long dash, a colon) as the body, folds its spelling into `issuer_key` (`Dept.`, `&`, a missing `the`; the Land Title Settlement Department under its many spellings is one key; the Presidential Secretariat likewise), and classifies it by its words. A title that opens with what the notice does (`Land Acquisition -`, `Notice -`, `Order -`) names no body. A ministry is matched as its minister (`Ministry of Lands` as `Minister of Lands`) to the headings of the structure in force on the issue date (or the next one within 30 days), **by the exact words only** (`HeadingIndex`, no close match), and gets the heading's `portfolio_key` and its `family_key`; any other body is matched to `civic.entities` by its entity key (`X Department` also as `Department of X`). The command derives the gazettes that have no row or whose title changed; `--all` derives everything again after `lanka civic build` or `lanka civic appointments build` changed the ministries or the institutions.
+
+**The daily job.** `docs_archive` (§1.4) runs `issuers`, `extract` for the candidates of the last 60 days and `build` right after the excerpts, while the new text is still on the server; a failure is logged in the job's result (`places.error`) and does not stop the archive.
+
+**API** (`lanka-server/src/places_api.rs`; same envelope, `meta.source` and licence as the civic routes; `Cache-Control: public, max-age=300, stale-while-revalidate=86400`, a payload-hash `ETag`, `304` on a conditional request).
+
+- `GET /v2/places/{pcode}/government` for a province, district or divisional secretariat (levels 1 to 3; a malformed code is 400, an unknown unit or another level 404). The payload: `place` and `ancestors` (`pcode`, `level`, `name`, `name_si`, `name_ta`); `offices[]`, the gazetted offices of the place when it is a province, else of its province (`office_kind`, `place`, `scope` = `self` or `ancestor`, `holder`, `terms[]` newest first); a term is `name`, `person_key`, `from`, `to`, `end_known`, `ended_by`, `in_office`, `evidence` and `end_evidence` (`doc_id`, `number`, `page`, `quote`); `not_gazetted[]` (`district_secretary`, `divisional_secretary`: the offices of this place that no gazette fills); `gazettes` (`total`, `restricted`, `by_kind[]` with `label` and `restricted`, `by_year[]` with every year from the first to the last, `recent[]` with at most 3 of each kind: `doc_id`, `number`, `issued_on`, `title`, `title_si`, `title_ta`, `kind`, `restricted`; `search` = `/v2/gazettes?place=<pcode>`); `issuers` (`named`, and `items[]`, the 12 bodies with the most gazettes: `key`, `label`, `body_kind`, `count`, `last_issued`, `family_key`, `portfolio_key` with the day `at` it was in force, `entity_key`); `archive_from`. A ministry is one item over its renames (`key = family:<family_key>`, the label is the family's latest name).
+- `GET /v2/civic/portfolio-families/{family_key}/places`: the reverse. `gazettes`, `placed`, `first_year`, `last_year` and `places[]`, the districts and then the provinces the ministry's gazettes name, with `count` and `last_issued` (a gazette about a division counts for its district and province). An unknown family is 404.
+- `GET /v2/civic/persons/{key}` gains `place_offices[]`: the place offices of a person of the registry (`office_kind`, `place`, and the term fields).
+
+**Web** (`web-v2`). The area profile of a province, district or division has a section **Government here** (`features/area/GovernmentSection.tsx`): the office tiles (holder, since when, the gazette stamp; "show all terms" opens the full table with unknown starts and ends said in words), the gazettes by year (the title-only part marked) beside the counts by kind (each a link to `/gazettes?place=<pcode>&kind=`), the newest of each kind (a title opens the gazette), and the issuing bodies (a ministry links to its modal on `/government?at=&m=`, an institution to its history `?e=`). The ministry modal shows the districts its gazettes name (`sheet/MinistryPlaces.tsx`), and the person page lists a person's place offices (`features/people/PlaceOffices.tsx`), each linking to the area. While the routes are missing the page shows `src/mocks/places.ts`, marked as sample.
+
+**Results** (local database, 2026-12-04). `lanka civic places extract --all`: 74 candidate gazettes, 73 read (80 notices), 167 rows: 166 validated, 1 `needs_review` (Gazette 2356/13, a Chief Secretary appointed for a fixed period); 12 rows linked to a person. `build`: 122 terms in 18 offices (the Governor and the Chief Secretary of the nine provinces), 17 in office, 8 with no start in the archive, none with an unknown end. `issuers`: 39,576 titles, 29,397 name a body: 17,088 department, 4,549 ministry (3,039 matched to a heading of the structure in force), 2,616 other, 2,502 elections, 1,148 Presidential Secretariat, 984 provincial, 301 local authority, 129 divisional and 80 district secretariats; 18,238 matched to an institution of the civic record (most of them the Land Title Settlement Department). `GET /v2/places/{pcode}/government` answers in 20 to 90 ms on the full local database (the Western Province, the largest, 86 ms).
+
+**Known limits.**
+- The archive starts in 2010 and the appointments of January 2019 are not in it: 8 Governor terms have no start (they show as "start not in the archive", ended by the resignation that names them). One candidate has no English text (Gazette 1649/06, a Chief Secretary of 2010).
+- A Chief Secretary who retires is not gazetted: the holder shown is the latest gazetted appointment, and a term ends only at the next appointment (`replaced`). A Governor whose resignation was gazetted and who has no gazetted successor shows no holder.
+- A name is linked to a person only when the reviewed registry (§2.3) already has exactly one match (12 rows today); the other holders are names as printed, with no person page.
+- A ministry is matched to the civic record only when the title prints its full name: `Ministry of Labour` (the short form the Department of Labour's notices use) matches no heading and stays a body by name. About a third of the ministry titles are in that state; none is guessed.
+- Land acquisition notices name no issuing body in their title; they are counted among the gazettes about a place and not among the issuers.
+- Chief Ministers, provincial ministers, mayors and Members of Parliament are not linked to places yet (see the table above).
+
+**Tests.** Unit: `civic::place_offices` (sentence, numbered list, table read a column at a time, split small capitals, unpaired lists, a fixed period, notices that are not about a place office), `civic::issuers`, `civic::place_run` (terms from events). Database (`LANKA_TEST_DATABASE_URL`): `lanka-ingest/tests/pg_places.rs` (extract, idempotency, build, issuers and their re-derivation) and `places_api::a_place_answers_who_governs_it_and_what_was_said_about_it` (the three levels, counts by kind and year, the family label, 400/404/304, no body text in the response, both reverse reads).
 
 ## 3. Views (track D)
 
@@ -664,7 +743,7 @@ These views make the data understandable at a glance. They are built in web-v2 w
 2. **Gazette calendar heatmap**: documents per day since 2015. Click a day to see the list.
 3. **Document reader**: the PDF next to its text, with a language switch, revisions, and mentions highlighted, each linking to its place on the map.
 4. **Government over time**: an org chart at any date, with a time slider. A flow diagram shows departments moving between ministries across cabinets, and a portfolio timeline shows who held each portfolio.
-5. **Place profile, civic tab**: the bodies that govern this p-code, recent gazettes that mention it, and its electoral results.
+5. **Place profile, civic tab**: the bodies that govern this p-code, recent gazettes that mention it, and its electoral results. The first two are built (§2.5, the section "Government here" of the area profile).
 6. **Stories**: short, sourced explainers built from the above. Every number links to its dataset version.
 
 ## 4. Accountability (track E, after C)

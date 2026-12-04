@@ -274,6 +274,9 @@ pub struct PersonDetail {
     pub first_gazetted: Option<NaiveDate>,
     /// Election results by person arrive with the elections phase.
     pub elections: Vec<serde_json::Value>,
+    /// The offices of a place this person held (Provincial Governor, Chief
+    /// Secretary), from the Presidential Secretariat gazettes (13 §2.5).
+    pub place_offices: Vec<crate::civic_places::PersonPlaceOffice>,
 }
 
 // ───────────────────────────── queries ──────────────────────────────────────
@@ -613,6 +616,11 @@ pub async fn person(pool: &PgPool, key: &str) -> CoreResult<PersonDetail> {
         .iter()
         .filter_map(|t| t.evidence.as_ref().map(|_| t.from))
         .min();
+    // tolerant like the ministers above: the person is served even when the
+    // place tables are not there yet
+    let place_offices = crate::civic_places::person_places(pool, &person_key)
+        .await
+        .unwrap_or_default();
     Ok(PersonDetail {
         initials: initials(&name),
         wikidata_url: qid
@@ -628,6 +636,7 @@ pub async fn person(pool: &PgPool, key: &str) -> CoreResult<PersonDetail> {
         current,
         first_gazetted,
         elections: Vec::new(),
+        place_offices,
     })
 }
 
