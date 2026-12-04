@@ -198,6 +198,15 @@ const gazettes: Namespace<'gazettes'> = {
     official: 'அதிகாரபூர்வ பதிப்பு, documents.gov.lk இல்',
     usedOnGovernment: 'அரசு பக்கத்தில் பயன்படுத்தப்பட்டது',
     report: 'தவறைத் தெரிவிக்க',
+    integrity: 'சரிபார்ப்புத் தொகைகள்',
+    integrityNote: 'ஒவ்வொரு PDF இன் SHA-256. நீங்கள் பதிவிறக்கிய கோப்பு அதுவே என்பதைச் சரிபார்க்க இதை ஒப்பிடுங்கள்.',
+    sha256: 'SHA-256',
+    shaShown: '{{head}}…{{tail}}',
+    shaCopy: '{{language}} PDF இன் SHA-256 ஐ நகலெடுக்க',
+    shaCopied: 'SHA-256 நகலெடுக்கப்பட்டது',
+    shaNone: 'இன்னும் கணக்கிடப்படவில்லை',
+    excerpt: 'உரையின் தொடக்கம்',
+    excerptNote: 'எளிய உரையாக முதல் 1,500 எழுத்துகள் அளவில். அதிகாரபூர்வ பிரதி PDF ஆகும்.',
   },
 }
 

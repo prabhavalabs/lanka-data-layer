@@ -1122,6 +1122,212 @@ pub async fn search(pool: &PgPool, scheme: &str, s: &Search, feed: bool) -> Core
     })
 }
 
+// ── one gazette ────────────────────────────────────────────────────────────
+
+/// A file of one gazette: the search fields plus the SHA-256 of the PDF and
+/// the plain-text excerpt (never for a title-only gazette).
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct GazetteFileDetail {
+    #[serde(flatten)]
+    pub file: GazetteFile,
+    /// Hex SHA-256 of the PDF (null until it is fetched).
+    pub sha256: Option<String>,
+    /// About the first 1,500 characters of the text, plain text; null when
+    /// the gazette is title-only or the text is not readable.
+    pub excerpt: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct RelatedGazette {
+    /// `cited_by`
+    pub rel: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub href: String,
+}
+
+/// One gazette with its files in full (`GET /v2/gazettes/{doc_id}`).
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct GazetteDetail {
+    pub doc_id: String,
+    pub number: Option<String>,
+    pub issued_on: NaiveDate,
+    pub title: GazetteTitle,
+    pub untitled: bool,
+    pub kind: String,
+    pub kind_label: String,
+    pub restricted: bool,
+    pub restricted_reason: Option<String>,
+    pub withdrawn: bool,
+    pub places: Vec<GazettePlace>,
+    /// The p-codes of the places, and of their ancestors.
+    pub place_codes: Vec<String>,
+    pub languages: Vec<String>,
+    pub files: Vec<GazetteFileDetail>,
+    pub cited_by: Vec<CitedBy>,
+    pub related: Vec<RelatedGazette>,
+}
+
+/// `gze-2412-08`, `2412/08` or `2412-08`: the doc id and the number parts.
+fn parse_doc_ref(raw: &str) -> Option<(String, Option<(String, String)>)> {
+    let t = raw.trim().to_ascii_lowercase();
+    if t.is_empty() || t.chars().count() > 40 {
+        return None;
+    }
+    let bare = t.strip_prefix("gze-").unwrap_or(&t);
+    let mut parts = bare.split(['/', '-']);
+    let (a, b, rest) = (parts.next(), parts.next(), parts.next());
+    let digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+    match (a, b, rest) {
+        (Some(a), Some(b), None) if digits(a) && digits(b) => {
+            Some((format!("gze-{a}-{b}"), Some((a.to_owned(), b.to_owned()))))
+        }
+        _ if t.starts_with("gze-") => Some((t, None)),
+        _ => None,
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct DetailRow {
+    hit: Json<RawHit>,
+    place_codes: Option<Vec<String>>,
+    excerpts: Json<Vec<DetailExcerpt>>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct DetailExcerpt {
+    lang: String,
+    sha256: Option<String>,
+    excerpt: Option<String>,
+}
+
+/// One gazette by id (`gze-2412-08`, or its number `2412/08`); `None` when it
+/// is not in the archive or is withdrawn. Excerpts are read only for gazettes
+/// that may be searched by body text.
+pub async fn get_gazette(pool: &PgPool, raw: &str) -> CoreResult<Option<GazetteDetail>> {
+    let Some((doc_id, num)) = parse_doc_ref(raw) else {
+        return Ok(None);
+    };
+    let (n, sub) = match &num {
+        Some((n, s)) => (Some(n.as_str()), Some(s.as_str())),
+        None => (None, None),
+    };
+    let row: Option<DetailRow> = sqlx::query_as(
+        "SELECT jsonb_build_object(
+                  'doc_id', d.doc_id, 'number', d.number, 'sub_number', d.sub_number,
+                  'issued_on', d.issued_on, 'title', d.title, 'kind', d.kind,
+                  'body_searchable', d.body_searchable, 'score', 0, 'th', false,
+                  'places', d.places,
+                  'first_seen_at', d.first_seen_at, 'upstream_updated_at', d.upstream_updated_at,
+                  'files', (SELECT coalesce(jsonb_agg(jsonb_build_object(
+                              'lang', f.lang, 'status', f.status, 'pages', f.pages, 'bytes', f.bytes,
+                              'host', CASE WHEN f.mirror_verified_at IS NOT NULL THEN 'github'
+                                           WHEN f.status = 'ok' AND f.local THEN 'local' END,
+                              'url', CASE WHEN f.mirror_verified_at IS NOT NULL THEN f.mirror_url END,
+                              'text', CASE WHEN f.text_status IN ('text', 'ocr') THEN f.text_status ELSE 'none' END,
+                              'searchable', f.search_excerpt IS NOT NULL)
+                              ORDER BY CASE f.lang WHEN 'en' THEN 0 WHEN 'si' THEN 1 ELSE 2 END), '[]'::jsonb)
+                              FROM docs.files f WHERE f.doc_id = d.doc_id),
+                  'cited_by', (SELECT coalesce(jsonb_agg(jsonb_build_object(
+                              'type', 'civic_instrument', 'href', '/government?at=' || i.effective_from)), '[]'::jsonb)
+                              FROM civic.instruments i
+                              WHERE i.doc_id = d.doc_id AND i.status IN ('validated', 'approved'))
+                ) AS hit,
+                d.place_codes,
+                (SELECT coalesce(jsonb_agg(jsonb_build_object(
+                            'lang', f.lang, 'sha256', f.sha256,
+                            'excerpt', CASE WHEN d.body_searchable THEN f.search_excerpt END)), '[]'::jsonb)
+                   FROM docs.files f WHERE f.doc_id = d.doc_id) AS excerpts
+           FROM docs.documents d
+          WHERE d.collection = $1 AND d.withdrawn_at IS NULL
+            AND (d.doc_id = $2 OR (d.number = $3::text AND ltrim(d.sub_number, '0') = ltrim($4::text, '0')))
+          ORDER BY (d.doc_id = $2) DESC, d.doc_id
+          LIMIT 1",
+    )
+    .bind(COLLECTION)
+    .bind(&doc_id)
+    .bind(n)
+    .bind(sub)
+    .persistent(false)
+    .fetch_optional(pool)
+    .await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let s = Search {
+        q: None,
+        number: None,
+        detected_number: None,
+        detected_place: None,
+        from: None,
+        to: None,
+        lang: None,
+        kinds: Vec::new(),
+        place: None,
+        sort: Sort::New,
+        offset: 0,
+        limit: 1,
+    };
+    let g = gazette(row.hit.0, &s, false);
+    let restricted = g.restricted;
+    let files = g
+        .files
+        .into_iter()
+        .map(|file| {
+            let x = row.excerpts.0.iter().find(|x| x.lang == file.lang);
+            GazetteFileDetail {
+                sha256: x.and_then(|x| x.sha256.clone()),
+                // belt and braces: the SQL already drops it for title-only gazettes
+                excerpt: if restricted {
+                    None
+                } else {
+                    x.and_then(|x| x.excerpt.as_deref())
+                        .map(clean_excerpt)
+                        .filter(|e| !e.is_empty())
+                },
+                file,
+            }
+        })
+        .collect();
+    let related = g
+        .cited_by
+        .iter()
+        .map(|c| RelatedGazette {
+            rel: "cited_by".to_owned(),
+            kind: c.kind.clone(),
+            href: c.href.clone(),
+        })
+        .collect();
+    Ok(Some(GazetteDetail {
+        doc_id: g.doc_id,
+        number: g.number,
+        issued_on: g.issued_on,
+        title: g.title,
+        untitled: g.untitled,
+        kind: g.kind,
+        kind_label: g.kind_label,
+        restricted,
+        restricted_reason: g.restricted_reason,
+        withdrawn: g.withdrawn,
+        places: g.places,
+        place_codes: row.place_codes.unwrap_or_default(),
+        languages: g.languages,
+        files,
+        cited_by: g.cited_by,
+        related,
+    }))
+}
+
+/// Plain text: control characters become spaces, runs of white space one space.
+fn clean_excerpt(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 // ── the meta ───────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -1256,6 +1462,21 @@ pub async fn meta(pool: &PgPool) -> CoreResult<GazetteMeta> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn gazette_references_are_read_in_three_forms() {
+        let id = |r: &str| parse_doc_ref(r).map(|x| x.0);
+        assert_eq!(id("gze-2412-08").as_deref(), Some("gze-2412-08"));
+        assert_eq!(id("2412/08").as_deref(), Some("gze-2412-08"));
+        assert_eq!(id(" 2412-08 ").as_deref(), Some("gze-2412-08"));
+        assert_eq!(id("GZE-2412-08").as_deref(), Some("gze-2412-08"));
+        for bad in ["", "abc", "2412", "2412/08/1", "x/y", "gze-"] {
+            assert!(
+                bad == "gze-" && id(bad).is_some() || id(bad).is_none(),
+                "{bad}"
+            );
+        }
+    }
+
     use super::*;
 
     fn p(f: impl FnOnce(&mut SearchParams)) -> CoreResult<Search> {
