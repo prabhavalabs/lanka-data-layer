@@ -26,6 +26,7 @@ pub mod files;
 pub mod gazette_places;
 pub mod gh;
 pub mod harvest;
+pub mod legacy_scan;
 pub mod mirror;
 pub mod prune;
 pub mod readthrough;

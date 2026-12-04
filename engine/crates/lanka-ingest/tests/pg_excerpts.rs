@@ -199,7 +199,7 @@ async fn run(url: String) {
     assert_eq!(kind("gze-4-01").await, ("other".to_owned(), true));
 
     // excerpts: cleaned, without the gazette heading; none for the private kinds,
-    // none for a Sinhala file in a legacy font encoding, one for Unicode Tamil
+    // a Sinhala file in a legacy font is converted, and so is Unicode Tamil
     let ex = |id: &'static str, lang: &'static str| {
         let pool = pool.clone();
         async move {
@@ -223,9 +223,23 @@ async fn run(url: String) {
     assert!(done.is_some());
     let (e, done) = ex("gze-1-01", "si").await;
     assert!(
-        e.is_none() && done.is_some(),
-        "legacy font text has no excerpt but is done"
+        e.as_deref()
+            .is_some_and(|e| e.starts_with("ශ්\u{200d}රී ලංකා ප්\u{200d}රජාතාන්ත්\u{200d}රික"))
+            && done.is_some(),
+        "legacy font text is converted to Unicode for the excerpt: {e:?}"
     );
+    // … and the body index holds the converted words, not the glyph codes
+    assert_eq!(
+        scalar(
+            &pool,
+            "SELECT count(*) FROM docs.search WHERE doc_id = 'gze-1-01' AND lang = 'si'
+                AND tsv @@ plainto_tsquery('simple', 'ජනරජයේ')"
+        )
+        .await,
+        1
+    );
+    assert_eq!(rep.files_converted, 1);
+    assert_eq!(rep.index_rewritten, 1);
     assert!(ex("gze-1-01", "ta").await.0.is_some());
     for id in ["gze-2-01", "gze-3-01"] {
         let (e, done) = ex(id, "en").await;
@@ -365,4 +379,100 @@ async fn run(url: String) {
         1
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn legacy_text_of_private_kinds_and_unverifiable_gazettes_is_not_made_searchable() {
+    with_database("excerpts_legacy", run_legacy).await;
+}
+
+async fn run_legacy(url: String) {
+    let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+    db::migrate(&pool).await.expect("migrate");
+    let dir = std::env::temp_dir().join(format!("lanka_excerpts_legacy_{}", std::process::id()));
+    let store = FsStore::new(&dir);
+    let rules = KindRules::from_yaml(RULES).expect("rules");
+    let fm = "Y%S ,xld m%cd;dka;%sl iudcjd§ ckrcfha .eiÜ m;%h wxl 2062$50";
+
+    // a private kind: its Sinhala text is in the legacy font and must never reach the index
+    doc(
+        &pool,
+        "gze-1-01",
+        "1",
+        "Land Acquisition - Mirissa, Matara District",
+    )
+    .await;
+    file(&pool, &store, "gze-1-01", "si", fm).await;
+    // a vague title and no English text: nothing can confirm it is not a land notice
+    doc(&pool, "gze-2-01", "2", "Notice").await;
+    file(&pool, &store, "gze-2-01", "si", fm).await;
+    // the same vague title with an English text that clears it
+    doc(&pool, "gze-3-01", "3", "Notice").await;
+    file(
+        &pool,
+        &store,
+        "gze-3-01",
+        "en",
+        "NOTICE of the annual sports meet of the Ministry of Education",
+    )
+    .await;
+    file(&pool, &store, "gze-3-01", "si", fm).await;
+
+    let rep = excerpts::run(
+        &pool,
+        &store,
+        &rules,
+        COLLECTION,
+        &Options {
+            all: true,
+            ..Options::default()
+        },
+    )
+    .await
+    .expect("run");
+    assert_eq!(rep.failed, 0, "{rep:?}");
+    assert_eq!(rep.withheld_unverified, 1, "{rep:?}");
+    assert_eq!(rep.files_converted, 1, "{rep:?}");
+
+    let excerpt = |id: &'static str, lang: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, Option<String>>(
+                "SELECT search_excerpt FROM docs.files WHERE doc_id = $1 AND lang = $2",
+            )
+            .bind(id)
+            .bind(lang)
+            .fetch_one(&pool)
+            .await
+            .expect("excerpt")
+        }
+    };
+    assert_eq!(excerpt("gze-1-01", "si").await, None);
+    assert_eq!(excerpt("gze-2-01", "si").await, None);
+    assert!(excerpt("gze-3-01", "si").await.is_some());
+    // the private kind has no index row at all; the unverified gazette keeps its old row untouched
+    assert_eq!(
+        scalar(
+            &pool,
+            "SELECT count(*) FROM docs.search WHERE doc_id = 'gze-1-01'"
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        scalar(
+            &pool,
+            "SELECT count(*) FROM docs.search WHERE doc_id = 'gze-2-01' AND tsv @@ plainto_tsquery('simple', 'ජනරජයේ')"
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        scalar(
+            &pool,
+            "SELECT count(*) FROM docs.search WHERE doc_id = 'gze-3-01' AND lang = 'si' AND tsv @@ plainto_tsquery('simple', 'ජනරජයේ')"
+        )
+        .await,
+        1
+    );
 }
