@@ -433,7 +433,11 @@ pub async fn index_text(
     let mut truncated = false;
     for _ in 0..8 {
         let res = sqlx::query(
-            "INSERT INTO docs.search (doc_id, lang, tsv) VALUES ($1, $2, to_tsvector('simple', $3))
+            // never for a gazette of a title-only kind (13 §1.5): its body text is not indexed at all
+            "INSERT INTO docs.search (doc_id, lang, tsv)
+             SELECT $1::text, $2::text, to_tsvector('simple', $3)
+              WHERE NOT EXISTS (SELECT 1 FROM docs.documents d
+                                 WHERE d.doc_id = $1 AND d.kind IS NOT NULL AND NOT d.body_searchable)
              ON CONFLICT (doc_id, lang) DO UPDATE SET tsv = EXCLUDED.tsv",
         )
         .bind(doc_id)

@@ -1,0 +1,1424 @@
+//! Gazette search (13 §1.5): one query over the archived gazettes, shared by
+//! `GET /v2/gazettes`, the Atom/RSS feeds and the CLI.
+//!
+//! **Privacy rule.** Gazettes of the categories that carry private personal
+//! data (land acquisition, land title settlement, designation lists) are
+//! found by title, number, date and place only, never by body text. Their
+//! body text is not in the search index at all (`lanka docs excerpts` removes
+//! the rows), and the query is a second lock: body text is matched only where
+//! `docs.documents.body_searchable` is true, a column the database refuses to
+//! set for those kinds (migration 0024). A gazette that is not classified yet
+//! is title-only. Serving never reads a text blob: snippets come from
+//! `docs.files.search_excerpt`, and a restricted gazette has no snippet.
+//!
+//! **Matching.** `q` (`websearch_to_tsquery`, `simple` config: Sinhala and
+//! Tamil have no stemmer) must be satisfied by the title alone or, for
+//! body-searchable gazettes, by the full text of one language. `place` (a
+//! p-code or a name) matches the districts and divisions a title names
+//! (`place_codes`, ancestors included) and the si/ta/en names of the unit in
+//! titles and excerpts. **Ranking** (`sort=best`): title hit, excerpt hit,
+//! `ts_rank` of both and a recency term (a gazette loses about two thirds of
+//! that term in 3 years). Sinhala and Tamil gazette text is mostly in legacy
+//! font encodings, not Unicode, so it is not searchable yet: see
+//! [`GazetteMeta::text_coverage`].
+
+use chrono::NaiveDate;
+use serde::{Deserialize, Serialize};
+use sqlx::PgPool;
+use sqlx::types::Json;
+use utoipa::{IntoParams, ToSchema};
+
+use crate::error::{CoreError, CoreResult};
+
+/// The gazette kinds, in the order of `registry/docs/kinds.yaml`.
+pub const KINDS: &[&str] = &[
+    "land_acquisition",
+    "land_title_settlement",
+    "designation_lists",
+    "elections",
+    "appointments",
+    "regulations",
+    "other",
+];
+
+/// Whether gazettes of this kind may be searched by body text. The kinds with
+/// private personal data are title, number, date and place only.
+#[must_use]
+pub fn is_body_searchable(kind: &str) -> bool {
+    !matches!(
+        kind,
+        "land_acquisition" | "land_title_settlement" | "designation_lists"
+    )
+}
+
+/// English label of a kind.
+#[must_use]
+pub fn kind_label(kind: &str) -> &'static str {
+    match kind {
+        "land_acquisition" => "Land acquisition",
+        "land_title_settlement" => "Land title settlement",
+        "designation_lists" => "Designation and proscription lists",
+        "elections" => "Elections",
+        "appointments" => "Appointments and ministerial functions",
+        "regulations" => "Regulations, rules and orders",
+        _ => "Other notices",
+    }
+}
+
+pub const COLLECTION: &str = "lk-gazette-extraordinary";
+pub const MAX_Q_CHARS: usize = 200;
+pub const MAX_Q_WORDS: usize = 12;
+pub const MAX_PLACE_CHARS: usize = 80;
+pub const MAX_LIMIT: i64 = 50;
+pub const DEFAULT_LIMIT: i64 = 20;
+/// `offset + limit` may not pass this (deep paging is a scrape, not a search).
+pub const MAX_WINDOW: i64 = 5000;
+/// Items of a feed.
+pub const FEED_ITEMS: i64 = 50;
+/// Names a place expands to, at most.
+const MAX_PLACE_TERMS: usize = 40;
+
+/// Parameters of a search, as received, validated by [`validate`].
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct SearchParams {
+    /// Words to find (`websearch` syntax: quotes for a phrase, `-` to exclude).
+    /// In the title, or in the body of a gazette that is not title-only. At
+    /// most 200 characters and 12 words. A bare `2412/08` is a number search.
+    pub q: Option<String>,
+    /// A gazette number: `2412/08`, `gze-2412-08`, `2412`, or a part (`241`).
+    #[serde(alias = "number")]
+    pub no: Option<String>,
+    /// Issued on or after this date (YYYY-MM-DD).
+    pub from: Option<String>,
+    /// Issued on or before this date (YYYY-MM-DD).
+    pub to: Option<String>,
+    /// Comma list of kinds: `land_acquisition`, `land_title_settlement`,
+    /// `designation_lists`, `elections`, `appointments`, `regulations`, `other`.
+    pub kind: Option<String>,
+    /// A p-code (`LK21`) or a place name in English, Sinhala or Tamil.
+    pub place: Option<String>,
+    /// Language of the text to search: `en`, `si` or `ta`.
+    #[serde(rename = "in", alias = "lang")]
+    pub lang: Option<String>,
+    /// `new`, `old` or `best` (default `best` with `q`, else `new`).
+    pub sort: Option<String>,
+    /// From `next_cursor` of the previous page.
+    pub cursor: Option<String>,
+    /// 1 to 50 (default 20).
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sort {
+    New,
+    Old,
+    Best,
+}
+
+/// A validated search.
+#[derive(Debug, Clone)]
+pub struct Search {
+    pub q: Option<String>,
+    number: Option<NumberFilter>,
+    /// The number search a bare `2412/08` in `q` turned into.
+    pub detected_number: Option<String>,
+    /// The place search a bare p-code (`LK21`) in `q` turned into.
+    pub detected_place: Option<String>,
+    pub from: Option<NaiveDate>,
+    pub to: Option<NaiveDate>,
+    pub lang: Option<&'static str>,
+    pub kinds: Vec<&'static str>,
+    pub place: Option<String>,
+    pub sort: Sort,
+    pub offset: i64,
+    pub limit: i64,
+}
+
+#[derive(Debug, Clone)]
+struct NumberFilter {
+    /// exact gazette number
+    exact: Option<String>,
+    sub: Option<String>,
+    /// `LIKE` pattern for a partial number
+    like: Option<String>,
+}
+
+fn bad<T>(msg: impl Into<String>) -> CoreResult<T> {
+    Err(CoreError::bad_request(msg.into()))
+}
+
+fn clean_opt(v: Option<&str>) -> Option<String> {
+    v.map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|s| !s.is_empty())
+}
+
+fn date(name: &str, v: Option<&str>) -> CoreResult<Option<NaiveDate>> {
+    match v.map(str::trim).filter(|s| !s.is_empty()) {
+        None => Ok(None),
+        Some(s) => NaiveDate::parse_from_str(s, "%Y-%m-%d")
+            .map(Some)
+            .or_else(|_| bad(format!("{name}: expected a date as YYYY-MM-DD, got {s:?}"))),
+    }
+}
+
+/// `2412/08`, `2412-08`, `gze-2412-08`, `2412`, `241`: a gazette number.
+fn parse_number(raw: &str) -> Option<NumberFilter> {
+    let s = raw.trim().to_ascii_lowercase();
+    let s = s.strip_prefix("gze-").unwrap_or(&s).trim();
+    let (num, sub) = match s.split_once(['/', '-']) {
+        Some((n, sub)) => (n.trim(), Some(sub.trim())),
+        None => (s, None),
+    };
+    let digits = |x: &str, max: usize| {
+        !x.is_empty() && x.len() <= max && x.bytes().all(|b| b.is_ascii_digit())
+    };
+    if !digits(num, 5) {
+        return None;
+    }
+    let sub = match sub {
+        Some(x) if digits(x, 3) => Some(x.to_owned()),
+        Some(_) => return None,
+        None => None,
+    };
+    Some(if num.len() >= 4 || sub.is_some() {
+        NumberFilter {
+            exact: Some(num.to_owned()),
+            sub,
+            like: None,
+        }
+    } else {
+        NumberFilter {
+            exact: None,
+            sub: None,
+            like: Some(format!("%{num}%")),
+        }
+    })
+}
+
+/// Checks every parameter. A `q` that is a bare gazette number with a sub
+/// number (`2412/08`) is a number search.
+pub fn validate(p: &SearchParams) -> CoreResult<Search> {
+    let mut q = clean_opt(p.q.as_deref());
+    if let Some(s) = &q {
+        if s.chars().count() > MAX_Q_CHARS {
+            return bad(format!("q is over {MAX_Q_CHARS} characters"));
+        }
+        if s.split_whitespace().count() > MAX_Q_WORDS {
+            return bad(format!("q has more than {MAX_Q_WORDS} words"));
+        }
+    }
+    let mut number = match clean_opt(p.no.as_deref()) {
+        None => None,
+        Some(n) => {
+            if n.chars().count() > 20 {
+                return bad("no is over 20 characters");
+            }
+            match parse_number(&n) {
+                Some(f) => Some(f),
+                None => {
+                    return bad(format!(
+                        "no: expected a gazette number such as 2412/08 or 2412, got {n:?}"
+                    ));
+                }
+            }
+        }
+    };
+    let mut detected_number = None;
+    if number.is_none()
+        && let Some(s) = &q
+        && s.contains(['/', '-'])
+        && let Some(f) = parse_number(s)
+        && f.exact.is_some()
+    {
+        detected_number = Some(s.clone());
+        number = Some(f);
+        q = None;
+    }
+    let from = date("from", p.from.as_deref())?;
+    let to = date("to", p.to.as_deref())?;
+    if let (Some(f), Some(t)) = (from, to)
+        && f > t
+    {
+        return bad("from is after to");
+    }
+    let lang = match clean_opt(p.lang.as_deref()).as_deref() {
+        None => None,
+        Some("en") => Some("en"),
+        Some("si") => Some("si"),
+        Some("ta") => Some("ta"),
+        Some(o) => return bad(format!("in: expected en, si or ta, got {o:?}")),
+    };
+    let mut kinds: Vec<&'static str> = Vec::new();
+    for k in clean_opt(p.kind.as_deref())
+        .iter()
+        .flat_map(|s| s.split(','))
+    {
+        let k = k.trim();
+        if k.is_empty() {
+            continue;
+        }
+        match KINDS.iter().find(|x| **x == k) {
+            Some(x) => {
+                if !kinds.contains(x) {
+                    kinds.push(x);
+                }
+            }
+            None => {
+                return bad(format!(
+                    "kind: expected a comma list of {}, got {k:?}",
+                    KINDS.join(", ")
+                ));
+            }
+        }
+    }
+    let mut place = clean_opt(p.place.as_deref());
+    let mut detected_place = None;
+    // a bare p-code in the words is a place search
+    if place.is_none()
+        && let Some(s) = &q
+        && is_pcode(s)
+    {
+        detected_place = Some(s.to_ascii_uppercase());
+        place.clone_from(&detected_place);
+        q = None;
+    }
+    if place
+        .as_deref()
+        .is_some_and(|s| s.chars().count() > MAX_PLACE_CHARS)
+    {
+        return bad(format!("place is over {MAX_PLACE_CHARS} characters"));
+    }
+    let sort = match clean_opt(p.sort.as_deref()).as_deref() {
+        None => {
+            if q.is_some() {
+                Sort::Best
+            } else {
+                Sort::New
+            }
+        }
+        Some("new") => Sort::New,
+        Some("old") => Sort::Old,
+        Some("best") => Sort::Best,
+        Some(o) => return bad(format!("sort: expected new, old or best, got {o:?}")),
+    };
+    let limit = p.limit.unwrap_or(DEFAULT_LIMIT);
+    if !(1..=MAX_LIMIT).contains(&limit) {
+        return bad(format!("limit {limit}: expected 1–{MAX_LIMIT}"));
+    }
+    let offset = match clean_opt(p.cursor.as_deref()) {
+        None => 0,
+        Some(c) => c
+            .strip_prefix('c')
+            .and_then(|n| n.parse::<i64>().ok())
+            .filter(|n| *n >= 0 && n.saturating_add(limit) <= MAX_WINDOW)
+            .map_or_else(
+                || {
+                    bad(format!(
+                        "cursor: not a cursor of this API (or past the first {MAX_WINDOW} results)"
+                    ))
+                },
+                Ok,
+            )?,
+    };
+    Ok(Search {
+        q,
+        number,
+        detected_number,
+        detected_place,
+        from,
+        to,
+        lang,
+        kinds,
+        place,
+        sort,
+        offset,
+        limit,
+    })
+}
+
+// ── place expansion ────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct PlaceUnit {
+    pub pcode: String,
+    pub level: i16,
+    pub name_en: String,
+    pub name_si: Option<String>,
+    pub name_ta: Option<String>,
+}
+
+/// What `place` was expanded to.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct PlaceExpansion {
+    /// The text as given.
+    pub input: String,
+    /// The administrative units it stands for (empty: matched as plain text).
+    pub units: Vec<PlaceUnit>,
+    /// The names searched for in titles and excerpts (si, ta and en).
+    pub terms: Vec<String>,
+}
+
+#[derive(sqlx::FromRow)]
+struct UnitRow {
+    code: String,
+    level: i16,
+    name_en: String,
+    name_si: Option<String>,
+    name_ta: Option<String>,
+}
+
+/// The generic last word of a unit name (`district`, `province` and their
+/// Sinhala and Tamil words). The source cuts names at a fixed length, so the
+/// Sinhala and Tamil words come truncated (`දිස්ත්‍රික`, `மாவட்ட`): they are
+/// recognised by their first letters.
+fn is_generic_word(w: &str) -> bool {
+    let l = w.to_lowercase();
+    matches!(l.as_str(), "district" | "province" | "පළාත")
+        || l.starts_with("දිස්")
+        || l.starts_with("மாவட்")
+        || l.starts_with("மாகாண")
+}
+
+/// A unit name without its generic last word (`Kandy District` → `Kandy`).
+fn core_name(name: &str) -> String {
+    let n = name.trim();
+    if let Some((head, last)) = n.rsplit_once(' ')
+        && is_generic_word(last)
+    {
+        return head.trim().to_owned();
+    }
+    n.to_owned()
+}
+
+fn is_pcode(s: &str) -> bool {
+    let u = s.trim().to_ascii_uppercase();
+    u.len() >= 3
+        && u.len() <= 12
+        && u.starts_with("LK")
+        && u[2..].bytes().all(|b| b.is_ascii_digit())
+}
+
+fn push_names(terms: &mut Vec<String>, u: &UnitRow) {
+    for n in [Some(&u.name_en), u.name_si.as_ref(), u.name_ta.as_ref()]
+        .into_iter()
+        .flatten()
+    {
+        let c = core_name(n);
+        if c.chars().count() >= 3 && !terms.iter().any(|t| t.eq_ignore_ascii_case(&c)) {
+            terms.push(c);
+        }
+    }
+}
+
+fn unit_ref(u: &UnitRow) -> PlaceUnit {
+    PlaceUnit {
+        pcode: u.code.clone(),
+        level: u.level,
+        name_en: u.name_en.clone(),
+        name_si: u.name_si.clone(),
+        name_ta: u.name_ta.clone(),
+    }
+}
+
+/// Expands a p-code or a place name (every unit of that name, in any
+/// language) into the units it stands for and their names in the three
+/// languages.
+pub async fn expand_place(pool: &PgPool, scheme: &str, input: &str) -> CoreResult<PlaceExpansion> {
+    let mut terms: Vec<String> = Vec::new();
+    let mut units = Vec::new();
+    if is_pcode(input) {
+        let code = input.trim().to_ascii_uppercase();
+        let u: Option<UnitRow> = sqlx::query_as(
+            "SELECT code, level, name_en, name_si, name_ta FROM geo.units
+              WHERE scheme_id = $1 AND code = $2 AND level BETWEEN 1 AND 4",
+        )
+        .bind(scheme)
+        .bind(&code)
+        .persistent(false)
+        .fetch_optional(pool)
+        .await?;
+        let Some(u) = u else {
+            return Err(CoreError::not_found(format!(
+                "no admin unit {code:?} (levels 1 to 4)"
+            )));
+        };
+        push_names(&mut terms, &u);
+        units.push(unit_ref(&u));
+    } else {
+        let raw = input.trim();
+        let lower = raw.to_lowercase();
+        let en: Vec<String> = vec![
+            lower.clone(),
+            format!("{lower} district"),
+            format!("{lower} province"),
+        ];
+        let found: Vec<UnitRow> = sqlx::query_as(
+            "SELECT code, level, name_en, name_si, name_ta FROM geo.units
+              WHERE scheme_id = $1 AND level BETWEEN 1 AND 4
+                AND (lower(name_en) = ANY($2)
+                     OR regexp_replace(name_si, '\\s+(දිස්\\S*|පළාත)$', '') = $3
+                     OR regexp_replace(name_ta, '\\s+(மாவட்\\S*|மாகாண\\S*)$', '') = $3)
+              ORDER BY level, code LIMIT 40",
+        )
+        .bind(scheme)
+        .bind(&en)
+        .bind(raw)
+        .persistent(false)
+        .fetch_all(pool)
+        .await?;
+        terms.push(raw.to_owned());
+        for u in &found {
+            push_names(&mut terms, u);
+            units.push(unit_ref(u));
+        }
+    }
+    terms.truncate(MAX_PLACE_TERMS);
+    Ok(PlaceExpansion {
+        input: input.to_owned(),
+        units,
+        terms,
+    })
+}
+
+// ── the search ─────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct GazetteFile {
+    pub lang: String,
+    /// `ok`, `pending`, `missing`, `corrupt` or `failed`.
+    pub status: String,
+    pub pages: Option<i32>,
+    pub bytes: Option<i64>,
+    /// Where the PDF is: `github` (verified, stable URL in `url`), `local`
+    /// (served by this API) or null (not archived).
+    pub host: Option<String>,
+    /// The stable GitHub URL of the PDF, once GitHub verified it (13 §1.4).
+    pub url: Option<String>,
+    /// How the text was read: `text`, `ocr` or `none`.
+    pub text: String,
+    /// The text of this file is searchable (a readable excerpt exists and the
+    /// gazette is not title-only).
+    pub searchable: bool,
+    /// `/v2/documents/{doc_id}/{lang}.pdf` (always works for an `ok` file; redirects to GitHub).
+    #[serde(default)]
+    pub href: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct GazettePlace {
+    pub pcode: String,
+    /// `adm1` province, `adm2` district, `adm3` divisional secretariat.
+    pub level: String,
+    pub name: String,
+    pub name_si: Option<String>,
+    pub name_ta: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CitedBy {
+    /// `civic_instrument`
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub href: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct RawHit {
+    doc_id: String,
+    number: Option<String>,
+    sub_number: Option<String>,
+    issued_on: NaiveDate,
+    title: serde_json::Value,
+    kind: Option<String>,
+    body_searchable: bool,
+    score: f64,
+    th: bool,
+    snippet: Option<String>,
+    snippet_lang: Option<String>,
+    title_headline: Option<String>,
+    places: Option<Vec<GazettePlace>>,
+    files: Vec<GazetteFile>,
+    cited_by: Vec<CitedBy>,
+    first_seen_at: chrono::DateTime<chrono::Utc>,
+    upstream_updated_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct Segment {
+    pub t: String,
+    pub hit: bool,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct Snippet {
+    /// Language of the text the segments come from.
+    pub lang: String,
+    /// `excerpt` (the start of the gazette's text) or `title`.
+    pub source: String,
+    /// The first page of the PDF, where the excerpt comes from.
+    pub page: Option<i32>,
+    /// Plain text, never markup: the words the query matched have `hit: true`.
+    pub segments: Vec<Segment>,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct GazetteTitle {
+    pub en: Option<String>,
+    /// null when the publisher gave no Sinhala title (it repeats the English one).
+    pub si: Option<String>,
+    pub ta: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct Gazette {
+    pub doc_id: String,
+    /// `2412/08`
+    pub number: Option<String>,
+    pub issued_on: NaiveDate,
+    pub title: GazetteTitle,
+    /// The title is only the gazette number (or empty).
+    pub untitled: bool,
+    pub kind: String,
+    pub kind_label: String,
+    /// true: found by title, number, date and place only (13 §1.5); no snippet.
+    pub restricted: bool,
+    /// Why: `private_data` (the kind carries personal data) or `unclassified` (not classified yet).
+    pub restricted_reason: Option<String>,
+    pub withdrawn: bool,
+    /// Districts and divisions the title names (names only).
+    pub places: Vec<GazettePlace>,
+    /// Languages with an archived PDF, in file order.
+    pub languages: Vec<String>,
+    pub files: Vec<GazetteFile>,
+    /// `body`, `title`, `number`, `place` or null.
+    pub matched_in: Option<String>,
+    /// Always null when `restricted`.
+    pub snippet: Option<Snippet>,
+    pub cited_by: Vec<CitedBy>,
+    pub score: f64,
+    #[serde(skip)]
+    pub archived_at: chrono::DateTime<chrono::Utc>,
+    #[serde(skip)]
+    pub updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct FacetCount {
+    /// A kind key, a year or a language.
+    #[schema(value_type = String)]
+    pub id: serde_json::Value,
+    pub count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct Facets {
+    pub kind: Vec<FacetCount>,
+    pub year: Vec<FacetCount>,
+    pub language: Vec<FacetCount>,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct Detected {
+    /// The gazette number a bare `2412/08` in `q` was read as.
+    pub number: Option<String>,
+    /// The p-code a bare `LK21` in `q` was read as (a place search).
+    pub place: Option<String>,
+    /// `latn`, `sinh` or `taml`: the script of `q`.
+    pub script: String,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct SearchPage {
+    pub total: i64,
+    pub total_is_estimate: bool,
+    /// Title-only gazettes that were checked by title only for this query
+    /// (0 without words).
+    pub restricted_in_scope: i64,
+    pub detected: Detected,
+    /// The gazette when `no` names exactly one.
+    pub exact: Option<Gazette>,
+    pub items: Vec<Gazette>,
+    pub next_cursor: Option<String>,
+    /// Counts over every match, not only this page.
+    pub facets: Facets,
+    pub place: Option<PlaceExpansion>,
+}
+
+#[derive(sqlx::FromRow)]
+struct Row {
+    total: i64,
+    years: Json<Vec<FacetCount>>,
+    kinds: Json<Vec<FacetCount>>,
+    languages: Json<Vec<FacetCount>>,
+    hits: Json<Vec<RawHit>>,
+}
+
+const MARK_OPEN: char = '\u{E000}';
+const MARK_CLOSE: char = '\u{E001}';
+
+/// Segments of a headline: text outside the sentinels is plain, inside is a hit.
+fn segments(s: &str) -> Vec<Segment> {
+    let mut out: Vec<Segment> = Vec::new();
+    let mut cur = String::new();
+    let mut hit = false;
+    let flush = |cur: &mut String, hit: bool, out: &mut Vec<Segment>| {
+        if !cur.is_empty() {
+            out.push(Segment {
+                t: std::mem::take(cur),
+                hit,
+            });
+        }
+    };
+    for c in s.chars() {
+        match c {
+            MARK_OPEN => {
+                flush(&mut cur, hit, &mut out);
+                hit = true;
+            }
+            MARK_CLOSE => {
+                flush(&mut cur, hit, &mut out);
+                hit = false;
+            }
+            c if c.is_control() => cur.push(' '),
+            c => cur.push(c),
+        }
+    }
+    flush(&mut cur, hit, &mut out);
+    out
+}
+
+fn title_of(title: &serde_json::Value, l: &str) -> Option<String> {
+    title
+        .get(l)
+        .and_then(|v| v.as_str())
+        .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|s| !s.is_empty())
+}
+
+fn untitled(en: Option<&str>, number: Option<&str>) -> bool {
+    match en {
+        None => true,
+        Some(t) => {
+            let t = t.trim();
+            t.chars()
+                .all(|c| c.is_ascii_digit() || matches!(c, '/' | '-' | ' ' | '.'))
+                || number.is_some_and(|n| t.eq_ignore_ascii_case(n))
+        }
+    }
+}
+
+const TQ: &str = "websearch_to_tsquery('simple', $1::text)";
+const PQ: &str = "to_tsquery('simple', $9::text)";
+
+/// The title tsvector column of a language (any of the three when `None`).
+fn title_hit(lang: Option<&str>, tq: &str) -> String {
+    match lang {
+        Some(l) => format!("d.title_tsv_{l} @@ {tq}"),
+        None => {
+            format!("(d.title_tsv_en @@ {tq} OR d.title_tsv_si @@ {tq} OR d.title_tsv_ta @@ {tq})")
+        }
+    }
+}
+
+fn lang_clause(lang: Option<&str>) -> &'static str {
+    if lang.is_some() {
+        " AND f.lang = $7::text"
+    } else {
+        ""
+    }
+}
+
+/// `ranked`: the order is by score, so the score (title and excerpt ranks) is computed;
+/// otherwise it is 0 and the date orders the results.
+fn build_sql(s: &Search, has_place: bool, ranked: bool) -> String {
+    let lang = s.lang;
+    let has_q = s.q.is_some();
+    let rank_col = format!("d.title_tsv_{}", lang.unwrap_or("en"));
+    let mut score = String::from(if ranked {
+        "0.3 * exp(-((current_date - d.issued_on)::float8) / 1095.0)"
+    } else {
+        "0"
+    });
+    let mut join = String::new();
+    let mut filters = String::new();
+    let th_col = if has_q {
+        format!("({})", title_hit(lang, TQ))
+    } else {
+        "false".to_owned()
+    };
+    if has_q {
+        if ranked {
+            join = format!(
+                " LEFT JOIN LATERAL (SELECT max(ts_rank(f.excerpt_tsv, {TQ}, 32)) AS r FROM docs.files f \
+                   WHERE f.doc_id = d.doc_id AND f.search_excerpt IS NOT NULL{}) ex ON d.body_searchable",
+                lang_clause(lang)
+            );
+            score.push_str(&format!(
+                " + 0.5 * ({th_col})::int + 0.25 * (coalesce(ex.r, 0) > 0)::int \
+                  + 2 * ts_rank({rank_col}, {TQ}, 32) + coalesce(ex.r, 0)"
+            ));
+        }
+        filters.push_str(&format!(
+            " AND ({th_col} OR (d.body_searchable AND d.doc_id IN \
+               (SELECT s.doc_id FROM docs.search s WHERE s.tsv @@ {TQ}{sl})))",
+            sl = if lang.is_some() {
+                " AND s.lang = $7::text"
+            } else {
+                ""
+            }
+        ));
+    }
+    if has_place {
+        if ranked {
+            score.push_str(&format!(
+                " + 0.3 * (d.place_codes && $15::text[] OR {})::int",
+                title_hit(lang, PQ)
+            ));
+        }
+        filters.push_str(&format!(
+            " AND (d.place_codes && $15::text[] OR {th} OR (d.body_searchable AND d.doc_id IN \
+               (SELECT f.doc_id FROM docs.files f WHERE f.search_excerpt IS NOT NULL \
+                  AND f.excerpt_tsv @@ {PQ}{lc})))",
+            th = title_hit(lang, PQ),
+            lc = lang_clause(lang)
+        ));
+    }
+    if lang.is_some() {
+        filters.push_str(
+            " AND EXISTS (SELECT 1 FROM docs.files f WHERE f.doc_id = d.doc_id \
+               AND f.lang = $7::text AND f.status = 'ok')",
+        );
+    }
+    let headline_join = if has_q {
+        format!(
+            "LEFT JOIN LATERAL (SELECT f.lang AS xl, f.search_excerpt, ts_rank(f.excerpt_tsv, {TQ}, 32) AS r \
+               FROM docs.files f WHERE f.doc_id = p.doc_id AND f.search_excerpt IS NOT NULL{lc} \
+               ORDER BY r DESC, CASE f.lang WHEN 'en' THEN 0 WHEN 'si' THEN 1 ELSE 2 END LIMIT 1) ex \
+               ON p.body_searchable",
+            lc = lang_clause(lang)
+        )
+    } else {
+        "LEFT JOIN LATERAL (SELECT NULL::text AS xl, NULL::text AS search_excerpt, 0::float8 AS r) ex ON false".to_owned()
+    };
+    let title_headline = if has_q {
+        format!(
+            "CASE WHEN p.th THEN ts_headline('simple', coalesce(d.title ->> 'en', d.title ->> 'si', d.title ->> 'ta', ''), {TQ}, $14::text) END"
+        )
+    } else {
+        "NULL".to_owned()
+    };
+    format!(
+        "WITH cand AS MATERIALIZED (
+           SELECT d.doc_id, d.issued_on, d.kind, d.body_searchable, {th_col} AS th,
+                  ({score})::float8 AS score
+             FROM docs.documents d{join}
+            WHERE d.collection = $12::text AND d.withdrawn_at IS NULL
+              AND ($2::text IS NULL OR d.number = $2::text)
+              AND ($3::text IS NULL OR ltrim(d.sub_number, '0') = ltrim($3::text, '0'))
+              AND ($4::text IS NULL OR d.number LIKE $4::text)
+              AND ($5::date IS NULL OR d.issued_on >= $5::date)
+              AND ($6::date IS NULL OR d.issued_on <= $6::date)
+              AND ($8::text[] IS NULL OR d.kind = ANY($8::text[])){filters}
+         ), top AS (
+           SELECT c.* FROM cand c
+            ORDER BY CASE $13::text WHEN 'new' THEN extract(epoch FROM c.issued_on)
+                                    WHEN 'old' THEN -extract(epoch FROM c.issued_on)
+                                    ELSE c.score END DESC,
+                     c.issued_on DESC, c.doc_id DESC
+            LIMIT $10::bigint OFFSET $11::bigint
+         ), page AS (
+           SELECT t.*, row_number() OVER (ORDER BY
+                    CASE $13::text WHEN 'new' THEN extract(epoch FROM t.issued_on)
+                                   WHEN 'old' THEN -extract(epoch FROM t.issued_on)
+                                   ELSE t.score END DESC,
+                    t.issued_on DESC, t.doc_id DESC) AS ord
+             FROM top t
+         )
+         SELECT (SELECT count(*) FROM cand) AS total,
+                (SELECT coalesce(jsonb_agg(jsonb_build_object('id', y, 'count', n) ORDER BY y DESC), '[]'::jsonb)
+                   FROM (SELECT extract(year FROM issued_on)::int AS y, count(*) AS n FROM cand GROUP BY 1) a) AS years,
+                (SELECT coalesce(jsonb_agg(jsonb_build_object('id', k, 'count', n) ORDER BY n DESC, k), '[]'::jsonb)
+                   FROM (SELECT coalesce(kind, 'other') AS k, count(*) AS n FROM cand GROUP BY 1) a) AS kinds,
+                (SELECT coalesce(jsonb_agg(jsonb_build_object('id', lang, 'count', n) ORDER BY lang), '[]'::jsonb)
+                   FROM (SELECT f.lang, count(*) AS n FROM docs.files f
+                          WHERE f.status = 'ok' AND f.doc_id IN (SELECT doc_id FROM cand) GROUP BY 1) a) AS languages,
+                (SELECT coalesce(jsonb_agg(h.j ORDER BY h.ord), '[]'::jsonb) FROM (
+                   SELECT p.ord, jsonb_build_object(
+                      'doc_id', p.doc_id, 'number', d.number, 'sub_number', d.sub_number,
+                      'issued_on', p.issued_on, 'title', d.title, 'kind', p.kind,
+                      'body_searchable', p.body_searchable, 'score', p.score, 'th', p.th,
+                      'places', d.places,
+                      'first_seen_at', d.first_seen_at, 'upstream_updated_at', d.upstream_updated_at,
+                      'snippet', CASE WHEN ex.r > 0 THEN ts_headline('simple', ex.search_excerpt, {TQ}, $14::text) END,
+                      'snippet_lang', CASE WHEN ex.r > 0 THEN ex.xl END,
+                      'title_headline', {title_headline},
+                      'files', (SELECT coalesce(jsonb_agg(jsonb_build_object(
+                                  'lang', f.lang, 'status', f.status, 'pages', f.pages, 'bytes', f.bytes,
+                                  'host', CASE WHEN f.mirror_verified_at IS NOT NULL THEN 'github'
+                                               WHEN f.status = 'ok' AND f.local THEN 'local' END,
+                                  'url', CASE WHEN f.mirror_verified_at IS NOT NULL THEN f.mirror_url END,
+                                  'text', CASE WHEN f.text_status IN ('text', 'ocr') THEN f.text_status ELSE 'none' END,
+                                  'searchable', f.search_excerpt IS NOT NULL)
+                                  ORDER BY CASE f.lang WHEN 'en' THEN 0 WHEN 'si' THEN 1 ELSE 2 END), '[]'::jsonb)
+                                  FROM docs.files f WHERE f.doc_id = p.doc_id),
+                      'cited_by', (SELECT coalesce(jsonb_agg(jsonb_build_object(
+                                  'type', 'civic_instrument', 'href', '/government?at=' || i.effective_from)), '[]'::jsonb)
+                                  FROM civic.instruments i
+                                  WHERE i.doc_id = p.doc_id AND i.status IN ('validated', 'approved'))) AS j
+                     FROM page p JOIN docs.documents d ON d.doc_id = p.doc_id {headline_join}) h) AS hits"
+    )
+}
+
+/// Title-only gazettes that match the filters other than the words and the
+/// place: the ones a search with words could look at by title only.
+async fn restricted_in_scope(pool: &PgPool, s: &Search) -> CoreResult<i64> {
+    if s.q.is_none() {
+        return Ok(0);
+    }
+    let (num, sub, like) = match &s.number {
+        Some(n) => (n.exact.as_deref(), n.sub.as_deref(), n.like.as_deref()),
+        None => (None, None, None),
+    };
+    let kinds: Option<Vec<&str>> = (!s.kinds.is_empty()).then(|| s.kinds.clone());
+    Ok(sqlx::query_scalar(
+        "SELECT count(*) FROM docs.documents d
+          WHERE d.collection = $1 AND d.withdrawn_at IS NULL AND NOT d.body_searchable
+            AND ($2::text IS NULL OR d.number = $2::text)
+            AND ($3::text IS NULL OR ltrim(d.sub_number, '0') = ltrim($3::text, '0'))
+            AND ($4::text IS NULL OR d.number LIKE $4::text)
+            AND ($5::date IS NULL OR d.issued_on >= $5::date)
+            AND ($6::date IS NULL OR d.issued_on <= $6::date)
+            AND ($7::text[] IS NULL OR d.kind = ANY($7::text[]))
+            AND ($8::text IS NULL OR EXISTS (SELECT 1 FROM docs.files f WHERE f.doc_id = d.doc_id
+                                              AND f.lang = $8::text AND f.status = 'ok'))",
+    )
+    .bind(COLLECTION)
+    .bind(num)
+    .bind(sub)
+    .bind(like)
+    .bind(s.from)
+    .bind(s.to)
+    .bind(kinds)
+    .bind(s.lang)
+    .persistent(false)
+    .fetch_one(pool)
+    .await?)
+}
+
+fn script_of(q: Option<&str>) -> &'static str {
+    let mut script = "latn";
+    for c in q.unwrap_or_default().chars() {
+        match c as u32 {
+            0x0D80..=0x0DFF => return "sinh",
+            0x0B80..=0x0BFF => script = "taml",
+            _ => {}
+        }
+    }
+    script
+}
+
+fn gazette(h: RawHit, s: &Search, has_place: bool) -> Gazette {
+    let kind = h.kind.clone().unwrap_or_else(|| "other".to_owned());
+    let restricted = !h.body_searchable;
+    let en = title_of(&h.title, "en");
+    let si = title_of(&h.title, "si").filter(|x| Some(x) != en.as_ref());
+    let ta = title_of(&h.title, "ta").filter(|x| Some(x) != en.as_ref());
+    let number = h.number.as_ref().map(|n| match &h.sub_number {
+        Some(sub) if !sub.is_empty() => format!("{n}/{sub}"),
+        _ => n.clone(),
+    });
+    let snippet = if restricted {
+        None
+    } else if let Some(x) = h.snippet.as_deref().filter(|x| !x.trim().is_empty()) {
+        Some(Snippet {
+            lang: h.snippet_lang.clone().unwrap_or_else(|| "en".to_owned()),
+            source: "excerpt".to_owned(),
+            page: Some(1),
+            segments: segments(x),
+        })
+    } else {
+        h.title_headline
+            .as_deref()
+            .filter(|x| !x.trim().is_empty())
+            .map(|x| Snippet {
+                lang: "en".to_owned(),
+                source: "title".to_owned(),
+                page: None,
+                segments: segments(x),
+            })
+    };
+    let matched_in = if s.q.is_some() {
+        if h.th {
+            Some("title")
+        } else if h.body_searchable {
+            Some("body")
+        } else {
+            None
+        }
+    } else if s.number.is_some() {
+        Some("number")
+    } else if has_place {
+        Some("place")
+    } else {
+        None
+    };
+    let files: Vec<GazetteFile> = h
+        .files
+        .into_iter()
+        .map(|mut f| {
+            f.href =
+                (f.status == "ok").then(|| format!("/v2/documents/{}/{}.pdf", h.doc_id, f.lang));
+            f
+        })
+        .collect();
+    Gazette {
+        languages: files
+            .iter()
+            .filter(|f| f.status == "ok")
+            .map(|f| f.lang.clone())
+            .collect(),
+        untitled: untitled(en.as_deref(), number.as_deref()),
+        title: GazetteTitle { en, si, ta },
+        kind_label: kind_label(&kind).to_owned(),
+        restricted_reason: restricted.then(|| {
+            if h.kind.as_deref().is_some_and(|k| !is_body_searchable(k)) {
+                "private_data"
+            } else {
+                "unclassified"
+            }
+            .to_owned()
+        }),
+        kind,
+        restricted,
+        withdrawn: false,
+        places: h.places.unwrap_or_default(),
+        number,
+        issued_on: h.issued_on,
+        files,
+        matched_in: matched_in.map(str::to_owned),
+        snippet,
+        cited_by: h.cited_by,
+        score: (h.score * 1000.0).round() / 1000.0,
+        archived_at: h.first_seen_at,
+        updated_at: h.upstream_updated_at.unwrap_or(h.first_seen_at),
+        doc_id: h.doc_id,
+    }
+}
+
+/// Runs a validated search; `feed` orders by date, newest first, and ignores
+/// the ranking and the paging.
+pub async fn search(pool: &PgPool, scheme: &str, s: &Search, feed: bool) -> CoreResult<SearchPage> {
+    if let Some(q) = &s.q {
+        let n: Option<i32> =
+            sqlx::query_scalar("SELECT numnode(websearch_to_tsquery('simple', $1::text))")
+                .bind(q)
+                .persistent(false)
+                .fetch_one(pool)
+                .await?;
+        if n.unwrap_or(0) == 0 {
+            return bad("q has no searchable words");
+        }
+    }
+    let place = match &s.place {
+        Some(p) => Some(expand_place(pool, scheme, p).await?),
+        None => None,
+    };
+    let pq: Option<String> = match &place {
+        Some(pl) => {
+            let t: Option<String> = sqlx::query_scalar(
+                "SELECT string_agg('(' || phraseto_tsquery('simple', t)::text || ')', ' | ')
+                   FROM unnest($1::text[]) AS t WHERE numnode(phraseto_tsquery('simple', t)) > 0",
+            )
+            .bind(&pl.terms)
+            .persistent(false)
+            .fetch_one(pool)
+            .await?;
+            if t.is_none() {
+                return bad("place has no searchable words");
+            }
+            t
+        }
+        None => None,
+    };
+    let codes: Vec<String> = place
+        .as_ref()
+        .map(|p| p.units.iter().map(|u| u.pcode.clone()).collect())
+        .unwrap_or_default();
+    let sql = build_sql(s, pq.is_some(), !feed && s.sort == Sort::Best);
+    let (limit, offset) = if feed {
+        (FEED_ITEMS, 0)
+    } else {
+        (s.limit, s.offset)
+    };
+    let sort = if feed {
+        "new"
+    } else {
+        match s.sort {
+            Sort::New => "new",
+            Sort::Old => "old",
+            Sort::Best => "best",
+        }
+    };
+    let (num, sub, like) = match &s.number {
+        Some(n) => (n.exact.as_deref(), n.sub.as_deref(), n.like.as_deref()),
+        None => (None, None, None),
+    };
+    let kinds: Option<Vec<&str>> = (!s.kinds.is_empty()).then(|| s.kinds.clone());
+    let opts = format!(
+        "MaxFragments=2, MinWords=6, MaxWords=26, StartSel={MARK_OPEN}, StopSel={MARK_CLOSE}, FragmentDelimiter=\" … \""
+    );
+    let row: Row = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(s.q.as_deref())
+        .bind(num)
+        .bind(sub)
+        .bind(like)
+        .bind(s.from)
+        .bind(s.to)
+        .bind(s.lang)
+        .bind(kinds)
+        .bind(pq.as_deref())
+        .bind(limit)
+        .bind(offset)
+        .bind(COLLECTION)
+        .bind(sort)
+        .bind(opts)
+        .bind(&codes)
+        .persistent(false)
+        .fetch_one(pool)
+        .await?;
+    let has_place = pq.is_some();
+    let items: Vec<Gazette> = row
+        .hits
+        .0
+        .into_iter()
+        .map(|h| gazette(h, s, has_place))
+        .collect();
+    let restricted_in_scope = restricted_in_scope(pool, s).await?;
+    let exact = if s.number.as_ref().is_some_and(|n| n.exact.is_some()) && row.total == 1 {
+        items.first().cloned()
+    } else {
+        None
+    };
+    let next = offset + limit;
+    Ok(SearchPage {
+        total: row.total,
+        total_is_estimate: false,
+        restricted_in_scope,
+        detected: Detected {
+            number: s.detected_number.clone(),
+            place: s.detected_place.clone(),
+            script: script_of(s.q.as_deref()).to_owned(),
+        },
+        exact,
+        items,
+        next_cursor: (!feed && next < row.total && next < MAX_WINDOW).then(|| format!("c{next}")),
+        facets: Facets {
+            kind: row.kinds.0,
+            year: row.years.0,
+            language: row.languages.0,
+        },
+        place,
+    })
+}
+
+// ── the meta ───────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct KindMeta {
+    pub id: String,
+    pub label: String,
+    pub count: i64,
+    /// title, number, date and place only.
+    pub restricted: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct Coverage {
+    /// Files of this language in body-searchable gazettes.
+    pub files: i64,
+    /// … of which the text is readable and searchable (Sinhala and Tamil PDFs
+    /// in legacy font encodings are not).
+    pub searchable: i64,
+    /// Files in title-only gazettes (never searched by body text).
+    pub restricted_files: i64,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct TextCoverage {
+    pub en: Coverage,
+    pub si: Coverage,
+    pub ta: Coverage,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct GazetteMeta {
+    pub total: i64,
+    pub from: Option<NaiveDate>,
+    pub newest: Option<NaiveDate>,
+    pub updated_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub kinds: Vec<KindMeta>,
+    pub text_coverage: TextCoverage,
+    pub restricted_total: i64,
+    /// PDFs verified on GitHub.
+    pub mirrored_files: i64,
+    pub files: i64,
+}
+
+#[derive(sqlx::FromRow)]
+struct MetaRow {
+    total: i64,
+    first: Option<NaiveDate>,
+    newest: Option<NaiveDate>,
+    updated_at: Option<chrono::DateTime<chrono::Utc>>,
+    kinds: Json<Vec<(Option<String>, i64)>>,
+    coverage: Json<Vec<(String, Coverage)>>,
+    restricted_total: i64,
+    mirrored_files: i64,
+    files: i64,
+}
+
+/// Counts of the archive for the search page: kinds, text coverage per language.
+pub async fn meta(pool: &PgPool) -> CoreResult<GazetteMeta> {
+    let r: MetaRow = sqlx::query_as(
+        "SELECT dd.total, dd.first, dd.newest, dd.updated_at, dd.restricted_total,
+                (SELECT coalesce(jsonb_agg(jsonb_build_array(k, n)), '[]'::jsonb)
+                   FROM (SELECT d.kind AS k, count(*) AS n FROM docs.documents d
+                          WHERE d.collection = $1 AND d.withdrawn_at IS NULL GROUP BY 1) a) AS kinds,
+                coalesce(c.coverage, '[]'::jsonb) AS coverage,
+                coalesce(c.mirrored, 0)::bigint AS mirrored_files,
+                coalesce(c.files, 0)::bigint AS files
+           FROM (SELECT count(*) AS total, min(issued_on) AS first, max(issued_on) AS newest,
+                        max(first_seen_at) AS updated_at,
+                        count(*) FILTER (WHERE NOT body_searchable) AS restricted_total
+                   FROM docs.documents WHERE collection = $1 AND withdrawn_at IS NULL) dd
+           LEFT JOIN (
+             SELECT jsonb_agg(jsonb_build_array(lang, jsonb_build_object(
+                      'files', open_files, 'searchable', searchable, 'restricted_files', restricted_files))) AS coverage,
+                    sum(mirrored) AS mirrored, sum(open_files + restricted_files) AS files
+               FROM (SELECT f.lang,
+                            count(*) FILTER (WHERE d.body_searchable) AS open_files,
+                            count(*) FILTER (WHERE f.search_excerpt IS NOT NULL) AS searchable,
+                            count(*) FILTER (WHERE NOT d.body_searchable) AS restricted_files,
+                            count(*) FILTER (WHERE f.mirror_verified_at IS NOT NULL) AS mirrored
+                       FROM docs.files f JOIN docs.documents d USING (doc_id)
+                      WHERE f.status = 'ok' AND d.collection = $1 AND d.withdrawn_at IS NULL
+                      GROUP BY f.lang) per_lang) c ON true",
+    )
+    .bind(COLLECTION)
+    .persistent(false)
+    .fetch_one(pool)
+    .await?;
+    let cov = |l: &str| {
+        r.coverage
+            .0
+            .iter()
+            .find(|(k, _)| k == l)
+            .map(|(_, c)| c.clone())
+            .unwrap_or(Coverage {
+                files: 0,
+                searchable: 0,
+                restricted_files: 0,
+            })
+    };
+    let mut kinds: Vec<KindMeta> = KINDS
+        .iter()
+        .map(|k| KindMeta {
+            id: (*k).to_owned(),
+            label: kind_label(k).to_owned(),
+            count: r
+                .kinds
+                .0
+                .iter()
+                .filter(|(kk, _)| kk.as_deref().unwrap_or("other") == *k)
+                .map(|(_, n)| n)
+                .sum(),
+            restricted: !is_body_searchable(k),
+        })
+        .collect();
+    kinds.sort_by_key(|k| std::cmp::Reverse(k.count));
+    Ok(GazetteMeta {
+        total: r.total,
+        from: r.first,
+        newest: r.newest,
+        updated_at: r.updated_at,
+        kinds,
+        text_coverage: TextCoverage {
+            en: cov("en"),
+            si: cov("si"),
+            ta: cov("ta"),
+        },
+        restricted_total: r.restricted_total,
+        mirrored_files: r.mirrored_files,
+        files: r.files,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(f: impl FnOnce(&mut SearchParams)) -> CoreResult<Search> {
+        let mut x = SearchParams::default();
+        f(&mut x);
+        validate(&x)
+    }
+
+    #[test]
+    fn numbers_are_parsed() {
+        let n = parse_number("2412/08").expect("number");
+        assert_eq!(
+            (n.exact.as_deref(), n.sub.as_deref()),
+            (Some("2412"), Some("08"))
+        );
+        let n = parse_number("gze-2412-08").expect("number");
+        assert_eq!(
+            (n.exact.as_deref(), n.sub.as_deref()),
+            (Some("2412"), Some("08"))
+        );
+        assert_eq!(
+            parse_number("2412").expect("n").exact.as_deref(),
+            Some("2412")
+        );
+        assert_eq!(
+            parse_number("241").expect("n").like.as_deref(),
+            Some("%241%")
+        );
+        assert!(parse_number("abc").is_none() && parse_number("2412/x").is_none());
+        assert!(parse_number("123456").is_none());
+    }
+
+    #[test]
+    fn a_bare_gazette_number_in_q_is_a_number_search() {
+        let s = p(|x| x.q = Some(" 2412/08 ".into())).expect("valid");
+        assert!(s.q.is_none() && s.number.is_some());
+        assert_eq!(s.detected_number.as_deref(), Some("2412/08"));
+        let s = p(|x| x.q = Some("health 2024".into())).expect("valid");
+        assert!(s.q.is_some() && s.number.is_none());
+        let s = p(|x| x.q = Some("2024".into())).expect("valid");
+        assert!(s.q.is_some());
+        let s = p(|x| x.q = Some("lk21".into())).expect("valid");
+        assert!(s.q.is_none() && s.place.as_deref() == Some("LK21"));
+        assert_eq!(s.detected_place.as_deref(), Some("LK21"));
+    }
+
+    #[test]
+    fn parameters_are_limited() {
+        for bad in [
+            p(|x| x.q = Some("a".repeat(201))),
+            p(|x| x.q = Some("w ".repeat(13))),
+            p(|x| x.no = Some("x".into())),
+            p(|x| x.from = Some("yesterday".into())),
+            p(|x| {
+                x.from = Some("2024-02-01".into());
+                x.to = Some("2024-01-01".into());
+            }),
+            p(|x| x.lang = Some("fr".into())),
+            p(|x| x.kind = Some("elections,secret".into())),
+            p(|x| x.place = Some("p".repeat(81))),
+            p(|x| x.sort = Some("random".into())),
+            p(|x| x.limit = Some(0)),
+            p(|x| x.limit = Some(51)),
+            p(|x| x.cursor = Some("zzz".into())),
+            p(|x| x.cursor = Some("c-5".into())),
+            p(|x| {
+                x.limit = Some(50);
+                x.cursor = Some("c4960".into());
+            }),
+        ] {
+            assert!(matches!(bad, Err(CoreError::BadRequest(_))));
+        }
+        let ok = p(|x| {
+            x.q = Some("health".into());
+            x.lang = Some("si".into());
+            x.kind = Some("elections, appointments,elections".into());
+            x.limit = Some(50);
+            x.cursor = Some("c4950".into());
+        })
+        .expect("valid");
+        assert_eq!(
+            (ok.lang, ok.kinds, ok.offset, ok.sort),
+            (
+                Some("si"),
+                vec!["elections", "appointments"],
+                4950,
+                Sort::Best
+            )
+        );
+        assert_eq!(p(|_| {}).expect("valid").sort, Sort::New);
+    }
+
+    #[test]
+    fn only_the_private_kinds_are_title_only() {
+        for k in KINDS {
+            assert_eq!(
+                is_body_searchable(k),
+                !matches!(
+                    *k,
+                    "land_acquisition" | "land_title_settlement" | "designation_lists"
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn place_names_lose_their_generic_word() {
+        assert_eq!(core_name("Kandy District"), "Kandy");
+        assert_eq!(core_name("Central Province"), "Central");
+        assert_eq!(core_name("මහනුවර දිස්ත්‍රික"), "මහනුවර");
+        assert_eq!(core_name("මාතර දිස්ත්‍රික්ක"), "මාතර");
+        assert_eq!(core_name("தென் மாகாணம்"), "தென்");
+        assert_eq!(core_name("மாத்தறை மாவட்ட"), "மாத்தறை");
+        assert_eq!(core_name("Weligama"), "Weligama");
+        assert_eq!(core_name("District"), "District");
+        assert!(is_pcode("lk21") && is_pcode("LK2151065") && !is_pcode("Kandy") && !is_pcode("LK"));
+    }
+
+    #[test]
+    fn headlines_become_plain_segments() {
+        let s = format!("a <b> & {MARK_OPEN}health{MARK_CLOSE} care\n{MARK_OPEN}x{MARK_CLOSE}");
+        let seg = segments(&s);
+        let flat: Vec<(&str, bool)> = seg.iter().map(|x| (x.t.as_str(), x.hit)).collect();
+        assert_eq!(
+            flat,
+            [
+                ("a <b> & ", false),
+                ("health", true),
+                (" care ", false),
+                ("x", true)
+            ]
+        );
+    }
+
+    #[test]
+    fn untitled_means_only_a_number() {
+        assert!(
+            untitled(None, None)
+                && untitled(Some("2517/41"), Some("2517/41"))
+                && untitled(Some("2517"), None)
+        );
+        assert!(!untitled(Some("Land Acquisition"), None));
+        assert_eq!(script_of(Some("මැතිවරණ")), "sinh");
+        assert_eq!(script_of(Some("தேர்தல்")), "taml");
+        assert_eq!(script_of(Some("health")), "latn");
+    }
+
+    #[test]
+    fn the_sql_never_reaches_body_text_of_a_title_only_gazette() {
+        // every body-text source in the statement is gated on body_searchable
+        let s = p(|x| {
+            x.q = Some("health".into());
+            x.place = Some("Kandy".into());
+        })
+        .expect("valid");
+        let sql = build_sql(&s, true, true);
+        assert_eq!(sql.matches("docs.search s").count(), 1);
+        assert!(
+            sql.contains("d.body_searchable AND d.doc_id IN (SELECT s.doc_id FROM docs.search s")
+        );
+        assert!(
+            sql.contains("d.body_searchable AND d.doc_id IN (SELECT f.doc_id FROM docs.files f")
+        );
+        assert!(sql.contains("ON d.body_searchable") && sql.contains("ON p.body_searchable"));
+    }
+}

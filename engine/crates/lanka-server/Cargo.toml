@@ -21,6 +21,7 @@ arrow-schema.workspace = true
 arrow-ipc.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
+qrcode.workspace = true
 futures.workspace = true
 tokio.workspace = true
 serde.workspace = true
