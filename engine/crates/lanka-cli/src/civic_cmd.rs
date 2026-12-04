@@ -1,5 +1,6 @@
 //! `lanka civic discover | extract | approve | reject | build | show | changes` (13 §2.1, §2.2):
-//! ministries and the institutions in their charge, over time.
+//! ministries and the institutions in their charge, over time; and
+//! `lanka civic seed | portraits fetch` (13 §2.3): presidents and prime ministers.
 
 use anyhow::{Context, Result, bail};
 use chrono::NaiveDate;
@@ -12,6 +13,8 @@ use lanka_ingest::civic::discover::{self, Candidate};
 use lanka_ingest::civic::entity::Aliases;
 use lanka_ingest::civic::exceptions::Exceptions;
 use lanka_ingest::civic::extract::{self, ExtractError, Extracted};
+use lanka_ingest::civic::persons::{self, Registry};
+use lanka_ingest::civic::portraits;
 use lanka_ingest::civic::suggest;
 use lanka_ingest::civic::validate::Check;
 
@@ -72,6 +75,17 @@ pub enum CivicCmd {
         #[arg(long)]
         json: bool,
     },
+    /// Load persons, offices and tenures (presidents and prime ministers since
+    /// 1978) from `registry/civic/{persons,terms-seed}.yaml`, read each
+    /// gazette named as evidence from the archive, derive `civic.eras` and
+    /// link `civic.instruments.head_of_state` to a person (idempotent).
+    Seed {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Portraits of the people in the registry.
+    #[command(subcommand)]
+    Portraits(PortraitsCmd),
     /// Print the structure in force on a date.
     Show {
         /// `YYYY-MM-DD` (default: today).
@@ -80,6 +94,21 @@ pub enum CivicCmd {
         /// List the institutions of every ministry.
         #[arg(long, short = 'v')]
         institutions: bool,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum PortraitsCmd {
+    /// Fetch the photos pinned in `registry/civic/portraits.yaml` from
+    /// Wikimedia Commons, keep those whose licence is on the allow-list (PD,
+    /// CC0, CC BY, CC BY-SA, GODL-India, with an artist), store the original
+    /// and square 96 and 256 px WebP, and record the licence read today.
+    Fetch {
+        /// Only this person.
+        #[arg(long)]
+        only: Option<String>,
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -265,9 +294,12 @@ pub async fn run(g: &Global, cmd: CivicCmd) -> Result<()> {
             let pool = pool(g, PoolRole::Ingest).await?;
             let al = aliases(g)?;
             let r: BuildReport = build::build(&pool, &al).await?;
+            // the structure in force changed: the eras follow it
+            let eras = persons::derive_eras(&pool).await?;
             if json {
                 return print_json(&r);
             }
+            println!("{eras} era(s) derived");
             let a = &r.amendments;
             println!(
                 "{} amendment(s): {} applied and served, {} of {} change(s) applied{}",
@@ -361,6 +393,63 @@ pub async fn run(g: &Global, cmd: CivicCmd) -> Result<()> {
                         .as_deref()
                         .map_or(String::new(), |n| format!("\n           {n}"))
                 );
+            }
+            Ok(())
+        }
+        CivicCmd::Seed { json } => {
+            let dir = find_registry(g.registry.as_deref())?;
+            let st = store(g, &dir);
+            let pool = pool(g, PoolRole::Ingest).await?;
+            let reg = Registry::load(&dir)?;
+            let r = persons::seed(&pool, &st, &reg).await?;
+            if json {
+                return print_json(&r);
+            }
+            println!(
+                "{} persons, {} tenures ({} validated against a gazette, {} needs_review), {} gazette quotes found on their pages",
+                r.persons, r.tenures, r.validated, r.needs_review, r.evidence_found
+            );
+            for f in &r.failed {
+                println!("  FAIL {f}");
+            }
+            println!(
+                "{} eras; {} instruments linked to a head of state, {} not{}",
+                r.eras,
+                r.instruments_linked,
+                r.instruments_unlinked,
+                if r.unmatched_names.is_empty() {
+                    String::new()
+                } else {
+                    format!(" (unmatched names: {})", r.unmatched_names.join(", "))
+                }
+            );
+            for m in &r.head_mismatches {
+                println!("  WARN {m}");
+            }
+            Ok(())
+        }
+        CivicCmd::Portraits(PortraitsCmd::Fetch { only, json }) => {
+            let dir = find_registry(g.registry.as_deref())?;
+            let st = store(g, &dir);
+            let pool = pool(g, PoolRole::Ingest).await?;
+            let reg = Registry::load(&dir)?;
+            let out = portraits::fetch(&pool, &st, &reg, only.as_deref()).await?;
+            if json {
+                return print_json(&out);
+            }
+            for o in &out {
+                println!("{:<26} {:<9} {}", o.person_key, o.result, o.detail);
+            }
+            let n = |r: &str| out.iter().filter(|o| o.result == r).count();
+            println!(
+                "{} stored, {} rejected, {} skipped, {} failed",
+                n("stored"),
+                n("rejected"),
+                n("skipped"),
+                n("failed")
+            );
+            if n("failed") > 0 {
+                bail!("{} portrait(s) failed", n("failed"));
             }
             Ok(())
         }

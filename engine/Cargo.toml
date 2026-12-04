@@ -78,6 +78,8 @@ tracing = "=0.1.44"
 memmap2 = "=0.9.12"
 tiff = { version = "=0.11.3", default-features = false, features = ["deflate", "lzw"] }
 png = "=0.18.1"
+# C3 portraits: decode JPEG/PNG, crop, scale, encode WebP (pure Rust; no lossy WebP encoder, so lossless)
+image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 flate2 = "=1.1.11"
 tar = { version = "=0.4.46", default-features = false }
 tracing-subscriber = { version = "=0.3.23", features = ["env-filter", "json", "fmt"] }

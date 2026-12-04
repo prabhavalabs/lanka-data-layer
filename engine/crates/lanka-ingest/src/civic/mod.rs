@@ -13,6 +13,8 @@
 //! | [`apply`] | pure: the structure in force plus an amendment's changes |
 //! | [`consolidate`] | the build's first step: every amendment applied in date order |
 //! | [`build`] | assignments with continuous intervals; the diff of two dates |
+//! | [`persons`] | C3 (§2.3): persons, offices and tenures from the registry; eras |
+//! | [`portraits`] | C3: pinned Commons portraits through a licence allow-list, as square WebP |
 
 pub mod amend;
 pub mod apply;
@@ -23,6 +25,8 @@ pub mod entity;
 pub mod exceptions;
 pub mod extract;
 pub mod instrument;
+pub mod persons;
+pub mod portraits;
 pub mod schedule;
 pub mod schedule_b;
 pub mod suggest;

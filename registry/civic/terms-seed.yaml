@@ -1,0 +1,307 @@
+# Presidents and prime ministers since 1978 (13 §2.3, track C3).
+#
+# The only place pre-2010 facts come from. Drafted once from Wikidata
+# (positions held, P39), then corrected by hand; it is never synced
+# automatically. Wikidata errors fixed here: Dinesh Gunawardena (Prime
+# Minister 2022-07-22 to 2024-09-23) was missing; Mahinda Rajapaksa's two
+# terms were one; Ranil Wickremesinghe's acting presidency was a duplicate
+# statement; the 2018 crisis rows were wrong (see the contested rows).
+#
+# Per term:
+#   office, person  `president` | `prime-minister`, a `person_key` of persons.yaml
+#   from, to        dates; `to` null = in office. A term of one person that a
+#                   re-appointment splits (a dissolution, a new Parliament)
+#                   is two rows, so each carries its own gazette.
+#   basis           elected | appointed | acting | elected_by_parliament | succession
+#   ended_by        term_end | resigned | removed | dissolved | died | replaced | annulled
+#   evidence        `seed` (not yet verified against a gazette), or
+#                   {doc, page, quote}: a gazette in docs.documents, the page
+#                   of its archived English text and words printed on it.
+#                   `lanka civic seed` reads the page and refuses to call a
+#                   term validated unless the words are there.
+#   end_evidence    the same, for the end of the term
+#   see_also        gazettes that bear on the term but cannot be its evidence
+#   evidence_url    an official non-gazette source (a judgment)
+#   contested       true: shown as contested, not as fact
+#
+# Rule: a term that starts on or after 2010-01-01 needs gazette evidence;
+# without it the row is loaded as needs_review.
+terms:
+  - office: president
+    person: jr-jayewardene
+    from: 1978-02-04
+    to: 1989-01-02
+    basis: succession
+    ended_by: term_end
+    party: UNP
+    evidence: seed
+    note: "Became the first Executive President on 4 February 1978 under the Second Amendment, as Prime Minister; re-elected October 1982 (one tenure here)."
+  - office: president
+    person: ranasinghe-premadasa
+    from: 1989-01-02
+    to: 1993-05-01
+    basis: elected
+    ended_by: died
+    party: UNP
+    election: pres-1988
+    evidence: seed
+    note: "Assassinated 1 May 1993."
+  - office: president
+    person: db-wijetunga
+    from: 1993-05-01
+    to: 1993-05-07
+    basis: acting
+    ended_by: replaced
+    evidence: seed
+    note: "Acting President as Prime Minister from the death of the President until Parliament elected him on 7 May 1993."
+  - office: president
+    person: db-wijetunga
+    from: 1993-05-07
+    to: 1994-11-12
+    basis: elected_by_parliament
+    ended_by: term_end
+    party: UNP
+    evidence: seed
+    note: "Elected by Parliament to fill the vacancy."
+  - office: president
+    person: chandrika-kumaratunga
+    from: 1994-11-12
+    to: 2005-11-19
+    basis: elected
+    ended_by: term_end
+    party: PA
+    election: pres-1994
+    evidence: seed
+    note: "Re-elected December 1999 (one tenure here)."
+  - office: president
+    person: mahinda-rajapaksa
+    from: 2005-11-19
+    to: 2010-11-19
+    basis: elected
+    ended_by: term_end
+    party: SLFP
+    election: pres-2005
+    evidence: seed
+    note: "First term. He called the early election of January 2010; under the Third Amendment the second term began on the next anniversary, 19 November 2010."
+  - office: president
+    person: mahinda-rajapaksa
+    from: 2010-11-19
+    to: 2015-01-09
+    basis: elected
+    ended_by: replaced
+    party: SLFP
+    election: pres-2010
+    evidence: { doc: gze-1638-10, page: 1, quote: "Mahinda Rajapaksha has been declared elected as the President of the Democratic Socialist Republic of Sri Lanka" }
+    end_evidence: { doc: gze-1896-26, page: 1, quote: "Mr. Maithripala Sirisena has been declared elected as the President of the Democratic Socialist Republic of Sri Lanka" }
+    note: "The gazette declares the January 2010 election (the Commissioner's notice is dated 27 January 2010); the date this term began, 19 November 2010, is set by the Third Amendment and is not printed in it."
+  - office: president
+    person: maithripala-sirisena
+    from: 2015-01-09
+    to: 2019-11-18
+    basis: elected
+    ended_by: term_end
+    party: NDF
+    election: pres-2015
+    evidence: { doc: gze-1896-26, page: 1, quote: "Mr. Maithripala Sirisena has been declared elected as the President of the Democratic Socialist Republic of Sri Lanka" }
+    end_evidence: { doc: gze-2150-41, page: 1, quote: "on this Eighteenth day of November Two Thousand and Nineteen, assumed the Office of President of the Democratic Socialist Republic of Sri Lanka" }
+    see_also: [gze-1896-29]
+    note: "gze-1896-29 lists his appointment w.e.f. 09.01.2015 in its title, but the archived file of that number is a copy of gze-1896-28 (the Article 44 schedule)."
+  - office: president
+    person: gotabaya-rajapaksa
+    from: 2019-11-18
+    to: 2022-07-14
+    basis: elected
+    ended_by: resigned
+    party: SLPP
+    election: pres-2019
+    evidence: { doc: gze-2150-41, page: 1, quote: "on this Eighteenth day of November Two Thousand and Nineteen, assumed the Office of President of the Democratic Socialist Republic of Sri Lanka" }
+    end_evidence: { doc: gze-2288-29, page: 1, quote: "has resigned the Office of President under Article 38(1) (b)" }
+    see_also: [gze-2149-34]
+    note: "Declared elected 17 November 2019 (gze-2149-34)."
+  - office: president
+    person: ranil-wickremesinghe
+    from: 2022-07-14
+    to: 2022-07-21
+    basis: acting
+    ended_by: replaced
+    evidence: { doc: gze-2288-29, page: 1, quote: "has assumed duties and functions to act in the Office of the President of the Democratic Socialist Republic of Sri Lanka" }
+    end_evidence: { doc: gze-2289-39, page: 1, quote: "has assumed office of the President on this Twenty First day of July, Two Thousand and Twenty Two" }
+    see_also: [gze-2288-19]
+    note: "Prime Minister acting under Article 40(1)(c) from the President's resignation on 14 July; the proclamation records that he made the affirmations on 15 July."
+  - office: president
+    person: ranil-wickremesinghe
+    from: 2022-07-21
+    to: 2024-09-23
+    basis: elected_by_parliament
+    ended_by: replaced
+    evidence: { doc: gze-2289-39, page: 1, quote: "has assumed office of the President on this Twenty First day of July, Two Thousand and Twenty Two" }
+    end_evidence: { doc: gze-2403-03, page: 1, quote: "assumed the Office of President of the Democratic Socialist Republic of Sri Lanka for a term of five years, on the Twenty Third Day of September, Two Thousand and Twenty Four" }
+    see_also: [gze-2289-34]
+    note: "Declared elected by Parliament on 20 July 2022 (gze-2289-34), for the unexpired term of the resigned President."
+  - office: president
+    person: anura-kumara-dissanayake
+    from: 2024-09-23
+    to: null
+    basis: elected
+    ended_by: null
+    party: NPP
+    election: pres-2024
+    evidence: { doc: gze-2403-03, page: 1, quote: "assumed the Office of President of the Democratic Socialist Republic of Sri Lanka for a term of five years, on the Twenty Third Day of September, Two Thousand and Twenty Four" }
+    note: "Declared elected 22 September 2024; assumed office 23 September."
+  - office: prime-minister
+    person: ranasinghe-premadasa
+    from: 1978-02-06
+    to: 1989-01-02
+    basis: appointed
+    ended_by: replaced
+    evidence: seed
+    note: "Became President."
+  - office: prime-minister
+    person: db-wijetunga
+    from: 1989-03-03
+    to: 1993-05-07
+    basis: appointed
+    ended_by: replaced
+    evidence: seed
+    note: "Became Acting President on 1 May 1993 and was elected President on 7 May."
+  - office: prime-minister
+    person: ranil-wickremesinghe
+    from: 1993-05-07
+    to: 1994-08-18
+    basis: appointed
+    ended_by: replaced
+    evidence: seed
+  - office: prime-minister
+    person: chandrika-kumaratunga
+    from: 1994-08-19
+    to: 1994-11-12
+    basis: appointed
+    ended_by: replaced
+    evidence: seed
+    note: "Became President."
+  - office: prime-minister
+    person: sirimavo-bandaranaike
+    from: 1994-11-14
+    to: 2000-08-10
+    basis: appointed
+    ended_by: resigned
+    evidence: seed
+  - office: prime-minister
+    person: ratnasiri-wickremanayake
+    from: 2000-08-10
+    to: 2001-12-09
+    basis: appointed
+    ended_by: replaced
+    evidence: seed
+  - office: prime-minister
+    person: ranil-wickremesinghe
+    from: 2001-12-09
+    to: 2004-04-06
+    basis: appointed
+    ended_by: replaced
+    evidence: seed
+  - office: prime-minister
+    person: mahinda-rajapaksa
+    from: 2004-04-06
+    to: 2005-11-19
+    basis: appointed
+    ended_by: replaced
+    evidence: seed
+    note: "Became President."
+  - office: prime-minister
+    person: ratnasiri-wickremanayake
+    from: 2005-11-19
+    to: 2010-04-21
+    basis: appointed
+    ended_by: replaced
+    evidence: seed
+    end_evidence: { doc: gze-1651-03, page: 1, quote: "to the Office of Prime Minister with effect from April 21, 2010" }
+    note: "The end date is the date his successor's appointment took effect (gze-1651-03)."
+  - office: prime-minister
+    person: dm-jayaratne
+    from: 2010-04-21
+    to: 2015-01-09
+    basis: appointed
+    ended_by: removed
+    evidence: { doc: gze-1651-03, page: 1, quote: "to the Office of Prime Minister with effect from April 21, 2010" }
+    end_evidence: { doc: gze-1896-27, page: 1, quote: "has removed Hon. Prime Minister, Dissanayake Mudiyanselage Jayaratne, from the office of the Prime Minister, with effect from January 09, 2015" }
+  - office: prime-minister
+    person: ranil-wickremesinghe
+    from: 2015-01-09
+    to: 2015-08-21
+    basis: appointed
+    ended_by: dissolved
+    evidence: seed
+    see_also: [gze-1896-29]
+    note: "Appointed with the new President. gze-1896-29 lists the appointment in its title (w.e.f. 09.01.2015), but the archived file of that number is a copy of gze-1896-28, so the text cannot confirm it. Stayed in office after Parliament was dissolved on 26 June 2015 and was appointed again on 21 August 2015."
+  - office: prime-minister
+    person: ranil-wickremesinghe
+    from: 2015-08-21
+    to: 2018-10-26
+    basis: appointed
+    ended_by: removed
+    evidence: { doc: gze-1929-02, page: 1, quote: "Ranil Wickremasinghe, Member of Parliament, to the Office of Prime Minister, with effect from August 21, 2015" }
+    end_evidence: { doc: gze-2094-43, page: 1, quote: "has removed Hon. Ranil Wickremasinghe, who was appointed by" }
+    contested: true
+    note: "The removal of 26 October 2018 was contested; see the next row."
+  - office: prime-minister
+    person: mahinda-rajapaksa
+    from: 2018-10-26
+    to: 2018-12-15
+    basis: appointed
+    ended_by: annulled
+    evidence: { doc: gze-2094-44, page: 1, quote: "appointed Hon. Mahinda Rajapaksa, Member of Parliament, to the Office of Prime Minister of the Democratic Socialist Republic of Sri Lanka, with effect from October 26, 2018" }
+    see_also: [gze-2094-43, gze-2096-70]
+    evidence_url: https://supremecourt.lk/wp-content/uploads/judgements/sc_fr_351_352_353_354_355_356_358_359_360_361_2018.pdf
+    contested: true
+    note: "Constitutional crisis of October to December 2018. The Supreme Court held the dissolution of Parliament (gze-2096-70) unconstitutional on 13 December 2018 (the linked judgment). The Court of Appeal had stayed his holding the office on 3 December and he resigned on 15 December. Shown as contested, not as fact; the end date is not evidenced by an archived gazette."
+  - office: prime-minister
+    person: ranil-wickremesinghe
+    from: 2018-12-16
+    to: 2019-11-21
+    basis: appointed
+    ended_by: resigned
+    evidence: { doc: gze-2101-40, page: 1, quote: "appointed Hon. Ranil Wickremasinghe, Member of Parliament, to the Office of Prime Minister of the Democratic Socialist Republic of Sri Lanka, with effect from December 16th, 2018" }
+    end_evidence: { doc: gze-2151-06, page: 1, quote: "Hon. Ranil Wickremasinghe, M. P., Prime Minister has resigned the Office of Prime Minister" }
+  - office: prime-minister
+    person: mahinda-rajapaksa
+    from: 2019-11-21
+    to: 2020-08-09
+    basis: appointed
+    ended_by: dissolved
+    evidence: { doc: gze-2151-18, page: 1, quote: "appointed Hon. Mahinda Rajapaksa, Member of Parliament, to the Office of Prime Minister of the Democratic Socialist Republic of Sri Lanka, with effect from 21st November, 2019" }
+    note: "Stayed in office after Parliament was dissolved in March 2020 and was appointed again on 9 August 2020."
+  - office: prime-minister
+    person: mahinda-rajapaksa
+    from: 2020-08-09
+    to: 2022-05-09
+    basis: appointed
+    ended_by: resigned
+    evidence: { doc: gze-2188-40, page: 1, quote: "appointed Hon. Mahinda Rajapaksa, Member of Parliament, to the Office of Prime Minister of the Democratic Socialist Republic of Sri Lanka, with effect from August 09, 2020" }
+    end_evidence: { doc: gze-2279-12, page: 1, quote: "Hon. Mahinda Rajapaksa, M.P., Prime Minister, has resigned the Office of Prime Minister" }
+  - office: prime-minister
+    person: ranil-wickremesinghe
+    from: 2022-05-12
+    to: 2022-07-21
+    basis: appointed
+    ended_by: replaced
+    evidence: { doc: gze-2279-23, page: 1, quote: "appointed Hon. Ranil Wickremasinghe, Member of Parliament, to the Office of Prime Minister of the Democratic Socialist Republic of Sri Lanka, from May 12, 2022" }
+    end_evidence: { doc: gze-2289-39, page: 1, quote: "has assumed office of the President on this Twenty First day of July, Two Thousand and Twenty Two" }
+    see_also: [gze-2288-19, gze-2288-29]
+    note: "Acted as President from 14 July 2022 and was elected President by Parliament on 20 July; the end date is the day he assumed that office."
+  - office: prime-minister
+    person: dinesh-gunawardena
+    from: 2022-07-22
+    to: 2024-09-23
+    basis: appointed
+    ended_by: resigned
+    evidence: { doc: gze-2290-17, page: 1, quote: "appointed Hon. Dinesh Chandra Rupasingha Gunawardena, Member of Parliament, to the office of Prime Minister of the Democratic Socialist Republic of Sri Lanka, from July 22, 2022" }
+    end_evidence: { doc: gze-2403-04, page: 1, quote: "Honourable Dinesh Chandra Rupasingha Gunawardena, M.P., Prime Minister, has resigned the Office of Prime Minister" }
+    note: "Missing from the Wikidata list of prime ministers."
+  - office: prime-minister
+    person: harini-amarasuriya
+    from: 2024-09-24
+    to: null
+    basis: appointed
+    ended_by: null
+    evidence: { doc: gze-2403-37, page: 1, quote: "has appointed Honourable Harini Amarasuriya, Member of Parliament, to the Office of Prime Minister of the Democratic Socialist Republic of Sri Lanka, with effect from September 24, 2024" }
