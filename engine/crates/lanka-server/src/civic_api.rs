@@ -10,6 +10,7 @@
 //! | `GET /v2/civic/entities?q=&limit=` | institutions by name |
 //! | `GET /v2/civic/entities/{key}` | one institution and the ministries it sat under |
 //! | `GET /v2/civic/presidents` | the presidents since 1978, with term, evidence and portrait (13 §2.3) |
+//! | `GET /v2/civic/lineage?from=&to=` | one column per full list of ministries and the ribbons between consecutive lists |
 //! | `GET /v2/civic/eras?from=&to=` | the spine: intervals of constant president, prime minister and structure |
 //! | `GET /v2/civic/persons/{key}` | one person: portrait and every tenure |
 //! | `GET /v2/civic/persons/{key}/portrait/{96\|256}.webp` | the portrait, `Link: <Commons page>; rel="via"`; 404 = show initials |
@@ -33,7 +34,8 @@ use axum::routing::get;
 use chrono::NaiveDate;
 use futures::stream;
 use lanka_core::civic::{
-    self, AmendmentChanges, Diff, Document, EntityDetail, EntityRow, InstrumentRow, Structure,
+    self, AmendmentChanges, Diff, Document, EntityDetail, EntityRow, InstrumentRow, Lineage,
+    Structure,
 };
 use lanka_core::civic_offices::{self, EraRow, PersonDetail, Portrait, PresidentRow};
 use lanka_core::envelope::Link;
@@ -46,7 +48,7 @@ use crate::{ApiError, ApiResult, AppState, CACHE_FLOATING, ErrorBody};
 
 #[derive(OpenApi)]
 #[openapi(
-    paths(instruments, amendment_changes, structure, diff, entities, entity, presidents, eras, person, portrait, document, document_pdf),
+    paths(instruments, amendment_changes, structure, diff, lineage, entities, entity, presidents, eras, person, portrait, document, document_pdf),
     tags(
         (name = "civic", description = "Ministries and the institutions in their charge, over time (Article 44 gazettes)"),
         (name = "documents", description = "The archived gazettes: record, files, PDF"),
@@ -63,6 +65,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/v2/civic/structure", get(structure))
         .route("/v2/civic/diff", get(diff))
+        .route("/v2/civic/lineage", get(lineage))
         .route("/v2/civic/entities", get(entities))
         .route("/v2/civic/entities/{key}", get(entity))
         .route("/v2/civic/presidents", get(presidents))
@@ -224,6 +227,92 @@ async fn diff(
         Link::new("to", format!("/v2/civic/structure?at={to}")),
     ];
     respond_payload(&headers, d, meta(&st, next))
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+pub struct LineageParams {
+    /// `YYYY-MM-DD`: columns effective on or after this date.
+    pub from: Option<String>,
+    /// `YYYY-MM-DD`: columns effective on or before this date.
+    pub to: Option<String>,
+}
+
+/// The lineage computed last, with the signal of the record it was computed
+/// from (see `civic::lineage_signal`); one per process.
+static LINEAGE_CACHE: std::sync::Mutex<Option<(String, std::sync::Arc<Lineage>)>> =
+    std::sync::Mutex::new(None);
+
+async fn cached_lineage(st: &AppState) -> Result<std::sync::Arc<Lineage>, ApiError> {
+    let signal = civic::lineage_signal(&st.pool)
+        .await
+        .map_err(|e| fail(st, e))?;
+    if let Some((s, l)) = LINEAGE_CACHE.lock().ok().and_then(|g| g.clone())
+        && s == signal
+    {
+        return Ok(l);
+    }
+    let l = std::sync::Arc::new(civic::lineage(&st.pool).await.map_err(|e| fail(st, e))?);
+    if let Ok(mut g) = LINEAGE_CACHE.lock() {
+        *g = Some((signal, l.clone()));
+    }
+    Ok(l)
+}
+
+/// How the ministries of the full lists (baseline gazettes) flow from one
+/// list to the next: one column per list, oldest first, and a link for every
+/// ministry pair between consecutive columns. `relation` uses the words of
+/// `/v2/civic/diff`: `same` (same ministry key), `renamed` (a new name,
+/// institutions overlap by at least half), `successor` (took most of the old
+/// ministry's institutions: a split or a merge) and `moved` (institutions that
+/// changed ministry between ministries that are not such a pair). `institutions`
+/// on a link counts the institutions carried along it; added and removed
+/// institutions have no ribbon. `from` and `to` keep the columns effective in
+/// that range; links are between the columns kept.
+#[utoipa::path(get, path = "/v2/civic/lineage", tag = "civic", params(LineageParams),
+    responses((status = 200, body = Envelope<Lineage>), (status = 400, body = ErrorBody)))]
+async fn lineage(
+    State(st): State<AppState>,
+    Query(p): Query<LineageParams>,
+    headers: HeaderMap,
+) -> ApiResult {
+    let date = |name: &str, v: &Option<String>| -> Result<Option<NaiveDate>, ApiError> {
+        v.as_deref()
+            .filter(|s| !s.is_empty())
+            .map(|s| parse_date(&st, name, s))
+            .transpose()
+    };
+    let (from, to) = (date("from", &p.from)?, date("to", &p.to)?);
+    if let (Some(f), Some(t)) = (from, to)
+        && f > t
+    {
+        return Err(bad(&st, "from must not be after to"));
+    }
+    let full = cached_lineage(&st).await?;
+    let mut l = (*full).clone();
+    if from.is_some() || to.is_some() {
+        l.columns.retain(|c| {
+            from.is_none_or(|f| c.effective_from >= f) && to.is_none_or(|t| c.effective_from <= t)
+        });
+        let docs: Vec<&str> = l.columns.iter().map(|c| c.doc_id.as_str()).collect();
+        l.links.retain(|k| {
+            docs.iter()
+                .position(|d| *d == k.from_doc)
+                .zip(docs.iter().position(|d| *d == k.to_doc))
+                .is_some_and(|(a, b)| b == a + 1)
+        });
+    }
+    let next = l
+        .columns
+        .last()
+        .map(|c| {
+            Link::new(
+                "latest",
+                format!("/v2/civic/structure?at={}", c.effective_from),
+            )
+        })
+        .into_iter()
+        .collect();
+    respond_payload(&headers, l, meta(&st, next))
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -635,6 +724,12 @@ mod tests {
                 StatusCode::BAD_REQUEST,
             ),
             ("/v2/civic/eras?from=yesterday", StatusCode::BAD_REQUEST),
+            ("/v2/civic/lineage?from=yesterday", StatusCode::BAD_REQUEST),
+            ("/v2/civic/lineage?to=2024-13-40", StatusCode::BAD_REQUEST),
+            (
+                "/v2/civic/lineage?from=2024-02-01&to=2024-01-01",
+                StatusCode::BAD_REQUEST,
+            ),
             (
                 "/v2/civic/persons/x/portrait/512.webp",
                 StatusCode::NOT_FOUND,
@@ -664,6 +759,7 @@ mod tests {
             "/v2/civic/instruments/{doc_id}/changes",
             "/v2/civic/structure",
             "/v2/civic/diff",
+            "/v2/civic/lineage",
             "/v2/civic/entities",
             "/v2/civic/entities/{key}",
             "/v2/civic/presidents",
@@ -843,6 +939,37 @@ mod tests {
                 .0,
             StatusCode::BAD_REQUEST
         );
+
+        // lineage: one column per baseline, one ribbon per kept ministry pair
+        let (status, _, body) = get(&app, "/v2/civic/lineage").await;
+        assert_eq!(status, StatusCode::OK);
+        let v = json(&body);
+        let cols = v["payload"]["columns"].as_array().expect("columns");
+        assert_eq!(cols.len(), 2, "the amendment is not a full list");
+        assert_eq!(cols[0]["doc_id"], "gze-1000-01");
+        assert_eq!(cols[0]["number"], "1000/01");
+        assert_eq!(cols[1]["effective_from"], "2021-01-01");
+        assert_eq!(cols[0]["portfolios"][0]["portfolio_key"], "alpha");
+        assert_eq!(cols[0]["portfolios"][0]["short_title"], "Alpha");
+        assert_eq!(cols[0]["portfolios"][0]["institutions"], 1);
+        assert_eq!(cols[0]["portfolios"][1]["institutions"], 1);
+        let links = v["payload"]["links"].as_array().expect("links");
+        assert_eq!(links.len(), 1, "beta has no successor, customs no ribbon");
+        assert_eq!(links[0]["from_doc"], "gze-1000-01");
+        assert_eq!(links[0]["to_doc"], "gze-2000-01");
+        assert_eq!(links[0]["from_key"], "alpha");
+        assert_eq!(links[0]["to_key"], "alpha");
+        assert_eq!(links[0]["institutions"], 1);
+        assert_eq!(links[0]["relation"], "same");
+        assert_eq!(
+            v["meta"]["next"][0]["href"],
+            "/v2/civic/structure?at=2021-01-01"
+        );
+        // a date range keeps the columns in it, and links only between them
+        let (_, _, body) = get(&app, "/v2/civic/lineage?from=2020-06-01").await;
+        let p = &json(&body)["payload"];
+        assert_eq!(p["columns"].as_array().expect("columns").len(), 1);
+        assert_eq!(p["links"].as_array().expect("links").len(), 0);
 
         // entities
         let (_, _, body) = get(&app, "/v2/civic/entities?q=customs&limit=5").await;
