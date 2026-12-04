@@ -1,6 +1,8 @@
 //! `lanka civic discover | extract | approve | reject | build | show | changes` (13 §2.1, §2.2):
 //! ministries and the institutions in their charge, over time; and
-//! `lanka civic seed | portraits fetch` (13 §2.3): presidents and prime ministers.
+//! `lanka civic seed | portraits fetch` (13 §2.3): presidents and prime ministers; and
+//! `lanka civic appointments extract | build | review | coverage`, `lanka civic persons suggest`
+//! (13 §2.4): who held each ministry.
 
 use anyhow::{Context, Result, bail};
 use chrono::NaiveDate;
@@ -8,6 +10,9 @@ use clap::Subcommand;
 use lanka_core::civic;
 use lanka_core::db::PoolRole;
 use lanka_extractd::Sandbox;
+use lanka_ingest::civic::appoint_build;
+use lanka_ingest::civic::appoint_review;
+use lanka_ingest::civic::appoint_run::{self, ExtractOptions};
 use lanka_ingest::civic::build::{self, BuildReport};
 use lanka_ingest::civic::discover::{self, Candidate};
 use lanka_ingest::civic::entity::Aliases;
@@ -86,6 +91,13 @@ pub enum CivicCmd {
     /// Portraits of the people in the registry.
     #[command(subcommand)]
     Portraits(PortraitsCmd),
+    /// Ministers: who held each ministry, from the appointment, resignation
+    /// and removal gazettes (13 §2.4).
+    #[command(subcommand)]
+    Appointments(AppointCmd),
+    /// Reviewed names of the people in the gazettes.
+    #[command(subcommand)]
+    Persons(PersonsCmd),
     /// Print the structure in force on a date.
     Show {
         /// `YYYY-MM-DD` (default: today).
@@ -95,6 +107,58 @@ pub enum CivicCmd {
         #[arg(long, short = 'v')]
         institutions: bool,
     },
+}
+
+#[derive(Subcommand)]
+pub enum AppointCmd {
+    /// Read the Presidential Secretariat's appointment, resignation and
+    /// removal gazettes into `civic.appointment_rows`: the person and the
+    /// office as printed, the effective date, the words they were read from,
+    /// and the person and office they match (or why not).
+    Extract {
+        /// One gazette, e.g. `gze-2411-10`.
+        #[arg(long, conflicts_with = "all")]
+        doc: Option<String>,
+        /// Every candidate gazette from `--from`.
+        #[arg(long)]
+        all: bool,
+        /// First day read (default 2015-01-01: the first served structure).
+        #[arg(long)]
+        from: Option<NaiveDate>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Turn the rows into tenures of the minister offices (one holder per
+    /// office at a time), end tenures at the next full list, and derive the
+    /// ministry families (idempotent).
+    Build {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Per served structure date: how many Cabinet headings have a holder
+    /// with a gazette as evidence (the acceptance numbers of 13 §2.4).
+    Coverage {
+        /// First structure date shown (default 2015-01-01).
+        #[arg(long)]
+        from: Option<NaiveDate>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// What needs a person: names to decide, titles to map, notices that did
+    /// not pair, resignations that close nothing, tenures to check. YAML.
+    Review {
+        /// Write the YAML here instead of printing it.
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum PersonsCmd {
+    /// Group the names that matched nobody into proposed people and write
+    /// `registry/civic/person-suggestions.yaml` for a person to decide.
+    /// Decisions already in the file are kept; nothing is applied.
+    Suggest,
 }
 
 #[derive(Subcommand)]
@@ -426,6 +490,176 @@ pub async fn run(g: &Global, cmd: CivicCmd) -> Result<()> {
             for m in &r.head_mismatches {
                 println!("  WARN {m}");
             }
+            Ok(())
+        }
+        CivicCmd::Appointments(AppointCmd::Extract {
+            doc,
+            all,
+            from,
+            json,
+        }) => {
+            let dir = find_registry(g.registry.as_deref())?;
+            let st = store(g, &dir);
+            let pool = pool(g, PoolRole::Ingest).await?;
+            if doc.is_none() && !all {
+                bail!("give --doc <doc_id> or --all");
+            }
+            let opts = ExtractOptions {
+                doc,
+                from: from
+                    .unwrap_or_else(|| appoint_run::DEFAULT_FROM.parse().expect("default from")),
+            };
+            let r = appoint_run::extract(&pool, &st, &dir, &opts).await?;
+            if json {
+                return print_json(&r);
+            }
+            println!(
+                "{} gazettes read, {} with notices ({} notices); {} rows: {} validated, {} needs_review, {} rejected",
+                r.documents,
+                r.with_notices,
+                r.notices,
+                r.rows,
+                r.validated,
+                r.needs_review,
+                r.rejected
+            );
+            println!(
+                "names: {} unmatched, {} ambiguous; {} cabinet titles matched no heading",
+                r.person_unmatched, r.person_ambiguous, r.office_unmatched
+            );
+            for n in r.incomplete_notices.iter().take(20) {
+                println!("  not paired: {n}");
+            }
+            Ok(())
+        }
+        CivicCmd::Appointments(AppointCmd::Build { json }) => {
+            let dir = find_registry(g.registry.as_deref())?;
+            let pool = pool(g, PoolRole::Ingest).await?;
+            let r = appoint_build::build(&pool, &dir).await?;
+            if json {
+                return print_json(&r);
+            }
+            println!(
+                "{} rows used -> {} offices, {} tenures ({} validated, {} needs_review, {} contested); {} replaced, {} ended at a new structure, {} carried over a renamed ministry; {} families",
+                r.rows_used,
+                r.offices,
+                r.tenures,
+                r.validated,
+                r.needs_review,
+                r.contested,
+                r.replaced,
+                r.restructured,
+                r.carried,
+                r.families
+            );
+            println!("overlapping Cabinet tenures: {}", r.overlaps);
+            for o in &r.overlap_list {
+                println!("  overlap: {o}");
+            }
+            for o in r.orphan_ends.iter().take(30) {
+                println!("  orphan end: {o}");
+            }
+            for o in r.same_day.iter().take(20) {
+                println!("  same day: {o}");
+            }
+            Ok(())
+        }
+        CivicCmd::Appointments(AppointCmd::Coverage { from, json }) => {
+            let pool = pool(g, PoolRole::Api).await?;
+            let from: NaiveDate = from.unwrap_or_else(|| "2015-01-01".parse().expect("date"));
+            let dates = civic::structure_dates(&pool).await?;
+            let mut out = Vec::new();
+            for (d, doc) in dates.into_iter().filter(|(d, _)| *d >= from) {
+                let s = civic::structure_with_holders(&pool, d).await?;
+                let n = s.portfolios.len();
+                let mut by = std::collections::BTreeMap::<String, usize>::new();
+                let (mut with_evidence, mut verified) = (0usize, 0usize);
+                let mut missing: Vec<String> = Vec::new();
+                let mut grace = 0usize;
+                for p in &s.portfolios {
+                    let office = format!("minister:{}", p.portfolio_key);
+                    let any: bool = sqlx::query_scalar(
+                        "SELECT EXISTS (SELECT 1 FROM civic.tenures WHERE office_key = $1 AND superseded_at IS NULL
+                           AND status <> 'rejected' AND valid_from <= $2::date + 30 AND (valid_to IS NULL OR valid_to > $2))",
+                    )
+                    .bind(&office)
+                    .bind(d)
+                    .fetch_one(&pool)
+                    .await?;
+                    if any {
+                        grace += 1;
+                    }
+                }
+                for p in &s.portfolios {
+                    if let Some(h) = &p.holders {
+                        *by.entry(format!("{:?}", h.holder_state)).or_default() += 1;
+                        if h.holder.is_none() {
+                            missing.push(format!("{} [{:?}]", p.title, h.holder_state));
+                        }
+                        if let Some(x) = &h.holder {
+                            if x.evidence.is_some() {
+                                with_evidence += 1;
+                            }
+                            if x.verified {
+                                verified += 1;
+                            }
+                        }
+                    }
+                }
+                out.push(serde_json::json!({
+                    "date": d.to_string(), "structure": doc, "headings": n,
+                    "with_holder_and_evidence": with_evidence, "verified": verified,
+                    "within_30_days": grace, "missing": missing,
+                    "pct": if n == 0 { 0.0 } else { 100.0 * with_evidence as f64 / n as f64 },
+                    "states": by,
+                }));
+            }
+            if json {
+                return print_json(&out);
+            }
+            for o in &out {
+                println!(
+                    "{}  {:<12} headings {:>2}  with holder+evidence {:>2} ({:>5.1}%)  verified {:>2}  +30d {:>2}  {}",
+                    o["date"].as_str().unwrap_or(""),
+                    o["structure"].as_str().unwrap_or(""),
+                    o["headings"],
+                    o["with_holder_and_evidence"],
+                    o["pct"].as_f64().unwrap_or(0.0),
+                    o["verified"],
+                    o["within_30_days"],
+                    o["states"]
+                );
+                if let Some(m) = o["missing"].as_array() {
+                    for x in m {
+                        println!("    no holder: {}", x.as_str().unwrap_or(""));
+                    }
+                }
+            }
+            Ok(())
+        }
+        CivicCmd::Appointments(AppointCmd::Review { out }) => {
+            let pool = pool(g, PoolRole::Api).await?;
+            let r = appoint_review::review(&pool).await?;
+            let yaml = serde_yaml_ng::to_string(&r)?;
+            match out {
+                Some(p) => {
+                    std::fs::write(&p, yaml)?;
+                    println!("review written to {}", p.display());
+                }
+                None => print!("{yaml}"),
+            }
+            Ok(())
+        }
+        CivicCmd::Persons(PersonsCmd::Suggest) => {
+            let dir = find_registry(g.registry.as_deref())?;
+            let pool = pool(g, PoolRole::Ingest).await?;
+            let (added, total) = appoint_run::suggest_persons(&pool, &dir).await?;
+            println!(
+                "{added} new suggestion(s), {total} in {}",
+                dir.join("civic")
+                    .join(appoint_run::SUGGESTIONS_FILE)
+                    .display()
+            );
             Ok(())
         }
         CivicCmd::Portraits(PortraitsCmd::Fetch { only, json }) => {

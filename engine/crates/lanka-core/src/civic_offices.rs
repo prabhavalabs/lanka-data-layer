@@ -242,6 +242,19 @@ pub struct TenureOut {
     pub see_also: Vec<String>,
     pub verified: bool,
     pub note: Option<String>,
+    /// `head_of_state` | `head_of_government` | `cabinet_minister` | `non_cabinet_minister` |
+    /// `state_minister` | `deputy_minister` (13 §2.4).
+    pub office_kind: Option<String>,
+    /// The ministry the office is, for a Cabinet office.
+    pub portfolio_key: Option<String>,
+    /// The ministry over renames, for "who was minister of X".
+    pub family_key: Option<String>,
+    /// The office as the gazette prints it.
+    pub title_printed: Option<String>,
+    /// `Finance` for `Minister of Finance`.
+    pub short_title: Option<String>,
+    /// `validated` | `needs_review` | `approved`
+    pub status: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -255,6 +268,10 @@ pub struct PersonDetail {
     pub initials: String,
     pub portrait: Option<Portrait>,
     pub tenures: Vec<TenureOut>,
+    /// The offices held today (ministers only; the other tenures are above).
+    pub current: Vec<crate::civic_ministers::Holder>,
+    /// The date of the first gazette that names this person in an office.
+    pub first_gazetted: Option<NaiveDate>,
     /// Election results by person arrive with the elections phase.
     pub elections: Vec<serde_json::Value>,
 }
@@ -262,8 +279,8 @@ pub struct PersonDetail {
 // ───────────────────────────── queries ──────────────────────────────────────
 
 #[derive(FromRow)]
-struct MediaRow {
-    person_key: String,
+pub(crate) struct MediaRow {
+    pub(crate) person_key: String,
     sha256: String,
     derivatives: serde_json::Value,
     source_url: String,
@@ -274,7 +291,7 @@ struct MediaRow {
     taken_on: Option<NaiveDate>,
 }
 
-fn portrait_of(m: &MediaRow, name: &str) -> Portrait {
+pub(crate) fn portrait_of(m: &MediaRow, name: &str) -> Portrait {
     let v = &m.sha256[..m.sha256.len().min(8)];
     let src = |px: u16| {
         format!(
@@ -301,7 +318,7 @@ fn portrait_of(m: &MediaRow, name: &str) -> Portrait {
     }
 }
 
-async fn media(pool: &PgPool, keys: &[String]) -> CoreResult<Vec<MediaRow>> {
+pub(crate) async fn media(pool: &PgPool, keys: &[String]) -> CoreResult<Vec<MediaRow>> {
     Ok(sqlx::query_as::<_, MediaRow>(
         "SELECT person_key, sha256, derivatives, source_url, licence, licence_url,
                 artist, credit, taken_on
@@ -517,6 +534,10 @@ pub async fn person(pool: &PgPool, key: &str) -> CoreResult<PersonDetail> {
     .bind(key)
     .fetch_all(pool)
     .await?;
+    // only people who hold or held a public office have a record
+    if rows.is_empty() {
+        return Err(CoreError::not_found(format!("no person {key}")));
+    }
     let portrait = media(pool, std::slice::from_ref(&person_key))
         .await?
         .first()
@@ -551,8 +572,47 @@ pub async fn person(pool: &PgPool, key: &str) -> CoreResult<PersonDetail> {
             evidence_url: r.evidence_url,
             see_also: r.see_also,
             note: r.note,
+            office_kind: None,
+            portfolio_key: None,
+            family_key: None,
+            title_printed: None,
+            short_title: None,
+            status: Some(r.status),
         });
     }
+    // ministers: the kind, the ministry and its family, the printed title
+    let ministers =
+        crate::civic_ministers::tenures(pool, crate::civic_ministers::TenureQuery::Person(key))
+            .await
+            .unwrap_or_default();
+    for t in &mut tenures {
+        if let Some(m) = ministers
+            .iter()
+            .find(|m| m.holder.office_key == t.office_key && m.holder.from == t.from)
+        {
+            t.office_kind = Some(m.holder.office_kind.clone());
+            t.portfolio_key = m.portfolio_key.clone();
+            t.family_key = m.family_key.clone();
+            t.title_printed = m.holder.title_printed.clone();
+            t.short_title = Some(crate::civic_timeline::short_title(
+                m.holder.title_printed.as_deref().unwrap_or(&m.office_title),
+            ));
+        } else if t.office_key == PRESIDENT {
+            t.office_kind = Some("head_of_state".to_owned());
+        } else if t.office_key == PRIME_MINISTER {
+            t.office_kind = Some("head_of_government".to_owned());
+        }
+    }
+    let today = chrono::Utc::now().date_naive();
+    let current: Vec<crate::civic_ministers::Holder> = ministers
+        .iter()
+        .filter(|m| m.holder.from <= today && m.holder.to.is_none_or(|e| today < e))
+        .map(|m| m.holder.clone())
+        .collect();
+    let first_gazetted = tenures
+        .iter()
+        .filter_map(|t| t.evidence.as_ref().map(|_| t.from))
+        .min();
     Ok(PersonDetail {
         initials: initials(&name),
         wikidata_url: qid
@@ -565,6 +625,8 @@ pub async fn person(pool: &PgPool, key: &str) -> CoreResult<PersonDetail> {
         aliases,
         portrait,
         tenures,
+        current,
+        first_gazetted,
         elections: Vec::new(),
     })
 }

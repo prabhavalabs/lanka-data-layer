@@ -397,7 +397,7 @@ civic.eras (era_id text pk,               -- 'era-2022-07-22'
 civic.instruments.head_of_state_key text references civic.persons          -- additive
 ```
 
-`civic.parliaments` and `civic.seats` of the data plan are not part of C3 Phase 1; they come with the parliaments build.
+`civic.parliaments` and `civic.seats` of the data plan are not part of C3 Phase 1; they come with the parliaments build. Ministers are §2.4.
 
 **Registry** (reviewed like `aliases.yaml`; the files document their own fields):
 - `registry/civic/persons.yaml`: `{person_key, name, short_name, wikidata, aliases[]}`. A name or alias belongs to one person.
@@ -434,6 +434,118 @@ civic.instruments.head_of_state_key text references civic.persons          -- ad
 - A term's start or end date can differ from the gazette's date where the Constitution fixes it (Mahinda Rajapaksa's second term began on 2010-11-19, nine months after the gazetted election); the note says so.
 - Instruments with no printed head of state (three in 2015 to 2022) stay unlinked.
 - D. B. Wijetunga has no portrait: no suitable licensed photo was found on Commons.
+
+### 2.4 Build C3, phase 2: ministers (binding contract)
+
+Phase 2 of the civic data plan answers "who held each ministry, and when?" from the appointment, resignation and removal gazettes the archive already holds. It fills `civic.offices` and `civic.tenures` for the minister offices and puts a holder on each heading of the structure. Parliaments, MPs, Governors and ministry secretaries are later builds.
+
+**Principles.**
+- A holder is evidence or review. Every tenure carries the gazette, page and words it was read from (`evidence_*`), and the gazette that ended it (`end_evidence_*`). A row the software could not settle is `needs_review` and is served marked, never hidden and never upgraded.
+- The structure is the key. A Cabinet office is `minister:<portfolio_key>`, the key of the heading in force on the effective date (or of the next structure within 30 days: appointments often come a few days before the Article 44 gazette). State, deputy and non-Cabinet ministers are `state-minister:<slug>`, `deputy-minister:<slug>`, `non-cabinet-minister:<slug>` (the slug of the printed subject): there is no structure to match them to.
+- Names resolve once, at build time, through `persons.yaml` and the reviewed `person-suggestions.yaml`. A name that matches two people, or one person only by a single initial, is `ambiguous` and goes to review. The surname alone never matches.
+- One holder per Cabinet office at a time, except acting. Nothing in the data overlaps.
+- Contested is not fact. Tenures that began between 2018-10-26 and 2018-12-21, and the Cabinet that the dissolution of 2018-10-26 ended, have `contested = true` and a note: a court ruled on them later.
+- Public-office facts only. A person record exists only for a person with at least one tenure; `GET /v2/civic/persons/{key}` is a 404 for anyone else.
+
+**Schema** (migration `0023_civic_appointments.sql`, same owner and grants as §2.1):
+
+```sql
+civic.appointment_rows (doc_id, notice, seq,            -- pk; one row per name and office as printed
+  act check in ('appoint','resign','remove','change','charge','dissolve'),
+  rank check in ('cabinet_minister','non_cabinet_minister','state_minister','deputy_minister'), acting boolean,
+  name_printed text, title_printed text, from_title text,   -- 'Hon.' and 'M.P.' dropped; from_title: a change of portfolio
+  effective_date date, effective_printed boolean,           -- false: the gazette's own date was used
+  page int, quote text, layout text,                        -- rows | columns | lines | change | charge | sentence
+  person_key text references civic.persons, person_match text,   -- exact | spelling | president; null = not resolved
+  person_candidates text[],                                       -- when ambiguous
+  office_key text, portfolio_key text, office_match text,         -- exact | alias | fuzzy | next_structure | other
+  structure_doc text, checks jsonb, status text, parsed_at timestamptz)
+civic.portfolio_families (portfolio_key pk, family_key text, label text, first_seen date, last_seen date)
+```
+
+`civic.offices` and `civic.tenures` (§2.3) take the minister offices: `kind` is `cabinet_minister`, `non_cabinet_minister`, `state_minister` or `deputy_minister`; `basis` is `appointed`, `acting` or `succession` (a holder carried over a renamed ministry); `ended_by` is `resigned`, `removed`, `replaced`, `restructured` or `dissolved`.
+
+**Registry.**
+- `registry/civic/persons.yaml`: presidents and prime ministers (§2.3), unchanged.
+- `registry/civic/person-suggestions.yaml`: written by `lanka civic persons suggest`, decided by a person: `approve` (a new person), `alias` (the same person as `alias_of`), `reject` (not a name, or not a public office holder), `pending`. Decisions are kept when the file is rewritten. Approved entries are loaded as persons at extract time.
+- `registry/civic/offices.yaml`: `{title, portfolio, from, to, note}` maps a printed title that no heading matches to a `portfolio_key` (a misprint in a gazette, a title used before the Article 44 gazette named the ministry). Never map a title to a ministry that took over only part of it.
+
+**The parser** (`lanka-ingest/src/civic/appoint.rs`, pure). A gazette holds notices, each from "It is hereby notified" to "By order of". A notice appoints, accepts a resignation, removes, changes a portfolio, says a ministry is in the President's charge, or (a proclamation) dissolves the Cabinet. The names and the offices are read as two ordered lists and paired by position: a printed table pairs them row by row, and a table the OCR read a column at a time still keeps its order. An office with nobody waiting is a second office of the name before it; a name with no office is reported (`notice_complete` fails). A "Date" column gives each row its own date. Text is read through the archive's read-through ([`discover::read_text`]), so text that lives only on GitHub is fetched.
+
+**Matching** (`appoint_match.rs`, pure). Names: exact on a name or alias of the registry; otherwise the consonant skeleton of the surname (Wickremesinghe and Wickramasinghe agree) plus at least one full given name or two agreeing initials. Titles: the words of the title (`&` and `and`, `Co-operative` and `Cooperative`, plurals, apostrophes ignored) against the headings of the structure in force; the same words are exact, an overlap of at least 0.8 is `fuzzy` and is marked for review, the rest goes through `offices.yaml`.
+
+**Build** (`appoint_build.rs`). Rows are read in date order, with the served structures and the prime ministers' tenures merged into the timeline.
+1. An appointment opens a tenure and closes the one it replaces. A re-appointment of the holder changes nothing.
+2. A resignation or a removal closes the holder's open tenure of that office (or, when the office key differs by a rename, the holder's one open tenure of the same rank whose words overlap at least 0.5). A resignation that closes nothing is listed under `ends_without_a_tenure` in the review.
+3. A change of portfolio ends the old office and begins the new.
+4. "In the President's charge": the President in office that day holds it; it ends with his term.
+5. The Cabinet dissolved on 2018-10-26 (Gazette 2094/43A) ends every Cabinet tenure open that day (`dissolved`, contested).
+6. A new Prime Minister, or the same one named again after a dissolution, ends the state, deputy and non-Cabinet tenures of the last government (`dissolved`; the evidence is the gazette naming the Prime Minister).
+7. Each served structure is the next full list. A Cabinet tenure whose ministry is not in it ends there (`restructured`). When the kept-pair rule of `civic.diff` calls the ministry renamed, the holder is carried to the new heading from that date as `basis = succession`, `needs_review`, with the old appointment in `see_also`: no gazette names them under the new title. The carried tenure ends when a gazette names a holder (the same person or another).
+8. A tenure is `validated` when every row behind it passed its checks and it is not carried over; otherwise `needs_review`.
+Idempotent: the gazette tenures of the four minister office kinds are replaced in one transaction. `lanka civic seed` never touches them.
+
+**Commands.**
+- `lanka civic appointments extract [--all [--from DATE] | --doc DOC_ID]`: read, parse, match, store the rows (default `--from 2015-01-01`, the first served structure).
+- `lanka civic appointments build`: tenures, offices and families.
+- `lanka civic appointments review [--out FILE]`: YAML of what needs a person: `names_to_decide`, `titles_to_map`, `notices_not_paired`, `ends_without_a_tenure`, `tenures_to_check`.
+- `lanka civic appointments coverage [--from DATE]`: per served structure date, the headings with a holder and evidence, how many are verified, and the headings with no holder.
+- `lanka civic persons suggest`: write `person-suggestions.yaml`.
+
+**API** (read-only; the envelope, ETag and `meta` as in §2.1; holders' portraits add their Commons attribution to `meta`).
+
+| Endpoint | Returns |
+|---|---|
+| `GET /v2/civic/structure?at=` | each portfolio gains `holder_state`, `holder`, `other_holders[]`, `last_holder`, `deputies[]`, `state_ministers[]`, `non_cabinet_ministers[]`, `secretary` (always null: secretaries are not read yet) and `family_key`; the top level gains `holders_coverage {from, ministries, with_holder, needs_review}`. Additive. |
+| `GET /v2/civic/offices?at=` | `{at, president, prime_minister, speaker (null), cabinet:[{office_key, title, short_title, portfolio_key, family_key, holder_state, holder, other_holders, last_holder, deputies, state_ministers, non_cabinet_ministers, secretary}], non_cabinet[], state_ministers[], deputy_ministers[], secretaries[], unmatched:{deputy_ministers, state_ministers, non_cabinet_ministers}, coverage, structure_doc}` |
+| `GET /v2/civic/offices/counts?from=&to=` | `[{date, cabinet, non_cabinet, state, deputy}]`, people holding at least one office of the kind, one point where a number changes (acting left out); 400 for `from` after `to` |
+| `GET /v2/civic/tenures?office=\|person=\|family=` | exactly one parameter (400 otherwise). A list of holders for an office or a person; for a `family`: `{family_key, label, periods:[{from, to, title_printed, portfolio_key, doc_id}], tenures:[Holder], gaps:[{from, to, days, office_kind}]}`, gaps of two days or more in the Cabinet lane. 404 for an unknown office, person or family. |
+| `GET /v2/civic/portfolio-families` | `[{family_key, label, current, titles[], from, to}]`, current first |
+| `GET /v2/civic/persons/{key}` | each tenure gains `office_kind`, `portfolio_key`, `family_key`, `title_printed`, `short_title`, `status`; the person gains `current[]` (offices held today) and `first_gazetted` |
+
+A **Holder** is `{person_key, name, short_name, initials, portrait, office_key, office_kind, title_printed, from, to, basis, ended_by, evidence{doc_id, number, page, quote}, end_evidence, evidence_url, verified, status, contested, note}`. `verified` is false whenever the tenure is `needs_review`. A **holder_state** is one of:
+
+| State | When |
+|---|---|
+| `known` | one non-acting tenure covers the date (or only an acting one) |
+| `held_by_president` | the holder is the President in office that day |
+| `multiple` | two or more non-acting tenures cover the date: the most recent is `holder`, the rest `other_holders` |
+| `vacant` | the last holder resigned, was removed or the Cabinet was dissolved and no successor is gazetted: `last_holder` carries the end |
+| `none_found` | no appointment gazette names the ministry on the date. Normal, not an error: appointment gazettes do not name every ministry (Gazette 2411/10 names 21 ministers for 24 ministries; Defence, Finance and Digital Economy are the President's). `holder` is null, never a guess |
+| `not_covered` | the date is before the first appointment read (`holders_coverage.from`, 2015-01-12) |
+
+A deputy, state or non-Cabinet minister is attached to a heading when the words of the office are all among the words of exactly one heading ("Deputy Minister of Housing" to "Urban Development, Construction and Housing"); with two such headings, or none, it is listed under `unmatched`. A `family_key` is the portfolio key of the earliest member of a chain of ministries that `civic.diff` calls the same or renamed between consecutive structures (never split or merged).
+
+**Results** (local database, 2026-12-04). 478 gazettes read, 1,028 rows (834 validated); 706 tenures in 469 offices (593 validated, 113 `needs_review`, 108 contested); 226 portfolio keys in 146 families; no overlapping Cabinet tenures. `lanka civic appointments coverage` gives, for each served structure, the Cabinet headings that have a holder with a gazette as evidence:
+
+| Structure | Headings | With holder | % | Within 30 days |
+|---|---|---|---|---|
+| 2015-01-10 (1896/28, in force 8 days) | 3 | 0 | 0 | 0 |
+| 2015-01-18 (1897/15) | 31 | 28 | 90.3 | 29 |
+| 2015-09-21 (1933/13), 2015-10-15 (1936/51) | 50 | 47 | 94.0 | 47 |
+| 2018-11-05 (2096/17) | 19 | 17 | 89.5 | 17 |
+| 2018-11-07 (2096/25) | 21 | 19 | 90.5 | 19 |
+| 2018-11-09 (2096/68) | 31 | 29 | 93.5 | 29 |
+| 2018-12-24 (2103/33) | 31 | 29 | 93.5 | 29 |
+| 2019-12-10 (2153/12) | 29 | 28 | 96.6 | 28 |
+| 2020-01-22 (2159/15) | 29 | 27 | 93.1 | 27 |
+| 2020-08-09 (2187/27) | 28 | 16 | 57.1 | 27 |
+| 2022-05-25 (2281/41) | 26 | 25 | 96.2 | 25 |
+| 2022-06-10 (2283/34) | 28 | 25 | 89.3 | 25 |
+| 2022-06-24 (2286/12) | 29 | 26 | 89.7 | 26 |
+| 2022-07-07, 2022-07-14, 2022-07-22 (2287/26, 2288/24, 2289/43) | 29 | 25 | 86.2 | 26 |
+| 2022-09-16 (2297/78), 2022-10-06 (2300/24) | 29 | 26 | 89.7 | 26 and 28 |
+| 2024-09-27 (2403/53) | 15 | 13 | 86.7 | 13 |
+| 2024-11-25 (2412/08) | 24 | 23 | 95.8 | 23 |
+
+"Within 30 days" counts a heading that has a holder on any day from the structure's date to 30 days after (a structure can take effect before the Cabinet is sworn in). The headings with no holder are, in every structure, the ones the President keeps with no gazette that says so (Defence; Mahaweli Development under President Sirisena), plus a few ministries that a restructure renamed or that no appointment names. Recall against hand lists read from the gazettes themselves, not from the parser: Gazette 1897/16 (12 January 2015: 28 Ministers, 10 State Ministers, 9 Deputy Ministers) 47 of 47; Gazette 2188/42 (12 August 2020: 27 Cabinet appointments) 27 of 27; Gazettes 2403/39 and 2411/10 (September and November 2024: 11 and 21 appointments) 32 of 32; each with the right person, the printed office and the gazette as evidence. The review queue is 194 rows and 113 tenures `needs_review`, 67 printed Cabinet titles that match no heading, 24 resignations that close nothing and 7 notices whose names and offices did not pair.
+
+**Known limits.**
+- Defence and the other ministries the President keeps by convention have no holder unless a gazette says "in his charge" (Gazettes 2203/33, 2304/58, 2396/27, 2397/41, 2411/09). The archive holds no acting Minister: the parser reads "to act as" and "Acting Minister" (`basis = acting`) but no gazette has one.
+- Structure amendments that are `needs_review` (67 of 76) are not served, so appointments to a ministry renamed by one of them cannot match a heading (67 distinct titles); they are in `titles_to_map`. The chain of a ministry is therefore thin in 2016 to 2018 and in 2020 to 2022 until those amendments are approved.
+- A new structure can take effect days before the Cabinet is sworn in (2020-08-09, appointments 2020-08-12; 2024-09-27, appointments 2024-09-24): the holders on the structure's own date are carried over (`succession`, needs_review) or absent.
+- The state and deputy ministers of a government end with its Prime Minister; a gazette that removes one early is read, but one that was never gazetted is not known.
+- Ministry secretaries, Governors and Chief Ministers are not read.
 
 ## 3. Views (track D)
 
