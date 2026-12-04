@@ -1,281 +1,287 @@
-// Two dates side by side: what moved between ministries, what was added, what was removed.
-import { ArrowLeftRight, ArrowRight, X } from 'lucide-react'
-import { useState } from 'react'
-import { gazetteNumber, plain, shortOf, type Added, type Diff, type Instrument, type Moved, type Removed } from '@/api/civic'
-import { SampleMark } from '@/components/common/bits'
+// "What changed": two days side by side. The pickers (with quick picks), then the answer as a sentence and one bar, the
+// flow of institutions between ministries, and the lists behind every number.
+import { useQuery } from '@tanstack/react-query'
+import { ArrowLeftRight, ArrowRight, ChevronDown, Minus, Plus } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { instrumentsQuery, presidentsQuery, shortOf, type Added, type Diff, type Instrument, type Removed } from '@/api/civic'
 import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
-import { useTheme } from '@/lib/hooks'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { PanArea } from '@/components/ui/pan-area'
+import { useMediaQuery, useReducedMotion, useTheme } from '@/lib/hooks'
+import { categorical } from '@/lib/palettes'
 import { cn } from '@/lib/utils'
 import { FlowDiagram, matchesSel, pairsOf } from './FlowDiagram'
-import { Evidence, fmtDay, KindDot, ministryColor } from './shared'
+import { GazettePicker } from './GazettePicker'
+import { FlowList } from './compare/FlowList'
+import { GroupList, type Group, type Row } from './compare/Groups'
+import { Summary } from './compare/Summary'
+import type { ChangeCounts } from './compare/ChangeBar'
+import { fmtDay, isoDay, mergeTerms, parseDay, presidentAt, Question, StateBox } from './shared'
+import { TODAY, useGovState } from './state'
+
+/* ------------------------------------------------------------------ pickers */
+
+type Quick = { key: string; label: string; from: string; to: string } | null
+
+const dayBefore = (iso: string) => {
+  const d = parseDay(iso)
+  d.setDate(d.getDate() - 1)
+  return isoDay(d)
+}
 
 export function CompareControls({ baselines, from, to, onChange }: { baselines: Instrument[]; from: string; to: string; onChange: (from: string, to: string) => void }) {
-  const opts = (value: string) => {
-    const has = baselines.some((b) => b.effective_from === value)
-    return (
-      <>
-        {!has && <option value={value}>{fmtDay(value)}</option>}
-        {baselines.map((b) => (
-          <option key={b.doc_id} value={b.effective_from}>
-            {fmtDay(b.effective_from)} · Gazette {b.number}{b.kind === 'supplement' ? ' (supplement)' : ''}
-          </option>
-        ))}
-      </>
-    )
-  }
-  const sel = 'h-10 min-w-0 flex-1 rounded-xl border border-line2 bg-bg2 px-3 text-[16px] text-ink outline-none focus-visible:border-brand focus-visible:ring-2 focus-visible:ring-brand/30 sm:text-[14px]'
+  const presidents = useQuery(presidentsQuery())
+  const terms = useMemo(() => mergeTerms(presidents.data?.data ?? []), [presidents.data])
+  const later = from > to
+
+  const quick = useMemo(() => {
+    const fulls = baselines.filter((b) => b.kind === 'baseline') // newest first
+    const oldest = baselines[baselines.length - 1]?.effective_from
+    const latest = baselines[0]
+
+    // 1. the full list in force at To, against the one before it
+    const idx = fulls.findIndex((b) => b.effective_from <= to)
+    const here = idx >= 0 ? fulls[idx] : undefined
+    const before = idx >= 0 ? fulls[idx + 1] : undefined
+    const q1: Quick = here && before ? { key: 'before', label: 'The full list before → this one', from: before.effective_from, to: here.effective_from } : null
+
+    // 2. the first and the latest full list of the president in office at To
+    const term = presidentAt(terms, to)
+    const inTerm = term ? fulls.filter((b) => b.effective_from >= term.from && (term.to === null || b.effective_from < term.to)) : []
+    const last = inTerm[0]
+    const first = inTerm.length > 1 ? inTerm[inTerm.length - 1] : last ? fulls[fulls.indexOf(last) + 1] : undefined
+    const q2: Quick = last && first ? { key: 'term', label: 'This president: first → latest', from: first.effective_from, to: last.effective_from } : null
+
+    // 3. the day before the newest list or change, against today
+    const q3: Quick = latest && oldest && latest.effective_from > oldest ? { key: 'today', label: 'The day before the latest change → today', from: dayBefore(latest.effective_from), to: TODAY } : null
+    return [q1, q2, q3].filter((q): q is NonNullable<Quick> => !!q)
+  }, [baselines, terms, to])
+
   return (
-    <div className="flex flex-wrap items-end gap-3">
-      <label className="flex min-w-[220px] flex-1 flex-col gap-1.5 text-[12px] font-medium text-ink2 sm:max-w-[320px]">
-        From
-        <select className={sel} value={from} onChange={(e) => onChange(e.target.value, to)}>
-          {opts(from)}
-        </select>
-      </label>
-      <Button type="button" variant="outline" size="icon" onClick={() => onChange(to, from)} aria-label="Swap the two dates" className="size-10 shrink-0 rounded-xl">
-        <ArrowLeftRight className="size-4" />
-      </Button>
-      <label className="flex min-w-[220px] flex-1 flex-col gap-1.5 text-[12px] font-medium text-ink2 sm:max-w-[320px]">
-        To
-        <select className={sel} value={to} onChange={(e) => onChange(from, e.target.value)}>
-          {opts(to)}
-        </select>
-      </label>
+    <div className="flex flex-col gap-4">
+      <h2 className="t-h3">What changed between</h2>
+      <div className="grid grid-cols-1 gap-2 sm:max-w-[820px] sm:grid-cols-[1fr_auto_1fr] sm:items-end sm:gap-3">
+        <GazettePicker label="From" value={from} other={to} options={baselines} terms={terms} onChange={(iso) => onChange(iso, to)} />
+        <Button type="button" variant="outline" size="icon" onClick={() => onChange(to, from)} aria-label="Swap the two dates" className="size-11 justify-self-end rounded-lg sm:size-10 sm:justify-self-auto">
+          <ArrowLeftRight className="size-4 rotate-90 sm:rotate-0" aria-hidden />
+        </Button>
+        <GazettePicker label="To" value={to} other={from} options={baselines} terms={terms} onChange={(iso) => onChange(from, iso)} />
+      </div>
+      {later && (
+        <p className="flex flex-wrap items-center gap-x-2 text-xs text-warn" role="status">
+          From is later than To.
+          <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => onChange(to, from)}>
+            Swap
+          </Button>
+        </p>
+      )}
+      {quick.length > 0 && (
+        <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
+          <span className="text-xs font-medium text-ink2">Quick picks</span>
+          <PanArea label="Quick picks" className="min-w-0" fadeSize={20}>
+            <div className="flex w-max gap-2 pr-1">
+              {quick.map((q) => {
+                const on = q.from === from && q.to === to
+                return (
+                  <Button key={q.key} type="button" variant="outline" size="sm" aria-pressed={on} onClick={() => onChange(q.from, q.to)} className={cn('h-9 shrink-0 max-sm:h-11', on && 'bg-brand-soft text-brand-ink')}>
+                    {q.label}
+                  </Button>
+                )
+              })}
+            </div>
+          </PanArea>
+        </div>
+      )}
     </div>
   )
 }
 
-function Tile({ label, value, tone }: { label: string; value: number; tone?: 'brand' }) {
-  return (
-    <Card className="gap-0 rounded-xl px-4 py-3 shadow-none">
-      <div className={cn('t-num text-[28px] leading-none font-semibold tracking-[-0.03em]', tone === 'brand' ? 'text-brand-ink' : 'text-ink')}>{value}</div>
-      <div className="mt-1.5 text-[12.5px] text-ink2">{label}</div>
-    </Card>
-  )
-}
-
-type Side = { page?: number | null; doc_id?: string | null }
-type Row = { entity_key: string; name: string; kind: Moved['kind']; from?: Side; to?: Side }
-function Group({ title, rows, fromDoc, toDoc, onOpen, theme }: { title: React.ReactNode; rows: Row[]; fromDoc?: string; toDoc?: string; onOpen: (k: string) => void; theme: 'dark' | 'light' }) {
-  return (
-    <Card className="gap-0 rounded-xl p-4 shadow-none">
-      <h4 className="flex flex-wrap items-center gap-x-2 text-[14px] font-semibold tracking-[-0.01em] text-ink">
-        {title}
-        <span className="t-num font-normal text-ink3">{rows.length}</span>
-      </h4>
-      <ul className="mt-2 -mx-1.5 flex flex-col">
-        {rows.map((r) => (
-          <li key={r.entity_key} className="flex items-center gap-2 rounded-md px-1.5 py-1 hover:bg-bg3">
-            <KindDot kind={r.kind} theme={theme} />
-            <button type="button" onClick={() => onOpen(r.entity_key)} className="min-w-0 flex-1 rounded text-left text-[13px] leading-snug text-ink hover:text-brand-ink">
-              {r.name}
-            </button>
-            {fromDoc && r.from && <Evidence docId={r.from.doc_id ?? fromDoc} page={r.from.page} label={r.from.page ? `before p.${r.from.page}` : 'before'} />}
-            {toDoc && r.to && <Evidence docId={r.to.doc_id ?? toDoc} page={r.to.page} label={r.to.page ? `now p.${r.to.page}` : 'now'} />}
-          </li>
-        ))}
-      </ul>
-    </Card>
-  )
-}
-
-const GROUPS_SHOWN = 12
-function Groups({ groups }: { groups: React.ReactNode[] }) {
-  const [all, setAll] = useState(false)
-  const shown = all ? groups : groups.slice(0, GROUPS_SHOWN)
-  return (
-    <>
-      <div className="mt-3 grid grid-cols-1 items-start gap-3 lg:grid-cols-2">{shown}</div>
-      {groups.length > GROUPS_SHOWN && (
-        <Button variant="outline" size="sm" className="mt-3" onClick={() => setAll(!all)}>
-          {all ? 'Show fewer' : `Show all ${groups.length} groups`}
-        </Button>
-      )}
-    </>
-  )
-}
+/* ------------------------------------------------------------------ results */
 
 function groupBy<T>(xs: T[], key: (x: T) => string) {
   const m = new Map<string, T[]>()
   for (const x of xs) m.set(key(x), [...(m.get(key(x)) ?? []), x])
-  return [...m.entries()].sort((a, b) => b[1].length - a[1].length)
+  return [...m.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
+}
+const topIds = (gs: { id: string; count: number }[], n = 3) => [...gs].sort((a, b) => b.count - a.count).slice(0, n).map((g) => g.id)
+
+/** An added or removed section: a closed row that opens to the same accordion the moved list uses. */
+function Folded({ id, tone, title, count, open, onOpen, children }: { id: string; tone: 'added' | 'removed'; title: string; count: number; open: boolean; onOpen: (v: boolean) => void; children: React.ReactNode }) {
+  const Icon = tone === 'added' ? Plus : Minus
+  return (
+    <section id={id} className="scroll-mt-32">
+      <Collapsible open={open} onOpenChange={onOpen}>
+        <CollapsibleTrigger asChild>
+          <button
+            type="button"
+            className="pressable group/f flex min-h-11 w-full items-center justify-between gap-3 rounded-xl border border-line bg-bg2 px-4 py-2 text-left hover:border-line2"
+          >
+            <span className="flex items-center gap-2">
+              <Icon className={cn('size-4', tone === 'added' ? 'text-ok' : 'text-bad')} aria-hidden />
+              <h3 className="text-base font-semibold text-ink">{title}</h3>
+              <span className="t-num text-sm font-semibold text-ink2">{count}</span>
+            </span>
+            <ChevronDown className="size-4 text-ink3 transition-transform duration-200 group-data-[state=open]/f:rotate-180" aria-hidden />
+          </button>
+        </CollapsibleTrigger>
+        <CollapsibleContent className="overflow-hidden data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down">
+          <div className="pt-3">{children}</div>
+        </CollapsibleContent>
+      </Collapsible>
+    </section>
+  )
 }
 
-export function CompareView({ diff, sample, onOpen }: { diff: Diff; sample: boolean; onOpen: (k: string) => void }) {
+function CompareBody({ diff, sample, onOpen }: { diff: Diff; sample: boolean; onOpen: (k: string) => void }) {
   const [theme] = useTheme()
-  const [sel, setSel] = useState<string | null>(null)
-  const pairs = pairsOf(diff.moved)
-  const picked = pairs.filter((p) => matchesSel(p, sel))
-  const pickedItems = picked.reduce((n, p) => n + p.items.length, 0)
-  const mAdded = diff.portfolios.added.map(plain)
-  const mRemoved = diff.portfolios.removed.map(plain)
-  const renamed = diff.portfolios.kept.filter((k) => (k.relation ? k.relation === 'renamed' : k.renamed))
-  // a split or merge: the new ministry took most of the old one's institutions, but is not the same ministry
-  const successors = diff.portfolios.kept.filter((k) => k.relation === 'successor')
-  const c = diff.counts
-  const unchanged = !diff.moved.length && !diff.added.length && !diff.removed.length
-  const pill = (t: string, k: string) => (
-    <span key={k} className="inline-flex items-center gap-1.5 rounded-full border border-line2 bg-bg3 px-2.5 py-0.5 text-[12px] text-ink">
-      <span className="size-2 rounded-full" style={{ background: ministryColor(k, theme) }} aria-hidden />
-      {t}
-    </span>
-  )
-  return (
-    <div className="flex flex-col gap-8">
-      <div>
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <h2 className="t-h3">
-            {fmtDay(diff.from.effective_from)} <ArrowRight className="mx-0.5 inline size-4 align-[-2px] text-ink3" aria-label="to" /> {fmtDay(diff.to.effective_from)}
-          </h2>
-          {sample && <SampleMark />}
-        </div>
-        <p className="mt-1.5 text-[13.5px] text-ink2">
-          Gazette {diff.from.number ?? gazetteNumber(diff.from.doc_id)} <Evidence docId={diff.from.doc_id} label="PDF" /> against Gazette {diff.to.number ?? gazetteNumber(diff.to.doc_id)} <Evidence docId={diff.to.doc_id} label="PDF" />
-        </p>
-        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-          <Tile label="Institutions moved" value={c?.moved ?? diff.moved.length} tone="brand" />
-          <Tile label="Institutions added" value={c?.added ?? diff.added.length} />
-          <Tile label="Institutions removed" value={c?.removed ?? diff.removed.length} />
-          <Tile label="Ministries added" value={c?.portfolios_added ?? mAdded.length} />
-          <Tile label="Ministries removed" value={c?.portfolios_removed ?? mRemoved.length} />
-          <Tile label="Ministries renamed" value={c?.portfolios_renamed ?? renamed.length} />
-        </div>
-        {(mAdded.length > 0 || mRemoved.length > 0 || renamed.length > 0 || successors.length > 0) && (
-          <div className="mt-3 flex flex-col gap-2 text-[13px] text-ink2">
-            {mAdded.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="mr-1 font-medium text-ink">New ministries</span>
-                {mAdded.map((t) => pill(t.replace(/^Minister of /, ''), t))}
-              </div>
-            )}
-            {renamed.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="mr-1 font-medium text-ink">Renamed</span>
-                {renamed.map((k) => (
-                  <span key={`${k.from_key}>${k.to_key}`} className="inline-flex items-center gap-1.5 rounded-full border border-line2 bg-bg3 px-2.5 py-0.5 text-[12px] text-ink">
-                    {plain(k.from_title)} <ArrowRight className="size-3 text-ink3" aria-hidden /> {plain(k.to_title)}
-                  </span>
-                ))}
-              </div>
-            )}
-            {successors.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="mr-1 font-medium text-ink">Split or merged</span>
-                {successors.map((k) => (
-                  <span
-                    key={`${k.from_key}>${k.to_key}`}
-                    title={k.share != null ? `${Math.round(k.share * 100)}% of its institutions went to the new ministry` : undefined}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-dashed border-line2 bg-bg3 px-2.5 py-0.5 text-[12px] text-ink"
-                  >
-                    {plain(k.from_title)} <span className="text-ink3">succeeded by</span> {plain(k.to_title)}
-                    {k.share != null && <span className="font-mono text-[11px] text-ink3">{Math.round(k.share * 100)}%</span>}
-                  </span>
-                ))}
-              </div>
-            )}
-            {mRemoved.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="mr-1 font-medium text-ink">Ministries no longer listed</span>
-                {mRemoved.map((t) => pill(t.replace(/^Minister of /, ''), t))}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
+  const wide = useMediaQuery('(min-width: 640px)')
+  const reduced = useReducedMotion()
+  const { set } = useGovState()
+  const instruments = useQuery(instrumentsQuery())
 
-      {unchanged && <div className="rounded-2xl border border-dashed border-line2 p-8 text-center text-[13.5px] text-ink2">No institution moved, was added or was removed between these two dates.</div>}
+  const pairs = useMemo(() => pairsOf(diff.moved), [diff.moved])
+  const c = diff.counts
+  const moved = c?.moved ?? diff.moved.length
+  const added = c?.added ?? diff.added.length
+  const removed = c?.removed ?? diff.removed.length
+  // institutions in the later list, less the ones that came from somewhere else, are the ones that did not move
+  const toInst = instruments.data?.data.find((i) => i.doc_id === diff.to.doc_id)
+  const showStayed = !!toInst
+  const counts: ChangeCounts = { stayed: Math.max(0, (toInst?.institutions ?? 0) - moved - added), moved, added, removed }
+  const changed = moved + added + removed > 0
+
+  const movedGroups: Group[] = useMemo(
+    () =>
+      pairs
+        .map((p) => ({
+          id: p.id,
+          label: `${p.from.title} to ${p.to.title}`,
+          count: p.items.length,
+          rows: p.items as Row[],
+          head: (
+            <>
+              <span className="block text-ink2">{p.from.title}</span>
+              <span className="mt-0.5 flex items-start gap-1.5 font-semibold text-ink">
+                <ArrowRight className="mt-0.5 size-3.5 shrink-0 text-ink3" aria-label="to" />
+                {p.to.title}
+              </span>
+            </>
+          ),
+        }))
+        .sort((a, b) => b.count - a.count || a.id.localeCompare(b.id)),
+    [pairs],
+  )
+  const addedGroups: Group[] = useMemo(
+    () => groupBy<Added>(diff.added, (a) => shortOf(a.to)).map(([k, rows]) => ({ id: k, label: `Added to ${k}`, count: rows.length, rows, head: <span className="font-semibold text-ink">Added to {k}</span> })),
+    [diff.added],
+  )
+  const removedGroups: Group[] = useMemo(
+    () => groupBy<Removed>(diff.removed, (a) => shortOf(a.from)).map(([k, rows]) => ({ id: k, label: `Removed from ${k}`, count: rows.length, rows, head: <span className="font-semibold text-ink">Removed from {k}</span> })),
+    [diff.removed],
+  )
+
+  const [sel, setSel] = useState<string | null>(null)
+  const [movedOpen, setMovedOpen] = useState<string[]>(() => topIds(movedGroups))
+  const [addedFold, setAddedFold] = useState(false)
+  const [removedFold, setRemovedFold] = useState(false)
+  const [addedOpen, setAddedOpen] = useState<string[]>(() => topIds(addedGroups))
+  const [removedOpen, setRemovedOpen] = useState<string[]>(() => topIds(removedGroups))
+
+  const picked = useMemo(() => (sel ? pairs.filter((p) => matchesSel(p, sel)).map((p) => p.id) : []), [pairs, sel])
+
+  const scrollTo = (selector: string) =>
+    requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector(selector)?.scrollIntoView({ block: 'start', behavior: reduced ? 'auto' : 'smooth' })))
+
+  // picking a ribbon or ministry opens (and marks) its rows below; the phone list also scrolls to the row
+  const select = (id: string | null, scroll = false) => {
+    setSel(id)
+    if (!id) return
+    const ids = pairs.filter((p) => matchesSel(p, id)).map((p) => p.id)
+    setMovedOpen((prev) => [...new Set([...prev, ...ids])])
+    if (scroll && ids[0]) scrollTo(`[data-pair-id="${CSS.escape(`m:${ids[0]}`)}"]`)
+  }
+  const reveal = (k: 'moved' | 'added' | 'removed') => {
+    if (k === 'added') setAddedFold(true)
+    if (k === 'removed') setRemovedFold(true)
+    scrollTo(`#${k}-s`)
+  }
+
+  // the "nothing changed" action: the full list before the later day's, against it
+  const fulls = useMemo(() => (instruments.data?.data ?? []).filter((i) => i.kind === 'baseline' && i.portfolios > 0).sort((a, b) => b.effective_from.localeCompare(a.effective_from)), [instruments.data])
+  const hereIdx = fulls.findIndex((b) => b.effective_from <= diff.to.effective_from)
+  const here = hereIdx >= 0 ? fulls[hereIdx] : undefined
+  const before = hereIdx >= 0 ? fulls[hereIdx + 1] : undefined
+  const retry = here && before && (before.effective_from !== diff.from.effective_from || here.effective_from !== diff.to.effective_from) ? { from: before.effective_from, to: here.effective_from } : null
+
+  const common = { fromDoc: diff.from.doc_id, toDoc: diff.to.doc_id, theme, onOpen }
+  const a = fmtDay(diff.from.effective_from)
+  const z = fmtDay(diff.to.effective_from)
+
+  return (
+    <div className="flex flex-col gap-12">
+      <Summary diff={diff} counts={counts} showStayed={showStayed} sample={sample} theme={theme} changed={changed} onReveal={reveal} />
+
+      {!changed && (
+        <StateBox title={`Nothing changed between ${a} and ${z}`}>
+          <p>Both days use the same lists.</p>
+          {retry && (
+            <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => set({ from: retry.from, to: retry.to })}>
+              Try the full list before this one
+            </Button>
+          )}
+        </StateBox>
+      )}
 
       {pairs.length > 0 && (
         <section aria-labelledby="flow-h">
-          <h3 id="flow-h" className="t-h3">
-            Where institutions moved
-          </h3>
-          <p className="mt-1 mb-3 text-[13px] text-ink2">
-            Ministries before on the left, after on the right. A ribbon is as wide as the number of institutions that changed hands.
-            <span className="md:hidden"> Scroll the diagram sideways; tap a ribbon to see its institutions.</span>
-            <span className="max-md:hidden"> Hover for names, click to list them.</span>
-          </p>
-          <FlowDiagram pairs={pairs} selected={sel} onSelect={setSel} theme={theme} />
-          <div aria-live="polite">
-            {picked.length > 0 && (
-              <Card className="mt-3 gap-0 rounded-xl p-4 shadow-none">
-                <div className="flex items-start justify-between gap-3">
-                  <h4 className="text-[14px] font-semibold text-ink">
-                    {sel?.includes(':') ? `${pickedItems} moved ${sel.startsWith('L:') ? 'out of' : 'into'} ${sel.startsWith('L:') ? picked[0].from.title : picked[0].to.title}` : `${picked[0].from.title} → ${picked[0].to.title}`}
-                  </h4>
-                  <Button type="button" variant="ghost" size="icon-sm" onClick={() => setSel(null)} aria-label="Clear selection" className="size-7 shrink-0 text-ink3">
-                    <X className="size-4" />
-                  </Button>
-                </div>
-                <div className="mt-2 flex flex-col gap-3">
-                  {picked.map((p) => (
-                    <div key={p.id}>
-                      {picked.length > 1 && (
-                        <p className="mb-1 text-[12px] font-medium text-ink2">
-                          {p.from.title} → {p.to.title}
-                        </p>
-                      )}
-                      <ul className="flex flex-wrap gap-x-5 gap-y-1">
-                        {p.items.map((i) => (
-                          <li key={i.entity_key} className="flex items-center gap-2 text-[13px]">
-                            <KindDot kind={i.kind} theme={theme} />
-                            <button type="button" onClick={() => onOpen(i.entity_key)} className="rounded text-left text-ink hover:text-brand-ink">
-                              {i.name}
-                            </button>
-                            <Evidence docId={i.to.doc_id ?? diff.to.doc_id} page={i.to.page} />
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ))}
-                </div>
-              </Card>
-            )}
+          <Question
+            id="flow-h"
+            title="Where did institutions move?"
+            note={wide ? 'Before on the left, after on the right. A wider band means more institutions changed hands. Select a band to list them.' : 'Each row is a ministry that gave up institutions and the one that took them. Tap a row to list them.'}
+          />
+          <div className="mt-4">
+            {wide ? <FlowDiagram pairs={pairs} selected={sel} onSelect={(id) => select(id)} /> : <FlowList pairs={pairs} selected={sel} onSelect={(id) => select(sel === id ? null : id, true)} />}
           </div>
         </section>
       )}
 
-      {diff.moved.length > 0 && (
-        <section aria-labelledby="moved-h">
-          <h3 id="moved-h" className="t-h3">
-            Moved
-          </h3>
-          <Groups
-            groups={groupBy(diff.moved, (m) => `${m.from.portfolio_key}>${m.to.portfolio_key}`).map(([k, rows]) => (
-              <Group
-                key={k}
-                theme={theme}
-                fromDoc={diff.from.doc_id}
-                toDoc={diff.to.doc_id}
-                onOpen={onOpen}
-                rows={rows}
-                title={
-                  <span>
-                    {shortOf(rows[0].from)} <ArrowRight className="mx-0.5 inline size-3.5 align-[-2px] text-ink3" aria-label="to" /> {shortOf(rows[0].to)}
-                  </span>
-                }
-              />
-            ))}
+      {movedGroups.length > 0 && (
+        <section id="moved-s" className="scroll-mt-32" aria-labelledby="moved-h">
+          <GroupList
+            {...common}
+            idPrefix="m:"
+            mode="moved"
+            groups={movedGroups}
+            open={movedOpen}
+            onOpenChange={setMovedOpen}
+            marked={picked}
+            heading={
+              <h3 id="moved-h" className="t-h3 flex items-center gap-2">
+                <ArrowRight className="size-4" style={{ color: categorical(theme)[3] }} aria-hidden /> Moved <span className="t-num text-ink2">{moved}</span>
+              </h3>
+            }
           />
         </section>
       )}
-      {diff.added.length > 0 && (
-        <section aria-labelledby="added-h">
-          <h3 id="added-h" className="t-h3">
-            Added to a ministry
-          </h3>
-          <Groups groups={groupBy<Added>(diff.added, (a) => shortOf(a.to)).map(([k, rows]) => <Group key={k} theme={theme} toDoc={diff.to.doc_id} onOpen={onOpen} rows={rows} title={`Added to ${k}`} />)} />
-        </section>
-      )}
-      {diff.removed.length > 0 && (
-        <section aria-labelledby="removed-h">
-          <h3 id="removed-h" className="t-h3">
-            Removed from a ministry
-          </h3>
-          <Groups groups={groupBy<Removed>(diff.removed, (a) => shortOf(a.from)).map(([k, rows]) => <Group key={k} theme={theme} fromDoc={diff.from.doc_id} onOpen={onOpen} rows={rows} title={`Removed from ${k}`} />)} />
-        </section>
+      {(addedGroups.length > 0 || removedGroups.length > 0) && (
+        <div className="flex flex-col gap-3">
+          {addedGroups.length > 0 && (
+            <Folded id="added-s" tone="added" title="Added" count={added} open={addedFold} onOpen={setAddedFold}>
+              <GroupList {...common} idPrefix="a:" mode="added" groups={addedGroups} open={addedOpen} onOpenChange={setAddedOpen} />
+            </Folded>
+          )}
+          {removedGroups.length > 0 && (
+            <Folded id="removed-s" tone="removed" title="Removed" count={removed} open={removedFold} onOpen={setRemovedFold}>
+              <GroupList {...common} idPrefix="r:" mode="removed" groups={removedGroups} open={removedOpen} onOpenChange={setRemovedOpen} />
+            </Folded>
+          )}
+        </div>
       )}
     </div>
   )
+}
+
+export function CompareView({ diff, sample, onOpen }: { diff: Diff; sample: boolean; onOpen: (k: string) => void }) {
+  // a new pair of gazettes starts with fresh open rows and no selection
+  return <CompareBody key={`${diff.from.doc_id}>${diff.to.doc_id}`} diff={diff} sample={sample} onOpen={onOpen} />
 }
