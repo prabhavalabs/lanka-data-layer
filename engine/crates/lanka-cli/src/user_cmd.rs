@@ -16,11 +16,10 @@ use anyhow::Result;
 use clap::Args;
 use lanka_core::db::{self, PoolRole};
 use lanka_core::features::FeatureQuery;
-use lanka_core::places::PlaceQuery;
 use lanka_core::query::{self, CatalogQuery, SeriesQuery};
 use lanka_core::{Catalog, CoreError};
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use sqlx::PgPool;
 
 use crate::Global;
@@ -145,90 +144,14 @@ fn emit(doc: &Doc, json: bool, text: impl FnOnce(&Doc) -> String) -> Result<()> 
 
 // ───────────────────────────── lookup ──────────────────────────────────────
 
-/// What a lookup query is.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Query {
-    Coordinates {
-        lat: f64,
-        lon: f64,
-    },
-    /// Exactly five digits.
-    Postal(String),
-    /// `LK` followed by digits (upper-cased).
-    Pcode(String),
-    Name(String),
-}
+#[cfg(test)]
+use lanka_core::lookup::Query;
 
-/// One number of a coordinate pair: `-?d{1,3}(.d+)?`, with an optional
-/// hemisphere letter (`N S E W`) that sets the sign.
-fn coord_number(tok: &str) -> Option<(f64, Option<char>)> {
-    let (digits, hemi) = match tok.chars().last() {
-        Some(c) if "NSEWnsew".contains(c) => (&tok[..tok.len() - 1], Some(c.to_ascii_uppercase())),
-        _ => (tok, None),
-    };
-    let digits = digits.trim_end();
-    let body = digits.strip_prefix('-').unwrap_or(digits);
-    let (int, frac) = body.split_once('.').unwrap_or((body, ""));
-    let ok_int = (1..=3).contains(&int.len()) && int.bytes().all(|b| b.is_ascii_digit());
-    let ok_frac = body.contains('.') != frac.is_empty() && frac.bytes().all(|b| b.is_ascii_digit());
-    if !(ok_int && ok_frac) {
-        return None;
-    }
-    let mut x: f64 = digits.parse().ok()?;
-    match hemi {
-        Some('S' | 'W') => x = -x.abs(),
-        Some(_) => x = x.abs(),
-        None => {}
-    }
-    Some((x, hemi))
-}
-
-/// `"6.9271,79.8612"`, `"6.9271 79.8612"`, `"6.93° N, 79.84° E"`.
-#[must_use]
-pub fn parse_coordinates(q: &str) -> Option<(f64, f64)> {
-    let cleaned = q.replace('°', " ");
-    let mut toks: Vec<String> = Vec::new();
-    for t in cleaned.split(|c: char| c == ',' || c.is_whitespace()) {
-        if t.is_empty() {
-            continue;
-        }
-        let lone_hemi = t.len() == 1 && "NSEWnsew".contains(t);
-        match toks.last_mut() {
-            Some(prev) if lone_hemi && !prev.ends_with(|c: char| c.is_ascii_alphabetic()) => {
-                prev.push_str(t);
-            }
-            _ => toks.push(t.to_owned()),
-        }
-    }
-    if toks.len() != 2 || q.matches(',').count() > 1 {
-        return None;
-    }
-    let (lat, h1) = coord_number(&toks[0])?;
-    let (lon, h2) = coord_number(&toks[1])?;
-    if matches!(h1, Some('E' | 'W')) || matches!(h2, Some('N' | 'S')) {
-        return None;
-    }
-    ((-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon)).then_some((lat, lon))
-}
-
-/// The lookup classifier (v1 semantics): coordinates → reverse, a 5-digit
-/// postal code, a p-code, else a name.
-#[must_use]
-pub fn classify(q: &str) -> Query {
-    let q = q.trim();
-    if let Some((lat, lon)) = parse_coordinates(q) {
-        return Query::Coordinates { lat, lon };
-    }
-    if q.len() == 5 && q.bytes().all(|b| b.is_ascii_digit()) {
-        return Query::Postal(q.to_owned());
-    }
-    if let (Some(prefix), Some(rest)) = (q.get(..2), q.get(2..))
-        && prefix.eq_ignore_ascii_case("LK")
-        && rest.bytes().all(|b| b.is_ascii_digit())
-    {
-        return Query::Pcode(q.to_ascii_uppercase());
-    }
-    Query::Name(q.to_owned())
+/// The lookup classifier of `lanka_core::lookup` (v1 semantics) with the
+/// `LK` root: coordinates, a 5-digit postal code, a p-code, else a name.
+#[cfg(test)]
+fn classify(q: &str) -> Query {
+    lanka_core::lookup::classify(q, "LK")
 }
 
 #[derive(Args, Debug)]
@@ -244,31 +167,6 @@ pub struct LookupArgs {
     pub json: bool,
     #[command(flatten)]
     pub remote: Remote,
-}
-
-/// A unit as a lookup result: the unit's members, its ancestors, extras.
-fn unit_item(kind: &str, unit: &query::AreaRef, ancestors: &[query::AreaRef]) -> Value {
-    let mut v = serde_json::to_value(unit).unwrap_or(Value::Null);
-    if let Value::Object(m) = &mut v {
-        m.insert("type".into(), kind.into());
-        m.insert(
-            "ancestors".into(),
-            serde_json::to_value(ancestors).unwrap_or(Value::Null),
-        );
-    }
-    v
-}
-
-fn reverse_item(r: &query::ReverseResult) -> Value {
-    let mut v = unit_item("coordinate", &r.unit, &r.ancestors);
-    if let Value::Object(m) = &mut v {
-        m.insert("lat".into(), r.lat.into());
-        m.insert("lon".into(), r.lon.into());
-        m.insert("cell_id".into(), r.cell_id.into());
-        m.insert("match".into(), r.match_kind.clone().into());
-        m.insert("distance_m".into(), json!(r.distance_m));
-    }
-    v
 }
 
 /// A postal point of the GeoNames dataset.
@@ -382,91 +280,33 @@ fn scalar_text(v: &Value) -> String {
     }
 }
 
-async fn lookup_db(dbs: &DbSide, q: &Query, raw: &str, limit: usize) -> Result<Doc, Problem> {
-    let boundary: Vec<&str> = dbs.cat.boundary_dataset().into_iter().collect();
-    let lim = i64::try_from(limit.clamp(1, 25)).unwrap_or(8);
-    let (kind, results, mut datasets) = match q {
-        Query::Coordinates { lat, lon } => {
-            let r = query::reverse(&dbs.pool, &dbs.cat, *lat, *lon)
-                .await
-                .map_err(core_problem)?;
-            ("coordinates", vec![reverse_item(&r)], boundary.clone())
-        }
-        Query::Postal(code) => {
-            let feats = postal_features_db(dbs).await?;
-            let mut items = Vec::new();
-            for p in postal_points(&feats)
-                .into_iter()
-                .filter(|p| &p.code == code)
-            {
-                let mut v = match query::reverse(&dbs.pool, &dbs.cat, p.lat, p.lon).await {
-                    Ok(r) => unit_item("postal", &r.unit, &r.ancestors),
-                    Err(CoreError::NotInCoverage) => json!({"type": "postal"}),
-                    Err(e) => return Err(core_problem(e)),
-                };
-                if let Value::Object(m) = &mut v {
-                    m.insert("postal_code".into(), p.code.clone().into());
-                    m.insert("place".into(), p.place.clone().into());
-                    m.insert("lat".into(), p.lat.into());
-                    m.insert("lon".into(), p.lon.into());
-                }
-                items.push(v);
-            }
-            if items.is_empty() {
-                return Err(Problem::new(
-                    "not_found",
-                    format!("no postal code {code} in {POSTAL_DATASET}"),
-                ));
-            }
-            let mut ds = boundary.clone();
-            ds.push(POSTAL_DATASET);
-            ("postal", items, ds)
-        }
-        Query::Pcode(code) | Query::Name(code) => {
-            let hits = lanka_core::places::place_search(
-                &dbs.pool,
-                &dbs.cat,
-                &PlaceQuery {
-                    q: code.clone(),
-                    limit: Some(lim),
-                    ..PlaceQuery::default()
-                },
-            )
-            .await
-            .map_err(core_problem)?;
-            let is_code = matches!(q, Query::Pcode(_));
-            let items: Vec<Value> = hits
-                .iter()
-                .filter(|h| !is_code || h.match_kind == "code")
-                .map(|h| {
-                    let mut v = unit_item("area", &h.unit, &h.ancestors);
-                    if let Value::Object(m) = &mut v {
-                        m.insert("confidence".into(), h.confidence.into());
-                        m.insert("match_kind".into(), h.match_kind.clone().into());
-                    }
-                    v
-                })
-                .collect();
-            if is_code && items.is_empty() {
-                return Err(Problem::new("not_found", format!("no admin unit {code}")));
-            }
-            (if is_code { "pcode" } else { "name" }, items, boundary)
-        }
-    };
-    datasets.dedup();
+/// Database mode: the same `lanka_core::lookup` the REST `/v2/lookup` runs.
+async fn lookup_db(dbs: &DbSide, raw: &str, limit: usize) -> Result<Doc, Problem> {
+    let r = lanka_core::lookup::lookup(
+        &dbs.pool,
+        &dbs.cat,
+        &lanka_core::lookup::LookupQuery {
+            q: raw.to_owned(),
+            limit: Some(i64::try_from(limit.clamp(1, 25)).unwrap_or(8)),
+            ..Default::default()
+        },
+    )
+    .await
+    .map_err(core_problem)?;
+    // `data` is the list of candidates, as `GET /v2/lookup` returns it
     Ok(Doc {
-        data: json!({"query": raw, "kind": kind, "results": results}),
-        meta: dbs.meta(datasets),
+        data: serde_json::to_value(&r.results)
+            .map_err(|e| Problem::new("internal_error", e.to_string()))?,
+        meta: dbs.meta(r.datasets.iter().map(String::as_str)),
         links: Value::Null,
     })
 }
 
 pub async fn lookup(g: &Global, a: LookupArgs) -> Result<()> {
     let raw = a.query.join(" ");
-    let q = classify(&raw);
     let doc = match Backend::open(g, &a.remote).await? {
         Backend::Api(c) => c.get("/v2/lookup", &[("q", raw.clone())]).await?,
-        Backend::Db(dbs) => lookup_db(&dbs, &q, &raw, a.limit).await?,
+        Backend::Db(dbs) => lookup_db(&dbs, &raw, a.limit).await?,
     };
     emit(&doc, a.json, |d| {
         let mut data = d.data.clone();
@@ -972,32 +812,26 @@ mod db_tests {
     #[tokio::test]
     async fn lookup_in_db_mode() {
         let Some(s) = side().await else { return };
-        let d = lookup_db(&s, &classify("LK11"), "LK11", 8)
-            .await
-            .expect("pcode lookup");
-        assert_eq!(d.data["kind"], "pcode");
-        assert_eq!(d.data["results"][0]["pcode"], "LK11");
-        let d = lookup_db(&s, &classify("colombo"), "colombo", 8)
-            .await
-            .expect("name lookup");
-        assert!(!d.data["results"].as_array().expect("array").is_empty());
-        let d = lookup_db(&s, &classify("6.9271,79.8612"), "6.9271,79.8612", 8)
+        let d = lookup_db(&s, "LK11", 8).await.expect("pcode lookup");
+        assert_eq!(d.data[0]["kind"], "pcode");
+        assert_eq!(d.data[0]["pcode"], "LK11");
+        let d = lookup_db(&s, "colombo", 8).await.expect("name lookup");
+        assert!(!d.data.as_array().expect("array").is_empty());
+        let d = lookup_db(&s, "6.9271,79.8612", 8)
             .await
             .expect("coordinate lookup");
-        assert_eq!(d.data["results"][0]["level"], 4);
-        let p = lookup_db(&s, &classify("LK99999"), "LK99999", 8)
+        assert_eq!(d.data[0]["level"], 4);
+        let p = lookup_db(&s, "LK99999", 8)
             .await
             .expect_err("unknown p-code");
-        assert_eq!(p.code, "not_found");
+        assert_eq!(p.code, "unknown_area");
         if s.cat
             .datasets
             .get(POSTAL_DATASET)
             .is_some_and(|d| d.current.is_some())
         {
-            let d = lookup_db(&s, &classify("20000"), "20000", 8)
-                .await
-                .expect("postal lookup");
-            assert_eq!(d.data["results"][0]["postal_code"], "20000");
+            let d = lookup_db(&s, "20000", 8).await.expect("postal lookup");
+            assert_eq!(d.data[0]["postal_code"], "20000");
         }
     }
 
