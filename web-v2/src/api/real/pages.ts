@@ -6,7 +6,7 @@
 import * as db from '@/mocks/db'
 import { SITE } from '@/lib/site'
 import type { Area, AreaProfile, ChildRow, Dataset, DatasetDetail, Headline, LicenceStatus, Meta, Provenance, PyramidRow, RankItem, SampleKeys, SearchHit, Stats, ThemeId, ThemeInfo } from '../types'
-import { asItems, getAll, getEnvelope, getJson, type Meta as ApiMeta } from '../http'
+import { asItems, getAll, getBytes, getEnvelope, getJson, type Meta as ApiMeta } from '../http'
 
 /* ------------------------------ plumbing ------------------------------ */
 const memo = new Map<string, Promise<unknown>>()
@@ -210,6 +210,27 @@ async function preview(raw: RawDataset, d: Dataset): Promise<Pick<DatasetDetail,
 }
 const fmtN = (n: number) => n.toLocaleString('en')
 
+/* ------------------------------ bulk files of the current release ------------------------------ */
+type ManifestFile = { name: string; url: string; bytes: number; sha256: string; media_type: string; compression?: string }
+type Manifest = { release: string; datasets: { id: string; dsv: string; files: ManifestFile[]; note?: string | null }[] }
+const FILE_LABEL: Record<string, string> = { 'data.parquet': 'Parquet', 'data.csv.gz': 'CSV (gzip)', 'features.geojson.gz': 'GeoJSON (gzip)', 'README.md': 'README', 'LICENSE.txt': 'Licence', 'datapackage.json': 'Data Package' }
+const fmtBytes = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(2)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : n >= 1e3 ? `${Math.round(n / 1e3)} KB` : `${n} B`)
+/** The release's manifest: `/dl/releases/latest.json` names it; every file is listed with its size and SHA-256. */
+const manifest = () =>
+  once('manifest', async () => {
+    const latest = (await (await getBytes('/dl/releases/latest.json')).json()) as { manifest: string }
+    return (await (await getBytes(latest.manifest)).json()) as Manifest
+  })
+/** A dataset's files in the current release (none, with the reason, when its licence allows links only); null when the release has no entry for it. */
+async function releaseFiles(id: string): Promise<{ files: DatasetDetail['downloads']; note?: string } | null> {
+  const entry = (await manifest()).datasets.find((d) => d.id === id)
+  if (!entry) return null
+  return {
+    files: entry.files.map((f) => ({ format: FILE_LABEL[f.name] ?? f.name, label: f.name, size: fmtBytes(f.bytes), href: f.url, sha256: f.sha256 })),
+    note: entry.files.length ? undefined : (entry.note ?? undefined),
+  }
+}
+
 export async function dataset(id: string): Promise<DatasetDetail> {
   const { data: raw, meta } = await detail(id)
   const base = toDataset({ id: raw.id, title: raw.title, description: raw.description, kind: raw.kind, themes: [], published: true }, raw)
@@ -220,7 +241,8 @@ export async function dataset(id: string): Promise<DatasetDetail> {
   const method = steps.length > 8 ? [...steps.slice(0, 7), steps.slice(7).join(' ')] : steps
   const year = (base.vintage.match(/\d{4}/)?.[0] ?? base.updated.slice(0, 4)) || String(new Date().getFullYear())
   const lic = (id: string | null) => raw.licences.find((l) => l.id === id)
-  const sample = ['downloads', 'sizeMb', ...(pv ? [] : ['preview'])]
+  const files = await orNull(releaseFiles(id))
+  const sample = [...(files ? [] : ['downloads']), 'sizeMb', ...(pv ? [] : ['preview'])]
   return {
     ...base,
     sample,
@@ -241,8 +263,9 @@ export async function dataset(id: string): Promise<DatasetDetail> {
     preview: pv?.preview ?? fallback!.preview,
     previewColumns: pv?.previewColumns ?? fallback!.columns.map((c) => c.name),
     previewNote: pv?.previewNote,
-    downloads: base.formats.map((f) => ({ format: f, label: `${id}.${f === 'GeoJSON' ? 'geojson' : 'json'}`, size: `${base.sizeMb.toFixed(2)} MB`, href: '#' })),
-    versions: raw.current ? [{ dsv: raw.current.dsv, date: day(raw.current.published_at), note: 'Current release', added: raw.current.row_count ?? 0, changed: 0, removed: 0 }] : [],
+    downloads: files ? files.files : base.formats.map((f) => ({ format: f, label: `${id}.${f === 'GeoJSON' ? 'geojson' : 'json'}`, size: `${base.sizeMb.toFixed(2)} MB`, href: '#' })),
+    downloadsNote: files?.note,
+    versions: raw.current ? [{ dsv: raw.current.dsv, date: day(raw.current.published_at), note: 'Current release', rows: raw.current.row_count ?? 0 }] : [],
     usedIn: [
       { label: 'Area profiles (all levels)', href: '/area/LK11' },
       { label: 'Explore map', href: '/explore' },
