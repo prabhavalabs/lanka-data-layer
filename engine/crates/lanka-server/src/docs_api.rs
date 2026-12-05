@@ -42,6 +42,7 @@ use crate::{ApiError, ApiResult, AppState, CACHE_FLOATING, NoParams};
 #[derive(OpenApi)]
 #[openapi(
     paths(search, gazette_meta, gazette_one, feed, qr),
+    components(schemas(Facets, GazetteSearchInfo)),
     tags((name = "gazettes", description = "Search the archived gazettes, follow a search as a feed"))
 )]
 pub struct GazettesDoc;
@@ -146,14 +147,10 @@ fn json_body<T: serde::Serialize>(
     crate::stable_envelope(payload, meta(st, next))
 }
 
-/// A page of a gazette search (ADR 0030: a collection whose `data` is an
-/// object, like a GeoJSON FeatureCollection): the matches of this page in
-/// `items`, and the facets and detections that describe the whole search.
-/// Paging is in `meta.page` and `links.next`.
+/// `meta.search` of `/v2/gazettes`: how the query was read and what it
+/// covers (additive meta member, ADR 0030 §3).
 #[derive(Debug, Serialize, ToSchema)]
-pub struct GazetteSearch {
-    /// The matching documents of this page, in the `sort` order.
-    pub items: Vec<Gazette>,
+pub struct GazetteSearchInfo {
     /// Matches over all pages (also `meta.page.total`); only the first 5,000 can be paged.
     pub total: i64,
     pub total_is_estimate: bool,
@@ -162,8 +159,7 @@ pub struct GazetteSearch {
     pub detected: Detected,
     /// The gazette when `no` names exactly one.
     pub exact: Option<Gazette>,
-    /// Counts over every match, not only this page.
-    pub facets: Facets,
+    /// What `place` expanded to.
     pub place: Option<PlaceExpansion>,
 }
 
@@ -175,14 +171,16 @@ pub struct GazetteSearch {
 /// and place only: `restricted` is true and `snippet` is null. Sinhala and
 /// Tamil gazette text is mostly not Unicode yet: see `/v2/gazettes/meta`.
 ///
-/// A cursor-paged collection whose `data` is the search result: `items` (this
-/// page), `facets` by type, kind, year and language over every match, and what
-/// the query was read as (`detected`, `exact`, `place`). Paging is in
-/// `meta.page` (`total` = every match) and `links.next`; only the first 5,000
-/// results can be paged (`links.next` stops there: narrow the search). 404
-/// `unknown_area` for an unknown p-code in `place`.
+/// A cursor-paged collection: `data` is the array of matching gazettes of this
+/// page. Two additive meta members describe the whole search:
+/// `meta.facets` (`Facets`: counts by type, kind, year and language over every
+/// match, not only this page) and `meta.search` (`GazetteSearchInfo`: `total`,
+/// `total_is_estimate`, `restricted_in_scope`, `detected`, `exact`, `place`).
+/// Paging is in `meta.page` (`total` = every match) and `links.next`; only the
+/// first 5,000 results can be paged (`links.next` stops there: narrow the
+/// search). 404 `unknown_area` for an unknown p-code in `place`.
 #[utoipa::path(get, path = "/v2/gazettes", tag = "gazettes", operation_id = "gazettes", params(SearchParams),
-    responses((status = 200, description = "A page of the search", body = Envelope<GazetteSearch>),
+    responses((status = 200, description = "A page of the search; `meta.facets` (`Facets`) and `meta.search` (`GazetteSearchInfo`) describe every match", body = Envelope<Vec<Gazette>>),
               (status = 304, description = "Not modified (`If-None-Match`)"),
               (status = 400, response = BadRequest), (status = 404, response = NotFound),
               (status = 405, response = MethodNotAllowed), (status = 500, response = InternalError),
@@ -225,21 +223,28 @@ async fn search(
         .first()
         .map(|h| vec![Link::new("document", format!("/v2/documents/{}", h.doc_id))])
         .unwrap_or_default();
-    let data = GazetteSearch {
-        items: page.items,
+    let mut m = meta(&st, related);
+    let info = GazetteSearchInfo {
         total: page.total,
         total_is_estimate: page.total_is_estimate,
         restricted_in_scope: page.restricted_in_scope,
         detected: page.detected,
         exact: page.exact,
-        facets: page.facets,
         place: page.place,
     };
+    m.extra.insert(
+        "facets".to_owned(),
+        serde_json::to_value(&page.facets).map_err(ApiError::internal)?,
+    );
+    m.extra.insert(
+        "search".to_owned(),
+        serde_json::to_value(&info).map_err(ApiError::internal)?,
+    );
     crate::collection::hashed(
         &headers,
         &uri,
-        data,
-        meta(&st, related),
+        page.items,
+        m,
         Some(pm),
         "gz",
         CACHE_FLOATING,
@@ -932,6 +937,19 @@ mod tests {
         serde_json::from_slice(b).expect("json")
     }
 
+    /// A search page as one object (`items`, `facets` and the members of
+    /// `meta.search`), so the assertions read like the search result; any
+    /// other response: its `data`.
+    fn flat(v: &serde_json::Value) -> serde_json::Value {
+        if !v["data"].is_array() {
+            return v["data"].clone();
+        }
+        let mut o = v["meta"]["search"].clone();
+        o["items"] = v["data"].clone();
+        o["facets"] = v["meta"]["facets"].clone();
+        o
+    }
+
     /// Requests that never reach the database: validation.
     #[tokio::test]
     async fn bad_requests_are_refused_before_any_query() {
@@ -1137,7 +1155,7 @@ mod tests {
                     "{uri}: {}",
                     String::from_utf8_lossy(&body)
                 );
-                (h, json(&body)["data"].clone())
+                (h, flat(&json(&body)))
             }
         };
         let ids = |p: &serde_json::Value| -> Vec<String> {
@@ -1252,17 +1270,15 @@ mod tests {
             pages += 1;
             assert_eq!(v["meta"]["page"]["limit"], 2);
             assert_eq!(v["meta"]["page"]["total"], 5);
-            assert_eq!(v["data"]["total"], 5);
+            assert_eq!(v["meta"]["search"]["total"], 5);
+            assert!(v["meta"]["facets"]["year"].is_array());
             assert_eq!(h["x-total-count"], "5");
             assert_eq!(v["links"]["first"], "/v2/gazettes?sort=old&limit=2");
             assert_eq!(
                 v["meta"]["page"]["returned"].as_u64(),
-                v["data"]["items"].as_array().map(|a| a.len() as u64)
+                v["data"].as_array().map(|a| a.len() as u64)
             );
-            for k in ["page", "pages", "pages_capped", "page_size", "next_cursor"] {
-                assert!(v["data"].get(k).is_none(), "{k} is paging, not data");
-            }
-            seen.extend(ids(&v["data"]));
+            seen.extend(ids(&flat(&v)));
             match v["links"]["next"].as_str() {
                 Some(next) => {
                     assert!(
@@ -1845,7 +1861,7 @@ mod tests {
                     "{uri}: {}",
                     String::from_utf8_lossy(&body)
                 );
-                json(&body)["data"].clone()
+                flat(&json(&body))
             }
         };
         let ids = |p: &serde_json::Value| -> Vec<String> {
