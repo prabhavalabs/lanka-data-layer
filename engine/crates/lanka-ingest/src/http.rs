@@ -5,6 +5,17 @@
 //! (OpenSSL on Linux, Security.framework on macOS), chosen per request by
 //! the URL's host.
 //!
+//! Hosts named in `LANKA_FETCH_IPV6_HOSTS` (comma-separated, exact names) are
+//! fetched over IPv6 only: their client binds the unspecified IPv6 address
+//! as its local address, which restricts DNS results to AAAA records. Why:
+//! CBSL's web application firewall (www.cbsl.gov.lk, behind AWS CloudFront)
+//! answers HTTP 403 to the production server's IPv4 address and 200 to its
+//! IPv6 address, with the same user agent and headers. Docker's default
+//! network is IPv4-only and glibc prefers IPv4 over a ULA-sourced IPv6 path,
+//! so the worker also joins the IPv6-only `egress6` network
+//! (`infra/v2/docker-compose.yml`) and this list forces the choice. A host in
+//! both lists gets the platform TLS stack over IPv6.
+//!
 //! Why: some government servers (www.statistics.gov.lk, IIS 8.5 / SChannel)
 //! offer only TLS 1.2 CBC suites (`ECDHE-RSA-AES256-SHA384`) that rustls
 //! deliberately does not implement. Such a server answers a ClientHello
@@ -15,6 +26,7 @@
 //! bytes are sent, and `curl --ciphers ECDHE-RSA-AES128-GCM-SHA256` is reset
 //! the same way.
 
+use std::net::{IpAddr, Ipv6Addr};
 use std::time::Duration;
 
 use anyhow::Result;
@@ -45,10 +57,18 @@ pub enum Tls {
 /// A connector client: identifies the project, follows redirects,
 /// decompresses, and times out.
 pub fn client(tls: Tls) -> Result<reqwest::Client> {
-    let b = reqwest::Client::builder()
+    client_with(tls, false)
+}
+
+/// Like [`client`]; with `ipv6_only` the client connects over IPv6 only.
+pub fn client_with(tls: Tls, ipv6_only: bool) -> Result<reqwest::Client> {
+    let mut b = reqwest::Client::builder()
         .user_agent(USER_AGENT)
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(300));
+    if ipv6_only {
+        b = b.local_address(IpAddr::V6(Ipv6Addr::UNSPECIFIED));
+    }
     let b = match tls {
         Tls::Modern => b.tls_backend_rustls(),
         Tls::Legacy => b.tls_backend_native(),
@@ -63,12 +83,36 @@ fn host_of(url: &str) -> Option<String> {
         .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
 }
 
-/// The clients of one run: rustls, plus the platform stack for the legacy hosts.
+/// Environment variable listing the hosts fetched over IPv6 only.
+pub const IPV6_HOSTS_ENV: &str = "LANKA_FETCH_IPV6_HOSTS";
+
+/// Parses a comma-separated host list: trimmed, lowercased, empty entries dropped.
+#[must_use]
+pub fn parse_host_list(raw: &str) -> Vec<String> {
+    raw.split(',')
+        .map(|h| h.trim().to_ascii_lowercase())
+        .filter(|h| !h.is_empty())
+        .collect()
+}
+
+/// The IPv6-only hosts from `LANKA_FETCH_IPV6_HOSTS` (empty when unset).
+#[must_use]
+pub fn ipv6_hosts_from_env() -> Vec<String> {
+    std::env::var(IPV6_HOSTS_ENV)
+        .map(|v| parse_host_list(&v))
+        .unwrap_or_default()
+}
+
+/// The clients of one run: rustls, plus the platform stack for the legacy
+/// hosts, plus IPv6-only variants of either for the IPv6 hosts.
 #[derive(Debug, Clone)]
 pub struct Http {
     modern: reqwest::Client,
     legacy: Option<reqwest::Client>,
+    modern6: Option<reqwest::Client>,
+    legacy6: Option<reqwest::Client>,
     legacy_hosts: Vec<String>,
+    ipv6_hosts: Vec<String>,
 }
 
 impl Http {
@@ -79,7 +123,17 @@ impl Http {
 
     /// rustls, except for `hosts` (exact host names, case-insensitive).
     pub fn with_legacy_hosts(hosts: &[String]) -> Result<Self> {
-        let legacy_hosts: Vec<String> = hosts.iter().map(|h| h.to_ascii_lowercase()).collect();
+        Self::with_hosts(hosts, &[])
+    }
+
+    /// rustls, except for `legacy` hosts (platform stack); `ipv6` hosts are
+    /// fetched over IPv6 only. Exact host names, case-insensitive. Only the
+    /// clients some host needs are built.
+    pub fn with_hosts(legacy: &[String], ipv6: &[String]) -> Result<Self> {
+        let legacy_hosts: Vec<String> = legacy.iter().map(|h| h.to_ascii_lowercase()).collect();
+        let ipv6_hosts: Vec<String> = ipv6.iter().map(|h| h.to_ascii_lowercase()).collect();
+        let want_legacy6 = ipv6_hosts.iter().any(|h| legacy_hosts.contains(h));
+        let want_modern6 = ipv6_hosts.iter().any(|h| !legacy_hosts.contains(h));
         Ok(Self {
             modern: client(Tls::Modern)?,
             legacy: if legacy_hosts.is_empty() {
@@ -87,12 +141,24 @@ impl Http {
             } else {
                 Some(client(Tls::Legacy)?)
             },
+            modern6: if want_modern6 {
+                Some(client_with(Tls::Modern, true)?)
+            } else {
+                None
+            },
+            legacy6: if want_legacy6 {
+                Some(client_with(Tls::Legacy, true)?)
+            } else {
+                None
+            },
             legacy_hosts,
+            ipv6_hosts,
         })
     }
 
     /// The clients for one source: the profile's legacy hosts, plus every
-    /// host of the source when its `access.tls` is `legacy`.
+    /// host of the source when its `access.tls` is `legacy`; the IPv6-only
+    /// hosts come from `LANKA_FETCH_IPV6_HOSTS`.
     pub fn for_source(profile: &Profile, source: Option<&SourceSpec>) -> Result<Self> {
         let mut hosts = profile.spec.fetch.legacy_tls_hosts.clone();
         if let Some(s) = source
@@ -104,7 +170,7 @@ impl Http {
                     .filter_map(host_of),
             );
         }
-        Self::with_legacy_hosts(&hosts)
+        Self::with_hosts(&hosts, &ipv6_hosts_from_env())
     }
 
     /// Which stack a request to `url` uses.
@@ -116,13 +182,22 @@ impl Http {
         }
     }
 
+    /// Whether a request to `url` is restricted to IPv6.
+    #[must_use]
+    pub fn ipv6_for(&self, url: &str) -> bool {
+        matches!(host_of(url), Some(h) if self.ipv6_hosts.contains(&h))
+    }
+
     /// The client for `url`.
     #[must_use]
     pub fn client_for(&self, url: &str) -> &reqwest::Client {
-        match (self.tls_for(url), &self.legacy) {
-            (Tls::Legacy, Some(c)) => c,
-            _ => &self.modern,
-        }
+        let picked = match (self.tls_for(url), self.ipv6_for(url)) {
+            (Tls::Legacy, true) => self.legacy6.as_ref(),
+            (Tls::Modern, true) => self.modern6.as_ref(),
+            (Tls::Legacy, false) => self.legacy.as_ref(),
+            (Tls::Modern, false) => None,
+        };
+        picked.unwrap_or(&self.modern)
     }
 
     pub fn get(&self, url: &str) -> reqwest::RequestBuilder {
@@ -172,6 +247,50 @@ mod tests {
         assert_eq!(h.tls_for("not a url"), Tls::Modern);
         let m = Http::modern().expect("clients");
         assert_eq!(m.tls_for("https://www.statistics.gov.lk/"), Tls::Modern);
+    }
+
+    #[test]
+    fn host_lists_parse_trimmed_lowercase_and_empty_is_off() {
+        assert!(parse_host_list("").is_empty());
+        assert!(parse_host_list(" , ,").is_empty());
+        assert_eq!(
+            parse_host_list(" WWW.CBSL.gov.lk, a.example ,,b.example"),
+            vec!["www.cbsl.gov.lk", "a.example", "b.example"]
+        );
+    }
+
+    #[test]
+    fn ipv6_hosts_get_their_own_clients() {
+        let h = Http::with_hosts(&[], &["WWW.cbsl.gov.lk".into()]).expect("clients");
+        assert!(h.ipv6_for("https://www.cbsl.gov.lk/en/x"));
+        assert!(!h.ipv6_for("https://cbsl.gov.lk/"));
+        assert!(!h.ipv6_for("https://api.worldbank.org/"));
+        assert_eq!(h.tls_for("https://www.cbsl.gov.lk/"), Tls::Modern);
+        assert!(h.modern6.is_some() && h.legacy6.is_none() && h.legacy.is_none());
+        let v6 = h.client_for("https://www.cbsl.gov.lk/") as *const _;
+        assert_eq!(v6, h.modern6.as_ref().expect("v6") as *const _);
+        let other = h.client_for("https://api.worldbank.org/") as *const _;
+        assert_eq!(other, &h.modern as *const _);
+        // Off by default.
+        let off = Http::modern().expect("clients");
+        assert!(!off.ipv6_for("https://www.cbsl.gov.lk/"));
+        assert!(off.modern6.is_none());
+    }
+
+    #[test]
+    fn a_host_in_both_lists_uses_legacy_tls_over_ipv6() {
+        let both: Vec<String> = vec!["www.statistics.gov.lk".into()];
+        let h = Http::with_hosts(&both, &both).expect("clients");
+        let url = "https://www.statistics.gov.lk/x";
+        assert_eq!((h.tls_for(url), h.ipv6_for(url)), (Tls::Legacy, true));
+        assert!(h.legacy6.is_some() && h.modern6.is_none());
+        let c = h.client_for(url) as *const _;
+        assert_eq!(c, h.legacy6.as_ref().expect("legacy6") as *const _);
+        // Distinct lists: legacy-only and ipv6-only hosts keep their own clients.
+        let h = Http::with_hosts(&both, &["www.cbsl.gov.lk".into()]).expect("clients");
+        assert!(h.legacy6.is_none() && h.modern6.is_some() && h.legacy.is_some());
+        let c = h.client_for(url) as *const _;
+        assert_eq!(c, h.legacy.as_ref().expect("legacy") as *const _);
     }
 
     #[test]

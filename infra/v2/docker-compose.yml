@@ -139,6 +139,8 @@ services:
       args:
         GIT_REV: ${LANKA_GIT_REV:-unknown}
     command: ["worker"]
+    # `default` stays (the database lives there); `egress6` is the IPv6-only way out.
+    networks: [default, egress6]
     environment:
       DATABASE_URL: postgres://lanka_ingest:${LANKA_INGEST_PASSWORD:?set LANKA_INGEST_PASSWORD}@db:5432/${POSTGRES_DB:-lanka}
       LANKA_STORE_DIR: /store
@@ -165,6 +167,8 @@ services:
       GIT_COMMITTER_NAME: ${LANKA_ARCHIVE_GIT_NAME:-Lanka Data Layer archive}
       GIT_COMMITTER_EMAIL: ${LANKA_ARCHIVE_GIT_EMAIL:-archive@lanka-data-layer.prabhavalabs.com}
       LANKA_WORKER_GRACE: "50"
+      # hosts fetched over IPv6 only (CBSL's WAF refuses this server's IPv4 address); needs the egress6 network
+      LANKA_FETCH_IPV6_HOSTS: ${LANKA_FETCH_IPV6_HOSTS:-www.cbsl.gov.lk}
       # Documents go through the tools sidecar only (ADR 0009).
       LANKA_EXTRACTD_SOCKET: /run/lanka/extractd.sock
       LANKA_EXTRACTD: require
@@ -220,6 +224,17 @@ services:
       resources:
         # the process cap lives here only: Compose refuses pids_limit next to deploy limits
         limits: { memory: 1536m, cpus: "2", pids: 128 }
+
+networks:
+  # IPv6-only egress for the worker (ULA subnet, masqueraded by Docker). Attached to
+  # the worker only; the default network is left as it is.
+  egress6:
+    name: lanka_v2_egress6
+    enable_ipv6: true
+    enable_ipv4: false
+    ipam:
+      config:
+        - subnet: fd4c:6c64:6c00::/64
 
 volumes:
   lanka_extractd:
