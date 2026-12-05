@@ -6,7 +6,7 @@
 // the engine cannot be reached, loads the bundled sample data instead, marked `origin: 'sample'`.
 import { keepPreviousData, queryOptions } from '@tanstack/react-query'
 import { currentLang, i18n } from '@/i18n'
-import { ApiError, apiAvailable, getJson } from './http'
+import { ApiProblem, apiAvailable, getJson } from './http'
 import { adminLevels, adminTiles, engineSource, loadResolved, resolvedKey, resolveKey, resolveSources, servable, type Resolved, type ResolvedSource } from './real/layers'
 import { outputs as engineOutputs, planAnalysis, runAnalysisOnEngine, toEngine, type EngineRequest } from './real/analysis'
 import { realCatalogue, realChoropleth, REAL_INDICATORS } from './real/registry'
@@ -208,7 +208,7 @@ export function layerDataQuery(source: Source | undefined, doc: Pick<MapDocument
     const r = resolved as ResolvedSource
     key.push('api', ...resolvedKey(r))
     // a refusal (400: a dim the indicator does not have, a value it has none for) is final; only a failure is retried
-    return queryOptions({ queryKey: key, queryFn: () => loadResolved(source, r), enabled: true, staleTime: Infinity, gcTime: 10 * 60 * 1000, placeholderData: keepPreviousData, retry: (n, e) => n < 1 && !(e instanceof ApiError && e.status < 500) })
+    return queryOptions({ queryKey: key, queryFn: () => loadResolved(source, r), enabled: true, staleTime: Infinity, gcTime: 10 * 60 * 1000, placeholderData: keepPreviousData, retry: (n, e) => n < 1 && !(e instanceof ApiProblem && e.status < 500) })
   }
   // the engine has this source but could not resolve it as written: the layer fails with the engine's reason, not with sample data
   if (source && source.kind !== 'analysis' && resolved?.problem && engineSource(source)) {

@@ -4,7 +4,7 @@
 // A source the engine does not serve resolves to `unavailable`/`denied`, and the caller falls back to the
 // bundled sample data for that one source.
 import type { Feature, FeatureCollection, Geometry } from 'geojson'
-import { absoluteApiUrl, ApiError, apiAvailable, getBytes, getEnvelope, postJson, type Attribution } from '@/api/http'
+import { absoluteApiUrl, ApiProblem, apiAvailable, getBytes, getEnvelope, postJson, type Attribution } from '@/api/http'
 import { featureMeta, gridMeta, indicatorMeta, type AdminTiles, type DataClass, type FeaturesPayload, type FieldMeta, type FrameColumn, type FramePayload, type LayerData } from '@/mocks/layers'
 import type { MapDocument, Source } from '@/lib/map-spec'
 import { POINT_KINDS, REAL_FEATURES, REAL_GRIDS, REAL_INDICATORS } from './registry'
@@ -86,7 +86,7 @@ function problemText(p: ResolveProblem): string {
   return `${h.reason ?? p.code.toLowerCase().replace(/_/g, ' ')}${valid ? `; valid: ${valid}` : ''}`
 }
 async function post(doc: unknown): Promise<Resolved> {
-  const { payload } = await postJson<{ resolved: Resolved }>('/app/v1/maps/resolve', doc)
+  const { data: payload } = await postJson<{ resolved: Resolved }>('/app/v1/maps/resolve', doc)
   const r = payload.resolved
   // `/sources/{id}/…` names the source a problem belongs to
   for (const p of r.problems) {
@@ -106,7 +106,7 @@ export async function resolveSources(sources: Record<string, Source>, pin: MapDo
   try {
     return await post(doc)
   } catch (e) {
-    if (!(e instanceof ApiError) || e.status >= 500) return null
+    if (!(e instanceof ApiProblem) || e.status >= 500) return null
     const parts = await Promise.all(ids.map((id) => post(resolvable({ [id]: sources[id] }, pin).doc).catch(() => null)))
     const out: Resolved = { ...EMPTY_RESOLVED, sources: {}, attribution: [], notices: [], problems: [] }
     for (const p of parts) {
@@ -168,7 +168,7 @@ export async function adminLevels(): Promise<Record<number, number>> {
 }
 
 async function frame(source: Extract<Source, { kind: 'indicator' }>, r: ResolvedSource): Promise<FramePayload> {
-  const { payload: f } = await getEnvelope<ServerFrame>(r.frame!)
+  const { data: f } = await getEnvelope<ServerFrame>(r.frame!)
   const ids = source.indicators?.length ? source.indicators : [source.indicator]
   const metas = ids.map((id) => indicatorMeta(id, source.dims))
   const columns: FrameColumn[] = []

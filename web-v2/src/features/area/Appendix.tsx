@@ -70,7 +70,7 @@ export function SourcesAndLimits({ profile }: { profile: AreaProfile }) {
           <Eyebrow>{t('appendix.sourcesEyebrow')}</Eyebrow>
           <h2 className="t-h3 mt-3">{t('appendix.sourcesHeading')}</h2>
           <ul className="mt-5 divide-y divide-line border-y border-line">
-            {meta.source.map((s) => (
+            {meta.sources.map((s) => (
               <li key={s.title} className="flex items-start justify-between gap-4 py-3">
                 <div className="min-w-0">
                   <a href={s.url} target="_blank" rel="noreferrer" className="group inline-flex items-center gap-1 text-[14px] font-medium text-ink hover:text-brand-ink">

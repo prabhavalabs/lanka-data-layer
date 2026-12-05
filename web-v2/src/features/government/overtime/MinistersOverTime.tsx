@@ -18,6 +18,7 @@ import { useMediaQuery } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 import { fmtDay, Question, StateBox, type MergedTerm } from '../shared'
 import { daysBetween, ledgerItems, ministerStats } from './ministerStats'
+import { RequestId } from '@/components/common/RequestId'
 
 /** Lanes of the chart, top to bottom; a lane the subject never had is left out. */
 const LANE_KINDS: OfficeKind[] = ['cabinet_minister', 'non_cabinet_minister', 'state_minister', 'deputy_minister', 'ministry_secretary']
@@ -186,6 +187,7 @@ export function MinistersOverTime({ today, terms, who, onWho }: MinistersOverTim
 
       {families.isError ? (
         <StateBox title={t('ministers.failed')} tone="bad">
+          <RequestId error={families.error} className="mb-3" />
           <Button variant="outline" size="sm" onClick={() => void families.refetch()}>
             {t('tryAgain')}
           </Button>
@@ -233,6 +235,7 @@ export function MinistersOverTime({ today, terms, who, onWho }: MinistersOverTim
         </div>
       ) : family.isError ? (
         <StateBox title={t('ministers.failed')} tone="bad">
+          <RequestId error={family.error} className="mb-3" />
           <Button variant="outline" size="sm" onClick={() => void family.refetch()}>
             {t('tryAgain')}
           </Button>

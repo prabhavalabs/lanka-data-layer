@@ -5,7 +5,7 @@
 // serves (the synthetic property sample, workspace data): that analysis then runs on the bundled mock.
 // The result is adapted into the panel's existing shape (`x-data`), built only from what the engine
 // returned — estimates and sentences verbatim, the table from the `bivariate`/`scatter` outputs.
-import { ApiError, apiUrl, getJson, postJson } from '@/api/http'
+import { ApiProblem, apiUrl, getJson, postJson } from '@/api/http'
 import { indicatorMeta, LEVELS } from '@/mocks/layers'
 import type { AnalysisRequest, AnalysisResult as Result, Guard, GroupCompareEstimates, MapDocument, RelateEstimates, Source, Variable } from '@/lib/map-spec'
 import type { CompareResult, RelateData, RelateResult, VarInfo } from '@/mocks/analysis'
@@ -69,11 +69,11 @@ export function toEngine(req: AnalysisRequest, sources: Record<string, Source>, 
 export type Plan = { id: string; support: { kind: string; level: number; n_expected?: number }; cost: { mode: 'sync' | 'async'; expected_ms: number; within_quota: boolean }; guards: Guard[]; alignment: unknown[] }
 /** `POST /v2/analyses/plan`: called whenever the selection changes; it gates the Run button. */
 export async function planAnalysis(req: EngineRequest): Promise<Plan> {
-  return (await postJson<Plan>('/v2/analyses/plan', req)).payload
+  return (await postJson<Plan>('/v2/analyses/plan', req)).data
 }
 /** `POST /v2/analyses` → 303 → the stored result (fetch follows the redirect as a GET). */
 export async function runEngine(req: EngineRequest): Promise<Result> {
-  return (await postJson<Result>('/v2/analyses', req)).payload
+  return (await postJson<Result>('/v2/analyses', req)).data
 }
 const output = <T>(result: Result, id: string) => {
   const o = result.outputs.find((x) => x.id === id)
@@ -183,4 +183,4 @@ export function runAnalysisOnEngine(req: EngineRequest): Promise<RelateResult | 
   }
   return p
 }
-export const isRefusal = (e: unknown): e is ApiError => e instanceof ApiError && e.status >= 400 && e.status < 500
+export const isRefusal = (e: unknown): e is ApiProblem => e instanceof ApiProblem && e.status >= 400 && e.status < 500

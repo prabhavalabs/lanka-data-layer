@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowUpRight, Check, ChevronRight, CircleHelp, Copy, Download, Minus, Plus, TriangleAlert } from 'lucide-react'
+import { ArrowUpRight, Check, ChevronRight, CircleHelp, Copy, Download, TriangleAlert } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useParams } from 'react-router'
@@ -33,10 +33,10 @@ function Block({ id, title, kicker, children, className }: { id: string; title: 
 
 function snippets(d: DatasetDetail) {
   return {
-    api: `$ curl "${API}/datasets/${d.id}"\n$ curl "${API}/query" \\\n    -d '{"dataset":"${d.id}","filter":{"level":2},"limit":25}'`,
+    api: `$ curl "${API}/datasets/${d.id}"\n$ curl "${API}/data?dataset=${d.id}"\n# a long filter: POST ${API}/query takes the same fields as JSON`,
     mcp: `{\n  "method": "tools/call",\n  "params": {\n    "name": "describe_dataset",\n    "arguments": { "dataset_id": "${d.id}" }\n  }\n}`,
-    cli: `$ lanka pull core\n$ lanka export ${d.id} --format parquet --where "level = 2"\n$ lanka diff ${(d.versions[1] ?? d.versions[0])?.dsv ?? ''} ${d.versions[0]?.dsv ?? ''} --dataset ${d.id}`,
-    sql: `select *\nfrom '${DOWNLOADS}/${d.id}.parquet'\nlimit 10;`,
+    cli: `$ lanka dataset ${d.id}\n$ lanka pull --dataset ${d.id}`,
+    sql: `select *\nfrom read_parquet('${DOWNLOADS}/datasets/${d.id}/latest/data.parquet')\nlimit 10;`,
   }
 }
 
@@ -93,6 +93,8 @@ export default function DatasetPage() {
     )
 
   const s = snippets(d)
+  // DuckDB reads the Parquet file in place: only offered when the release has one for this dataset
+  const parquet = d.downloads.some((f) => f.label === 'data.parquet')
   const stats: [string, ReactNode][] = [
     [t('page.stats.rows'), fmtInt(d.rows)],
     [t('page.stats.indicators'), d.indicators ? fmtInt(d.indicators) : t('page.stats.none')],
@@ -310,21 +312,11 @@ export default function DatasetPage() {
                   <span lang="en" className="text-[13.5px] text-ink2">
                     {v.note}
                   </span>
-                  <span className="t-num flex gap-3 font-mono text-[11.5px]">
-                    <span className="inline-flex items-center gap-0.5 text-ok">
-                      <Plus className="size-3" />
-                      {fmtInt(v.added)}
-                    </span>
-                    <span className="text-ink2">~{fmtInt(v.changed)}</span>
-                    <span className="inline-flex items-center gap-0.5 text-bad">
-                      <Minus className="size-3" />
-                      {fmtInt(v.removed)}
-                    </span>
-                  </span>
+                  <span className="t-num font-mono text-[11.5px] text-ink2">{t('page.versionRows', { count: v.rows, n: fmtInt(v.rows) })}</span>
                 </div>
               ))}
             </div>
-            <p className="mt-2.5 text-xs text-ink3">{t('page.versionsNote')}</p>
+            <p className="mt-2.5 text-xs text-ink3">{t('page.versionsNote', { path: `/dl/datasets/${d.id}/` })}</p>
           </Block>
         </div>
 
@@ -337,10 +329,20 @@ export default function DatasetPage() {
                 {t('page.release', { version: d.dataVersion ?? '20261118.1' })}
               </span>
             </div>
+            {d.downloads.length === 0 && (
+              <p className="px-4 py-3 text-[13px] leading-relaxed text-ink2">
+                {t('page.noFiles')}
+                {d.downloadsNote && (
+                  <span lang="en" className="mt-1 block text-[12px] text-ink3">
+                    {d.downloadsNote}
+                  </span>
+                )}
+              </p>
+            )}
             <ul>
               {d.downloads.map((f) => (
                 <li key={f.format} className="border-b border-line last:border-0">
-                  <a href={f.href} className="group flex items-center gap-3 px-4 py-2.5 transition-colors duration-150 hover:bg-bg3/60">
+                  <a href={f.href} title={f.sha256 ? `SHA-256 ${f.sha256}` : undefined} className="group flex items-center gap-3 px-4 py-2.5 transition-colors duration-150 hover:bg-bg3/60">
                     <span className="w-[86px] shrink-0 text-[13px] font-medium text-ink">{f.format}</span>
                     <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-ink3">{f.label}</span>
                     <span className="t-num text-[12px] text-ink2">{f.size}</span>
@@ -349,7 +351,7 @@ export default function DatasetPage() {
                 </li>
               ))}
             </ul>
-            <p className="border-t border-line px-4 py-2.5 text-[11.5px] leading-relaxed text-ink3">{t('page.checksummed')} {d.licence.status === 'unclear' ? t('page.notInBundle') : t('page.inBundle')}</p>
+            <p className="border-t border-line px-4 py-2.5 text-[11.5px] leading-relaxed text-ink3">{t('page.checksummed')}</p>
           </div>
 
           <Tabs defaultValue="api">
@@ -357,7 +359,7 @@ export default function DatasetPage() {
               <TabsTrigger value="api">API</TabsTrigger>
               <TabsTrigger value="mcp">MCP</TabsTrigger>
               <TabsTrigger value="cli">CLI</TabsTrigger>
-              <TabsTrigger value="sql">DuckDB</TabsTrigger>
+              {parquet && <TabsTrigger value="sql">DuckDB</TabsTrigger>}
             </TabsList>
             <TabsContent value="api">
               <CodeBlock code={s.api} />
@@ -368,9 +370,11 @@ export default function DatasetPage() {
             <TabsContent value="cli">
               <CodeBlock code={s.cli} />
             </TabsContent>
-            <TabsContent value="sql">
-              <CodeBlock code={s.sql} lang="sql" />
-            </TabsContent>
+            {parquet && (
+              <TabsContent value="sql">
+                <CodeBlock code={s.sql} lang="sql" />
+              </TabsContent>
+            )}
           </Tabs>
 
           <Cite text={d.citation} />

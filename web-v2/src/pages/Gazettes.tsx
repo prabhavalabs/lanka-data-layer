@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import { feedHref, feedPath, gazetteMetaQuery, gazetteNewestQuery, gazettePlacesQuery, gazetteSearchQuery, type Gazette } from '@/api/gazettes'
@@ -35,10 +35,10 @@ export default function Gazettes() {
   const [following, setFollowing] = useState(false)
   const metaQ = useQuery(gazetteMetaQuery(s.search.type))
   const places = useQuery(gazettePlacesQuery()).data ?? []
-  const query = useQuery(gazetteSearchQuery(s.valid, s.page))
+  const query = useInfiniteQuery(gazetteSearchQuery(s.valid))
   const meta = metaQ.data
-  const first = query.data
-  const loaded = useMemo(() => [first?.exact, ...(first?.items ?? [])].filter((g): g is Gazette => !!g), [first])
+  const first = query.data?.pages[0]
+  const loaded = useMemo(() => [first?.exact, ...(query.data?.pages ?? []).flatMap((p) => p.items)].filter((g): g is Gazette => !!g), [first, query.data])
 
   const knownPlace = first?.place?.units[0]?.name_en
   const { chips, summary } = useFilterChips(s, places, knownPlace)

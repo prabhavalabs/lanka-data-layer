@@ -2,10 +2,10 @@
 // the Atom feed and the QR code of a feed link.
 // Shapes were read from the production API on 2026-12-04. When the engine is unreachable every read falls back to the
 // bundled sample in `src/mocks/gazettes.ts` and says so through `sample`, so the page can mark it.
-import { keepPreviousData, queryOptions, useQuery } from '@tanstack/react-query'
+import { infiniteQueryOptions, keepPreviousData, queryOptions, useQuery } from '@tanstack/react-query'
 import type { Trilingual } from '@/i18n/localized'
 import { mockGazettes } from '@/mocks/gazettes'
-import { absoluteApiUrl, apiAvailable, apiUrl, ApiError, getJson } from './http'
+import { absoluteApiUrl, apiAvailable, apiUrl, ApiProblem, getAll, getEnvelope, getJson } from './http'
 
 export type FileLang = 'en' | 'si' | 'ta'
 export const FILE_LANGS: readonly FileLang[] = ['en', 'si', 'ta']
@@ -72,14 +72,8 @@ export type SearchPage = {
   detected: { number: string | null; place: string | null; script: 'latn' | 'sinh' | 'taml' }
   exact: Gazette | null
   items: Gazette[]
-  /** the page these items are, from 1 */
-  page: number
-  /** how many pages of `page_size` there are (at least 1); never more than the first 5,000 results hold */
-  pages: number
-  /** more results than the 5,000 that can be paged: `pages` stops there, `total` does not */
-  pages_capped: boolean
-  page_size: number
-  next_cursor: string | null
+  /** the bundled sample's own cursor (the engine names its next page in `links.next`) */
+  next_cursor?: string | null
   facets: { kind: { id: string; count: number }[]; year: { id: number; count: number }[]; language: { id: string; count: number }[]; type?: { id: DocType; count: number }[] }
   place: { input: string; units: { pcode: string; level: number; name_en: string; name_si?: string | null; name_ta?: string | null }[]; terms: string[] } | null
 }
@@ -121,48 +115,58 @@ const filled = (p: GazetteParams): Raw => ({
 
 /** Results on a page of the search. */
 export const PAGE_SIZE = 20
-/** The engine pages the first 5,000 results of a search and no further. */
-export const MAX_WINDOW = 5000
 
-/** What an engine from before `page` leaves out, worked out from the total. */
-type Unpaged = Omit<SearchPage, 'page' | 'pages' | 'pages_capped' | 'page_size'> & Partial<Pick<SearchPage, 'page' | 'pages' | 'pages_capped' | 'page_size'>>
-function paged(r: Unpaged, page: number, limit: number): SearchPage {
-  const all = Math.ceil(r.total / limit)
-  const reach = Math.floor(MAX_WINDOW / limit)
-  return { ...r, page: r.page ?? page, pages: r.pages ?? Math.min(Math.max(all, 1), reach), pages_capped: r.pages_capped ?? all > reach, page_size: r.page_size ?? limit }
-}
+/** One page of a search: the results, what the whole search matched (on every page), and the link to the next page. */
+export type GazettePage = Sampled<SearchPage> & { next: string | null }
 
-async function readSearch(params: Raw, signal?: AbortSignal): Promise<Sampled<SearchPage>> {
-  const page = Number(params.page) || 1
-  const limit = Number(params.limit) || PAGE_SIZE
-  if (await apiAvailable()) {
+const NO_FACETS: SearchPage['facets'] = { kind: [], year: [], language: [] }
+
+/**
+ * The first page of a search (`next` null), or the page `links.next` of the one before names. The engine's
+ * cursor is opaque: only its own links are followed. The bundled sample pages by a cursor of its own.
+ */
+async function readSearch(params: Raw, next: string | null, signal?: AbortSignal): Promise<GazettePage> {
+  const sampleCursor = next && !next.startsWith('/')
+  if (!sampleCursor && (await apiAvailable())) {
     try {
-      let r = await getJson<Unpaged>('/v2/gazettes', params, { signal })
-      // an engine from before `page` ignores it and answers with the first page: ask again by its cursor
-      if (r.page === undefined && page > 1) r = await getJson<Unpaged>('/v2/gazettes', { ...params, page: undefined, cursor: `c${(page - 1) * limit}` }, { signal })
-      return { ...paged(r, page, limit), sample: false }
+      const doc = next ? await getEnvelope<SearchPage | Gazette[]>(next, {}, { signal }) : await getEnvelope<SearchPage | Gazette[]>('/v2/gazettes', params, { signal })
+      const body: Partial<SearchPage> = Array.isArray(doc.data) ? { items: doc.data } : doc.data
+      const items = body.items ?? []
+      return {
+        total_is_estimate: false,
+        restricted_in_scope: 0,
+        detected: { number: null, place: null, script: 'latn' },
+        exact: null,
+        facets: NO_FACETS,
+        place: null,
+        ...body,
+        items,
+        total: body.total ?? doc.meta.page?.total ?? items.length,
+        sample: false,
+        next: doc.links.next ?? null,
+      }
     } catch (e) {
-      if (e instanceof ApiError || (e instanceof DOMException && e.name === 'AbortError')) throw e
+      if (e instanceof ApiProblem || (e instanceof DOMException && e.name === 'AbortError')) throw e
       // the network failed after the probe said yes: fall through to the sample
     }
   }
-  return { ...(await mockGazettes.search(params)), sample: true }
+  const r = await mockGazettes.search({ ...params, cursor: (sampleCursor && next) || undefined })
+  return { ...r, sample: true, next: r.next_cursor ?? null }
 }
 
 const MINUTE = 60 * 1000
-const retry = (n: number, e: unknown) => !(e instanceof ApiError && e.status < 500) && n < 1
-
-/** The engine said there is no such page of this search (a 400 that names the last page). */
-export const isNoSuchPage = (e: unknown) => e instanceof ApiError && e.status === 400 && /\bpage -?\d+:/.test(`${e.message} ${e.problem?.detail ?? ''}`)
+const retry = (n: number, e: unknown) => !(e instanceof ApiProblem && e.status < 500) && n < 1
 
 /**
- * One page of 20, by number. `params` null (an invalid search) keeps the query off. While another page (or another
- * search) loads, the one on screen stays (`isPlaceholderData`).
+ * A search, 20 results at a time: the first page, then "more" follows `links.next`. `params` null (an invalid search)
+ * keeps the query off. While another search loads, the one on screen stays (`isPlaceholderData`).
  */
-export const gazetteSearchQuery = (params: GazetteParams | null, page = 1, limit = PAGE_SIZE) =>
-  queryOptions({
-    queryKey: ['gazettes', 'search', params && [filled(params), params.sort], page, limit],
-    queryFn: ({ signal }) => readSearch({ ...filled(params!), sort: params!.sort || undefined, page: page > 1 ? page : undefined, limit }, signal),
+export const gazetteSearchQuery = (params: GazetteParams | null, limit = PAGE_SIZE) =>
+  infiniteQueryOptions({
+    queryKey: ['gazettes', 'search', params && [filled(params), params.sort], limit],
+    queryFn: ({ signal, pageParam }) => readSearch({ ...filled(params!), sort: params!.sort || undefined, limit }, pageParam, signal),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.next,
     enabled: params !== null,
     placeholderData: keepPreviousData,
     staleTime: 5 * MINUTE,
@@ -173,14 +177,14 @@ export const gazetteSearchQuery = (params: GazetteParams | null, page = 1, limit
 export const gazetteNewestQuery = (params: GazetteParams | null, enabled: boolean) =>
   queryOptions({
     queryKey: ['gazettes', 'newest', params && filled(params)],
-    queryFn: async ({ signal }) => (await readSearch({ ...filled(params!), sort: 'new', limit: 1 }, signal)).items[0]?.issued_on ?? null,
+    queryFn: async ({ signal }) => (await readSearch({ ...filled(params!), sort: 'new', limit: 1 }, null, signal)).items[0]?.issued_on ?? null,
     enabled: params !== null && enabled,
     staleTime: 5 * MINUTE,
     retry: false,
   })
 
 /** The engine answered 404 for the gazette itself (not for a route it does not have). */
-const isNoSuchGazette = (e: ApiError) => /no such (gazette|document)/i.test(`${e.message} ${e.problem?.detail ?? ''}`)
+const isNoSuchGazette = (e: ApiProblem) => /no such (gazette|document)/i.test(`${e.message} ${e.problem?.detail ?? ''}`)
 
 /**
  * One gazette by document id (the `?doc=` of a link, and of the feed's entries), from `/v2/gazettes/{doc_id}`:
@@ -197,14 +201,14 @@ export const gazetteDetailQuery = (docId: string) =>
           return { gazette: await getJson<GazetteFull>(`/v2/gazettes/${encodeURIComponent(docId)}`, {}, { signal }), sample: false }
         } catch (e) {
           if (e instanceof DOMException && e.name === 'AbortError') throw e
-          if (e instanceof ApiError) {
+          if (e instanceof ApiProblem) {
             if (e.status === 404 && isNoSuchGazette(e)) return { gazette: null, sample: false }
             if (e.status !== 404) throw e
           }
           // no such route on this engine, or the network failed after the probe said yes: the search below
         }
       }
-      const page = await readSearch({ no: docId, type: 'all', limit: 1 }, signal)
+      const page = await readSearch({ no: docId, type: 'all', limit: 1 }, null, signal)
       const hit = [page.exact, ...page.items].find((g) => g?.doc_id === docId) ?? null
       if (!hit) return { gazette: null, sample: page.sample }
       const gazette: GazetteFull = {
@@ -243,7 +247,7 @@ export const gazetteMetaQuery = (type: TypeFilter = DEFAULT_TYPE) =>
         try {
           return { ...(await getJson<GazetteMeta>('/v2/gazettes/meta', { type: type === DEFAULT_TYPE ? undefined : type })), sample: false }
         } catch (e) {
-          if (e instanceof ApiError) throw e
+          if (e instanceof ApiProblem) throw e
         }
       }
       return { ...mockGazettes.meta(), sample: true }
@@ -261,7 +265,7 @@ export const gazettePlacesQuery = () =>
     queryFn: async (): Promise<PlaceOption[]> => {
       if (await apiAvailable()) {
         try {
-          const read = async (level: 2 | 3) => (await getJson<UnitList>('/v2/units', { level, limit: 2000 })).units.map((u): PlaceOption => ({ pcode: u.pcode, level, name: { en: u.name_en, si: u.name_si, ta: u.name_ta } }))
+          const read = async (level: 2 | 3) => (await getAll<UnitList['units'][number]>('/v2/units', { level, limit: 2000 }, { key: 'units' })).items.map((u): PlaceOption => ({ pcode: u.pcode, level, name: { en: u.name_en, si: u.name_si, ta: u.name_ta } }))
           return [...(await read(2)), ...(await read(3))]
         } catch {
           /* the sample list below */

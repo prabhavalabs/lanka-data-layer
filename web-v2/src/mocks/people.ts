@@ -2,7 +2,7 @@
 //
 // A handful of real appointments (Gazettes 2411/10, 2412/23, 2457/36), enough to show every layout. It is not the record:
 // the live API holds the full list. `src/api/civic.ts` flags everything from here as `sample` and the page marks it.
-import { ApiError } from '@/api/http'
+import { localProblem } from '@/api/http'
 import type { Family, FamilyGap, FamilyPeriod, FamilyTenures, Holder, Offices, OfficeKind, Person, PortfolioHolders, PresidentTerm, StructurePortfolio, Tenure } from '@/api/civic'
 
 const initialsOf = (name: string) => name.split(/\s+/).filter((w) => /^[A-Z]/.test(w)).map((w) => w[0]).join('').slice(0, 2)
@@ -111,7 +111,7 @@ export const mockPeople = {
 
   familyTenures(key: string): FamilyTenures {
     const spec = SPECS.find((s) => s.family === key)
-    if (!spec) throw new ApiError(`No such family: ${key}`, 404, null)
+    if (!spec) throw localProblem('not_found', `No such family: ${key}`)
     const title = `Minister of ${spec.label}`
     const periods: FamilyPeriod[] = [{ from: '2024-09-27', to: null, title_printed: title, portfolio_key: slug(spec.label), doc_id: 'gze-2403-53', page: null }]
     const tenures: Holder[] = []
