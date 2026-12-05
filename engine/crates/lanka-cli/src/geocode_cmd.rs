@@ -7,7 +7,8 @@
 //! `/v2/reverse`: the grid path first (`grid.gnd_idx` where `grid.land_mask`
 //! says the cell lies wholly inside one unit; one array read, memoised per
 //! cell), the PostGIS polygon path for the remaining cells (boundary and
-//! near-shore cells, `--concurrency` queries at a time). It needs the grid
+//! near-shore cells, `--concurrency` queries at a time; for cells over 2 km
+//! offshore only its containment test, see [`far_offshore`]). It needs the grid
 //! files of the store (`LANKA_STORE_DIR`, mapped like `lanka serve` does);
 //! without them every row takes the polygon path.
 //!
@@ -45,7 +46,7 @@ use crate::user_cmd::{
 };
 
 /// Rows resolved together (one batch of polygon queries).
-const CHUNK: usize = 8192;
+const CHUNK: usize = 16384;
 /// Memoised grid cells before the cache is reset.
 const MAX_CACHED_CELLS: usize = 2_000_000;
 /// API mode: the politeness ceiling, requests per second.
@@ -77,7 +78,7 @@ pub struct GeocodeArgs {
     #[arg(long)]
     pub no_postal: bool,
     /// Database mode: polygon look-ups in flight at once (boundary cells).
-    #[arg(long, default_value_t = 16)]
+    #[arg(long, default_value_t = 32)]
     pub concurrency: usize,
     /// API mode: requests per second (at most 10).
     #[arg(long, default_value_t = MAX_RATE)]
@@ -431,6 +432,58 @@ async fn run_stream<R: Read, W: Write>(
 
 // ───────────────────────────── resolvers ───────────────────────────────────
 
+/// Is every point of `cell` farther than the reverse snap distance (2 km)
+/// from every unit of the **deepest level** (the units of `gnd_idx`)? Then
+/// `/v2/reverse` can only answer from a polygon of a higher level that
+/// covers more than its children (a district polygon over a lagoon), never
+/// from the near-shore snap, so one `ST_Intersects` decides the row.
+///
+/// `land_mask` 0 means no deepest unit within 2 km of the cell *centre*; a
+/// point of the cell can be ~78 m from its centre, so the cell alone does
+/// not prove it. When the cell and its eight neighbours are all 0 it does:
+/// a unit within 2,078 m of the centre would lie within 2 km of the centre
+/// of the neighbour in its direction (≤ 22.5° off, 110–155 m closer:
+/// ≤ 1,977 m). Only for grids of ≤ 0.001° cells.
+/// Does any unit (level > 0) of the reference set contain the point? The
+/// first statement of `query::reverse`, without its near-shore fallback.
+async fn in_any_unit(pool: &PgPool, set: &str, lat: f64, lon: f64) -> Result<bool, CoreError> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (
+           SELECT 1 FROM geo.unit_geoms g JOIN geo.units u ON u.key = g.unit_key
+           WHERE g.boundary_set = $3 AND u.level > 0
+             AND ST_Intersects(g.geom, ST_SetSRID(ST_MakePoint($2, $1), 4326)))",
+    )
+    .bind(lat)
+    .bind(lon)
+    .bind(set)
+    .fetch_one(pool)
+    .await?)
+}
+
+fn far_offshore(gs: &GridSet, g: &Grid, cell: u32) -> bool {
+    if g.step > 0.001 + 1e-12 || g.cols == 0 {
+        return false;
+    }
+    let (row, col) = (i64::from(cell / g.cols), i64::from(cell % g.cols));
+    for dr in -1..=1_i64 {
+        for dc in -1..=1_i64 {
+            let (r, c) = (row + dr, col + dc);
+            if r < 0 || c < 0 || r >= i64::from(g.rows) || c >= i64::from(g.cols) {
+                return false;
+            }
+            #[allow(clippy::cast_precision_loss)]
+            let (lat, lon) = (
+                g.lat_max - (r as f64 + 0.5) * g.step,
+                g.lon_min + (c as f64 + 0.5) * g.step,
+            );
+            if gs.mask_at(lat, lon) != Some(lanka_grid::lookup::MASK_NONE) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 /// The `/v2/reverse` answer, from the server's own code (grid, then polygon).
 struct DbResolver<'a> {
     gs: &'a GridSet,
@@ -438,7 +491,8 @@ struct DbResolver<'a> {
     cat: &'a Catalog,
     grid: Grid,
     concurrency: usize,
-    cells: HashMap<u32, Arc<Hit>>,
+    /// Interior cells: one unit for every point of the cell.
+    cells: HashMap<u32, Outcome>,
     by_grid: u64,
     by_polygon: u64,
 }
@@ -446,7 +500,7 @@ struct DbResolver<'a> {
 impl Resolver for DbResolver<'_> {
     async fn resolve(&mut self, pts: &[Option<(f64, f64)>]) -> Result<Vec<Outcome>> {
         let mut out = vec![Outcome::Invalid; pts.len()];
-        let mut slow: Vec<(usize, f64, f64)> = Vec::new();
+        let mut slow: Vec<(usize, f64, f64, bool)> = Vec::new();
         if self.cells.len() > MAX_CACHED_CELLS {
             self.cells.clear();
         }
@@ -456,30 +510,42 @@ impl Resolver for DbResolver<'_> {
                 out[i] = Outcome::Outside;
                 continue;
             };
-            if let Some(h) = self.cells.get(&cell) {
+            if let Some(o) = self.cells.get(&cell) {
                 self.by_grid += 1;
-                out[i] = Outcome::Hit(Arc::clone(h));
+                out[i] = o.clone();
             } else if let Some(r) = self.gs.reverse(lat, lon) {
                 // Interior cell: the answer is the same for every point in it.
                 self.by_grid += 1;
-                let h = Arc::new(Hit::from_reverse(&r));
-                self.cells.insert(cell, Arc::clone(&h));
-                out[i] = Outcome::Hit(h);
+                let o = Outcome::Hit(Arc::new(Hit::from_reverse(&r)));
+                self.cells.insert(cell, o.clone());
+                out[i] = o;
             } else {
-                slow.push((i, lat, lon));
+                let offshore = far_offshore(self.gs, &self.grid, cell);
+                slow.push((i, lat, lon, offshore));
             }
         }
         self.by_polygon += slow.len() as u64;
         let (pool, cat) = (self.pool, self.cat);
-        let answers: Vec<(usize, Result<ReverseResult, CoreError>)> = futures::stream::iter(slow)
-            .map(|(i, lat, lon)| async move { (i, query::reverse(pool, cat, lat, lon).await) })
-            .buffer_unordered(self.concurrency.max(1))
-            .collect()
-            .await;
+        let set = cat.reference_set.as_deref().unwrap_or_default();
+        let answers: Vec<(usize, Result<Option<ReverseResult>, CoreError>)> =
+            futures::stream::iter(slow)
+                .map(|(i, lat, lon, offshore)| async move {
+                    if offshore {
+                        match in_any_unit(pool, set, lat, lon).await {
+                            Ok(false) => return (i, Ok(None)),
+                            Ok(true) => {}
+                            Err(e) => return (i, Err(e)),
+                        }
+                    }
+                    (i, query::reverse(pool, cat, lat, lon).await.map(Some))
+                })
+                .buffer_unordered(self.concurrency.max(1))
+                .collect()
+                .await;
         for (i, r) in answers {
             out[i] = match r {
-                Ok(r) => Outcome::Hit(Arc::new(Hit::from_reverse(&r))),
-                Err(CoreError::NotInCoverage) => Outcome::Outside,
+                Ok(Some(r)) => Outcome::Hit(Arc::new(Hit::from_reverse(&r))),
+                Ok(None) | Err(CoreError::NotInCoverage) => Outcome::Outside,
                 Err(e) => return Err(core_problem(e).into()),
             };
         }
