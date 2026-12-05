@@ -19,6 +19,7 @@ const Government = lazy(() => import('@/pages/Government'))
 const Gazettes = lazy(() => import('@/pages/Gazettes'))
 const Person = lazy(() => import('@/pages/Person'))
 const Developers = lazy(() => import('@/pages/Developers'))
+const DeveloperErrors = lazy(() => import('@/pages/DeveloperErrors'))
 const SharedMap = lazy(() => import('@/pages/SharedMap'))
 const Credits = lazy(() => import('@/pages/Credits'))
 const Terms = lazy(() => import('@/pages/Terms'))
@@ -89,6 +90,7 @@ export function App() {
             <Route path="people" element={<Navigate to="/government" replace />} />
             <Route path="people/:key" element={<Person />} />
             <Route path="developers" element={<Developers />} />
+            <Route path="developers/errors" element={<DeveloperErrors />} />
             <Route path="credits" element={<Credits />} />
             <Route path="terms" element={<Terms />} />
             <Route path="status" element={<Status />} />

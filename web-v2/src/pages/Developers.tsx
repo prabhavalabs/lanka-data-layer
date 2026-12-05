@@ -1,14 +1,16 @@
-import { ArrowRight, Bot, Braces, Download, Terminal } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, Bot, Braces, Download, OctagonAlert, Terminal } from 'lucide-react'
 import { Fragment, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
+import { apiUrl } from '@/api/http'
 import { Eyebrow, Reveal } from '@/components/common/bits'
 import { CodeBlock } from '@/components/common/CodeBlock'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { ApiReference } from '@/features/developers/ApiReference'
+import { PROBLEM_EXAMPLE } from '@/features/developers/problem'
 import { McpConnect } from '@/features/mcp/McpConnect'
-import { fmtNum } from '@/lib/format'
-import { CLI_COMMANDS, CLI_INSTALL, CLI_SESSION, DUCKDB, MCP_CALL, MCP_RESULT, REST_ENDPOINTS, REST_REQUEST, REST_RESPONSE } from '@/lib/snippets'
+import { BULK_LAYOUT, CLI_COMMANDS, CLI_INSTALL, CLI_SESSION, DATA_COLUMNS, DUCKDB, MCP_CALL, MCP_RESULT, REST_REQUEST, REST_RESPONSE } from '@/lib/snippets'
 import { SITE_HOST } from '@/lib/site'
 import { cn } from '@/lib/utils'
 
@@ -19,9 +21,7 @@ const NAV = [
   { id: 'bulk', Icon: Download },
 ] as const
 
-// the order of REST_ENDPOINTS and CLI_COMMANDS in src/lib/snippets.ts: their description column is prose, translated by position
-const REST_KEYS = ['catalog', 'area', 'series', 'map', 'compare', 'point', 'reach', 'provenance', 'query', 'status'] as const
-const CLI_KEYS = ['pull', 'lookup', 'reverse', 'geocode', 'area', 'series', 'zonal', 'sql', 'prov', 'mcp'] as const
+const CONTRACT = ['data', 'meta', 'links', 'errors'] as const
 
 function Part({ id, n, title, lead, children }: { id: string; n: string; title: string; lead: ReactNode; children: ReactNode }) {
   const { t } = useTranslation('developers')
@@ -68,7 +68,15 @@ function RefTable({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
   )
 }
 
-const Method = ({ m }: { m: string }) => <span className={cn('inline-block w-10 font-mono text-[11px] font-medium', m === 'GET' ? 'text-ok' : 'text-warn')}>{m}</span>
+/** A link out of the page (the API's own documents), styled as a quiet button. */
+function OutLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <a href={href} className="pressable inline-flex h-9 items-center gap-1.5 rounded-lg border border-line2 bg-bg2 px-3 text-[13px] font-medium text-ink2 hover:border-ink3 hover:text-ink">
+      {children}
+      <ArrowUpRight className="size-3.5" />
+    </a>
+  )
+}
 
 export default function Developers() {
   const { t } = useTranslation('developers')
@@ -86,6 +94,10 @@ export default function Developers() {
                 {t(`nav.${id}`)}
               </a>
             ))}
+            <Link to="/developers/errors" className="pressable inline-flex h-9 items-center gap-2 rounded-lg border border-line2 bg-bg2 px-3 text-[13px] font-medium text-ink2 hover:border-ink3 hover:text-ink">
+              <OctagonAlert className="size-3.5" />
+              {t('nav.errors')}
+            </Link>
           </div>
         </div>
         <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-line bg-line">
@@ -112,71 +124,82 @@ export default function Developers() {
       </header>
 
       <Part id="rest" n="01" title={t('rest.title')} lead={t('rest.lead')}>
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[0.8fr_1.2fr]">
-          <div className="space-y-4">
-            <CodeBlock title={t('rest.requestTitle')} code={REST_REQUEST} />
-            <RefTable
-              head={['', t('rest.endpointHead')]}
-              rows={REST_ENDPOINTS.map(([m, path, purpose], i) => [
-                <Method key="m" m={m} />,
-                <span key="p" className="whitespace-normal">
-                  <code className="text-[12.5px] break-all text-ink">{path}</code>
-                  <span className="mt-0.5 block text-[12.5px] text-ink3">{REST_KEYS[i] ? t(`rest.purpose.${REST_KEYS[i]}`) : purpose}</span>
-                </span>,
-              ])}
-            />
-          </div>
-          <CodeBlock title="200 application/json" code={REST_RESPONSE} lang="json" className="self-start lg:sticky lg:top-24" />
+        <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {CONTRACT.map((k) => (
+            <li key={k} className="surface p-4">
+              <div className="font-mono text-[13px] font-medium text-ink">{t(`rest.contract.${k}.title`)}</div>
+              <p className="mt-1.5 text-[13px] leading-relaxed text-ink2">{t(`rest.contract.${k}.body`)}</p>
+            </li>
+          ))}
+        </ul>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <OutLink href={apiUrl('/v2/openapi.json')}>{t('rest.openapi')}</OutLink>
+          <OutLink href={apiUrl('/v2/docs')}>{t('rest.docs')}</OutLink>
+          <OutLink href={apiUrl('/v2/llms.txt')}>{t('rest.llms')}</OutLink>
+          <Link to="/developers/errors" className="pressable inline-flex h-9 items-center gap-1.5 rounded-lg border border-line2 bg-bg2 px-3 text-[13px] font-medium text-ink2 hover:border-ink3 hover:text-ink">
+            {t('rest.errorCodes')} <ArrowRight className="size-3.5" />
+          </Link>
         </div>
+        {/* the two columns end level: the error example fills what the request leaves of the left column */}
+        <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-[0.9fr_1.1fr]">
+          <div className="flex min-w-0 flex-col gap-4">
+            <CodeBlock title={t('rest.requestTitle')} code={REST_REQUEST} />
+            <CodeBlock title={`${t('rest.errorTitle')} · 400 application/problem+json`} code={PROBLEM_EXAMPLE} lang="json" className="flex-1" />
+          </div>
+          <CodeBlock title="200 application/json" code={REST_RESPONSE} lang="json" />
+        </div>
+        <h3 className="t-h3 mt-12 mb-4">{t('rest.referenceTitle')}</h3>
+        <ApiReference />
       </Part>
 
       <Part id="mcp" n="02" title={t('mcp.title')} lead={t('mcp.lead')}>
         <McpConnect />
         <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <CodeBlock title="tools/call" code={MCP_CALL} lang="json" />
+          <div className="flex min-w-0 flex-col gap-4">
+            <CodeBlock title={t('mcp.callTitle')} code={MCP_CALL} lang="json" />
+            <div className="surface flex-1 p-5">
+              <p className="text-[13.5px] leading-relaxed text-ink2">{t('mcp.resultNote')}</p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                {['readOnlyHint', 'idempotentHint', t('mcp.noDestructive'), t('mcp.cap')].map((label) => (
+                  <Badge key={label} variant="mono">
+                    {label}
+                  </Badge>
+                ))}
+              </div>
+            </div>
+          </div>
           <CodeBlock title={t('mcp.resultTitle')} code={MCP_RESULT} lang="json" />
-        </div>
-        <div className="mt-4 flex flex-wrap gap-2">
-          {['readOnlyHint', 'idempotentHint', t('mcp.noDestructive'), t('mcp.cap')].map((label) => (
-            <Badge key={label} variant="mono">
-              {label}
-            </Badge>
-          ))}
         </div>
       </Part>
 
       <Part id="cli" n="03" title={t('cli.title')} lead={t('cli.lead')}>
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1.15fr_0.85fr]">
           <CodeBlock title="zsh" code={CLI_SESSION} />
-          <div className="space-y-4">
+          <div className="flex min-w-0 flex-col gap-4">
             <CodeBlock title={t('cli.installTitle')} code={CLI_INSTALL} />
-            <div className="surface p-5">
-              <div className="t-num text-[34px] leading-none font-semibold tracking-[-0.04em]">{fmtNum(1.34, 2)} M</div>
-              <div className="mt-2 text-[13.5px] text-ink2">{t('cli.speed', { value: `${fmtNum(1.34, 2)} M` })}</div>
+            <div className="surface flex-1 p-5">
+              <div className="t-num text-[34px] leading-none font-semibold tracking-[-0.04em]">{t('cli.speedValue')}</div>
+              <div className="mt-2 text-[13.5px] text-ink2">{t('cli.speed')}</div>
             </div>
           </div>
         </div>
         <div className="mt-4">
-          <RefTable head={[t('cli.commandHead'), t('cli.whatHead')]} rows={CLI_COMMANDS.map(([cmd, what], i) => [<code key="c" className="text-[12.5px] text-ink">{cmd}</code>, CLI_KEYS[i] ? t(`cli.what.${CLI_KEYS[i]}`) : what])} />
+          <RefTable head={[t('cli.commandHead'), t('cli.whatHead')]} rows={CLI_COMMANDS.map(([key, cmd]) => [<code key="c" className="text-[12.5px] text-ink">{cmd}</code>, t(`cli.what.${key}`)])} />
         </div>
       </Part>
 
       <Part id="bulk" n="04" title={t('bulk.title')} lead={t('bulk.lead')}>
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <CodeBlock title="duckdb" code={DUCKDB} lang="sql" />
-          <CodeBlock
-            title={t('bulk.layoutTitle')}
-            lang="text"
-            code={`/releases/20261118.1/manifest.json
-/releases/20261118.1/lanka-open.sqlite
-/releases/20261118.1/parquet/<dataset>.parquet
-/releases/20261118.1/geo/<dataset>.{parquet,fgb,geojson.gz}
-/releases/20261118.1/grids/<layer>/<period>.tif
-/releases/20261118.1/tiles/<layer>.pmtiles
-/releases/20261118.1/diffs/<dataset>.parquet
-/latest/…`}
-          />
+          <div className="flex min-w-0 flex-col gap-4">
+            <CodeBlock title="duckdb" code={DUCKDB} lang="sql" />
+            <div className="surface flex-1 p-5">
+              <div className="t-label">{t('bulk.columns')}</div>
+              <p className="mt-2 font-mono text-[12.5px] leading-relaxed break-words text-ink">{DATA_COLUMNS.join(', ')}</p>
+            </div>
+          </div>
+          <CodeBlock title={t('bulk.layoutTitle')} lang="text" code={BULK_LAYOUT} />
         </div>
+        <p className="mt-4 max-w-[80ch] text-[13.5px] leading-relaxed text-ink2">{t('bulk.licence')}</p>
         <div className="mt-8 flex flex-wrap gap-2.5">
           <Button asChild>
             <Link to="/data">

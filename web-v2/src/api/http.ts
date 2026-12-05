@@ -5,7 +5,7 @@
 // output `href`s) and absolute URLs built from its public base or the request's own host (TileJSON), so a
 // relative path is prefixed with `API_BASE` and an absolute URL is used as it is.
 
-import { API_REFERENCE, type ProblemCode } from '@/data/api-reference.generated'
+import { PROBLEMS, type ProblemCode } from '@/data/api-problems.generated'
 
 export const API_BASE = ((import.meta.env.VITE_API_BASE as string | undefined) ?? '').replace(/\/+$/, '')
 
@@ -127,7 +127,7 @@ export class ApiProblem extends Error {
 }
 /** A problem made on this side (the bundled sample data refusing a request the way the API would). */
 export function localProblem(code: ProblemCode, detail: string, extensions: Record<string, unknown> = {}): ApiProblem {
-  const status = API_REFERENCE.problems.find((p) => p.code === code)?.status ?? 400
+  const status = PROBLEMS.find((p) => p.code === code)?.status ?? 400
   return new ApiProblem({ type: `/developers/errors#${code}`, title: code.replace(/_/g, ' '), status, detail, code, ...extensions })
 }
 
