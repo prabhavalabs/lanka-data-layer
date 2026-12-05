@@ -1347,24 +1347,38 @@ per-request `_meta`) it answers `2025-11-25`.
 
 Tools (all `readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false`, except
 `create_map_link`: `readOnlyHint: false`): `search_catalog`, `describe_dataset`, `describe_indicator`, `resolve_place`,
-`get_area_profile`, `query_indicator`, `rank_areas`, `compare_areas`, `find_features`, `list_releases`,
-`list_analysis_methods`, and — registered only when their backing is mounted — `analyze_relationship`, `get_analysis`
-(analysis engine) and `create_map_link` (`LANKA_APP_PLANE=on`; it stores through `AppPlane::create_snapshot`, the
-same validation, content id, idempotence and rate limit as `POST /app/v1/maps/snapshots`).
+`get_area_profile`, `analyze_point`, `query_indicator`, `rank_areas`, `compare_areas`, `find_features`,
+`get_provenance`, `get_download`, `list_releases`, `get_changelog`, `list_analysis_methods`, and — registered only when
+their backing is mounted — `analyze_relationship`, `get_analysis` (analysis engine) and `create_map_link`
+(`LANKA_APP_PLANE=on`; it stores through `AppPlane::create_snapshot`, the same validation, content id, idempotence and
+rate limit as `POST /app/v1/maps/snapshots`). Production runs without both, so `tools/list` and `GET /v2/mcp` there
+list the first fifteen.
 
-Result rules: structured content `{data_version, result | error, attribution[], licences[], dataset_versions[], next[],
-notices[], estimate_notice?}` plus a compact text block; `next[]` are ready-to-send calls
-(`{tool, arguments, why, href?}`); the estimate notice leads the text when any value is estimated/forecast or comes from
-an `est.`/`idx.`/`acc.`/`exp.` indicator; ≤ 500 rows and ≤ 256 KB per result (overflow → trimmed, with a download
-link in `next`); errors are `isError: true` results with the REST `hints` (`valid` values, `available_levels`, …) and a
-`next` suggestion. `analyze_relationship` text leads with `NOT_CAUSAL`, then blocking and warning guards, then numbers.
+Backing of the newer tools: `get_provenance` → `query::provenance`; `get_changelog` → `lanka_core::changelog`
+(the rules of the bulk `CHANGELOG.md`); `get_download` → the release manifest `<store>/releases/<v>/manifest.json`
+(`McpContext::store_dir`, set from `LANKA_STORE_DIR` by `lanka-server`; without it the tool answers with the version
+directory and the catalogue's redistribution tier); `analyze_point` → `query::reverse` (grid fast path),
+`McpContext::grids` (`lanka_server::grids::mcp_probe`: every served layer's value in the cell, as `/v2/point`, and the
+WorldPop sum within `radius_km`, as `/v2/radius`) and `features::nearest` on `osm-hospitals` / `osm-schools`.
 
-Not in this slice (no backing yet): `get_download` (downloads are nginx-served `/dl/`; no manifest read in the core),
-`get_provenance`, `get_method`, `get_changelog`, `analyze_point`, `travel_reach`, `compare_groups`, `find_clusters`,
-`exposure_summary`, `detect_change`; resources (`lanka://…`) and the PackBackend.
+Result rules (ADR 0030 over MCP, `lanka-mcp/src/out.rs`): `structuredContent` is the REST document `{data, meta,
+links}`; `meta` has REST's members (`request_id` = the HTTP request's id, a fresh ULID per call over stdio;
+`contract_version`, `data_version`, `dataset_versions`, `sources`, `licences`, `page` when paged or capped) plus
+`estimate_notice`, `notices[]` and `truncated`; `links.self` is the call (`{tool, arguments}`) and `links.related` the
+follow-up calls in tool form (`{tool, arguments, why, href}`; `tool: null` = a REST/bulk link). A compact text block
+leads with the estimate notice when any value is estimated/forecast or comes from an `est.`/`idx.`/`acc.`/`exp.`
+indicator. ≤ 500 rows and ≤ 256 KB per result; a row cap sets `meta.page` and puts `/v2/data?…` first in
+`links.related`, the byte cap sets `meta.truncated`. Errors are `isError: true` results whose `structuredContent` is the
+RFC 9457 problem (REST's `code`s, `errors[]` with `valid`/`did_you_mean`, plus `tool`, `related`, `retry_after_s`); an
+argument a tool does not take is `unknown_parameter`. `analyze_relationship` text leads with `NOT_CAUSAL`, then
+blocking and warning guards, then numbers.
+
+Planned (no backing yet): `get_method`, `travel_reach`, `compare_groups`, `find_clusters`, `exposure_summary`,
+`detect_change`; resources (`lanka://…`) and the PackBackend (`--pack`).
 
 ```bash
-cargo test -p lanka-mcp          # protocol, negotiation, tools/list, search_catalog, resolve_place validation, limits
-# the acceptance transcript (resolve_place → get_area_profile → query_indicator, numbers equal the core's), read-only:
+cargo test -p lanka-mcp          # protocol, negotiation, tools/list, result/problem shapes, the new tools (fixtures), limits
+# the acceptance transcript (resolve_place → get_area_profile → query_indicator → get_provenance, get_changelog,
+# analyze_point, get_download; numbers equal the core's), read-only:
 LANKA_MCP_TEST_DATABASE_URL=postgres://lanka:<password>@127.0.0.1:55432/lanka cargo test -p lanka-mcp --test transcript
 ```

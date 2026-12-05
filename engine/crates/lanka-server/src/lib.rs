@@ -153,17 +153,24 @@ impl AppState {
     }
 
     /// What the MCP tools read from: the pool, the swapped catalogue
-    /// snapshot, the grid fast path for reverse geocoding, and — when
-    /// mounted — the analysis engine and the app plane.
+    /// snapshot, the grid fast path for reverse geocoding, the mapped grid
+    /// layers (`analyze_point`), the store (release manifests for
+    /// `get_download`) and — when mounted — the analysis engine and the app
+    /// plane.
     #[must_use]
     pub fn mcp_context(&self) -> lanka_mcp::McpContext {
         let st = self.clone();
+        let gs = self.clone();
         lanka_mcp::McpContext {
             pool: self.pool.clone(),
             catalog: self.catalog_fn(),
             analysis: self.analysis.clone(),
             app: self.app.clone(),
             reverse: Some(Arc::new(move |lat, lon| st.grids().reverse(lat, lon))),
+            grids: Some(Arc::new(move |lat, lon, km| {
+                grids::mcp_probe(&gs.grids(), lat, lon, km)
+            })),
+            store_dir: self.store_dir.clone(),
         }
     }
 
@@ -2189,10 +2196,16 @@ mod tests {
             .as_array()
             .map(|a| a.iter().filter_map(|t| t["name"].as_str()).collect())
             .unwrap_or_default();
-        assert!(
-            names.contains(&"search_catalog") && names.contains(&"resolve_place"),
-            "{names:?}"
-        );
+        for t in [
+            "search_catalog",
+            "resolve_place",
+            "analyze_point",
+            "get_provenance",
+            "get_download",
+            "get_changelog",
+        ] {
+            assert!(names.contains(&t), "{t}: {names:?}");
+        }
         assert!(
             !names.contains(&"analyze_relationship") && !names.contains(&"create_map_link"),
             "{names:?}"

@@ -143,29 +143,54 @@ QGIS is the acceptance client: "Add WFS / OGC API – Features layer" against `/
 
 ## 4. MCP server
 
-Anonymous, read-only. Streamable HTTP at `/mcp` (same process as REST) and stdio via `lanka mcp` (PgBackend with `DATABASE_URL`, PackBackend with `--pack`). Crate `lanka-mcp` on the official Rust MCP SDK (`rmcp`) **[A: pin the SDK and protocol revision at WP-14]**. All tools are annotated `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`.
+Anonymous and read-only. Streamable HTTP at `/mcp` (same process as REST; stateless, one JSON body per POST, clients send `Accept: application/json, text/event-stream`) and stdio via `lanka mcp` (Postgres through `DATABASE_URL`; the offline `--pack` mode is **planned**, see §5). Crate `lanka-mcp` on the official Rust MCP SDK, pinned at `rmcp` 3.4.0; it speaks every protocol revision that SDK implements (2024-11-05 … 2026-07-28, listed by `GET /v2/mcp`). Every tool calls the same query-core function as the REST route that returns the same data, so the numbers agree by construction (ADR 0015). Every tool except `create_map_link` is annotated `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`. `tools/list` and `GET /v2/mcp` are generated from the tools the running server registers; nothing else is advertised.
+
+**Implemented.** Registered on every server:
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `search_catalog` | `query, theme?, level?, class?` | datasets + indicators with coverage, licence status, `next` |
-| `describe_dataset` | `dataset_id` | card: limits first, then indicators, dims, levels, periods, freshness, preset calls |
-| `describe_indicator` | `indicator_id` | definition, unit, dims/codes, coverage per level, related estimates |
-| `resolve_place` | `query` or `lat, lon` | candidate units with codes, level, parent chain, confidence |
-| `get_area_profile` | `geo, themes?, classes?` | grouped latest values with `basis`, period, source |
-| `query_indicator` | `indicator_id, geo[] \| (level, parent), from?, to?, dims?` | rows (≤ 500) with `basis`, `status`, `lo/hi`; overflow → download URL |
-| `compare_areas` | `geo[], indicator_ids[]` | table + ranks within level |
-| `rank_areas` | `indicator_id, level, parent?, period?, order, limit` | top/bottom units |
-| `analyze_point` | `lat, lon, radius_km?` | units, grid values, nearest facilities, exposure summaries |
-| `find_features` | `dataset, within? \| near?, kind?, limit` | features with codes |
-| `get_provenance` | `obs_id, depth?` | document locator or derivation tree |
-| `get_method` | `method_id \| dataset_id` | method page text, limits, validation score |
-| `list_releases` / `get_changelog` | `since?` / `data_version` | what changed |
-| `get_download` | `dataset_id, format?` | URLs, sizes, checksums, licence |
-| `travel_reach` (after WP-18) | `lat, lon, mode, minutes` | population and facilities reachable (precomputed surfaces only) |
+| `search_catalog` | `query, theme?, level?, class?, limit?` | datasets and indicators matching all words, with coverage and licence status |
+| `describe_dataset` | `dataset_id` | the dataset card: limits first, then description, sources and licences, indicators, levels, periods, freshness, example calls |
+| `describe_indicator` | `indicator_id` | definition, unit, dimensions and codes, levels, period type, class, the dataset's limits, roll-ups |
+| `resolve_place` | `query` or `lat, lon`; `level?, parent?, limit?` | candidate units with p-code, level, parent chain, confidence |
+| `get_area_profile` | `geo, themes?, classes?, limit?` | latest value of every indicator for one unit, grouped by class, with `basis`, period and source |
+| `analyze_point` | `lat, lon, radius_km?` (default 5, ≤ 50) | the unit chain at the point (`query::reverse` through the grid fast path), the value of every served grid layer in its cell (the set `/v2/point` reads), the modelled population within the radius (WorldPop, as `/v2/radius`), the nearest hospitals and schools (`features::nearest`, when those datasets are published). Without mapped grids it answers with units and facilities and says so in `meta.notices` |
+| `query_indicator` | `indicator_id, geo[] \| (level, parent?), from?, to?, dims?` | rows (≤ 500) with `basis`, `status`, `lo/hi`, `obs_id` |
+| `rank_areas` | `indicator_id, level, parent?, period?, dims?, order?, limit?` | top or bottom units |
+| `compare_areas` | `geo[] (2–25), indicator_ids[] (1–8), period?, dims?` | table of latest values with each area's rank within its level |
+| `find_features` | `dataset, within? \| bbox? \| near{lat, lon, radius_km?}, kind?, q?, limit?, cursor?` | features with keys, kinds, names, p-codes and representative points (no geometry) |
+| `get_provenance` | `obs_id` | one value traced: introducing and closing dataset versions, the upstream token, its locator in the archived file, method, review, artifact sha256 (`query::provenance`, as `/v2/observations/{id}/provenance`) |
+| `get_download` | `dataset_id, format?` (`parquet \| csv \| geojson`) | the bulk files of the current release from the release manifest (`<store>/releases/<v>/manifest.json`, written by `lanka-export::datasets`): URLs, bytes, sha256, media types, licences and the redistribution tier; a dataset without files says why (`link` tier, export pending, no files for its kind). A server that cannot read the store returns the version directory and the tier from the catalogue (`from_manifest: false`) |
+| `list_releases` | `since?, limit?` | releases, newest first |
+| `get_changelog` | `data_version?` (default current) | datasets added, changed (old and new `dsv`, row counts of the change) and removed against the previous release (`lanka_core::changelog`, the rules of the bulk `CHANGELOG.md`) |
+| `list_analysis_methods` | `tier?` | the analysis engine's methods, guards and when to use each (static; needs no engine) |
 
-Result rules: structured content plus a compact text rendering; every result carries `data_version`, `attribution[]`, `licences[]`, `next[]` (ready-to-send follow-up calls) and — when relevant — the estimate notice in the **text** block ([04 §8](04-enrichment.md#8-labelling)). Errors carry the same `hints` as REST. Resources: `lanka://dataset/{id}`, `lanka://area/{code}`, `lanka://method/{id}` (dataset cards and method pages as Markdown). Prompts: none in v1.
+Registered only with the analysis engine (role `lanka_analysis` and the blob store available; production runs without it):
 
-Limits: 60 calls/min per IP (nginx zone), 500 rows per result, 256 KB per result. No tool writes, fetches arbitrary URLs, or accepts SQL.
+| Tool | Arguments | Returns |
+|---|---|---|
+| `analyze_relationship` | `x, y, controls?, level?, support?, within?, transforms?, period?` | correlations with intervals, spatially adjusted significance, OLS and robust fits; never causal, guards first |
+| `get_analysis` | `id` | a stored analysis result |
+
+Registered only with the app plane (`LANKA_APP_PLANE=on`; production runs without it):
+
+| Tool | Arguments | Returns |
+|---|---|---|
+| `create_map_link` | `title, layers[], description?, center?, zoom?` | an immutable, content-addressed map snapshot `/m/{id}` (the one tool that stores anything; `readOnlyHint: false`) |
+
+**Planned** (not registered, not advertised): `get_method` (method page text, limits, validation score; after the method pages exist), `travel_reach` (`lat, lon, mode, minutes`; needs the routing engine and the travel-time surfaces of WP-18), resources (`lanka://dataset/{id}`, `lanka://area/{code}`, `lanka://method/{id}` as Markdown) and the stdio `--pack` mode. Prompts: none.
+
+**Result rules** (ADR 0030 carried over MCP). A successful call's `structuredContent` is the REST success document `{data, meta, links}`:
+
+- `data` is the tool's result.
+- `meta` has the REST members — `request_id` (the HTTP request's `X-Request-Id` on Streamable HTTP, one call per POST; a fresh ULID per call over stdio), `contract_version` (3), `data_version`, `dataset_versions[]`, `sources[]`, `licences[]`, and `page` when the result is one page or was capped — plus three MCP members that are always present: `estimate_notice` (the notice of [04 §8](04-enrichment.md#8-labelling) when any value is modelled, else `null`), `notices[]`, `truncated` (`{at, kept, of}` when the byte cap trimmed a list, else `null`).
+- `links.self` is the call itself (`{tool, arguments}`); `links.related` lists the follow-up calls in **tool form**, `{tool, arguments, why, href}`, because that is what an MCP client can send as a `tools/call`. `href` is the REST route or bulk file with the same data when there is one; an entry with `tool: null` is a REST/bulk link only.
+
+The text block stays compact: the estimate notice first when relevant, the tool's own rendering, then a footer with the data version, the attributions with licence status and up to four follow-up calls.
+
+A failed call is `isError: true` with the RFC 9457 problem document of ADR 0030 §4 as `structuredContent`: the same `code`s (`invalid_parameter`, `unknown_parameter`, `unknown_dataset`, `unknown_indicator`, `unknown_area`, `unknown_release`, `not_in_coverage`, `limit_exceeded`, `unavailable`, `internal_error`, …), `status`, `title`, `detail`, `instance` (`/mcp`), `request_id`, `data_version` and `errors[]` (`valid`, `did_you_mean`), plus the extension members `tool`, `related` (follow-up calls in tool form) and `retry_after_s` when known. An argument a tool does not take is refused with `unknown_parameter` (ADR 0030 §6). A call to a tool that is not registered is a JSON-RPC `invalid_params` error listing the registered tools.
+
+Limits: 60 calls/min per IP (nginx zone), 500 rows per result, 256 KB per result (structured content and text together). Truncation is always explicit: a row cap sets `meta.page` (`total`, `returned`) and puts the REST route of the whole result (`/v2/data?…`) first in `links.related`; `find_features` pages with `meta.page.next_cursor` (its next `cursor` argument); the byte cap sets `meta.truncated`. No tool fetches arbitrary URLs or accepts SQL.
 
 ## 5. CLI
 
