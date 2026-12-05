@@ -8,7 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-lanka-core.workspace = true
+lanka-core = { workspace = true, features = ["http"] }
 lanka-analysis.workspace = true
 lanka-app.workspace = true
 lanka-enrich.workspace = true
@@ -19,6 +19,7 @@ lanka-mcp.workspace = true
 arrow-array.workspace = true
 arrow-schema.workspace = true
 arrow-ipc.workspace = true
+parquet.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
 qrcode.workspace = true
@@ -38,6 +39,7 @@ hex.workspace = true
 
 [dev-dependencies]
 flate2.workspace = true
+bytes.workspace = true
 tower = { version = "=0.5.3", features = ["util"] }
 http-body-util = "=0.1.5"
 

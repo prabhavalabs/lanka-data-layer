@@ -1,4 +1,5 @@
-//! Frame encodings besides JSON: Arrow IPC stream and CSV (10 §3.1).
+//! Frame encodings besides JSON: Arrow IPC stream, Parquet and CSV
+//! (10 §3.1); the long-form rows of `/v2/data` as Parquet.
 //!
 //! Arrow: one record batch; column `code` (Utf8), then per frame column
 //! `<id>` (Float64 — the JSON numbers exactly), `<id>.lo` / `<id>.hi` when
@@ -13,14 +14,21 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::Result;
-use arrow_array::{ArrayRef, Float64Array, Int8Array, Int32Array, RecordBatch, StringArray};
+use arrow_array::{
+    ArrayRef, Float64Array, Int8Array, Int16Array, Int32Array, Int64Array, RecordBatch, StringArray,
+};
 use arrow_ipc::writer::StreamWriter;
 use arrow_schema::{DataType, Field, Schema};
 use lanka_core::Meta;
 use lanka_core::frame::{Coded, Frame};
+use lanka_core::rows::DataRow;
+use parquet::arrow::ArrowWriter;
+use parquet::basic::{Compression, ZstdLevel};
+use parquet::file::properties::WriterProperties;
 use serde_json::{Value, json};
 
 pub const ARROW_STREAM: &str = "application/vnd.apache.arrow.stream";
+pub const PARQUET: &str = "application/vnd.apache.parquet";
 
 fn column_meta(c: &lanka_core::frame::FrameColumn) -> Value {
     let mut v = serde_json::to_value(c).unwrap_or(Value::Null);
@@ -44,7 +52,8 @@ fn i8s(codes: &[Option<i16>]) -> Int8Array {
         .collect()
 }
 
-pub fn arrow(f: &Frame, meta: &Meta) -> Result<Vec<u8>> {
+/// The frame as one Arrow record batch (the table of [`arrow`] and [`parquet`]).
+fn batch(f: &Frame, meta: &Meta) -> Result<RecordBatch> {
     let mut fields: Vec<Field> = vec![Field::new("code", DataType::Utf8, false)];
     let mut arrays: Vec<ArrayRef> = vec![Arc::new(StringArray::from_iter_values(&f.codes))];
     for c in &f.columns {
@@ -88,14 +97,101 @@ pub fn arrow(f: &Frame, meta: &Meta) -> Result<Vec<u8>> {
         ("ldl:meta".to_owned(), serde_json::to_string(meta)?),
     ]);
     let schema = Arc::new(Schema::new(fields).with_metadata(schema_md));
-    let batch = RecordBatch::try_new(Arc::clone(&schema), arrays)?;
+    Ok(RecordBatch::try_new(schema, arrays)?)
+}
+
+pub fn arrow(f: &Frame, meta: &Meta) -> Result<Vec<u8>> {
+    let batch = batch(f, meta)?;
     let mut buf = Vec::with_capacity(64 + f.codes.len() * (12 + 8 * f.columns.len()));
     {
-        let mut w = StreamWriter::try_new(&mut buf, &schema)?;
+        let mut w = StreamWriter::try_new(&mut buf, &batch.schema())?;
         w.write(&batch)?;
         w.finish()?;
     }
     Ok(buf)
+}
+
+/// Parquet (zstd), one row group.
+fn parquet_of(batch: &RecordBatch) -> Result<Vec<u8>> {
+    let props = WriterProperties::builder()
+        .set_compression(Compression::ZSTD(ZstdLevel::default()))
+        .build();
+    let mut buf = Vec::new();
+    {
+        let mut w = ArrowWriter::try_new(&mut buf, batch.schema(), Some(props))?;
+        w.write(batch)?;
+        w.close()?;
+    }
+    Ok(buf)
+}
+
+/// The frame as Parquet: the columns of [`arrow`]; the schema metadata
+/// (`ldl:frame`, `ldl:meta`) travels in the embedded Arrow schema.
+pub fn parquet(f: &Frame, meta: &Meta) -> Result<Vec<u8>> {
+    parquet_of(&batch(f, meta)?)
+}
+
+/// Long-form rows (`/v2/data`) as Parquet: one column per field of
+/// `fields` in [`lanka_core::rows::FIELDS`] order (`dims` as canonical
+/// text), `ldl:meta` (release, versions, sources, licences) in the schema
+/// metadata.
+pub fn rows_parquet(rows: &[DataRow], fields: &[&str], meta: &Meta) -> Result<Vec<u8>> {
+    let mut cols: Vec<Field> = Vec::new();
+    let mut arrays: Vec<ArrayRef> = Vec::new();
+    let text = |get: &dyn Fn(&DataRow) -> String| -> ArrayRef {
+        Arc::new(StringArray::from_iter_values(rows.iter().map(get)))
+    };
+    let opt_text = |get: &dyn Fn(&DataRow) -> Option<String>| -> ArrayRef {
+        Arc::new(rows.iter().map(get).collect::<StringArray>())
+    };
+    let f64s = |get: &dyn Fn(&DataRow) -> Option<f64>| -> ArrayRef {
+        Arc::new(rows.iter().map(get).collect::<Float64Array>())
+    };
+    for f in lanka_core::rows::FIELDS
+        .iter()
+        .filter(|f| fields.contains(f))
+    {
+        let (dt, nullable, a): (DataType, bool, ArrayRef) = match *f {
+            "indicator" => (DataType::Utf8, false, text(&|r| r.indicator.clone())),
+            "geo" => (DataType::Utf8, false, text(&|r| r.geo.clone())),
+            "geo_name" => (DataType::Utf8, true, opt_text(&|r| r.geo_name.clone())),
+            "geo_level" => (
+                DataType::Int16,
+                true,
+                Arc::new(rows.iter().map(|r| r.geo_level).collect::<Int16Array>()),
+            ),
+            "period" => (DataType::Utf8, false, text(&|r| r.period.clone())),
+            "dims" => (
+                DataType::Utf8,
+                false,
+                text(&|r| lanka_core::rows::dims_text(&r.dims)),
+            ),
+            "value" => (DataType::Float64, true, f64s(&|r| r.value)),
+            "unit" => (DataType::Utf8, true, opt_text(&|r| r.unit.clone())),
+            "unit_mult" => (
+                DataType::Int16,
+                false,
+                Arc::new(Int16Array::from_iter_values(
+                    rows.iter().map(|r| r.unit_mult),
+                )),
+            ),
+            "lo" => (DataType::Float64, true, f64s(&|r| r.lo)),
+            "hi" => (DataType::Float64, true, f64s(&|r| r.hi)),
+            "basis" => (DataType::Utf8, false, text(&|r| r.basis.clone())),
+            "status" => (DataType::Utf8, false, text(&|r| r.status.clone())),
+            "obs_id" => (
+                DataType::Int64,
+                true,
+                Arc::new(rows.iter().map(|r| r.obs_id).collect::<Int64Array>()),
+            ),
+            _ => continue,
+        };
+        cols.push(Field::new(*f, dt, nullable));
+        arrays.push(a);
+    }
+    let md = HashMap::from([("ldl:meta".to_owned(), serde_json::to_string(meta)?)]);
+    let schema = Arc::new(Schema::new(cols).with_metadata(md));
+    parquet_of(&RecordBatch::try_new(schema, arrays)?)
 }
 
 fn csv_field(s: &str) -> String {

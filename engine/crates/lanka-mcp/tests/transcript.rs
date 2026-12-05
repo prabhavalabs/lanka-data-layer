@@ -31,6 +31,8 @@ async fn live() -> Option<(McpContext, Arc<Catalog>)> {
             analysis: None,
             app: None,
             reverse: None,
+            grids: None,
+            store_dir: None,
         },
         cat,
     ))
@@ -48,7 +50,7 @@ async fn resolve_place_then_profile_then_series_agree_with_the_core() {
     // 1. a name → candidates with p-codes, level, parent chain, confidence
     let r = c.call("resolve_place", json!({ "query": "Colombo" })).await;
     assert_eq!(r["isError"], false, "{r}");
-    let cands = r["structuredContent"]["result"]["candidates"]
+    let cands = r["structuredContent"]["data"]["candidates"]
         .as_array()
         .expect("candidates");
     assert!(!cands.is_empty());
@@ -60,9 +62,10 @@ async fn resolve_place_then_profile_then_series_agree_with_the_core() {
         best["ancestors"].as_array().is_some_and(|a| !a.is_empty()),
         "parent chain: {best}"
     );
-    assert!(r["structuredContent"]["data_version"].is_string());
+    assert!(r["structuredContent"]["meta"]["data_version"].is_string());
+    assert_eq!(r["structuredContent"]["meta"]["contract_version"], 3);
     assert!(
-        r["structuredContent"]["next"]
+        r["structuredContent"]["links"]["related"]
             .as_array()
             .is_some_and(|n| n.iter().any(|x| x["tool"] == "get_area_profile"))
     );
@@ -73,7 +76,7 @@ async fn resolve_place_then_profile_then_series_agree_with_the_core() {
         .await;
     assert_eq!(p["isError"], false, "{p}");
     assert_eq!(
-        p["structuredContent"]["result"]["candidates"][0]["match"],
+        p["structuredContent"]["data"]["candidates"][0]["match"],
         "contains"
     );
 
@@ -87,7 +90,7 @@ async fn resolve_place_then_profile_then_series_agree_with_the_core() {
     )
     .await
     .expect("core profile");
-    let groups = &prof["structuredContent"]["result"]["groups"];
+    let groups = &prof["structuredContent"]["data"]["groups"];
     let mut seen = 0usize;
     for (_, rows) in groups.as_object().expect("groups") {
         for i in rows.as_array().expect("rows") {
@@ -147,7 +150,7 @@ async fn resolve_place_then_profile_then_series_agree_with_the_core() {
         .iter()
         .flat_map(|l| l.points.iter().map(|p| (p.period.clone(), p.value)))
         .collect();
-    let rows = q["structuredContent"]["result"]["rows"]
+    let rows = q["structuredContent"]["data"]["rows"]
         .as_array()
         .expect("rows");
     let got: Vec<(String, Option<f64>)> = rows
@@ -167,11 +170,21 @@ async fn resolve_place_then_profile_then_series_agree_with_the_core() {
     );
     let s = &q["structuredContent"];
     assert!(
-        s["attribution"].as_array().is_some_and(|a| !a.is_empty()),
+        s["meta"]["sources"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty()),
         "{s}"
     );
     assert!(
-        s["licences"].as_array().is_some_and(|a| !a.is_empty()),
+        s["meta"]["licences"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty()),
+        "{s}"
+    );
+    assert!(
+        s["meta"]["dataset_versions"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty()),
         "{s}"
     );
 
@@ -184,7 +197,7 @@ async fn resolve_place_then_profile_then_series_agree_with_the_core() {
         )
         .await;
     if rk["isError"] == false {
-        let rows = rk["structuredContent"]["result"]["rows"]
+        let rows = rk["structuredContent"]["data"]["rows"]
             .as_array()
             .expect("rank rows");
         assert!(
@@ -201,9 +214,117 @@ async fn resolve_place_then_profile_then_series_agree_with_the_core() {
         .await;
     assert_eq!(s["isError"], false, "{s}");
     assert!(
-        s["structuredContent"]["result"]["datasets"]
+        s["structuredContent"]["data"]["datasets"]
             .as_array()
             .is_some_and(|d| !d.is_empty())
     );
     let _: Value = s;
+
+    // get_provenance: the value of the first series row, traced; equal to the core
+    let obs = rows
+        .iter()
+        .find_map(|r| r["obs_id"].as_i64())
+        .expect("an obs_id on the series rows");
+    let pv = c.call("get_provenance", json!({ "obs_id": obs })).await;
+    assert_eq!(pv["isError"], false, "{pv}");
+    let core = query::provenance(&pool, &cat, obs)
+        .await
+        .expect("core provenance");
+    let d = &pv["structuredContent"]["data"];
+    assert_eq!(d["obs_id"], obs);
+    assert_eq!(d["dataset_id"], core.dataset_id);
+    assert_eq!(d["dsv"], core.dsv);
+    assert_eq!(d["value"].as_f64(), core.value);
+    assert_eq!(d["geo_code"], pcode.as_str());
+    assert_eq!(
+        pv["structuredContent"]["meta"]["dataset_versions"][0]["dataset"],
+        core.dataset_id
+    );
+    eprintln!(
+        "get_provenance structuredContent:\n{}",
+        serde_json::to_string_pretty(&pv["structuredContent"]).unwrap_or_default()
+    );
+
+    // get_changelog: the current release, against the previous one
+    let ch = c.call("get_changelog", json!({})).await;
+    assert_eq!(ch["isError"], false, "{ch}");
+    let d = &ch["structuredContent"]["data"];
+    assert_eq!(d["data_version"].as_str(), cat.data_version.as_deref());
+    assert_eq!(d["is_current"], true);
+    for k in ["added", "changed", "removed"] {
+        assert!(d[k].is_array(), "{k}: {d}");
+    }
+    if let Some(prev) = d["previous_data_version"].as_str() {
+        let older = c
+            .call("get_changelog", json!({ "data_version": prev }))
+            .await;
+        assert_eq!(older["isError"], false, "{older}");
+        assert_eq!(older["structuredContent"]["data"]["is_current"], false);
+    }
+    let missing = c
+        .call("get_changelog", json!({ "data_version": "19990101.1" }))
+        .await;
+    assert_eq!(missing["isError"], true);
+    assert_eq!(missing["structuredContent"]["code"], "unknown_release");
+    assert_eq!(missing["structuredContent"]["status"], 404);
+
+    // analyze_point in Colombo: the unit chain down to the GN division, and
+    // (without mapped grids in this context) a notice instead of grid values
+    let ap = c
+        .call(
+            "analyze_point",
+            json!({ "lat": 6.9271, "lon": 79.8612, "radius_km": 3 }),
+        )
+        .await;
+    assert_eq!(ap["isError"], false, "{ap}");
+    let d = &ap["structuredContent"]["data"];
+    let units = d["units"].as_array().expect("units");
+    assert_eq!(units[0]["pcode"], "LK");
+    assert_eq!(
+        units.last().map(|u| &u["pcode"]),
+        p["structuredContent"]["data"]["candidates"][0].get("pcode")
+    );
+    assert!(d["grid"].is_null());
+    if cat.datasets.contains_key("osm-hospitals") {
+        let h = d["nearest"]["osm-hospitals"].as_array().expect("hospitals");
+        assert!(
+            h.windows(2)
+                .all(|w| w[0]["distance_m"].as_f64() <= w[1]["distance_m"].as_f64()),
+            "{h:?}"
+        );
+    }
+
+    // get_download: without the store's manifest here, the directory and tier from the catalogue
+    let dl = c
+        .call("get_download", json!({ "dataset_id": core.dataset_id }))
+        .await;
+    assert_eq!(dl["isError"], false, "{dl}");
+    let d = &dl["structuredContent"]["data"];
+    assert_eq!(d["from_manifest"], false);
+    assert!(d["redistribution"].is_string());
+    assert_eq!(
+        d["manifest"],
+        format!(
+            "/dl/releases/{}/manifest.json",
+            cat.data_version.as_deref().unwrap_or("")
+        )
+    );
+
+    // an error path against the real catalogue: isError + the REST problem code
+    let bad = c
+        .call(
+            "rank_areas",
+            json!({ "indicator_id": "nope.not_an_indicator", "level": 1 }),
+        )
+        .await;
+    assert_eq!(bad["isError"], true, "{bad}");
+    assert_eq!(
+        bad["structuredContent"]["code"], "unknown_indicator",
+        "{bad}"
+    );
+    assert_eq!(bad["structuredContent"]["status"], 404);
+    assert!(
+        bad["structuredContent"]["data_version"].is_string(),
+        "{bad}"
+    );
 }

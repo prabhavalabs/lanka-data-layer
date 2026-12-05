@@ -1,4 +1,5 @@
-//! Bulk unit lists and unit geometry (`/v2/units`, `/v2/units/{pcode}/geometry`).
+//! Bulk unit lists and unit geometry (`/v2/units` = `/v2/areas`,
+//! `/v2/units/{pcode}/geometry` = `/v2/areas/{code}/geometry`).
 //!
 //! Both read the reference boundary set of the admin scheme; coordinates
 //! leave with at most 6 decimals (`ST_AsGeoJSON(…, 6)`, [`round6`]).
@@ -23,8 +24,12 @@ pub const MAX_TOLERANCE: f64 = 0.1;
 #[derive(Debug, Clone, Default)]
 pub struct UnitsQuery {
     pub level: i16,
+    /// Every level (`level` is ignored): the list of all units.
+    pub any_level: bool,
     /// Any ancestor code: units at `level` below it.
     pub parent: Option<String>,
+    /// Case-insensitive substring of a name (English, Sinhala or Tamil) or of the code.
+    pub q: Option<String>,
     /// Exclusive: the last `pcode` of the previous page.
     pub cursor: Option<String>,
     pub limit: Option<i64>,
@@ -47,7 +52,8 @@ pub struct UnitItem {
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct UnitList {
     pub scheme: String,
-    pub level: i16,
+    /// `null` when every level was listed.
+    pub level: Option<i16>,
     pub parent: Option<String>,
     pub boundary_set: String,
     /// Units matching `level` (+ `parent`) over all pages.
@@ -69,6 +75,20 @@ struct UnitRow {
     lon: Option<f64>,
     lat: Option<f64>,
     area_km2: Option<f64>,
+}
+
+/// `%s%` with `%`, `_` and `\` escaped (an `ILIKE` substring pattern).
+fn like_pattern(s: &str) -> String {
+    let mut o = String::with_capacity(s.len() + 2);
+    o.push('%');
+    for c in s.chars() {
+        if matches!(c, '%' | '_' | '\\') {
+            o.push('\\');
+        }
+        o.push(c);
+    }
+    o.push('%');
+    o
 }
 
 fn round6(x: f64) -> f64 {
@@ -96,7 +116,7 @@ pub fn page_limit(limit: Option<i64>) -> CoreResult<i64> {
 pub async fn units(pool: &PgPool, cat: &Catalog, q: &UnitsQuery) -> CoreResult<UnitList> {
     let profile = cat.profile()?;
     let max = i16::from(profile.admin.max_level());
-    if !(0..=max).contains(&q.level) {
+    if !q.any_level && !(0..=max).contains(&q.level) {
         return Err(CoreError::bad_request(format!(
             "level {}: expected 0–{max}",
             q.level
@@ -111,7 +131,7 @@ pub async fn units(pool: &PgPool, cat: &Catalog, q: &UnitsQuery) -> CoreResult<U
                 .admin
                 .parse(s)
                 .map_err(|e| CoreError::bad_request(e.to_string()))?;
-            if i16::from(p.level()) >= q.level {
+            if !q.any_level && i16::from(p.level()) >= q.level {
                 return Err(CoreError::bad_request(format!(
                     "parent {} is level {}: it must be above level {}",
                     p.as_str(),
@@ -146,16 +166,26 @@ pub async fn units(pool: &PgPool, cat: &Catalog, q: &UnitsQuery) -> CoreResult<U
         }
     };
     let parent_key = parent.as_ref().map(|p| p.1);
+    let level = (!q.any_level).then_some(q.level);
+    let name =
+        q.q.as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(like_pattern);
     let (total, rows) = tokio::join!(
         sqlx::query_scalar::<_, i64>(
             "SELECT count(*) FROM geo.units u
              JOIN geo.unit_geoms g ON g.unit_key = u.key AND g.boundary_set = $2
-             WHERE u.scheme_id = $1 AND u.level = $3 AND ($4::int IS NULL OR $4 = ANY(u.anc_keys))",
+             WHERE u.scheme_id = $1 AND ($3::int2 IS NULL OR u.level = $3)
+               AND ($4::int IS NULL OR $4 = ANY(u.anc_keys))
+               AND ($5::text IS NULL OR u.name_en ILIKE $5 OR u.name_si ILIKE $5
+                    OR u.name_ta ILIKE $5 OR u.code ILIKE $5)",
         )
         .bind(&scheme)
         .bind(set)
-        .bind(q.level)
+        .bind(level)
         .bind(parent_key)
+        .bind(name.as_deref())
         .fetch_one(pool),
         sqlx::query_as::<_, UnitRow>(
             "SELECT u.code AS pcode, u.level, p.code AS parent, u.name_en, u.name_si, u.name_ta,
@@ -163,16 +193,20 @@ pub async fn units(pool: &PgPool, cat: &Catalog, q: &UnitsQuery) -> CoreResult<U
              FROM geo.units u
              JOIN geo.unit_geoms g ON g.unit_key = u.key AND g.boundary_set = $2
              LEFT JOIN geo.units p ON p.key = u.parent_key
-             WHERE u.scheme_id = $1 AND u.level = $3 AND ($4::int IS NULL OR $4 = ANY(u.anc_keys))
+             WHERE u.scheme_id = $1 AND ($3::int2 IS NULL OR u.level = $3)
+               AND ($4::int IS NULL OR $4 = ANY(u.anc_keys))
+               AND ($7::text IS NULL OR u.name_en ILIKE $7 OR u.name_si ILIKE $7
+                    OR u.name_ta ILIKE $7 OR u.code ILIKE $7)
                AND ($5::text IS NULL OR u.code > $5)
              ORDER BY u.code LIMIT $6",
         )
         .bind(&scheme)
         .bind(set)
-        .bind(q.level)
+        .bind(level)
         .bind(parent_key)
         .bind(cursor.as_deref())
         .bind(limit + 1)
+        .bind(name.as_deref())
         .fetch_all(pool),
     );
     let (total, mut rows) = (total?, rows?);
@@ -187,7 +221,7 @@ pub async fn units(pool: &PgPool, cat: &Catalog, q: &UnitsQuery) -> CoreResult<U
     };
     Ok(UnitList {
         scheme,
-        level: q.level,
+        level,
         parent: parent.map(|p| p.0),
         boundary_set: set.to_owned(),
         total,

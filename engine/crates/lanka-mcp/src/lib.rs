@@ -3,7 +3,8 @@
 //! Anonymous and read-only (one exception: `create_map_link` stores an
 //! immutable, content-addressed map snapshot through the app plane's own
 //! route logic). Every tool calls the same query-core functions the REST v2
-//! routes call, so the numbers agree by construction (ADR 0015).
+//! routes call, so the numbers agree by construction (ADR 0015), and every
+//! result follows the REST response contract (ADR 0030; see [`out`]).
 //!
 //! Transports (thin):
 //!
@@ -62,14 +63,23 @@ pub const STDIO_COMMAND: &str = "lanka mcp";
 
 /// Guidance every client receives at `initialize`.
 const INSTRUCTIONS: &str = "Open, read-only data for Sri Lanka, keyed by COD-AB p-codes (LK, LK1, LK11, LK1103, …). \
-Start with search_catalog to find an indicator, resolve_place to turn a name or a point into a p-code, then get_area_profile / query_indicator / rank_areas / compare_areas. \
-Every result carries data_version, attribution[], licences[] and next[] (ready-to-send follow-up calls): cite the attribution. \
+Start with search_catalog to find an indicator, resolve_place to turn a name or a point into a p-code, then get_area_profile / query_indicator / rank_areas / compare_areas; analyze_point for everything at one location. \
+Every result's structuredContent is {data, meta, links}: meta carries data_version, dataset_versions, sources (attribution) and licences — cite the attribution — and links.related lists ready-to-send follow-up calls ({tool, arguments, why}). \
+A failed call has isError true and an RFC 9457 problem (code, detail, errors[]) as structuredContent. \
 Each value has a `basis` (reported, computed, estimated, forecast): never present an estimated or forecast value as an official figure. \
-Associations from analyze_relationship are never causal; read the guards first.";
+get_provenance traces one value to its source file; get_download gives the bulk files when a result is too large.";
 
 /// Resolves a point through the server's grid fast path (WP-05) when the
 /// cell lies wholly inside one unit; `None` = use the polygon query.
 pub type ReverseFn = Arc<dyn Fn(f64, f64) -> Option<ReverseResult> + Send + Sync>;
+
+/// Grid values at a point and the population within a radius, from the
+/// server's memory-mapped grid layers (the same set `/v2/point` and
+/// `/v2/radius` read): `(lat, lon, radius_km)` → `None` when no grid is
+/// mapped or the point is off the grid.
+pub type GridProbeFn = Arc<dyn Fn(f64, f64, f64) -> Option<GridProbe> + Send + Sync>;
+
+pub use tools::point::{GridProbe, GridRadius, GridValue};
 
 /// The current catalogue snapshot (the server's atomically swapped one).
 pub type CatalogFn = lanka_app::CatalogFn;
@@ -87,6 +97,12 @@ pub struct McpContext {
     /// The app plane; without it `create_map_link` is not registered.
     pub app: Option<lanka_app::AppPlane>,
     pub reverse: Option<ReverseFn>,
+    /// The mapped grid layers (`analyze_point`); without them the tool
+    /// answers with units and features only, and says so.
+    pub grids: Option<GridProbeFn>,
+    /// The store root (`LANKA_STORE_DIR`), where `get_download` reads the
+    /// release manifest (`releases/<data_version>/manifest.json`).
+    pub store_dir: Option<std::path::PathBuf>,
 }
 
 impl McpContext {
@@ -184,7 +200,11 @@ impl ServerHandler for LankaMcp {
                     .with_title(SERVER_TITLE)
                     .with_description("Open geo-data and statistics for Sri Lanka"),
             )
-            .with_instructions(INSTRUCTIONS)
+            .with_instructions(if self.ctx.analysis.is_some() {
+                format!("{INSTRUCTIONS} Associations from analyze_relationship are never causal; read the guards first.")
+            } else {
+                INSTRUCTIONS.to_owned()
+            })
     }
 
     fn supported_protocol_versions(&self) -> Cow<'static, [ProtocolVersion]> {

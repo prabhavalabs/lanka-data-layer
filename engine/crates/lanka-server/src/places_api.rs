@@ -10,21 +10,17 @@
 //! only (never body text), so the privacy rule of §1.5 cannot be broken
 //! here. The ETag is a hash of the payload, like the other civic routes.
 
-use std::hash::{Hash, Hasher};
-
 use axum::Router;
-use axum::body::Body;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
-use axum::response::Response;
+use axum::http::{HeaderMap, Uri};
 use axum::routing::get;
 use lanka_core::civic_places::{self, FamilyPlaces, PlaceGovernment};
 use lanka_core::envelope::Link;
-use lanka_core::{CoreError, Envelope, Meta};
-use serde::Serialize;
+use lanka_core::{CoreError, Envelope, Meta, ProblemCode, ProblemItem};
 use utoipa::OpenApi;
 
-use crate::{ApiError, ApiResult, AppState, CACHE_FLOATING, ErrorBody};
+use crate::openapi::{BadRequest, InternalError, MethodNotAllowed, NotFound, Unavailable};
+use crate::{ApiError, ApiResult, AppState, CACHE_FLOATING, NoParams, StrictQuery};
 
 #[derive(OpenApi)]
 #[openapi(
@@ -42,8 +38,24 @@ pub fn routes() -> Router<AppState> {
         )
 }
 
+/// A core error as a problem: a unit outside levels 1–3 is `not_in_coverage`.
 fn fail(st: &AppState, e: CoreError) -> ApiError {
-    ApiError::from(e).with_version(st.catalog().data_version.clone())
+    let dv = st.catalog().data_version.clone();
+    match e {
+        CoreError::NotFound(m) if m.starts_with("government is linked") => {
+            ApiError::code(ProblemCode::NotInCoverage, format!("{}.", capitalise(&m)))
+                .with_item(ProblemItem::new("pcode", "not a level 1–3 unit"))
+                .with_version(dv)
+        }
+        e => ApiError::from(e).with_version(dv),
+    }
+}
+
+fn capitalise(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
 }
 
 fn meta(st: &AppState, next: Vec<Link>) -> Meta {
@@ -53,42 +65,35 @@ fn meta(st: &AppState, next: Vec<Link>) -> Meta {
     m
 }
 
-fn respond<T: Serialize>(headers: &HeaderMap, payload: T, meta: Meta) -> ApiResult {
-    let body = serde_json::to_vec(&Envelope::ok(payload, meta))
-        .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error"))?;
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    body.hash(&mut h);
-    let etag = format!("\"places-{:016x}\"", h.finish());
-    if let Some(r) = crate::not_modified(headers, &etag, CACHE_FLOATING) {
-        return Ok(r);
-    }
-    let mut res = Response::new(Body::from(body));
-    res.headers_mut().insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("application/json"),
-    );
-    crate::with_cache(res, &etag, CACHE_FLOATING)
-}
-
+/// Who governs a place
+///
 /// Who governs a place and what the government has said about it: the
 /// Provincial Governor and Chief Secretary (today and over time, each term
 /// with the gazette that prints it), the gazettes whose title names the place
 /// (by kind and by year, the newest of each kind), and the bodies that issued
 /// them. `pcode` is a province, district or divisional secretariat (levels 1
 /// to 3). District and divisional secretaries are not appointed by gazette:
-/// they are listed in `not_gazetted`, with no holder.
-#[utoipa::path(get, path = "/v2/places/{pcode}/government", tag = "places",
-    params(("pcode" = String, Path, description = "admin p-code of level 1 to 3, e.g. `LK3`, `LK32`, `LK3221`")),
-    responses((status = 200, body = Envelope<PlaceGovernment>), (status = 400, body = ErrorBody),
-              (status = 404, description = "no such unit, or a level without government links", body = ErrorBody)))]
+/// they are listed in `not_gazetted`, with no holder. 400 `invalid_parameter`
+/// for a malformed p-code, 404 `unknown_area` for no such unit,
+/// `not_in_coverage` for a unit of another level. The ETag is a hash of the
+/// body (the record changes with the civic build, not with a data release).
+#[utoipa::path(get, path = "/v2/places/{pcode}/government", tag = "places", operation_id = "place_government",
+    params(("pcode" = String, Path, description = "Admin p-code of level 1 to 3.", example = "LK32"), NoParams),
+    responses((status = 200, description = "The place's government", body = Envelope<PlaceGovernment>),
+              (status = 304, description = "Not modified (`If-None-Match`)"),
+              (status = 400, response = BadRequest), (status = 404, response = NotFound),
+              (status = 405, response = MethodNotAllowed), (status = 500, response = InternalError),
+              (status = 503, response = Unavailable)))]
 async fn place_government(
     State(st): State<AppState>,
     Path(pcode): Path<String>,
+    StrictQuery(_none): StrictQuery<NoParams>,
     headers: HeaderMap,
+    uri: Uri,
 ) -> ApiResult {
     let Some(code) = civic_places::normalise_pcode(&pcode) else {
-        return Err(ApiError::new(
-            StatusCode::BAD_REQUEST,
+        return Err(ApiError::invalid_param(
+            "pcode",
             format!("pcode: expected an admin p-code such as LK32, got {pcode:?}"),
         )
         .with_version(st.catalog().data_version.clone()));
@@ -100,31 +105,58 @@ async fn place_government(
         Link::new("gazettes", format!("/v2/gazettes?place={code}")),
         Link::new("area", format!("/v2/areas/{code}")),
     ];
-    respond(&headers, g, meta(&st, next))
+    crate::collection::hashed(
+        &headers,
+        &uri,
+        g,
+        meta(&st, next),
+        None,
+        "places",
+        CACHE_FLOATING,
+    )
 }
 
-/// The reverse of the route above: the provinces and districts the gazettes
-/// of one ministry name (a ministry over its renames, `family_key` of
-/// `/v2/civic/portfolio-families`), with counts. A gazette about a division
-/// counts for its district and its province.
-#[utoipa::path(get, path = "/v2/civic/portfolio-families/{family_key}/places", tag = "places",
-    params(("family_key" = String, Path, description = "ministry family, e.g. `lands`")),
-    responses((status = 200, body = Envelope<FamilyPlaces>), (status = 404, body = ErrorBody)))]
+/// Places a ministry's gazettes name
+///
+/// The reverse of `/v2/places/{pcode}/government`: the provinces and districts
+/// the gazettes of one ministry name (a ministry over its renames, `family_key`
+/// of `/v2/civic/portfolio-families`), with counts. A gazette about a division
+/// counts for its district and its province. 404 `not_found` for an unknown
+/// family.
+#[utoipa::path(get, path = "/v2/civic/portfolio-families/{family_key}/places", tag = "places", operation_id = "family_places",
+    params(("family_key" = String, Path, description = "A ministry family key.", example = "lands"), NoParams),
+    responses((status = 200, description = "The places and counts", body = Envelope<FamilyPlaces>),
+              (status = 304, description = "Not modified (`If-None-Match`)"),
+              (status = 400, response = BadRequest), (status = 404, response = NotFound),
+              (status = 405, response = MethodNotAllowed), (status = 500, response = InternalError),
+              (status = 503, response = Unavailable)))]
 async fn family_places(
     State(st): State<AppState>,
     Path(family): Path<String>,
+    StrictQuery(_none): StrictQuery<NoParams>,
     headers: HeaderMap,
+    uri: Uri,
 ) -> ApiResult {
     let f = civic_places::family_places(&st.pool, &family)
         .await
         .map_err(|e| fail(&st, e))?;
-    respond(&headers, f, meta(&st, Vec::new()))
+    crate::collection::hashed(
+        &headers,
+        &uri,
+        f,
+        meta(&st, Vec::new()),
+        None,
+        "places",
+        CACHE_FLOATING,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, RwLock};
 
+    use axum::body::Body;
+    use axum::http::StatusCode;
     use http_body_util::BodyExt;
     use lanka_core::Catalog;
     use sqlx::{Connection, Executor, PgConnection};
@@ -179,7 +211,7 @@ mod tests {
         let app = crate::router(state(pool));
         let (status, _, body) = get(&app, "/v2/places/Matara/government", &[]).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert_eq!(body["success"], false);
+        assert!(body["code"].is_string());
         let (status, _, body) = get(&app, "/v2/openapi.json", &[]).await;
         assert_eq!(status, StatusCode::OK);
         for p in [
@@ -359,7 +391,7 @@ mod tests {
         let (status, headers, body) = get(&app, "/v2/places/lk32/government", &[]).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(headers.get("etag").is_some() && headers.get("cache-control").is_some());
-        let p = &body["payload"];
+        let p = &body["data"];
         assert_eq!(p["place"]["pcode"], "LK32");
         assert_eq!(p["place"]["name_si"], "මාතර දිස්ත්‍රික්කය");
         assert_eq!(p["ancestors"][0]["pcode"], "LK3");
@@ -456,35 +488,59 @@ mod tests {
 
         // a province holds the offices itself; a division names two offices that are not gazetted
         let (_, _, body) = get(&app, "/v2/places/LK3/government", &[]).await;
-        assert_eq!(body["payload"]["offices"][0]["scope"], "self");
-        assert_eq!(body["payload"]["not_gazetted"], serde_json::json!([]));
-        assert_eq!(body["payload"]["gazettes"]["total"], 5);
+        assert_eq!(body["data"]["offices"][0]["scope"], "self");
+        assert_eq!(body["data"]["not_gazetted"], serde_json::json!([]));
+        assert_eq!(body["data"]["gazettes"]["total"], 5);
         let (_, _, body) = get(&app, "/v2/places/LK3221/government", &[]).await;
-        assert_eq!(body["payload"]["offices"][0]["place"]["pcode"], "LK3");
+        assert_eq!(body["data"]["offices"][0]["place"]["pcode"], "LK3");
         assert_eq!(
-            body["payload"]["not_gazetted"],
+            body["data"]["not_gazetted"],
             serde_json::json!(["divisional_secretary", "district_secretary"])
         );
-        assert_eq!(body["payload"]["gazettes"]["total"], 2);
+        assert_eq!(body["data"]["gazettes"]["total"], 2);
 
-        // unknown units and levels without links are 404; a conditional request is a 304
-        for (uri, want) in [
-            ("/v2/places/LK99/government", StatusCode::NOT_FOUND),
-            ("/v2/places/LK322105/government", StatusCode::NOT_FOUND),
-            ("/v2/places/LK/government", StatusCode::BAD_REQUEST),
+        // unknown units and levels without links are 404 with their own
+        // codes; a conditional request is a 304
+        for (uri, want, code) in [
+            (
+                "/v2/places/LK99/government",
+                StatusCode::NOT_FOUND,
+                "unknown_area",
+            ),
+            (
+                "/v2/places/LK322105/government",
+                StatusCode::NOT_FOUND,
+                "not_in_coverage",
+            ),
+            (
+                "/v2/places/LK/government",
+                StatusCode::BAD_REQUEST,
+                "invalid_parameter",
+            ),
+            (
+                "/v2/places/LK32/government?at=2024-01-01",
+                StatusCode::BAD_REQUEST,
+                "unknown_parameter",
+            ),
+            (
+                "/v2/civic/portfolio-families/nope/places",
+                StatusCode::NOT_FOUND,
+                "not_found",
+            ),
         ] {
             let (status, _, body) = get(&app, uri, &[]).await;
             assert_eq!(status, want, "{uri}");
-            assert_eq!(body["success"], false, "{uri}");
+            assert_eq!(body["code"], code, "{uri}: {body}");
         }
         let etag = headers
             .get("etag")
             .and_then(|v| v.to_str().ok())
             .expect("etag")
             .to_owned();
+        // (the same URL: `links.self` is part of the body)
         let (status, _, _) = get(
             &app,
-            "/v2/places/LK32/government",
+            "/v2/places/lk32/government",
             &[("if-none-match", &etag)],
         )
         .await;
@@ -493,7 +549,7 @@ mod tests {
         // the reverse: where a ministry acts
         let (status, _, body) = get(&app, "/v2/civic/portfolio-families/lands/places", &[]).await;
         assert_eq!(status, StatusCode::OK, "{body}");
-        let f = &body["payload"];
+        let f = &body["data"];
         assert_eq!(
             (f["gazettes"].as_i64(), f["placed"].as_i64()),
             (Some(2), Some(2))

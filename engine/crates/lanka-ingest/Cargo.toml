@@ -49,3 +49,5 @@ workspace = true
 [dev-dependencies]
 proptest.workspace = true
 lanka-server.workspace = true
+axum.workspace = true
+tower = { version = "=0.5.3", features = ["util"] }

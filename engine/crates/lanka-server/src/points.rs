@@ -20,23 +20,27 @@
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 
+use crate::StrictQuery;
 use anyhow::Result;
 use arrow_array::types::Int32Type;
 use arrow_array::{ArrayRef, DictionaryArray, Float32Array, RecordBatch, StringArray};
 use arrow_ipc::writer::StreamWriter;
 use arrow_schema::{DataType, Field, Schema};
-use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, HeaderValue, Uri, header};
 use axum::response::IntoResponse;
-use lanka_core::Meta;
 use lanka_core::envelope::Link;
+use lanka_core::{Meta, ProblemCode, ProblemItem};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::Row;
 use utoipa::{IntoParams, ToSchema};
 
 use crate::frame_codec::ARROW_STREAM;
-use crate::{ApiError, ApiResult, AppState, ErrorBody};
+use crate::openapi::{
+    BadRequest, InternalError, MethodNotAllowed, NotAcceptable, NotFound, Unavailable,
+};
+use crate::{ApiError, ApiResult, AppState};
 
 /// Rows per response (10 §3.3).
 pub const MAX_POINTS: usize = 250_000;
@@ -180,21 +184,25 @@ fn to_json(dataset: &str, p: PointCols) -> PointsJson {
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct PointsParams {
-    /// Comma-separated declared fields (plus `kind`, `name`).
+    /// Comma-separated fields to add as columns: the dataset's declared fields, plus `kind` and `name`.
+    /// An undeclared field is 400 `invalid_parameter` listing the valid ones.
+    #[param(example = "kind,name")]
     pub fields: Option<String>,
-    /// Comma-separated kinds.
+    /// Comma-separated feature kinds.
+    #[param(example = "hospital,clinic")]
     pub kind: Option<String>,
-    /// Admin unit code: features in it or below it.
+    /// Admin p-code: features whose unit is it or lies below it (404 `unknown_area` for no such unit).
+    #[param(example = "LK11")]
     pub within: Option<String>,
-    /// `west,south,east,north`.
+    /// Bounding box `west,south,east,north` (WGS84): representative points inside it.
+    #[param(example = "79.84,6.90,79.88,6.94")]
     pub bbox: Option<String>,
-    /// `arrow` (default) | `json` (≤ 2,000 rows).
+    /// `arrow` (default, Arrow IPC stream, ≤ 250,000 rows) | `json` (enveloped columns, ≤ 2,000 rows).
+    /// `Accept: application/json` selects `json`. Anything else is 406 `not_acceptable`.
+    #[param(default = "arrow", example = "json")]
     pub format: Option<String>,
-}
-
-fn bad(m: impl Into<String>) -> ApiError {
-    ApiError::new(StatusCode::BAD_REQUEST, m)
 }
 
 type Cache = (usize, HashMap<String, Arc<Vec<u8>>>);
@@ -242,25 +250,40 @@ async fn declared(st: &AppState, dataset: &str) -> Result<Vec<FieldDecl>, ApiErr
         .unwrap_or_default())
 }
 
-/// Every feature of a dataset as columnar points (Arrow IPC or JSON).
-#[utoipa::path(get, path = "/v2/features/{dataset}/points", tag = "features",
-    params(("dataset" = String, Path, description = "Features dataset"), PointsParams),
-    responses((status = 200, description = "Arrow IPC stream (lon, lat, key, fields)",
-               content(("application/vnd.apache.arrow.stream"), (lanka_core::Envelope<PointsJson> = "application/json"))),
-              (status = 400, body = ErrorBody), (status = 404, body = ErrorBody), (status = 413, body = ErrorBody)))]
+/// Columnar points
+///
+/// Every feature of a features dataset in the current release, one row per feature at its
+/// representative point, ordered by feature id: `lon`, `lat` (Float32), `key`, then the requested
+/// `fields` (numbers Float32, text dictionary-encoded). Arrow IPC stream by default (schema metadata
+/// `ldl:points` and `ldl:meta` carry the query and the provenance; `Link: </v2/datasets/{id}>;
+/// rel="describedby"`); `format=json` returns the same columns in the envelope. Not a paged
+/// collection: the result is one resource, and a result over the row limit (250,000 Arrow / 2,000
+/// JSON) is 413 `result_too_large` pointing at the vector tileset or a narrower filter.
+#[utoipa::path(get, path = "/v2/features/{dataset}/points", tag = "features", operation_id = "feature_points",
+    params(("dataset" = String, Path, description = "A features dataset id.", example = "osm-pois-amenities"), PointsParams),
+    responses((status = 200, description = "Arrow IPC stream (lon, lat, key, fields), or the JSON columns",
+               content((Vec<u8> = "application/vnd.apache.arrow.stream"), (lanka_core::Envelope<PointsJson> = "application/json"))),
+              (status = 304, description = "Not modified (`If-None-Match`)"),
+              (status = 400, response = BadRequest), (status = 404, response = NotFound),
+              (status = 405, response = MethodNotAllowed), (status = 406, response = NotAcceptable),
+              (status = 413, description = "`result_too_large`: more rows than the format allows", body = lanka_core::Problem, content_type = "application/problem+json"),
+              (status = 500, response = InternalError), (status = 503, response = Unavailable)))]
 #[allow(clippy::too_many_lines)]
 pub async fn points(
     State(st): State<AppState>,
     Path(dataset): Path<String>,
-    Query(p): Query<PointsParams>,
+    StrictQuery(p): StrictQuery<PointsParams>,
     headers: HeaderMap,
     uri: Uri,
 ) -> ApiResult {
     let cat = st.catalog();
-    let format = p.format.as_deref().unwrap_or("arrow");
-    if !matches!(format, "arrow" | "json") {
-        return Err(bad("format must be arrow or json"));
-    }
+    let format = crate::collection::negotiate(
+        p.format.as_deref(),
+        &headers,
+        &[("arrow", ARROW_STREAM), ("json", "application/json")],
+    )
+    .map_err(|e| e.with_version(cat.data_version.clone()))?;
+    crate::features_api::features_dataset(&cat, &dataset)?;
     let (d, seq) = lanka_core::features::released(&cat, &dataset)
         .map_err(|e| ApiError::from(e).with_version(cat.data_version.clone()))?;
     let dsv = d
@@ -288,13 +311,18 @@ pub async fn points(
                 measure_type: (w == "kind").then(|| "category".to_owned()),
             },
             _ => decl.iter().find(|d| &d.name == w).cloned().ok_or_else(|| {
-                bad(format!(
-                    "unknown field {w:?}: {dataset} declares {}",
-                    std::iter::once("kind, name".to_owned())
-                        .chain(decl.iter().map(|d| d.name.clone()))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ))
+                let valid: Vec<String> = ["kind".to_owned(), "name".to_owned()]
+                    .into_iter()
+                    .chain(decl.iter().map(|d| d.name.clone()))
+                    .collect();
+                ApiError::code(
+                    ProblemCode::InvalidParameter,
+                    format!(
+                        "Unknown field {w:?}: {dataset} declares {}.",
+                        valid.join(", ")
+                    ),
+                )
+                .with_item(ProblemItem::new("fields", "not a declared field").suggest(w, valid))
             })?,
         };
         if !fields.iter().any(|x| x.name == f.name) {
@@ -302,20 +330,8 @@ pub async fn points(
         }
     }
     let kinds = list(p.kind.as_deref());
-    let bbox: Option<Vec<f64>> = match p.bbox.as_deref().filter(|s| !s.is_empty()) {
-        None => None,
-        Some(b) => {
-            let v: Vec<f64> = b
-                .split(',')
-                .map(|x| x.trim().parse::<f64>())
-                .collect::<Result<_, _>>()
-                .map_err(|_| bad("bbox must be four numbers: west,south,east,north"))?;
-            if !(v.len() == 4 && v.iter().all(|x| x.is_finite()) && v[0] < v[2] && v[1] < v[3]) {
-                return Err(bad("bbox must be west,south,east,north"));
-            }
-            Some(v)
-        }
-    };
+    let bbox: Option<Vec<f64>> =
+        crate::features_api::parse_bbox(p.bbox.as_deref())?.map(|b| b.to_vec());
     let within = p.within.clone().filter(|s| !s.is_empty());
     // The cache key: the version read plus the normalised query.
     let norm = format!(
@@ -349,7 +365,11 @@ pub async fn points(
                     .await
                     .map_err(|e| ApiError::from(lanka_core::CoreError::from(e)))?
                     .ok_or_else(|| {
-                        ApiError::new(StatusCode::NOT_FOUND, format!("not_found: area {code}"))
+                        ApiError::code(
+                            ProblemCode::UnknownArea,
+                            format!("There is no admin unit \"{code}\"."),
+                        )
+                        .with_item(ProblemItem::new("within", "no such admin unit"))
                     })?,
             )
         }
@@ -402,9 +422,14 @@ pub async fn points(
                 "use the vector tileset (/v2/tiles/{dataset}.json) or narrow with kind=, within=, bbox="
             )
         };
-        return Err(ApiError::new(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            format!("too_large: more than {max} points; {hint}"),
+        return Err(ApiError::code(
+            ProblemCode::ResultTooLarge,
+            format!("More than {max} points; {hint}."),
+        )
+        .with_item(
+            ProblemItem::general(format!("more than {max} points"))
+                .extra("maximum", json!(max))
+                .extra("tiles", json!(format!("/v2/tiles/{dataset}.json"))),
         ));
     }
     let n = rows.len();
@@ -450,11 +475,8 @@ pub async fn points(
                      "kind": kinds, "within": within, "fields": fields });
     let body = tokio::task::spawn_blocking(move || arrow(&pc, &md, &meta))
         .await
-        .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error"))?
-        .map_err(|e| {
-            tracing::error!(error = %e, "points arrow");
-            ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
-        })?;
+        .map_err(ApiError::internal)?
+        .map_err(|e| ApiError::internal(format!("points arrow: {e}")))?;
     let body = Arc::new(body);
     remember(etag.clone(), Arc::clone(&body));
     arrow_response(body.as_ref().clone(), ARROW_STREAM, &etag, &cat, &dataset)
@@ -485,6 +507,7 @@ fn arrow_response(
     {
         h.insert("x-dataset-versions", v);
     }
+    lanka_core::http::described_by(h, &format!("/v2/datasets/{dataset}"));
     crate::with_cache(r, etag, CACHE_FLOATING)
 }
 

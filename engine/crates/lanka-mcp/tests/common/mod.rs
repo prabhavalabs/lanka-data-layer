@@ -188,6 +188,8 @@ pub fn context() -> McpContext {
         analysis: None,
         app: None,
         reverse: None,
+        grids: None,
+        store_dir: None,
     }
 }
 

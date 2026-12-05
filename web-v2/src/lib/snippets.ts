@@ -1,31 +1,44 @@
-// Example calls shown on the landing page, dataset pages and /developers.
-// They follow the planned v2 surface (REST, MCP tools, `lanka` CLI); output values are artificial.
+// Example calls shown on the landing page and /developers. Shapes follow the API's response contract (ADR 0030) and
+// the commands and tools that exist; the values are from the census 2024 data for Colombo District, abridged with "…".
+// The REST endpoint list is not here: it is generated from the OpenAPI document (src/data/api-reference.generated.ts).
 import { API, DOWNLOADS, MCP, SITE } from './site'
 
 export const REST_REQUEST = `$ curl ${API}/areas/LK11`
 
 export const REST_RESPONSE = `{
-  "success": true,
-  "payload": {
+  "data": {
     "pcode": "LK11",
     "level": 2,
-    "name": { "en": "Colombo", "si": "කොළඹ", "ta": "கொழும்பு" },
-    "parents": ["LK1", "LK"],
-    "headline": [
-      { "indicator": "pop.total", "value": 2374461, "period": "2024",
-        "status": "provisional", "observation_id": "obs_9a41c07e" },
-      { "indicator": "pop.density", "value": 3397, "unit": "per km²" }
+    "name_en": "Colombo District",
+    "name_si": "කොළඹ දිස්ත්‍රික්ක",
+    "name_ta": "கொழும்பு மாவட்டம்",
+    "ancestors": [
+      { "pcode": "LK", "level": 0, "name_en": "Sri Lanka" },
+      { "pcode": "LK1", "level": 1, "name_en": "Western Province" }
     ],
-    "rank": { "pop.density": { "rank": 1, "of": 25 } }
+    "indicators": [{
+      "indicator_id": "census24.pop_total",
+      "label": "Enumerated population",
+      "dataset_id": "dcs-census-2024-population",
+      "class": "official",
+      "period": "2024",
+      "values": [{ "dims": "sex=total", "value": 2375415,
+        "basis": "reported", "status": "normal", "obs_id": 86861418594313 }, …]
+    }, …]
   },
   "meta": {
-    "data_version": "20261118.1",
-    "source": [{ "publisher": "Department of Census and Statistics" }],
-    "licences": [{ "id": "lk-gov-unstated", "status": "permission_unclear" }],
-    "completeness": { "status": "partial",
-      "note": "GN level not published for this table" },
-    "next": [{ "rel": "series",
-      "href": "/v2/indicators/pop.total/series?geo=LK11" }]
+    "request_id": "01JEX3…",
+    "contract_version": 3,
+    "data_version": "20261123.2",
+    "dataset_versions": [{ "dataset": "dcs-census-2024-population", "dsv": "dsv_…" }, …],
+    "sources": [{ "id": "dcs-census-2024",
+      "publisher": "Department of Census and Statistics", … }],
+    "licences": [{ "id": "lk-gov-unstated", "status": "permission_unclear", … }]
+  },
+  "links": {
+    "self": "/v2/areas/LK11",
+    "related": [{ "rel": "series",
+      "href": "/v2/indicators/census24.pop_total/series?geo=LK11" }, …]
   }
 }`
 
@@ -35,75 +48,85 @@ export const MCP_CONFIG = `$ claude mcp add --transport http lanka-data-layer ${
 export const MCP_CALL = `{
   "method": "tools/call",
   "params": {
-    "name": "get_area_profile",
-    "arguments": { "pcode": "LK11", "sections": ["population", "access"] }
+    "name": "get_provenance",
+    "arguments": { "obs_id": 86861418594324 }
   }
 }`
 
+/** The `structuredContent` of the call above, trimmed (the text block a model reads first is left out). */
 export const MCP_RESULT = `{
-  "area": { "pcode": "LK11", "name": "Colombo", "level": "district" },
-  "population": { "total": 2374461, "period": "2024", "rank": "3 of 25" },
-  "access": { "hospital_drive_min": 9.1, "within_30_min": 0.988 },
-  "provenance": [{
-    "observation_id": "obs_9a41c07e",
-    "document": "Census of Population and Housing 2024, preliminary report",
-    "locator": "p. 42, Table 2.1, row Colombo",
-    "sha256": "5f1c…e09b"
-  }],
-  "licences": [{ "id": "lk-gov-unstated", "status": "permission_unclear" }],
-  "completeness": "partial",
-  "data_version": "20261118.1",
-  "next": [{ "tool": "compare_areas", "arguments": { "pcodes": ["LK11", "LK12"] } }]
+  "data": {
+    "obs_id": 86861418594324,
+    "dataset_id": "dcs-census-2024-population",
+    "indicator_id": "census24.pop_age_sex",
+    "geo_code": "LK1103",
+    "period": "2024",
+    "dims": "age_group=0-14;sex=total",
+    "value": 60723,
+    "verbatim": "60723",
+    "locator": { "sheet": "A5", "cell": "F12" },
+    "method": "sheet_cell",
+    "review": "approved"
+  },
+  "meta": { "contract_version": 3, "data_version": "20261123.2",
+    "dataset_versions": […], "sources": […], "licences": […], … },
+  "links": {
+    "self": { "tool": "get_provenance", "arguments": { "obs_id": 86861418594324 } },
+    "related": [{
+      "tool": "query_indicator",
+      "arguments": { "indicator_id": "census24.pop_age_sex", "geo": ["LK1103"] },
+      "why": "the whole series this value belongs to",
+      "href": "/v2/indicators/census24.pop_age_sex/series?geo=LK1103"
+    }]
+  }
 }`
 
-export const CLI_SESSION = `$ lanka pull core
-  ✓ lanka-open.sqlite   41.8 MB  sha256 verified
-  ✓ admin.pmtiles      148.3 MB  sha256 verified
+export const CLI_SESSION = `# a place name, postal code, p-code or "lat,lon"
+$ lanka lookup nugegoda
+$ lanka reverse 6.9271 79.8612
 
+# an area profile as Markdown, or the JSON document
+$ lanka area LK11 --md
+
+# official p-codes for every row of a spreadsheet
 $ lanka geocode-csv clinics.csv --lat lat --lon lon -o clinics.pcoded.csv
-  1,204,518 rows · 0.9 s · 1.34 M rows/s
-  + adm1_pcode adm2_pcode adm3_pcode adm4_pcode
-  + adm4_name_en adm4_name_si adm4_name_ta postal_code
-  318 rows fell outside the island (kept, p-code empty)
 
-$ lanka area LK11 --md | head -4
-  # Colombo  ·  කොළඹ  ·  கொழும்பு      LK11  district
-  population   2,374,461   2024  provisional
-  density          3,397   per km²
-  households       641,203`
+# a dataset's files, checked against the release manifest
+$ lanka pull --dataset wdi-lka`
 
-export const CLI_INSTALL = `$ curl -fsSL ${SITE}/install.sh | sh
-$ brew install prabhavalabs/tap/lanka
-$ npx @lanka-data-layer/cli area LK11`
+export const CLI_INSTALL = `$ curl -fsSL ${SITE}/install.sh | sh`
 
-export const DUCKDB = `select pcode, population
-from '${DOWNLOADS}/census-2024.parquet'
-where level = 3
-order by population desc
+/** A published dataset with an open licence, and the columns its data.parquet has. */
+export const DUCKDB = `select period, value, unit
+from read_parquet('${DOWNLOADS}/datasets/wdi-lka/latest/data.parquet')
+where indicator = 'wdi.sp_dyn_le00_in' and geo = 'LK'
+order by period desc
 limit 10;`
 
-export const REST_ENDPOINTS: [method: string, path: string, purpose: string][] = [
-  ['GET', '/v2/catalog?q=&theme=&level=&licence=', 'Search datasets and indicators'],
-  ['GET', '/v2/areas/{pcode}', 'Area profile: hierarchy, headline numbers, rank among siblings'],
-  ['GET', '/v2/indicators/{id}/series?geo=LK11,LK12', 'Time series for up to 25 areas'],
-  ['GET', '/v2/indicators/{id}/map?level=3&period=2024', 'Compact arrays for a choropleth, no geometry'],
-  ['GET', '/v2/compare?geo=LK11,LK21&indicators=…', 'Side-by-side matrix'],
-  ['GET', '/v2/point?lat=&lon=&radius_m=', 'Reverse geocode, every grid layer, people in radius'],
-  ['GET', '/v2/reach?lat=&lon=&mode=walk&minutes=10,20', 'Isochrones with people and facilities reached'],
-  ['GET', '/v2/observations/{id}/provenance', 'Document, page, cell, verbatim value, hash, crop'],
-  ['POST', '/v2/query', 'Bounded structured query, up to 5,000 rows'],
-  ['GET', '/v2/status', 'Freshness of every source'],
-]
+export const DATA_COLUMNS = ['dataset', 'indicator', 'geo', 'geo_level', 'period', 'time_start', 'dim_<id>…', 'value', 'unit', 'unit_mult', 'lo', 'hi', 'basis', 'status', 'flags', 'obs_id']
 
-export const CLI_COMMANDS: [cmd: string, what: string][] = [
-  ['lanka pull [core|grids|tiles|all]', 'Download and verify artifacts'],
-  ['lanka lookup "nugegoda" | 10250 | LK1103', 'Resolve a name, postal code or p-code'],
-  ['lanka reverse 6.9271 79.8612', 'Coordinates to the full p-code chain'],
-  ['lanka geocode-csv in.csv --lat lat --lon lon', 'Append p-codes, names and postal code to a spreadsheet'],
-  ['lanka area LK11 --json | --md', 'Area profile'],
-  ['lanka series pop.total --geo LK11,LK21', 'Time series'],
-  ['lanka zonal raster.tif --by adm3 --stat mean', 'Your raster onto our grid and p-codes'],
-  ['lanka sql "select … from observations"', 'DuckDB over local Parquet'],
-  ['lanka prov obs_9a41c07e', 'Provenance of one value'],
-  ['lanka mcp', 'MCP server over stdio, works offline'],
-]
+export const BULK_LAYOUT = `/dl/datasets/<id>/<dsv>/data.parquet
+/dl/datasets/<id>/<dsv>/data.csv.gz
+/dl/datasets/<id>/<dsv>/features.geojson.gz   (features)
+/dl/datasets/<id>/<dsv>/README.md
+/dl/datasets/<id>/<dsv>/LICENSE.txt
+/dl/datasets/<id>/<dsv>/datapackage.json
+/dl/datasets/<id>/latest/…
+/dl/releases/<v>/manifest.json                 (sha256 of every file)
+/dl/releases/<v>/CHANGELOG.md
+/dl/releases/latest.json
+/dl/releases/current/…`
+
+/** The user commands of `lanka`, in the order of the `cli.what` strings of the developers namespace. */
+export const CLI_COMMANDS = [
+  ['lookup', 'lanka lookup "nugegoda" | 10250 | LK1103 | "6.9,79.86"'],
+  ['reverse', 'lanka reverse 6.9271 79.8612'],
+  ['area', 'lanka area LK11 --json | --md'],
+  ['series', 'lanka series census24.pop_total --geo LK11,LK21'],
+  ['search', 'lanka search population --theme SOCI'],
+  ['dataset', 'lanka dataset wdi-lka'],
+  ['prov', 'lanka prov <obs_id>'],
+  ['geocode', 'lanka geocode-csv in.csv --lat lat --lon lon'],
+  ['pull', 'lanka pull --dataset <id>'],
+  ['mcp', 'lanka mcp'],
+] as const

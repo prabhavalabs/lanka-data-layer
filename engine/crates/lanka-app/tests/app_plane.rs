@@ -455,13 +455,10 @@ async fn run_snapshots(url: String) {
         .post("/app/v1/maps/snapshots", "198.51.100.1", &example)
         .await;
     assert_eq!(status, StatusCode::CREATED, "{v}");
-    let id = v["payload"]["id"].as_str().expect("id").to_owned();
+    let id = v["data"]["id"].as_str().expect("id").to_owned();
     assert_eq!(id, lanka_mapdoc::canon::snapshot_id(&example));
-    assert_eq!(
-        v["payload"]["url"],
-        format!("https://maps.example.org/m/{id}")
-    );
-    assert_eq!(v["payload"]["created"], true);
+    assert_eq!(v["data"]["url"], format!("https://maps.example.org/m/{id}"));
+    assert_eq!(v["data"]["created"], true);
     assert_eq!(
         h.get(header::LOCATION).and_then(|v| v.to_str().ok()),
         Some(format!("/app/v1/maps/{id}").as_str())
@@ -471,10 +468,7 @@ async fn run_snapshots(url: String) {
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
-        (
-            v["payload"]["id"].as_str(),
-            v["payload"]["created"].as_bool()
-        ),
+        (v["data"]["id"].as_str(), v["data"]["created"].as_bool()),
         (Some(id.as_str()), Some(false))
     );
     // `id`, `meta.updated_at` and null members are not content
@@ -487,7 +481,7 @@ async fn run_snapshots(url: String) {
         .post("/app/v1/maps/snapshots", "198.51.100.3", &same)
         .await;
     assert_eq!(
-        (status, v["payload"]["id"].as_str()),
+        (status, v["data"]["id"].as_str()),
         (StatusCode::OK, Some(id.as_str()))
     );
     assert_eq!(count().await, 1);
@@ -507,10 +501,10 @@ async fn run_snapshots(url: String) {
     // 2. the stored document comes back with its id and hashes to it
     let (status, h, v) = c.get(&format!("/app/v1/maps/{id}")).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(v["payload"]["id"], id.as_str());
-    assert_eq!(lanka_mapdoc::canon::snapshot_id(&v["payload"]), id);
+    assert_eq!(v["data"]["id"], id.as_str());
+    assert_eq!(lanka_mapdoc::canon::snapshot_id(&v["data"]), id);
     assert_eq!(
-        lanka_mapdoc::canon::jcs(&lanka_mapdoc::canon::content_value(&v["payload"])),
+        lanka_mapdoc::canon::jcs(&lanka_mapdoc::canon::content_value(&v["data"])),
         lanka_mapdoc::canon::jcs(&lanka_mapdoc::canon::content_value(&example)),
         "stored content = posted content"
     );
@@ -535,7 +529,7 @@ async fn run_snapshots(url: String) {
     // 3. the resolved example carries attribution and the estimate notice
     let (status, h, v) = c.get(&format!("/app/v1/maps/{id}/resolved")).await;
     assert_eq!(status, StatusCode::OK, "{v}");
-    let r = &v["payload"]["resolved"];
+    let r = &v["data"]["resolved"];
     let notices: Vec<&str> = r["notices"]
         .as_array()
         .expect("notices")
@@ -555,7 +549,7 @@ async fn run_snapshots(url: String) {
     assert_eq!(r["sources"]["exposure"]["shape"], "frame");
     assert_eq!(r["sources"]["exposure"]["class"], "estimated");
     assert_eq!(r["sources"]["prices"]["access"], "denied");
-    assert_eq!(v["payload"]["title"]["en"], example["title"]["en"]);
+    assert_eq!(v["data"]["title"]["en"], example["title"]["en"]);
     // the example's release does not exist here: a repair problem, not a failure
     assert!(
         r["problems"]
@@ -600,10 +594,11 @@ async fn run_snapshots(url: String) {
     big["x-padding"] = json!("x".repeat(300 * 1024));
     let (status, _, v) = c.post("/app/v1/maps/snapshots", "198.51.100.4", &big).await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{v}");
+    assert_eq!(v["code"], "body_too_large", "{v}");
     assert!(
-        v["payload"]["problems"]
+        v["errors"]
             .as_array()
-            .is_some_and(|p| p.iter().any(|p| p["code"] == "TOO_LARGE"))
+            .is_some_and(|p| p.iter().any(|p| p["reason"] == "TOO_LARGE"))
     );
     assert_eq!(count().await, 1);
     let (status, _, _) = c.post("/app/v1/maps/resolve", "198.51.100.4", &big).await;
@@ -619,7 +614,7 @@ async fn run_snapshots(url: String) {
     doc["title"] = json!("rate 5");
     let (status, h, v) = c.post("/app/v1/maps/snapshots", "203.0.113.9", &doc).await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{v}");
-    assert_eq!(v["payload"]["type"], "rate_limited");
+    assert_eq!(v["code"], "rate_limited");
     let retry: u64 = h
         .get(header::RETRY_AFTER)
         .and_then(|v| v.to_str().ok())
@@ -649,19 +644,15 @@ async fn run_snapshots(url: String) {
             status == StatusCode::CREATED || status == StatusCode::OK,
             "{f}: {v}"
         );
-        let sid = v["payload"]["id"].as_str().expect("id").to_owned();
+        let sid = v["data"]["id"].as_str().expect("id").to_owned();
         let (_, _, back) = c.get(&format!("/app/v1/maps/{sid}")).await;
-        assert_eq!(
-            lanka_mapdoc::canon::snapshot_id(&back["payload"]),
-            sid,
-            "{f}"
-        );
+        assert_eq!(lanka_mapdoc::canon::snapshot_id(&back["data"]), sid, "{f}");
         let (status, _, r) = c.post("/app/v1/maps/resolve", &ip, &d).await;
         assert_eq!(status, StatusCode::OK, "{f}");
-        assert!(r["payload"]["resolved"]["attribution"].is_array(), "{f}");
+        assert!(r["data"]["resolved"]["attribution"].is_array(), "{f}");
         let (status, _, r2) = c.get(&format!("/app/v1/maps/{sid}/resolved")).await;
         assert_eq!(status, StatusCode::OK, "{f}");
-        assert_eq!(r["payload"]["resolved"], r2["payload"]["resolved"], "{f}");
+        assert_eq!(r["data"]["resolved"], r2["data"]["resolved"], "{f}");
     }
 
     // 7b. admin-backed shapes carry the admin tileset's per-layer minzoom
@@ -683,13 +674,10 @@ async fn run_snapshots(url: String) {
     let (status, _, r) = c.post("/app/v1/maps/resolve", "192.0.2.77", &ds).await;
     assert_eq!(status, StatusCode::OK, "{r}");
     assert_eq!(
-        r["payload"]["resolved"]["sources"]["b"]["source_layer"], "adm3",
+        r["data"]["resolved"]["sources"]["b"]["source_layer"], "adm3",
         "{r}"
     );
-    assert_eq!(
-        r["payload"]["resolved"]["sources"]["b"]["minzoom"], 5,
-        "{r}"
-    );
+    assert_eq!(r["data"]["resolved"]["sources"]["b"]["minzoom"], 5, "{r}");
 
     // 8. invalid documents: JSON-pointer problems, nothing stored
     let mut bad = example.clone();
@@ -697,13 +685,12 @@ async fn run_snapshots(url: String) {
     let before = count().await;
     let (status, _, v) = c.post("/app/v1/maps/snapshots", "198.51.100.5", &bad).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(
-        v["payload"]["problems"]
-            .as_array()
-            .is_some_and(|p| p.iter().any(|p| p["path"]
-                .as_str()
-                .is_some_and(|s| s.starts_with("/layers/0"))))
-    );
+    assert_eq!(v["code"], "invalid_body", "{v}");
+    assert!(v["errors"].as_array().is_some_and(|p| p.iter().any(|p| {
+        p["parameter"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("/layers/0"))
+    })));
     assert_eq!(count().await, before);
 
     // 9. takedown: withdrawn snapshots are 410 and cannot be re-created

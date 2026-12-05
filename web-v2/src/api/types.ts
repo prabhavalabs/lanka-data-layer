@@ -43,7 +43,7 @@ export type IndicatorMap = {
 
 export type Meta = {
   data_version: string
-  source: { publisher: string; title: string; url: string }[]
+  sources: { publisher: string; title: string; url: string }[]
   licences: { id: string; status: LicenceStatus; attribution: string }[]
   completeness: { status: 'complete' | 'partial'; note?: string }
 }
@@ -143,8 +143,11 @@ export type DatasetDetail = Dataset & {
   sources: { n: number; title: string; publisher: string; url: string; licence: string; status: LicenceStatus; retrieved: string; sha256: string }[]
   columns: { name: string; type: string; note: string }[]
   preview: (string | number)[][]
-  downloads: { format: string; label: string; size: string; href: string }[]
-  versions: { dsv: string; date: string; note: string; added: number; changed: number; removed: number }[]
+  downloads: { format: string; label: string; size: string; href: string; sha256?: string }[]
+  /** the dataset's versions, newest first, each with its observation rows */
+  versions: { dsv: string; date: string; note: string; rows: number }[]
+  /** why the release has no files for this dataset (its licence allows links only, say), when it has none */
+  downloadsNote?: string
   usedIn: { label: string; href: string }[]
   citation: string
   /** Column headers of `preview` when they differ from `columns` (live data) */
@@ -156,14 +159,3 @@ export type DatasetDetail = Dataset & {
 export type SearchHit = { kind: 'area' | 'dataset' | 'indicator' | 'place'; id: string; title: string; subtitle: string; href: string; code?: string }
 
 export type Stats = { datasets: number; areas: number; cells: number; sources: number; observations: number; dataVersion: string; lastRelease: string; sample?: SampleKeys }
-
-export type Landmark = {
-  id: string
-  name: Trilingual
-  kind: string
-  lon: number
-  lat: number
-  pcode: string
-  district: string
-  facts: { label: string; value: string }[]
-}

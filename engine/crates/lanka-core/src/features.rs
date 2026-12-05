@@ -155,7 +155,10 @@ impl Row {
                         .unit_match
                         .map(|m| if m == 0 { "contains" } else { "nearest" }.to_owned()),
                     cell_id: self.cell_id,
-                    rep: [self.lon, self.lat],
+                    rep: [
+                        crate::envelope::round_value(self.lon, 6),
+                        crate::envelope::round_value(self.lat, 6),
+                    ],
                     flags: Flags::from_db_lossy(self.flags),
                     attrs: flat_attrs(self.attrs),
                 },

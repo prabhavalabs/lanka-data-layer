@@ -7,7 +7,7 @@
 //   GET /v2/frame?indicators&level&dims&periods
 //   GET /v2/indicators/{id}/series?geo&dims&from&to
 import { keepPreviousData, queryOptions } from '@tanstack/react-query'
-import { ApiError, getEnvelope, getJson } from '@/api/http'
+import { ApiProblem, getEnvelope, getJson } from '@/api/http'
 import { units, type Unit } from './names'
 
 const HOUR = 60 * 60 * 1000
@@ -44,7 +44,7 @@ export const datasetMetaQuery = (id: string) =>
   queryOptions({
     queryKey: ['chart', 'dataset', id],
     queryFn: async (): Promise<DatasetMeta> => {
-      const { payload, meta } = await getEnvelope<Omit<DatasetMeta, 'dataVersion'>>(`/v2/datasets/${id}`)
+      const { data: payload, meta } = await getEnvelope<Omit<DatasetMeta, 'dataVersion'>>(`/v2/datasets/${id}`)
       return { ...payload, indicators: payload.indicators ?? [], sources: payload.sources ?? [], licences: payload.licences ?? [], dataVersion: meta?.data_version ?? null }
     },
     staleTime: HOUR,
@@ -72,7 +72,23 @@ export const dimsKey = (d: Record<string, string>) =>
     .sort()
     .map((k) => `${k}=${d[k]}`)
     .join(';')
-const parseDims = (s: string): Record<string, string> => Object.fromEntries(s.split(';').filter(Boolean).map((p) => [p.slice(0, p.indexOf('=')), p.slice(p.indexOf('=') + 1)]))
+/** A dims string, the canonical `a=x;b=y` the engine returns or the request form `a:x,b:y`, as an object. */
+const parseDims = (s: string): Record<string, string> =>
+  Object.fromEntries(
+    s
+      .split(s.includes(';') || !s.includes(':') ? ';' : ',')
+      .filter(Boolean)
+      .map((p) => {
+        const i = p.search(/[=:]/)
+        return [p.slice(0, i), p.slice(i + 1)]
+      }),
+  )
+/** Dimension codes as requests send them (ADR 0030 §6): `a:x,b:y`, from an object or a canonical `a=x;b=y` key; undefined for none. */
+export const dimsParam = (d: Record<string, string> | string | null | undefined): string | undefined => {
+  const o = typeof d === 'string' ? parseDims(d) : (d ?? {})
+  const keys = Object.keys(o).sort()
+  return keys.length ? keys.map((k) => `${k}:${o[k]}`).join(',') : undefined
+}
 
 /**
  * The dimension values an indicator takes. The engine has no endpoint for this: a frame request for a value
@@ -85,11 +101,11 @@ export const dimCombosQuery = (ind: RawIndicator, levels: number[]) =>
     queryFn: async (): Promise<DimCombos> => {
       for (const level of levels) {
         try {
-          await getJson('/v2/frame', { indicators: ind.id, level, dims: `${ind.dims[0]}=__probe__` })
+          await getJson('/v2/frame', { indicators: ind.id, level, dims: `${ind.dims[0]}:__probe__` })
         } catch (e) {
-          const p = e instanceof ApiError ? e.problem?.problem : undefined
-          const combos = p?.combinations as string[] | undefined
-          const values = p?.valid as Record<string, string[]> | undefined
+          const combos = e instanceof ApiProblem ? e.member<string[]>('combinations') : undefined
+          // an object of valid codes per dimension arrives as `valid_values` (a list would be `valid`)
+          const values = e instanceof ApiProblem ? (e.member<Record<string, string[]>>('valid_values') ?? e.member<Record<string, string[]>>('valid_dims')) : undefined
           if (values && combos?.length) return { values, combos: combos.map(parseDims) }
         }
       }
@@ -108,7 +124,7 @@ export const seriesQuery = (indicator: string, geos: string[], dims: string, ena
   queryOptions({
     queryKey: ['chart', 'series', indicator, geos.join(','), dims],
     queryFn: async () => {
-      const { payload } = await getEnvelope<{ series: RawSeries[] }>(`/v2/indicators/${indicator}/series`, { geo: geos.join(','), dims })
+      const { data: payload } = await getEnvelope<{ series: RawSeries[] }>(`/v2/indicators/${indicator}/series`, { geo: geos.join(','), dims: dimsParam(dims) })
       return payload.series
     },
     staleTime: HOUR,
@@ -125,8 +141,8 @@ export const frameQuery = (indicator: string, level: number, dims: string, perio
   queryOptions({
     queryKey: ['chart', 'frame', indicator, level, dims, period],
     queryFn: async (): Promise<Frame> => {
-      const { payload, meta } = await getEnvelope<{ codes: string[]; columns: FrameColumn[] }>('/v2/frame', { indicators: indicator, level, dims, periods: period })
-      return { codes: payload.codes, columns: payload.columns, sources: meta?.source ?? [], dsvs: meta?.dataset_versions ?? [], dataVersion: meta?.data_version ?? null }
+      const { data: payload, meta } = await getEnvelope<{ codes: string[]; columns: FrameColumn[] }>('/v2/frame', { indicators: indicator, level, dims: dimsParam(dims), periods: period })
+      return { codes: payload.codes, columns: payload.columns, sources: meta?.sources ?? [], dsvs: meta?.dataset_versions ?? [], dataVersion: meta?.data_version ?? null }
     },
     staleTime: HOUR,
     enabled: enabled && !!period,

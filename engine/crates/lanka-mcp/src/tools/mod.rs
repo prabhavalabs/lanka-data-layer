@@ -19,6 +19,9 @@ pub mod data;
 pub mod features;
 pub mod maplink;
 pub mod places;
+pub mod point;
+pub mod provenance;
+pub mod release;
 
 /// What a tool needs beyond the database.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,10 +34,13 @@ pub enum Needs {
 }
 
 /// Who is calling: the address behind a Streamable HTTP request (for the
-/// snapshot rate limit); nothing over stdio.
+/// snapshot rate limit) and the HTTP request context (its `X-Request-Id`
+/// and the public site); nothing over stdio.
 #[derive(Debug, Clone, Default)]
 pub struct Caller {
     pub ip: Option<IpAddr>,
+    /// The REST contract layer's request context, when the call came over HTTP.
+    pub request: Option<lanka_core::request::RequestContext>,
 }
 
 impl Caller {
@@ -48,7 +54,26 @@ impl Caller {
             .map(|c| c.0);
         Self {
             ip: lanka_app::rate::client_ip(&parts.headers, peer),
+            request: parts
+                .extensions
+                .get::<lanka_core::request::RequestContext>()
+                .cloned(),
         }
+    }
+
+    /// What the envelope and the problem cite for a call of `tool`: one
+    /// Streamable HTTP POST answers one call, so its request id is the
+    /// call's; over stdio every call gets a fresh ULID.
+    fn call(&self, ctx: &McpContext, tool: &str, arguments: Value) -> out::Call {
+        let mut c = out::Call::new(tool, arguments);
+        match &self.request {
+            Some(r) => {
+                c.request_id.clone_from(&r.request_id);
+                c.site.clone_from(&r.site);
+            }
+            None => c.site = ctx.public_base(),
+        }
+        c
     }
 }
 
@@ -139,6 +164,15 @@ fn all() -> Vec<ToolDef> {
             handler: handler!(places::get_area_profile),
         },
         ToolDef {
+            name: "analyze_point",
+            title: "What is at a point",
+            description: "Everything known about one location: the admin units containing it (country to GN division), the value of every served grid layer in its cell (climate, terrain, flood depth, land cover, population; only where the server maps the grids), the modelled population within radius_km (default 5, at most 50), and the nearest hospitals and schools.",
+            schema: point::schema,
+            read_only: true,
+            needs: Needs::Nothing,
+            handler: handler!(point::analyze_point),
+        },
+        ToolDef {
             name: "query_indicator",
             title: "Query an indicator",
             description: "Values of one indicator: a time series for up to 25 p-codes (geo), or every unit of one admin level (level, optional parent) for one period. Rows carry basis, status and lo/hi intervals; at most 500 rows (overflow → download link in next).",
@@ -175,6 +209,24 @@ fn all() -> Vec<ToolDef> {
             handler: handler!(features::find_features),
         },
         ToolDef {
+            name: "get_provenance",
+            title: "Provenance of one value",
+            description: "Where one value came from: the dataset version that introduced it, the token exactly as published upstream, its locator in the archived source file (sheet/cell, page, URL path), the method, review state and the archived artifact's sha256. Pass an obs_id from query_indicator or get_area_profile.",
+            schema: provenance::schema,
+            read_only: true,
+            needs: Needs::Nothing,
+            handler: handler!(provenance::get_provenance),
+        },
+        ToolDef {
+            name: "get_download",
+            title: "Bulk download files of a dataset",
+            description: "The bulk files of a dataset in the current release (Parquet, gzipped CSV or GeoJSON, README, licence, datapackage.json) with URLs, sizes, sha256 checksums, the licence and the redistribution tier. Use it instead of paging through query results; a dataset without files says why.",
+            schema: release::download_schema,
+            read_only: true,
+            needs: Needs::Nothing,
+            handler: handler!(release::get_download),
+        },
+        ToolDef {
             name: "list_releases",
             title: "List releases",
             description: "Data releases, newest first (data_version, time, notes). Every result's data_version is one of these.",
@@ -184,9 +236,18 @@ fn all() -> Vec<ToolDef> {
             handler: handler!(catalog::list_releases),
         },
         ToolDef {
+            name: "get_changelog",
+            title: "What changed in a release",
+            description: "The datasets added, changed (new dataset version, with the row counts of the change) and removed in a release compared with the release before it. Default: the current release; list_releases gives the ids.",
+            schema: release::changelog_schema,
+            read_only: true,
+            needs: Needs::Nothing,
+            handler: handler!(release::get_changelog),
+        },
+        ToolDef {
             name: "list_analysis_methods",
             title: "List analysis methods",
-            description: "The statistical methods of the analysis engine, with roles, supports, minimum n, guards and when to use each. analyze_relationship runs `relate` and `regress`.",
+            description: "Reference: the statistical methods of the analysis engine, with roles, supports, minimum n, guards and when to use each. It runs nothing itself; `runnable` says whether this server can run any of them.",
             schema: analysis::methods_schema,
             read_only: true,
             needs: Needs::Nothing,
@@ -244,18 +305,47 @@ pub async fn call(
 ) -> Option<CallToolResult> {
     let def = registered(ctx).into_iter().find(|t| t.name == name)?;
     let cat = ctx.catalog();
+    let call = caller.call(ctx, name, args.clone());
     let started = std::time::Instant::now();
-    let res = match (def.handler)(ctx, &cat, args, caller).await {
-        Ok(o) => out::finish(&cat, o),
-        Err(e) => out::fail(Some(&cat), e),
+    let outcome = match unknown_arguments(&(def.schema)(), &args) {
+        Some(e) => Err(e),
+        None => (def.handler)(ctx, &cat, args, caller).await,
+    };
+    let res = match outcome {
+        Ok(o) => out::finish(&cat, &call, o),
+        Err(e) => out::fail(Some(&cat), &call, e),
     };
     tracing::debug!(
         tool = name,
+        request_id = %call.request_id,
         ms = started.elapsed().as_millis() as u64,
         error = res.is_error.unwrap_or(false),
         "mcp tool call"
     );
     Some(res)
+}
+
+/// ADR 0030 §6: an argument the tool does not take is refused
+/// (`unknown_parameter`, listing the valid ones), never silently ignored.
+fn unknown_arguments(schema: &Value, args: &Value) -> Option<ToolError> {
+    let props = schema["properties"].as_object()?;
+    let given = args.as_object()?;
+    let valid: Vec<String> = props.keys().cloned().collect();
+    let mut e: Option<ToolError> = None;
+    for k in given.keys().filter(|k| !props.contains_key(*k)) {
+        let item = lanka_core::problem::ProblemItem::new(k.clone(), "not an argument of this tool")
+            .suggest(k, valid.clone());
+        e = Some(
+            e.unwrap_or_else(|| {
+                ToolError::coded(
+                    lanka_core::problem::ProblemCode::UnknownParameter,
+                    format!("This tool does not take `{k}`."),
+                )
+            })
+            .item(item),
+        );
+    }
+    e
 }
 
 // ───────────────────────────── argument helpers ────────────────────────────
@@ -359,4 +449,62 @@ pub(crate) fn search_hint(text: &str) -> out::Next {
         json!({ "query": text }),
         "find the right id",
     )
+}
+
+/// `path?k=v&…` with the present values percent-encoded (RFC 3986
+/// unreserved characters and `,` `:` kept): the REST equivalent of a call.
+pub(crate) fn query_string(path: &str, pairs: &[(&str, Option<&str>)]) -> String {
+    fn enc(s: &str) -> String {
+        let mut o = String::with_capacity(s.len());
+        for b in s.bytes() {
+            if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~' | b',' | b':') {
+                o.push(char::from(b));
+            } else {
+                o.push_str(&format!("%{b:02X}"));
+            }
+        }
+        o
+    }
+    let q: Vec<String> = pairs
+        .iter()
+        .filter_map(|(k, v)| {
+            v.filter(|v| !v.trim().is_empty())
+                .map(|v| format!("{k}={}", enc(v)))
+        })
+        .collect();
+    if q.is_empty() {
+        path.to_owned()
+    } else {
+        format!("{path}?{}", q.join("&"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn query_strings_encode_values() {
+        assert_eq!(
+            query_string(
+                "/v2/data",
+                &[
+                    ("indicators", Some("a.b")),
+                    ("dims", Some("sex=female,age=15-24")),
+                    ("to", None)
+                ]
+            ),
+            "/v2/data?indicators=a.b&dims=sex%3Dfemale,age%3D15-24"
+        );
+        assert_eq!(query_string("/v2/data", &[("geo", Some(" "))]), "/v2/data");
+    }
+
+    #[test]
+    fn unknown_arguments_are_refused_with_suggestions() {
+        let s = schema(json!({ "level": {}, "parent": {} }), &[]);
+        assert!(unknown_arguments(&s, &json!({ "level": 2 })).is_none());
+        let e = unknown_arguments(&s, &json!({ "levle": 2 })).expect("refused");
+        assert_eq!(e.code, lanka_core::ProblemCode::UnknownParameter);
+        assert_eq!(e.extra.errors[0].did_you_mean.as_deref(), Some("level"));
+    }
 }
