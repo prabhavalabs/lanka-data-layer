@@ -3,6 +3,7 @@
 # Note: Shared by every country-valued dimension (origin_country, source_country, destination country, trade partner): reference it as {id: <dim>, codelist: country}.
 # Note: Codes are alpha-2 as in SDMX CL_AREA; alpha-3 / M49 crosswalk is a registry/crosswalks job.
 # Note: Source-specific regional aggregates (e.g. SLTDA 'Western Europe', SLBFE 'Middle East') are not countries: add them as codes here only once a dataset needs them, with parent total.
+# Note: AN (Netherlands Antilles, historic) and EU are kept because SLTDA printed arrivals under those names (AN in 2018 and 2024, EU in 2021).
 # Status: complete for the classification as cited.
 # Labels: English only; si/ta pending native-speaker review (not machine-translated).
 # Order: codes are listed in display order.
@@ -19,6 +20,7 @@ codes:
   - { code: AI, label: Anguilla, parent: total }
   - { code: AL, label: Albania, parent: total }
   - { code: AM, label: Armenia, parent: total }
+  - { code: AN, label: Netherlands Antilles (dissolved 2010; historic code), parent: total }
   - { code: AO, label: Angola, parent: total }
   - { code: AQ, label: Antarctica, parent: total }
   - { code: AR, label: Argentina, parent: total }
@@ -81,6 +83,7 @@ codes:
   - { code: ER, label: Eritrea, parent: total }
   - { code: ES, label: Spain, parent: total }
   - { code: ET, label: Ethiopia, parent: total }
+  - { code: EU, label: European Union (a reporting group in SLTDA 2021), parent: total }
   - { code: FI, label: Finland, parent: total }
   - { code: FJ, label: Fiji, parent: total }
   - { code: FK, label: Falkland Islands, parent: total }

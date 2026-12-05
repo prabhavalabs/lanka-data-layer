@@ -1,0 +1,412 @@
+# SLTDA monthly tourist arrivals by country of residence ("Tourist Arrivals from All Countries").
+# One xlsx per calendar year (the current year is cumulative: 2026 Jan-Nov), linked from the
+# page below as `/storage/common_media/<name>.xlsx`. File names are not stable (some are content
+# hashes), so discovery takes every xlsx link on the page (`pick: all`) and the year is read from
+# the sheet title instead. The layouts drift between years, and the spec absorbs it:
+#   - header anchor: the first of "No" / "Rank" / "Country" in the header row (2018 and 2020-21
+#     print no "No" column, so their "TOTAL" row is labelled in the Country column; 2018 prints
+#     the label outside the table and carries no total); "Rank" and "COUNTRY" are renamed;
+#   - month headers: Jan, January, JANUARY, " May ", "Sep", "Sept" are matched by their first
+#     three letters; the file's own totals column ("Total", "Total up to Dec", ...) is ignored;
+#   - "Total" is a row (the sum over countries), labelled in the first column;
+#   - a year's sheet title carries the year: "... 2026 ( Jan ~ Nov)", "... - 2018";
+#   - 2020 wraps three names over two rows with the months split between them (CENTRAL AFRICAN /
+#     REPUBLIC, DOMINICAN / REPUBLIC, EQUATORIAL / GUINEA): rows.join merges them;
+#   - 2022 repeats its title and header row before the last page, 2021 has one letter row per initial.
+# Country names are the printed ones (4 spellings of Viet Nam, "Congo, the Dem Rep of the", 2018's
+# ISO formal names, ...), mapped to the registry's country codelist with `fold` (case, spacing and
+# punctuation are ignored); an unseen name fails the run rather than being dropped. A few years
+# print one country on two rows (Zimbabwe and Republic of Zimbabwe, Seychelles and Seychells,
+# Niger): those rows are summed (`sum_duplicates`). The published totals differ from the sum of
+# the country rows by a few people in some months (2020-2023): see the sum_dims tolerance.
+source: sltda
+driver: xlsx_table
+version: 1.0.0
+description: SLTDA monthly international tourist arrivals by country of residence, 2018 onwards.
+discover:
+  kind: listing_page
+  page: https://www.sltda.gov.lk/en/tourist-arrivals-from-all-countries
+  links:
+    - { key: arrivals, pattern: "^https?://(?:www\\.)?sltda\\.gov\\.lk/storage/common_media/[^?#]+\\.xlsx$", pick: all }
+extract:
+  sheets: "(?i)^\\s*(?:Sheet1|All Country|Jan ~ Dec|Tourist Arrivals)\\s*$"
+standardise:
+  dataset: sltda-tourist-arrivals
+  tables:
+    - id: arrivals
+      header: { anchor: "(?i)^(?:No|Rank|Country)$" }
+      above: { pattern: "\\b(20\\d\\d)\\b", into: Year }
+      rows: { until_blank: 3, skip: ["(?i)^(?:No|Rank|Country)$", "^[A-Z]$", "(?i)^Number of "], join: ["^(?:REPUBLIC|GUINEA)$"] }
+      rename: { Rank: No, COUNTRY: Country }
+  outputs:
+    - table: arrivals
+      indicator: { value: tour.arrivals }
+      sum_duplicates: true
+      melt: &months { columns: "(?i)^(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*$" }
+      geo: { root: true }
+      period: &month { template: "{Year} {melt}", regex: "^(\\d{4}) ([A-Za-z]{3})", replace: "$1 $2", parse: "%Y %b", freq: M }
+      dims:
+        source_country:
+          column: Country
+          fold: true
+          unmapped: error
+          map:
+            Total: total
+            "ANDORRA, PRINCIPALITY OF": AD
+            "Andorra": AD
+            "United Arab Emirates": AE
+            "AFGHANISTAN, ISLAMIC REPUBLIC OF": AF
+            "Afghanistan": AF
+            "Antigua & Barbuda": AG
+            "Antigua and Barbuda": AG
+            "ALBANIA, REPUBLIC OF": AL
+            "Albania": AL
+            "ARMENIA, REPUBLIC OF": AM
+            "Armenia": AM
+            "NETHERLAND ANTILLES": AN
+            "Netherlands Antilles": AN
+            "ANGOLA, REPUBLIC OF": AO
+            "Angola": AO
+            "Antarctica": AQ
+            "Argentina": AR
+            "Austria": AT
+            "Australia": AU
+            "Aruba": AW
+            "AZERBAIJAN, REPUBLIC OF": AZ
+            "Azerbaijan": AZ
+            "BOSNIA": BA
+            "Bosnia & Herzegovina": BA
+            "Bosnia and Herzegovina": BA
+            "Barbados": BB
+            "BANGLADESH, PEOPLE'S REPUBLIC OF": BD
+            "Bangladesh": BD
+            "Belgium": BE
+            "BURKINA": BF
+            "Burkina Faso": BF
+            "Bulgaria": BG
+            "BAHRAIN, KINGDOM OF": BH
+            "Bahrain": BH
+            "Burundi": BI
+            "Benin": BJ
+            "Saint Barthelemy": BL
+            "BRUNEI": BN
+            "BRUNEI, NATION OF": BN
+            "Brunei Darussalam": BN
+            "Bolivia": BO
+            "BRAZIL, FEDERATIVE REPUBLIC OF": BR
+            "Brazil": BR
+            "BAHAMAS, COMMONWEALTH OF THE": BS
+            "Bahamas": BS
+            "BHUTAN, KINGDOM OF": BT
+            "Bhutan": BT
+            "BOTSWANA, REPUBLIC OF": BW
+            "Botswana": BW
+            "BELARUS, REPUBLIC OF": BY
+            "Belarus": BY
+            "Belize": BZ
+            "Canada": CA
+            "CONGO THE DEM REPOF THE": CD
+            "CONGO, DEMOCRATIC REPUBLIC OF THE": CD
+            "Congo, The Democratic Republic": CD
+            "Democratic Republic of Congo": CD
+            "CENTRAL AFRICAN": CF
+            "Central African Republic": CF
+            "CONGO, REPUBLIC OF THE": CG
+            "Congo": CG
+            "Congo, Republic Of.": CG
+            "Republic of Congo": CG
+            "Switzerland": CH
+            "COTE D'IVOIRE, REPUBLIC OF": CI
+            "Cote Divoire": CI
+            "Cote d'lvoire": CI
+            "CHILE, REPUBLIC OF": CL
+            "Chile": CL
+            "Cameroon": CM
+            "CHINA, PEOPLE'S REPUBLIC OF": CN
+            "China": CN
+            "COLOMBIA, REPUBLIC OF": CO
+            "Colombia": CO
+            "COSTA RICA, REPUBLIC OF": CR
+            "Costa Rica": CR
+            "CUBA, REPUBLIC OF": CU
+            "Cuba": CU
+            "Cape Verde": CV
+            "CYPRUS, REPUBLIC OF": CY
+            "Cyprus": CY
+            "Czech Republic": CZ
+            "Germany": DE
+            "DJIBOUTI, REPUBLIC OF": DJ
+            "Djibouti": DJ
+            "DENMARK, KINGDOM OF": DK
+            "Denmark": DK
+            "DOMINICA, COMMONWEALTH OF": DM
+            "Dominica": DM
+            "DOMINICAN": DO
+            "Dominican Republic": DO
+            "ALGERIA, PEOPLE'S DEMOCRATIC REPUBLIC OF": DZ
+            "Algeria": DZ
+            "ECUADOR, REPUBLIC OF": EC
+            "Ecuador": EC
+            "Estonia": EE
+            "EGYPT, ARAB REPUBLIC OF": EG
+            "Egypt": EG
+            "ERITREA, STATE OF": ER
+            "Eritrea": ER
+            "Spain": ES
+            "ETHIOPIA, FEDERAL DEMOCRATIC REPUBLIC OF": ET
+            "Ethiopia": ET
+            "EUROPEAN UNION": EU
+            "Finland": FI
+            "FIJI, REPUBLIC OF": FJ
+            "Fiji": FJ
+            "MICRONESIA, FEDERATED STATES OF": FM
+            "Micronesia": FM
+            "FRANCE (FRENCH REPUBLIC)": FR
+            "France": FR
+            "Gabon": GA
+            "United Kingdom": GB
+            "Grenada": GD
+            "Georgia": GE
+            "GHANA, REPUBLIC OF": GH
+            "Ghana": GH
+            "Gambia": GM
+            "Gambia, The": GM
+            "The Gambia": GM
+            "Guinea": GN
+            "EQUATORIAL": GQ
+            "Equatorial Guinea": GQ
+            "Greece": GR
+            "GUATEMALA, REPUBLIC OF": GT
+            "Guatemala": GT
+            "Guam": GU
+            "Guinea-Bissau": GW
+            "GUYANA, COOPERATIVE REPUBLIC OF": GY
+            "Guyana": GY
+            "Hong Kong": HK
+            "HONDURAS, REPUBLIC OF": HN
+            "Honduras": HN
+            "Croatia": HR
+            "HAITI, REPUBLIC OF": HT
+            "Haiti": HT
+            "Hungary": HU
+            "INDONESIA, REPUBLIC OF": ID
+            "Indonesia": ID
+            "Ireland": IE
+            "ISRAEL, STATE OF": IL
+            "Israel": IL
+            "ISLE OF MAN": IM
+            "INDIA, REPUBLIC OF": IN
+            "India": IN
+            "IRAQ, REPUBLIC OF": IQ
+            "Iraq": IQ
+            "IRAN, ISLAMIC REPUBLIC OF": IR
+            "Iran": IR
+            "Iceland": IS
+            "Italy": IT
+            "Jamaica": JM
+            "JORDAN, THE HASHEMITE KINGDOM OF": JO
+            "Jordan": JO
+            "Japan": JP
+            "KENYA, REPUBLIC OF": KE
+            "Kenya": KE
+            "Kyrgyzstan": KG
+            "CAMBODIA, KINGDOM OF": KH
+            "Cambodia": KH
+            "Kiribati": KI
+            "Comoros": KM
+            "SAINT KITTS & NEVIS": KN
+            "Saint Kitts and Nevis": KN
+            "North Korea": KP
+            "South Korea": KR
+            "KUWAIT, STATE OF": KW
+            "Kuwait": KW
+            "KAZAKHSTAN, REPUBLIC OF": KZ
+            "Kazakhstan": KZ
+            "LAO PEOPLES DEM. REP.": LA
+            "Lao People's Democratic Republic": LA
+            "Lao Peoples": LA
+            "Lao, People's Democratic": LA
+            "Lebanon": LB
+            "Saint Lucia": LC
+            "LIECHTENSTEIN, PRINCIPALITY OF": LI
+            "Liechtenstein": LI
+            "Liberia": LR
+            "Lesotho": LS
+            "Lithuania": LT
+            "Luxembourg": LU
+            "Latvia": LV
+            "LIBYA, STATE OF": LY
+            "Libya": LY
+            "Libya(Libyan Arab Jamahir)": LY
+            "MOROCCO, KINGDOM OF": MA
+            "Morocco": MA
+            "MONACO, PRINCIPALITY OF": MC
+            "Monaco": MC
+            "MOLDOVA, REPUBLIC OF": MD
+            "Moldova": MD
+            "Montenegro": ME
+            "Madagascar": MG
+            "MARSHALL ISLANDS, REPUBLIC OF THE": MH
+            "Marshall Islands": MH
+            "MACEDONIA, REPUBLIC OF": MK
+            "Macedonia": MK
+            "MALI, REPUBLIC OF": ML
+            "Mali": ML
+            "MYANMAR, REPUBLIC OF THE UNION OF": MM
+            "Myanmar": MM
+            "Mongolia": MN
+            "MAURITANIA, ISLAMIC REPUBLIC OF": MR
+            "Mauritania": MR
+            "Malta": MT
+            "MAURITIUS, REPUBLIC OF": MU
+            "Mauritius": MU
+            "MALDIVES, REPUBLIC OF": MV
+            "Maldives": MV
+            "Malawi": MW
+            "Mexico": MX
+            "Malaysia": MY
+            "MOZAMBIQUE, REPUBLIC OF": MZ
+            "Mozambique": MZ
+            "Namibia": NA
+            "NIGER,REPUBLIC OF": NE
+            "Niger": NE
+            "NIGERIA, FEDERAL REPUBLIC OF": NG
+            "Nigeria": NG
+            "Nicaragua": NI
+            "Netherlands": NL
+            "NORWAY, KINGDOM OF": NO
+            "Norway": NO
+            "NEPAL, FEDERAL DEMOCRATIC REPUBLIC OF": NP
+            "Nepal": NP
+            "Nauru": NR
+            "New Zealand": NZ
+            "OMAN, SULTANATE OF": OM
+            "Oman": OM
+            "PANAMA, REPUBLIC OF": PA
+            "Panama": PA
+            "PERU, REPUBLIC OF": PE
+            "Peru": PE
+            "Papua New Guinea": PG
+            "PHILIPPINES, REPUBLIC OF": PH
+            "Philippines": PH
+            "PAKISTAN, ISLAMIC REPUBLIC OF": PK
+            "Pakistan": PK
+            "Poland": PL
+            "Palestinian Territories": PS
+            "Portugal": PT
+            "Palau": PW
+            "Paraguay": PY
+            "QATAR, STATE OF": QA
+            "Qatar": QA
+            "Romania": RO
+            "SERBIA, REPUBLIC OF": RS
+            "Serbia": RS
+            "Russian Federation": RU
+            "Rwanda": RW
+            "SAUDI ARABIA, KINGDOM OF": SA
+            "Saudi Arabia": SA
+            "SOLOMAN ISLANDS": SB
+            "Solomon Islands": SB
+            "SEYCHELLS": SC
+            "Seychelles": SC
+            "Sudan": SD
+            "Sweden": SE
+            "SINGAPORE, REPUBLIC OF": SG
+            "Singapore": SG
+            "Slovenia": SI
+            "SLOVAK REPUBLIC": SK
+            "Slovakia": SK
+            "Slovakia(Slovak Republic)": SK
+            "Sierra Leone": SL
+            "SAN MARINO, REPUBLIC OF": SM
+            "San Marino": SM
+            "SENEGAL, REPUBLIC OF": SN
+            "Senegal": SN
+            "SOMALIA, FEDERAL REPUBLIC OF": SO
+            "Somalia": SO
+            "Suriname": SR
+            "SOUTH SUDAN, REPUBLIC OF": SS
+            "South Sudan": SS
+            "Sao Tome and Principe": ST
+            "EL SALVADOR, REPUBLIC OF": SV
+            "El Salvador": SV
+            "Syrian Arab Republic": SY
+            "Swaziland": SZ
+            "Chad": TD
+            "Togo": TG
+            "THAILAND, KINGDOM OF": TH
+            "Thailand": TH
+            "TAJIKISTAN, REPUBLIC OF": TJ
+            "Tajikistan": TJ
+            "TIMOR-LESTE, DEMOCRATIC REPUBLIC OF": TL
+            "Timor-Leste": TL
+            "Turkmenistan": TM
+            "TUNISIA, REPUBLIC OF": TN
+            "Tunisia": TN
+            "Tonga": TO
+            "TURKEY, REPUBLIC OF": TR
+            "Turkey": TR
+            "TRINIDAD & TOBAGO": TT
+            "Trinidad and Tobago": TT
+            "Tuvalu": TV
+            "TAIWAN (REPUBLIC OF CHINA)": TW
+            "Taiwan": TW
+            "Taiwan Province of China": TW
+            "TANZANIA, UNITED REPUBLIC OF": TZ
+            "Tanzania": TZ
+            "Ukraine": UA
+            "Uganda": UG
+            "UNITED STATES OF AMERICA": US
+            "United States": US
+            "URUGUAY, ORIENTAL REPUBLIC OF": UY
+            "Uruguay": UY
+            "UZBEKISTAN, REPUBLIC OF": UZ
+            "Uzbekistan": UZ
+            "VATICAN CITY, STATE OF": VA
+            "Vatican City": VA
+            "SAINT VINCENT & THE GRENADINES": VC
+            "Saint Vincent The Grenadi": VC
+            "Saint Vincent and the Grenadi": VC
+            "Saint Vincent and the Grenadines": VC
+            "VENEZUELA, BOLIVARIAN REPUBLIC OF": VE
+            "Venezuela": VE
+            "Vietnam": VN
+            "VANUATU, REPUBLIC OF": VU
+            "Vanuatu": VU
+            "Samoa": WS
+            "Kosovar": XK
+            "Kosovo": XK
+            "YEMEN (YEMEN ARAB REP.)": YE
+            "YEMEN, REPUBLIC OF": YE
+            "Yemen": YE
+            "Yemen (Yemen Arab Republic)": YE
+            "SOUTH AFRICA, REPUBLIC OF": ZA
+            "South Africa": ZA
+            "South Africa-Zuid Afrika": ZA
+            "ZAMBIA, REPUBLIC OF": ZM
+            "Zambia": ZM
+            "Zambia(Northern Rhodesia)": ZM
+            "Republic Of Zimbabwe": ZW
+            "ZIMBABWE, REPUBLIC OF": ZW
+            "Zimbabwe": ZW
+      value: &num { number: { thousands: ",", missing: ["-", ""] } }
+    # The "Total" row of the files that label it in the first column (No / Rank).
+    - table: arrivals
+      indicator: { value: tour.arrivals }
+      filter: [{ column: No, regex: "(?i)^total$" }]
+      melt: *months
+      geo: { root: true }
+      period: *month
+      dims: { source_country: { value: total } }
+      value: *num
+expect:
+  - { check: no_future }
+  - { check: range, min: 0, max: 1000000 }
+  - { check: row_count, min: 15000 }
+  - { check: sum_dims, indicator: tour.arrivals, dim: source_country, tol: 30,
+      note: "The published monthly total differs from the sum of the country rows by up to 25 people in 2020-2023; 2024-2026 match exactly." }
+  - check: sql
+    note: "Every month from 2019 has a total row (2018 has none, its label sits outside the table)."
+    query: >-
+      SELECT period_start FROM stage_obs WHERE indicator_id = 'tour.arrivals'
+      GROUP BY period_start HAVING bool_and(dims <> 'source_country=total') AND period_start >= DATE '2019-01-01'

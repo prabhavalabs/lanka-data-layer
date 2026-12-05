@@ -18,8 +18,7 @@ geo:
   join: none
 themes:
 - ECON
-datasets:
-- sltda-tourist-arrivals
+datasets: []
 priority: P1
 effort: S
 status: planned

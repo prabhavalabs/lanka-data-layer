@@ -798,6 +798,10 @@
             "type": "string"
           }
         },
+        "fold": {
+          "description": "Look `map` up ignoring case, spacing and punctuation (map keys are folded the same way): printed names that differ only in how they are written.",
+          "type": "boolean"
+        },
         "unmapped": {
           "enum": [
             "error",
@@ -891,6 +895,10 @@
               }
             }
           }
+        },
+        "sum_duplicates": {
+          "description": "Observations that share a key are summed (a country printed twice under two spellings) instead of being a duplicate-key error.",
+          "type": "boolean"
         },
         "melt": {
           "type": "object",
@@ -1316,6 +1324,13 @@
               "items": {
                 "type": "string"
               }
+            },
+            "join": {
+              "description": "Continuation rows (a name wrapped over two rows, the numbers split between them): a row whose first text matches, with values where the row above is empty, is merged into it.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           }
         },
@@ -1344,6 +1359,23 @@
             "column": {
               "type": "string"
             },
+            "pattern": {
+              "type": "string"
+            },
+            "into": {
+              "type": "string"
+            }
+          }
+        },
+        "above": {
+          "description": "A title printed above the header (a year in the sheet title): the first cell above the header matching `pattern` fills a new column `into` for every row, with its first capture group as the text.",
+          "type": "object",
+          "required": [
+            "pattern",
+            "into"
+          ],
+          "additionalProperties": false,
+          "properties": {
             "pattern": {
               "type": "string"
             },

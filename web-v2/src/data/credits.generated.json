@@ -2098,9 +2098,7 @@
     "url": null,
     "attribution": "Data: Sri Lanka Tourism Development Authority. Parsed/scraped by Nuwan Senaratna (nuuuwan), code MIT."
    },
-   "datasets": [
-    "sltda-tourist-arrivals"
-   ]
+   "datasets": []
   },
   {
    "id": "nuuuwan-sl-topojson",
@@ -2459,7 +2457,7 @@
    "publisher": "Sri Lanka Tourism Development Authority",
    "title": "SLTDA tourism statistics",
    "homepage": "https://www.sltda.gov.lk/",
-   "status": "planned",
+   "status": "active",
    "licence": {
     "id": "lk-gov-unstated",
     "status": "permission_unclear",
