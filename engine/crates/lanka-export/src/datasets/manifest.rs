@@ -249,39 +249,9 @@ pub fn round_value(v: f64, decimals: Option<i16>) -> f64 {
     format!("{v:.prec$}").parse().unwrap_or(v)
 }
 
-/// What changed between two releases, by dataset version.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ReleaseDiff {
-    /// (id, dsv)
-    pub added: Vec<(String, String)>,
-    /// (id, previous dsv, new dsv)
-    pub changed: Vec<(String, String, String)>,
-    /// (id, previous dsv)
-    pub removed: Vec<(String, String)>,
-    pub unchanged: usize,
-}
-
-/// Compares `dataset id → dsv` maps.
-#[must_use]
-pub fn diff_releases(
-    prev: &BTreeMap<String, String>,
-    cur: &BTreeMap<String, String>,
-) -> ReleaseDiff {
-    let mut d = ReleaseDiff::default();
-    for (id, dsv) in cur {
-        match prev.get(id) {
-            None => d.added.push((id.clone(), dsv.clone())),
-            Some(p) if p != dsv => d.changed.push((id.clone(), p.clone(), dsv.clone())),
-            Some(_) => d.unchanged += 1,
-        }
-    }
-    for (id, dsv) in prev {
-        if !cur.contains_key(id) {
-            d.removed.push((id.clone(), dsv.clone()));
-        }
-    }
-    d
-}
+/// The diff of two releases by dataset version (shared with the REST
+/// changelog, `GET /v2/releases/{v}/changelog`).
+pub use lanka_core::releases::{ReleaseDiff, diff_releases};
 
 /// `CHANGELOG.md` of a release. `titles` and `summaries` (the
 /// `data.changelog` row counts) decorate the lines when known.

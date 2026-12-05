@@ -78,14 +78,15 @@ Links that stay inside the API are relative whatever the base: `links` (`self`, 
 
 | Resource | Endpoint | Notes |
 |---|---|---|
-| **Catalogue** | `GET /v2/datasets?q=&theme=&level=&class=&licence_status=&kind=&cursor=` | replaces `/v2/catalog` (kept as an alias) |
-| | `GET /v2/datasets/{id}` | card: description, method, **limits**, sources, licence, indicators, coverage, current version, freshness, quality summary, distributions |
-| | `GET /v2/datasets/{id}/versions`, `/versions/{dsv}`, `/versions/{dsv}/diff?against={dsv}` | version list, validation report, row-level diff (paged) |
-| | `GET /v2/datasets/{id}/quality` | expectations, cross-source checks, validation scores |
-| | `GET /v2/datasets/{id}/attribution?format=text\|html\|json` | ready-made credit line |
-| | `GET /v2/indicators?q=&dataset=&level=&class=&sdg=` · `GET /v2/indicators/{id}` | definition, unit, dims with codelists, aggregation rule, coverage per level, related (`estimates_of`) |
-| | `GET /v2/codelists/{id}` · `GET /v2/units-of-measure` · `GET /v2/sources/{id}` · `GET /v2/methods/{id}` · `GET /v2/recipes/{id}` | reference data |
-| | `GET /v2/catalog.jsonld` | DCAT-AP 3 |
+| **Catalogue** | `GET /v2/datasets?q=&theme=&level=&class=&licence_status=&kind=&published=&updated_since=&sort=&fields=&cursor=&limit=` (**implemented**) | cursor-paged (`limit` 1–500, default 100; `meta.page.total` = full count); `published=true` (default: the current release) \| `false` (registered, not released) \| `all`; `q` words must all match title, description or an indicator id/label; `level` 0–4 or `adm2` (datasets with an indicator at that level); `class` = publication class A\|B\|C; `updated_since=YYYY-MM-DD` (current version published on/after); `sort=id\|title\|updated_at` with `-` for descending; `fields=` trims items. Item: `id, title, description, kind, publication_class, themes, levels, licences, licence_statuses, indicator_count, published, dsv, vintage, updated_at, time_from, time_to`. An unknown filter value is 400 `invalid_parameter` with the valid values. `/v2/catalog` is the same handler, documented `deprecated` |
+| | `GET /v2/datasets/{id}` (**implemented**) | card: description, method, **limits**, sources, licences (with `terms_url` = the sources' registry `licence.url`, and `checked_on` = their earliest `verified_at`), indicators, current version, freshness, and a ready-made `citation` (`Publisher (year). Title [dataset], version dsv, Lanka Data Layer release dv. <site>/data/{id}`); `links.related`: series, `/v2/data?dataset=`, `/dl/datasets/{id}/latest/`, versions, attribution. Quality summary and distributions: planned |
+| | `GET /v2/datasets/{id}/versions` (**implemented**) · `/versions/{dsv}`, `/versions/{dsv}/diff?against={dsv}` (planned) | released versions newest first (`dsv, seq, vintage, status, row_count, published_at, releases[], current`), paged (`limit` 1–200, default 50); validation report and row-level diff planned |
+| | `GET /v2/datasets/{id}/quality` (planned) | expectations, cross-source checks, validation scores |
+| | `GET /v2/datasets/{id}/attribution?format=text\|html\|json` (**implemented**) | ready-made credit line: `<source credit> (<SPDX or licence id>)` per source, then the dataset, version, release and page; `text`/`html` are bare bodies with `Link: rel="describedby"`, `json` the envelope (also `Accept: text/plain\|text/html`); other formats 406 |
+| | `GET /v2/indicators?q=&dataset=&level=&class=&theme=&published=&cursor=&limit=` · `GET /v2/indicators/{id}` (**implemented**; `sdg=` planned) | list: paged (`limit` 1–500, default 100), id order, `class` = indicator class official\|third_party\|derived\|estimated; item `id, label, dataset, dataset_title, unit, unit_label, unit_mult, class, levels, dims, frequency, period_type, measure_type, aggregation, themes, published, dsv`. Detail: definition, unit, dims with their codes, aggregation rule, levels, dataset (limits, current version), `completed_by`, `same_dataset`, themes, `coverage` per level (first/last period, number of periods). `estimates_of` planned |
+| | `GET /v2/themes` (**implemented**) | EU DCAT themes with published dataset and indicator counts and registered datasets (a one-page collection) |
+| | `GET /v2/codelists/{id}` · `GET /v2/units-of-measure` · `GET /v2/sources/{id}` · `GET /v2/methods/{id}` · `GET /v2/recipes/{id}` (planned) | reference data |
+| | `GET /v2/catalog.jsonld` (planned) | DCAT-AP 3 |
 | **Data** | `GET /v2/indicators/{id}/series?geo=LK11,LK12&from=&to=&dims=sex:F&basis=&format=` | ≤ 25 geographies; `dims` accepts `key:code` pairs, omitted dimension = `_T` |
 | | `GET /v2/indicators/{id}/map?level=3&parent=LK1&period=latest&dims=` | columnar `{codes[], values[], lo[], hi[], basis[], status[], breaks[]}`; no geometry |
 | | `GET /v2/data?indicators=a,b&geo=&level=&parent=&from=&to=&dims=&cursor=&format=json\|csv\|sdmx-csv\|parquet` | general tabular slice, cursor-paged (≤ 10,000 rows per page); for larger pulls the response's `next` points at the bulk file |
@@ -105,9 +106,10 @@ Links that stay inside the API are relative whatever the base: `links` (`self`, 
 | **Features** | `GET /v2/features/{dataset}?bbox=&within={code}&kind=&q=&cursor=` · `/v2/features/{dataset}/{key}` | GeoJSON FeatureCollection in `data`; also via OGC |
 | | `GET /v2/nearest?lat=&lon=&dataset=&kind=&limit=` | KNN, ≤ 50 |
 | | `GET /v2/tiles` · `/v2/tiles/{tileset}.json` (TileJSON 3) · `/v2/tiles/{tileset}/{z}/{x}/{y}.mvt` | |
-| **Releases** | `GET /v2/releases` · `/v2/releases/{data_version}` · `/v2/releases/{data_version}/changelog` | manifest and changelog |
+| **Releases** | `GET /v2/releases` · `/v2/releases/{data_version}` · `/v2/releases/{data_version}/changelog` (**implemented**) | releases newest first, paged (`limit` 1–200, default 50; item `data_version, created_at, notes, previous_release, current, datasets`); one release: its dataset versions and `downloads` (`/dl/releases/{v}/manifest.json`, `CHANGELOG.md`); changelog: datasets `added` / `changed` (`from_dsv` → `to_dsv`, + row counts when recorded) / `removed` against the previous release, `unchanged` — `lanka_core::changelog`, shared with MCP `get_changelog`, on the same diff `lanka-export` writes to `CHANGELOG.md` (`lanka_core::releases::diff_releases`); internal-tier datasets are never named, here or in the release lists and `/v2/changes` |
+| | `GET /v2/changes?since=YYYY-MM-DD&cursor=&limit=` · `GET /v2/changes.atom?since=` (**implemented**) | datasets whose dsv changed in releases cut on/after `since`, newest first (`dataset, title, change, dsv, previous_dsv, data_version, published_at`), paged (`limit` 1–500, default 100, `total` null); the Atom 1.0 feed carries the latest 50 (`application/atom+xml`, not enveloped) |
 | **Ops** | `GET /v2/health` · `/v2/status` · `/v2/status/sources` · `/v2/status/datasets` · `/v2/status/runs` · `/v2/status/events` | [07 §4](07-operations.md#4-health-and-status-apis) |
-| **Meta** | `GET /v2/openapi.json` · `/v2/docs` · `/llms.txt` · `/v2/conformance` | |
+| **Meta** | `GET /v2` · `/v2/openapi.json` · `/v2/docs` · `/v2/llms.txt` (**implemented**) · `/v2/conformance` (planned) | `/v2`: index (contract and API version, release, links to every entry point, developers page, MCP); `/v2/docs`: HTML reference (Redoc 2.1.5 from jsDelivr, pinned with SRI; the response CSP allows only that script); `/v2/llms.txt`: Markdown guide generated from the OpenAPI document and the catalogue (§7); the site-level `/llms.txt` is the same document (nginx proxy) |
 
 *Naming note (2026-11-22):* `/v2/units` names **geographic units** (`geo.units`); the units-of-measure reference list planned under that path earlier is `GET /v2/units-of-measure`.
 
@@ -299,7 +301,9 @@ The web app is a separate track; the data layer provides what it needs:
 - `GET /v2/embed/spec?type=map|series|profile&…` returns a self-contained JSON spec (the pinned data URLs, labels, breaks, attribution) that the web track's `/embed/…` route renders. nginx sends `Content-Security-Policy: frame-ancestors *` for `/embed/` only.
 - oEmbed: `GET /v2/oembed?url=` for dataset, indicator and area URLs (type `rich`, iframe to `/embed/…`).
 - Every embed shows attribution and, when applicable, the estimate notice; both come from the spec, so an embed cannot drop them.
-- `/llms.txt` and `/v2/docs` describe the API for agents and people; dataset and indicator pages carry schema.org JSON-LD generated by the API (`Accept: application/ld+json`), so the SPA can inline it without re-deriving anything.
+- `/v2/llms.txt` (**implemented**; the site-level `/llms.txt` proxies to it) is the guide for AI agents, generated at request time from the live OpenAPI document and catalogue, never hand-written: base URL, how to work (no key; follow `links.next`; branch on the problem `code`; cite `meta.sources` and licences; ask for slices with `/v2/data` and `/v2/aggregate`; pin with `/v2/r/{v}`; poll `/v2/changes`), the envelope, the error-code table from `ProblemCode`, every endpoint with its parameters, and the published dataset ids. `text/markdown`, ETag-cached.
+- `/v2/docs` (**implemented**) renders `/v2/openapi.json` for people (Redoc, pinned version + SRI, a CSP allowing only that script).
+- Dataset and indicator pages carrying schema.org JSON-LD generated by the API (`Accept: application/ld+json`) are planned.
 - `sitemap.xml` data (datasets, indicators, areas ADM0–ADM3) is produced by `lanka-export` at each release as `/dl/releases/<v>/sitemap-data.json` for the web build.
 
 ## 8. `/v1` compatibility
