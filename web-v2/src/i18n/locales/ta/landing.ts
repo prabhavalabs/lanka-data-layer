@@ -48,17 +48,6 @@ const landing: Namespace<'landing'> = {
       nallur: 'யாழ்ப்பாணம் · கோபுரம்',
       trinco: 'ஆழ்கடல் துறைமுகம்',
     },
-    fact: {
-      dsPopulation: 'பி.செ. மக்கள்தொகை',
-      treeCover: 'மரப் போர்வை',
-      hospital: 'மருத்துவமனை',
-      annualRain: 'ஆண்டு மழை',
-      density: 'அடர்த்தி',
-      builtUp: 'கட்டடப் பரப்பு',
-      elevation: 'உயரம்',
-      station: 'புகையிரத நிலையம்',
-      harbourArea: 'துறைமுகப் பரப்பு',
-    },
   },
   port: {
     title: 'துறைமுகம் · {{role}}',

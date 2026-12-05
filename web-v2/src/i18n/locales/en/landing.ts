@@ -47,17 +47,6 @@ const landing = {
       nallur: 'Jaffna · gopuram',
       trinco: 'Deep-water harbour',
     },
-    fact: {
-      dsPopulation: 'DS population',
-      treeCover: 'Tree cover',
-      hospital: 'Hospital',
-      annualRain: 'Annual rain',
-      density: 'Density',
-      builtUp: 'Built-up',
-      elevation: 'Elevation',
-      station: 'Station',
-      harbourArea: 'Harbour area',
-    },
   },
   port: {
     title: 'Port · {{role}}',

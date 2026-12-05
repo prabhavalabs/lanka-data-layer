@@ -4,7 +4,7 @@
 import { geoCentroid, geoContains } from 'd3-geo'
 import { geo, type AdminFeature } from '@/lib/geo'
 import { quantileBreaks } from '@/lib/palettes'
-import type { Area, AreaProfile, ChildRow, Indicator, IndicatorMap, Landmark, Meta, Provenance, SearchHit, Stats, ThemeInfo } from '@/api/types'
+import type { Area, AreaProfile, ChildRow, Indicator, IndicatorMap, Meta, Provenance, SearchHit, Stats, ThemeInfo } from '@/api/types'
 import { DATASETS, datasetDetail } from './datasets'
 
 /* ---------- deterministic randomness ---------- */
@@ -367,18 +367,6 @@ export const THEMES: ThemeInfo[] = [
 ]
 
 export const STATS: Stats = { datasets: 27, areas: 14417, cells: 6_561_204, sources: 143, observations: 2_184_930, dataVersion: DATA_VERSION, lastRelease: '2026-11-18' }
-
-export const LANDMARKS: Landmark[] = [
-  { id: 'sigiriya', name: { en: 'Sigiriya', si: 'සීගිරිය', ta: 'சிகிரியா' }, kind: 'Rock fortress · 5th c.', lon: 80.7603, lat: 7.957, pcode: 'LK2207', district: 'Matale', facts: [{ label: 'DS population', value: '74,870' }, { label: 'Tree cover', value: '61.4%' }, { label: 'Hospital', value: '21 min' }] },
-  { id: 'sri-pada', name: { en: 'Sri Pada', si: 'ශ්‍රී පාදය', ta: 'சிவனொளிபாதமலை' }, kind: "Adam's Peak · 2,243 m", lon: 80.4994, lat: 6.8096, pcode: 'LK9115', district: 'Ratnapura', facts: [{ label: 'Annual rain', value: '4,870 mm' }, { label: 'Tree cover', value: '83.0%' }, { label: 'Density', value: '112 /km²' }] },
-  { id: 'lotus-tower', name: { en: 'Lotus Tower', si: 'නෙළුම් කුළුණ', ta: 'தாமரைக் கோபுரம்' }, kind: 'Colombo · 351.5 m', lon: 79.8583, lat: 6.9271, pcode: 'LK1103', district: 'Colombo', facts: [{ label: 'DS population', value: '312,640' }, { label: 'Density', value: '17,344 /km²' }, { label: 'Built-up', value: '93.2%' }] },
-  { id: 'ruwanwelisaya', name: { en: 'Ruwanwelisaya', si: 'රුවන්වැලිසෑය', ta: 'ருவன்வெலிசாய' }, kind: 'Stupa · Anuradhapura', lon: 80.3964, lat: 8.35, pcode: 'LK7127', district: 'Anuradhapura', facts: [{ label: 'DS population', value: '98,210' }, { label: 'Annual rain', value: '1,285 mm' }, { label: 'Hospital', value: '11 min' }] },
-  { id: 'temple-tooth', name: { en: 'Temple of the Tooth', si: 'ශ්‍රී දළදා මාළිගාව', ta: 'தலதா மாளிகை' }, kind: 'Kandy · World Heritage', lon: 80.6413, lat: 7.2936, pcode: 'LK2127', district: 'Kandy', facts: [{ label: 'DS population', value: '158,420' }, { label: 'Density', value: '2,640 /km²' }, { label: 'Elevation', value: '500 m' }] },
-  { id: 'galle-fort', name: { en: 'Galle Fort', si: 'ගාලු කොටුව', ta: 'காலி கோட்டை' }, kind: 'Lighthouse · 1939', lon: 80.217, lat: 6.0247, pcode: 'LK3127', district: 'Galle', facts: [{ label: 'DS population', value: '101,750' }, { label: 'Built-up', value: '38.9%' }, { label: 'Station', value: '4 min' }] },
-  { id: 'nine-arch', name: { en: 'Nine Arch Bridge', si: 'ආරුක්කු නවයේ පාලම', ta: 'ஒன்பது வளைவுப் பாலம்' }, kind: 'Ella · railway viaduct', lon: 81.0608, lat: 6.8768, pcode: 'LK8124', district: 'Badulla', facts: [{ label: 'DS population', value: '47,930' }, { label: 'Tree cover', value: '57.8%' }, { label: 'Elevation', value: '1,041 m' }] },
-  { id: 'nallur', name: { en: 'Nallur Kandaswamy Kovil', si: 'නල්ලූර් කන්දස්වාමි කෝවිල', ta: 'நல்லூர் கந்தசுவாமி கோவில்' }, kind: 'Jaffna · gopuram', lon: 80.0295, lat: 9.6745, pcode: 'LK4133', district: 'Jaffna', facts: [{ label: 'DS population', value: '68,340' }, { label: 'Density', value: '4,010 /km²' }, { label: 'Annual rain', value: '1,240 mm' }] },
-  { id: 'trinco', name: { en: 'Trincomalee Harbour', si: 'ත්‍රිකුණාමලය වරාය', ta: 'திருகோணமலை துறைமுகம்' }, kind: 'Deep-water harbour', lon: 81.2152, lat: 8.565, pcode: 'LK5324', district: 'Trincomalee', facts: [{ label: 'DS population', value: '108,420' }, { label: 'Harbour area', value: '1,630 ha' }, { label: 'Hospital', value: '8 min' }] },
-]
 
 export async function search(q: string): Promise<SearchHit[]> {
   const { list } = await loadAreas()

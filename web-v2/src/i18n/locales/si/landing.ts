@@ -48,17 +48,6 @@ const landing: Namespace<'landing'> = {
       nallur: 'යාපනය · ගෝපුරය',
       trinco: 'ගැඹුරු දිය වරාය',
     },
-    fact: {
-      dsPopulation: 'ප්‍රා.ලේ. ජනගහනය',
-      treeCover: 'වෘක්ෂ ආවරණය',
-      hospital: 'රෝහල',
-      annualRain: 'වාර්ෂික වැසි',
-      density: 'ඝනත්වය',
-      builtUp: 'ගොඩනැගිලි',
-      elevation: 'උන්නතාංශය',
-      station: 'දුම්රිය ස්ථානය',
-      harbourArea: 'වරාය ප්‍රදේශය',
-    },
   },
   port: {
     title: 'වරාය · {{role}}',
