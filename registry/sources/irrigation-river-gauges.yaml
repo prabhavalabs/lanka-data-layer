@@ -1,0 +1,29 @@
+id: irrigation-river-gauges
+publisher: Irrigation Department, Sri Lanka (Hydrology and Disaster Management Division)
+title: River gauging stations - latest water level and flood thresholds
+homepage: https://www.irrigation.gov.lk/
+access:
+  method: api
+  endpoint: https://services3.arcgis.com/J7ZFXmR8rSmQ3FGf/arcgis/rest/services/gauges_2_view/FeatureServer/0
+  auth: none
+licence:
+  id: lk-gov-unstated
+  status: permission_unclear
+  attribution: Irrigation Department, Sri Lanka
+cadence:
+  frequency: realtime
+geo:
+  levels:
+  - point
+  join: spatial
+themes:
+- ENVI
+datasets:
+- irrigation-river-water-levels
+priority: P1
+effort: S
+status: active
+verified_at: '2026-12-05'
+notes: The department's public ArcGIS FeatureServer (layer gauges_2_view, a view that keeps the last 7 days of readings). 40 gauging stations, a reading about every 15 minutes, with alert / minor / major flood levels. The ArcGIS item (owner irrigationgis) states no licence or access information (licenseInfo and accessInformation are null), so the registry's unstated-government-data convention applies.
+dc_refs:
+- irrigation-gauges

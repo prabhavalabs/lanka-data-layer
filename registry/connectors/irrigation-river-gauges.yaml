@@ -1,0 +1,40 @@
+# Irrigation Department river gauges, read straight from the department's public ArcGIS
+# FeatureServer (services3.arcgis.com/J7ZFXmR8rSmQ3FGf, service gauges_2_view, layer 0). The layer is a
+# 7-day view of readings (about 6,400 rows for 40 gauges); queryTopFeatures with
+# topFilter {groupByFields: gauge, topCount: 1, orderByFields: "CreationDate DESC"} returns the newest
+# reading of each gauge, so one small GeoJSON request carries the whole network. The coordinates are
+# WGS84 points. The admin unit of each gauge comes from point-in-polygon at staging.
+# Fields: gauge (station), basin, water_level (m), rain_fall (mm), alertpull / minorpull / majorpull
+# (alert, minor-flood and major-flood levels in m; null where not set), CreationDate (reading time,
+# epoch milliseconds UTC). Licence: not stated by the department (permission_unclear).
+source: irrigation-river-gauges
+driver: geo_file
+version: 1.0.0
+description: Irrigation Department river gauges, latest reading per gauge (ArcGIS FeatureServer queryTopFeatures).
+discover:
+  files:
+    - key: gauges
+      url: "https://services3.arcgis.com/J7ZFXmR8rSmQ3FGf/arcgis/rest/services/gauges_2_view/FeatureServer/0/queryTopFeatures?where=1%3D1&topFilter=%7B%22groupByFields%22%3A%22gauge%22%2C%22topCount%22%3A1%2C%22orderByFields%22%3A%22CreationDate%20DESC%22%7D&outFields=*&outSR=4326&returnGeometry=true&f=geojson"
+      file: gauges.geojson
+extract:
+  key: gauge
+standardise:
+  outputs:
+    - dataset: irrigation-river-water-levels
+      name_en: [gauge]
+      rules:
+        - match: { gauge: "*" }
+          geometry: point
+          kind: river_gauge
+          attrs:
+            river: basin
+            basin: basin
+            alert_level_m: alertpull
+            minor_flood_level_m: minorpull
+            major_flood_level_m: majorpull
+            water_level_m: water_level
+            rainfall_mm: rain_fall
+            observed_at_ms: CreationDate
+expect:
+  - { check: geometry, valid: true, within_bbox: true }
+  - { check: row_count, min: 30, max: 60 }

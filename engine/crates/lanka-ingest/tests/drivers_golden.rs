@@ -346,6 +346,66 @@ async fn pucsl_stacked_blocks_xlsx() {
     assert!(!r.failed());
 }
 
+/// Irrigation Department river gauges: the ArcGIS FeatureServer's
+/// `queryTopFeatures` GeoJSON (newest reading per gauge) through `geo_file`.
+/// The fixture is five real gauges of the live response; the connector's
+/// `row_count` expectation is sized for the 40-gauge network, so only the
+/// geometry check is asserted here.
+#[tokio::test]
+async fn irrigation_river_gauges_arcgis_geojson() {
+    let (reg, p) = registry();
+    let r = test("irrigation-river-gauges", &reg, &p)
+        .await
+        .expect("runs");
+    assert_eq!(r.driver, "geo_file");
+    let o = &r.outputs[0];
+    assert_eq!(
+        (o.dataset.as_str(), o.kind, o.rows),
+        ("irrigation-river-water-levels", "features", 5)
+    );
+    let kithulgala = o
+        .first
+        .iter()
+        .find(|f| f["name"] == "Kithulgala")
+        .expect("Kithulgala");
+    assert_eq!(kithulgala["key"], "gauges/Kithulgala");
+    assert_eq!(kithulgala["kind"], "river_gauge");
+    let a = &kithulgala["attrs"];
+    assert_eq!(a["river"], "Kelani Ganga");
+    assert_eq!(a["basin"], "Kelani Ganga");
+    assert_eq!(a["alert_level_m"], 3.0);
+    assert_eq!(a["minor_flood_level_m"], 4.0);
+    assert_eq!(a["major_flood_level_m"], 6.0);
+    assert_eq!(a["water_level_m"], 1.73);
+    assert_eq!(a["rainfall_mm"], 0.0);
+    assert_eq!(a["observed_at_ms"], 1_796_466_698_856_i64);
+    // Ampara has no thresholds upstream (null): the attributes are absent, not zero
+    let ampara = o
+        .first
+        .iter()
+        .find(|f| f["name"] == "Ampara")
+        .expect("Ampara");
+    assert!(
+        ampara["attrs"]
+            .get("alert_level_m")
+            .is_none_or(Value::is_null)
+    );
+    assert_eq!(ampara["attrs"]["basin"], "Gal Oya");
+    // a name with parentheses survives as key and name
+    assert!(
+        o.first
+            .iter()
+            .any(|f| f["name"] == "Kalawellawa (Millakanda)")
+    );
+    assert!(
+        !o.expectations
+            .iter()
+            .any(|c| c.is_error() && format!("{c:?}").contains("geometry")),
+        "{:?}",
+        o.expectations
+    );
+}
+
 #[test]
 fn every_connector_spec_builds_its_driver() {
     let (reg, _) = registry();
