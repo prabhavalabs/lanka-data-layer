@@ -44,6 +44,10 @@ export const API_REFERENCE: ApiReference = {
       "description": "This document"
     },
     {
+      "name": "releases",
+      "description": "Releases, their manifests and changelogs, and the change feed"
+    },
+    {
       "name": "features",
       "description": "Points, lines and polygons (OSM, agency GIS) and vector tiles"
     },
@@ -62,9 +66,187 @@ export const API_REFERENCE: ApiReference = {
     {
       "name": "places",
       "description": "Government linked to places: office holders, gazettes and issuing bodies of a province, district or division"
+    },
+    {
+      "name": "analysis",
+      "description": "Relate indicators and areas: the method catalogue, analyses (`ldl-analysis/1`) and their stored, immutable results"
     }
   ],
   "operations": [
+    {
+      "id": "pmtiles_file",
+      "method": "GET",
+      "path": "/dl/tiles/{tileset}/{file}",
+      "tag": "features",
+      "summary": "PMTiles file",
+      "collection": false,
+      "params": [
+        {
+          "name": "tileset",
+          "in": "path",
+          "required": true,
+          "description": "Tileset id"
+        },
+        {
+          "name": "file",
+          "in": "path",
+          "required": true,
+          "description": "`<sha16>.pmtiles`: the 16 hex digits of the build's content hash"
+        }
+      ]
+    },
+    {
+      "id": "api_index",
+      "method": "GET",
+      "path": "/v2",
+      "tag": "meta",
+      "summary": "API index",
+      "collection": false,
+      "params": []
+    },
+    {
+      "id": "analysis_create",
+      "method": "POST",
+      "path": "/v2/analyses",
+      "tag": "analysis",
+      "summary": "Run an analysis",
+      "collection": false,
+      "params": []
+    },
+    {
+      "id": "analysis_plan",
+      "method": "POST",
+      "path": "/v2/analyses/plan",
+      "tag": "analysis",
+      "summary": "Plan an analysis",
+      "collection": false,
+      "params": []
+    },
+    {
+      "id": "analysis_result",
+      "method": "GET",
+      "path": "/v2/analyses/{id}",
+      "tag": "analysis",
+      "summary": "An analysis result",
+      "collection": false,
+      "params": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Analysis id: `an_` + 16 hex digits"
+        }
+      ]
+    },
+    {
+      "id": "analysis_bundle",
+      "method": "GET",
+      "path": "/v2/analyses/{id}/bundle",
+      "tag": "analysis",
+      "summary": "An analysis bundle",
+      "collection": false,
+      "params": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Analysis id"
+        }
+      ]
+    },
+    {
+      "id": "analysis_output",
+      "method": "GET",
+      "path": "/v2/analyses/{id}/outputs/{output}",
+      "tag": "analysis",
+      "summary": "An analysis output",
+      "collection": false,
+      "params": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Analysis id"
+        },
+        {
+          "name": "output",
+          "in": "path",
+          "required": true,
+          "description": "Output id (`outputs[].id` of the result)"
+        },
+        {
+          "name": "format",
+          "in": "query",
+          "required": false,
+          "description": "`json` (every output, enveloped) | `csv` | `arrow` (frame outputs only)"
+        }
+      ]
+    },
+    {
+      "id": "analysis_methods",
+      "method": "GET",
+      "path": "/v2/analysis/methods",
+      "tag": "analysis",
+      "summary": "Analysis methods",
+      "collection": false,
+      "params": []
+    },
+    {
+      "id": "analysis_method",
+      "method": "GET",
+      "path": "/v2/analysis/methods/{id}",
+      "tag": "analysis",
+      "summary": "One analysis method",
+      "collection": false,
+      "params": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Method id"
+        }
+      ]
+    },
+    {
+      "id": "areas",
+      "method": "GET",
+      "path": "/v2/areas",
+      "tag": "areas",
+      "summary": "Geographic areas",
+      "collection": true,
+      "params": [
+        {
+          "name": "level",
+          "in": "query",
+          "required": false,
+          "description": "Admin level, 0 (country) … 4 (GN division)"
+        },
+        {
+          "name": "parent",
+          "in": "query",
+          "required": false,
+          "description": "Any ancestor p-code: only units below it (`LK1`, `LK1103`)"
+        },
+        {
+          "name": "q",
+          "in": "query",
+          "required": false,
+          "description": "Case-insensitive substring of a unit's name (English, Sinhala or Tamil) or code"
+        },
+        {
+          "name": "cursor",
+          "in": "query",
+          "required": false,
+          "description": "Opaque cursor from `links.next` of the previous page; only valid with the same filters (else 400 `invalid_cursor`)"
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "required": false,
+          "description": "Page size, 1–20000 (default 2000): every GN division fits in one page at the maximum"
+        }
+      ]
+    },
     {
       "id": "area",
       "method": "GET",
@@ -82,56 +264,188 @@ export const API_REFERENCE: ApiReference = {
       ]
     },
     {
+      "id": "area_geometry",
+      "method": "GET",
+      "path": "/v2/areas/{pcode}/geometry",
+      "tag": "areas",
+      "summary": "Area boundary",
+      "collection": false,
+      "params": [
+        {
+          "name": "pcode",
+          "in": "path",
+          "required": true,
+          "description": "p-code of any level"
+        },
+        {
+          "name": "simplify",
+          "in": "query",
+          "required": false,
+          "description": "`full` (default) | `display` (stored, 0.0005° ≈ 55 m) | `coarse` (0.005°) | a tolerance in degrees, `0 < t ≤ 0.1` (`ST_SimplifyPreserveTopology`)"
+        },
+        {
+          "name": "format",
+          "in": "query",
+          "required": false,
+          "description": "`json` (default): the envelope with the Feature in `data`; `geojson`: the bare Feature as `application/geo+json` (also `Accept: application/geo+json`)"
+        }
+      ]
+    },
+    {
       "id": "catalog",
       "method": "GET",
       "path": "/v2/catalog",
       "tag": "catalog",
-      "summary": "Search the catalogue",
-      "collection": false,
+      "summary": "List datasets (deprecated alias)",
+      "collection": true,
       "params": [
         {
           "name": "q",
           "in": "query",
           "required": false,
-          "description": "Free-text filter over titles, descriptions and indicator labels"
+          "description": "Words that must all appear in the title, the description, or an indicator id or label (case-insensitive)"
         },
         {
           "name": "theme",
           "in": "query",
           "required": false,
-          "description": "EU DCAT theme code (ECON, SOCI, REGI …)"
+          "description": "EU DCAT theme code of the dataset's sources: AGRI, ECON, EDUC, ENER, ENVI, GOVE, HEAL, INTR, JUST, REGI, SOCI, TECH, TRAN (see `/v2/themes`)"
+        },
+        {
+          "name": "level",
+          "in": "query",
+          "required": false,
+          "description": "Only datasets with an indicator published at this admin level: 0 (national) … 4, or `adm2`"
+        },
+        {
+          "name": "class",
+          "in": "query",
+          "required": false,
+          "description": "Publication class: A | B | C"
+        },
+        {
+          "name": "licence_status",
+          "in": "query",
+          "required": false,
+          "description": "Only datasets with a source under a licence of this status: open | attribution | permission_unclear | restricted"
+        },
+        {
+          "name": "kind",
+          "in": "query",
+          "required": false,
+          "description": "indicators | features | boundaries | grid | crosswalk | codelist"
+        },
+        {
+          "name": "published",
+          "in": "query",
+          "required": false,
+          "description": "`true` (default): datasets in the current release; `false`: registered but not released; `all`: the whole registry"
+        },
+        {
+          "name": "updated_since",
+          "in": "query",
+          "required": false,
+          "description": "YYYY-MM-DD: only datasets whose current version was published on or after this day (UTC)"
+        },
+        {
+          "name": "sort",
+          "in": "query",
+          "required": false,
+          "description": "Comma-separated keys `id`, `title`, `updated_at`; a leading `-` sorts descending"
+        },
+        {
+          "name": "fields",
+          "in": "query",
+          "required": false,
+          "description": "Comma-separated members to return (`id` is always kept): id, title, description, kind, publication_class, themes, levels, licences, licence_statuses, indicator_count, published, dsv, vintage, updated_at, time_from, time_to"
+        },
+        {
+          "name": "cursor",
+          "in": "query",
+          "required": false,
+          "description": "Opaque cursor from `links.next` of the previous page; only valid with the same filters (else 400 `invalid_cursor`)"
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "required": false,
+          "description": "Page size, 1–500"
         }
       ]
     },
     {
-      "id": "diff",
+      "id": "list_changes",
+      "method": "GET",
+      "path": "/v2/changes",
+      "tag": "releases",
+      "summary": "Dataset changes",
+      "collection": true,
+      "params": [
+        {
+          "name": "since",
+          "in": "query",
+          "required": false,
+          "description": "YYYY-MM-DD: only releases cut on or after this day (UTC)"
+        },
+        {
+          "name": "cursor",
+          "in": "query",
+          "required": false,
+          "description": "Opaque cursor from `links.next` of the previous page; only valid with the same filters (else 400 `invalid_cursor`)"
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "required": false,
+          "description": "Page size, 1–500"
+        }
+      ]
+    },
+    {
+      "id": "changes_atom",
+      "method": "GET",
+      "path": "/v2/changes.atom",
+      "tag": "releases",
+      "summary": "Dataset changes (Atom)",
+      "collection": false,
+      "params": [
+        {
+          "name": "since",
+          "in": "query",
+          "required": false,
+          "description": "YYYY-MM-DD: only releases cut on or after this day (UTC)"
+        }
+      ]
+    },
+    {
+      "id": "civic_diff",
       "method": "GET",
       "path": "/v2/civic/diff",
       "tag": "civic",
-      "summary": "What changed between the schedules in force on two dates",
+      "summary": "Changes between two dates",
       "collection": false,
       "params": [
         {
           "name": "from",
           "in": "query",
           "required": false,
-          "description": "`YYYY-MM-DD`"
+          "description": "The earlier date, `YYYY-MM-DD`"
         },
         {
           "name": "to",
           "in": "query",
           "required": false,
-          "description": "`YYYY-MM-DD`; default today"
+          "description": "The later date, `YYYY-MM-DD` (default today)"
         }
       ]
     },
     {
-      "id": "entities",
+      "id": "civic_entities",
       "method": "GET",
       "path": "/v2/civic/entities",
       "tag": "civic",
-      "summary": "Institutions by name, those in a ministry now first",
-      "collection": false,
+      "summary": "Institutions",
+      "collection": true,
       "params": [
         {
           "name": "q",
@@ -140,36 +454,42 @@ export const API_REFERENCE: ApiReference = {
           "description": "Case-insensitive substring of the name, an alias or the key"
         },
         {
+          "name": "cursor",
+          "in": "query",
+          "required": false,
+          "description": "Opaque cursor from `links.next` of the previous page; only valid with the same filters (else 400 `invalid_cursor`)"
+        },
+        {
           "name": "limit",
           "in": "query",
           "required": false,
-          "description": "1–500 (default 50)"
+          "description": "Page size, 1–500 (default 50)"
         }
       ]
     },
     {
-      "id": "entity",
+      "id": "civic_entity",
       "method": "GET",
       "path": "/v2/civic/entities/{key}",
       "tag": "civic",
-      "summary": "One institution and the ministries it sat under, oldest first",
+      "summary": "One institution",
       "collection": false,
       "params": [
         {
           "name": "key",
           "in": "path",
           "required": true,
-          "description": "entity key, e.g"
+          "description": "Entity key"
         }
       ]
     },
     {
-      "id": "eras",
+      "id": "civic_eras",
       "method": "GET",
       "path": "/v2/civic/eras",
       "tag": "civic",
-      "summary": "The spine of the Government page: one era per interval in which the president, the prime minister and the Article 44 structure are all constant",
-      "collection": false,
+      "summary": "Eras",
+      "collection": true,
       "params": [
         {
           "name": "from",
@@ -182,40 +502,65 @@ export const API_REFERENCE: ApiReference = {
           "in": "query",
           "required": false,
           "description": "`YYYY-MM-DD`: eras that start on or before this date"
+        },
+        {
+          "name": "cursor",
+          "in": "query",
+          "required": false,
+          "description": "Opaque cursor from `links.next` of the previous page; only valid with the same filters (else 400 `invalid_cursor`)"
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "required": false,
+          "description": "Page size, 1–1000 (default 500)"
         }
       ]
     },
     {
-      "id": "instruments",
+      "id": "civic_instruments",
       "method": "GET",
       "path": "/v2/civic/instruments",
       "tag": "civic",
-      "summary": "Every instrument, newest first, with its status",
-      "collection": false,
-      "params": []
+      "summary": "Instruments",
+      "collection": true,
+      "params": [
+        {
+          "name": "cursor",
+          "in": "query",
+          "required": false,
+          "description": "Opaque cursor from `links.next` of the previous page; only valid with the same filters (else 400 `invalid_cursor`)"
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "required": false,
+          "description": "Page size, 1–1000 (default 500)"
+        }
+      ]
     },
     {
-      "id": "amendment_changes",
+      "id": "civic_amendment_changes",
       "method": "GET",
       "path": "/v2/civic/instruments/{doc_id}/changes",
       "tag": "civic",
-      "summary": "What an amending gazette changes, change by change: the clause as printed, the change read from it, and whether it applied",
+      "summary": "An amendment's changes",
       "collection": false,
       "params": [
         {
           "name": "doc_id",
           "in": "path",
           "required": true,
-          "description": "an amendment's document id, e.g"
+          "description": "An amendment's document id"
         }
       ]
     },
     {
-      "id": "lineage",
+      "id": "civic_lineage",
       "method": "GET",
       "path": "/v2/civic/lineage",
       "tag": "civic",
-      "summary": "How the ministries of the full lists (baseline gazettes) flow from one list to the next: one column per list, oldest first, and a link for every ministry pair between consecutive columns",
+      "summary": "Lineage of the ministries",
       "collection": false,
       "params": [
         {
@@ -233,28 +578,28 @@ export const API_REFERENCE: ApiReference = {
       ]
     },
     {
-      "id": "offices",
+      "id": "civic_offices",
       "method": "GET",
       "path": "/v2/civic/offices",
       "tag": "civic",
-      "summary": "Everyone in ministerial office on a date",
+      "summary": "Who is in office",
       "collection": false,
       "params": [
         {
           "name": "at",
           "in": "query",
           "required": false,
-          "description": "`YYYY-MM-DD`; default today"
+          "description": "The date, `YYYY-MM-DD` (default today)"
         }
       ]
     },
     {
-      "id": "offices_counts",
+      "id": "civic_office_counts",
       "method": "GET",
       "path": "/v2/civic/offices/counts",
       "tag": "civic",
-      "summary": "How many people hold each kind of ministerial office, as a step series: one point on each date a number changes",
-      "collection": false,
+      "summary": "Office counts over time",
+      "collection": true,
       "params": [
         {
           "name": "from",
@@ -266,111 +611,149 @@ export const API_REFERENCE: ApiReference = {
           "name": "to",
           "in": "query",
           "required": false,
-          "description": "`YYYY-MM-DD`"
+          "description": "`YYYY-MM-DD`: the last date of the series"
+        },
+        {
+          "name": "cursor",
+          "in": "query",
+          "required": false,
+          "description": "Opaque cursor from `links.next` of the previous page; only valid with the same filters (else 400 `invalid_cursor`)"
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "required": false,
+          "description": "Page size, 1–5000 (default 2000)"
         }
       ]
     },
     {
-      "id": "person",
+      "id": "civic_person",
       "method": "GET",
       "path": "/v2/civic/persons/{key}",
       "tag": "civic",
-      "summary": "One person: the portrait, aliases and every tenure with its evidence",
+      "summary": "One person",
       "collection": false,
       "params": [
         {
           "name": "key",
           "in": "path",
           "required": true,
-          "description": "person key, e.g"
+          "description": "Person key"
         }
       ]
     },
     {
-      "id": "portrait",
+      "id": "civic_portrait",
       "method": "GET",
       "path": "/v2/civic/persons/{key}/portrait/{size}.webp",
       "tag": "civic",
-      "summary": "A person's portrait as a square WebP of 96 or 256 px",
+      "summary": "A person's portrait",
       "collection": false,
       "params": [
         {
           "name": "key",
           "in": "path",
           "required": true,
-          "description": "person key"
+          "description": "Person key"
         },
         {
           "name": "size",
           "in": "path",
           "required": true,
-          "description": "`96` or `256`, as `96.webp`"
+          "description": "`96` or `256` (the path segment is `96.webp`)"
         }
       ]
     },
     {
-      "id": "portfolio_families",
+      "id": "civic_portfolio_families",
       "method": "GET",
       "path": "/v2/civic/portfolio-families",
       "tag": "civic",
-      "summary": "The ministries that are one over time: renamed, never split or merged",
-      "collection": false,
-      "params": []
+      "summary": "Ministry families",
+      "collection": true,
+      "params": [
+        {
+          "name": "cursor",
+          "in": "query",
+          "required": false,
+          "description": "Opaque cursor from `links.next` of the previous page; only valid with the same filters (else 400 `invalid_cursor`)"
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "required": false,
+          "description": "Page size, 1–1000 (default 500)"
+        }
+      ]
     },
     {
       "id": "family_places",
       "method": "GET",
       "path": "/v2/civic/portfolio-families/{family_key}/places",
       "tag": "places",
-      "summary": "The reverse of the route above: the provinces and districts the gazettes of one ministry name (a ministry over its renames, `family_key` of `/v2/civic/portfolio-families`), with counts",
+      "summary": "Places a ministry's gazettes name",
       "collection": false,
       "params": [
         {
           "name": "family_key",
           "in": "path",
           "required": true,
-          "description": "ministry family, e.g"
+          "description": "A ministry family key"
         }
       ]
     },
     {
-      "id": "presidents",
+      "id": "civic_presidents",
       "method": "GET",
       "path": "/v2/civic/presidents",
       "tag": "civic",
-      "summary": "The presidents since 1978, oldest first: term, how it began and ended, the gazette that prints it (or `verified: false` for the hand-reviewed seed), and a portrait with its artist and licence (or `null`: show the initials)",
-      "collection": false,
-      "params": []
+      "summary": "Presidents",
+      "collection": true,
+      "params": [
+        {
+          "name": "cursor",
+          "in": "query",
+          "required": false,
+          "description": "Opaque cursor from `links.next` of the previous page; only valid with the same filters (else 400 `invalid_cursor`)"
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "required": false,
+          "description": "Page size, 1–1000 (default 500)"
+        }
+      ]
     },
     {
-      "id": "structure",
+      "id": "civic_structure",
       "method": "GET",
       "path": "/v2/civic/structure",
       "tag": "civic",
-      "summary": "The ministries in force on a date: functions, institutions and laws, with the amendments since",
+      "summary": "Structure on a date",
       "collection": false,
       "params": [
         {
           "name": "at",
           "in": "query",
           "required": false,
-          "description": "`YYYY-MM-DD`; default today"
+          "description": "The date, `YYYY-MM-DD` (default today)"
         }
       ]
     },
     {
-      "id": "tenures",
+      "id": "civic_tenures",
       "method": "GET",
       "path": "/v2/civic/tenures",
       "tag": "civic",
-      "summary": "The tenures of one office, one person, or one ministry family",
-      "collection": false,
+      "summary": "Tenures",
+      "collection": true,
       "params": [
         {
           "name": "office",
           "in": "query",
           "required": false,
-          "description": "An office key, e.g"
+          "description": "An office key"
         },
         {
           "name": "person",
@@ -383,6 +766,100 @@ export const API_REFERENCE: ApiReference = {
           "in": "query",
           "required": false,
           "description": "A ministry family key (`/v2/civic/portfolio-families`): who was minister of this subject over its renames"
+        },
+        {
+          "name": "cursor",
+          "in": "query",
+          "required": false,
+          "description": "Opaque cursor from `links.next` of the previous page; only valid with the same filters (else 400 `invalid_cursor`)"
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "required": false,
+          "description": "Page size of the `office` / `person` list, 1–1000 (default 500)"
+        }
+      ]
+    },
+    {
+      "id": "list_datasets",
+      "method": "GET",
+      "path": "/v2/datasets",
+      "tag": "catalog",
+      "summary": "List datasets",
+      "collection": true,
+      "params": [
+        {
+          "name": "q",
+          "in": "query",
+          "required": false,
+          "description": "Words that must all appear in the title, the description, or an indicator id or label (case-insensitive)"
+        },
+        {
+          "name": "theme",
+          "in": "query",
+          "required": false,
+          "description": "EU DCAT theme code of the dataset's sources: AGRI, ECON, EDUC, ENER, ENVI, GOVE, HEAL, INTR, JUST, REGI, SOCI, TECH, TRAN (see `/v2/themes`)"
+        },
+        {
+          "name": "level",
+          "in": "query",
+          "required": false,
+          "description": "Only datasets with an indicator published at this admin level: 0 (national) … 4, or `adm2`"
+        },
+        {
+          "name": "class",
+          "in": "query",
+          "required": false,
+          "description": "Publication class: A | B | C"
+        },
+        {
+          "name": "licence_status",
+          "in": "query",
+          "required": false,
+          "description": "Only datasets with a source under a licence of this status: open | attribution | permission_unclear | restricted"
+        },
+        {
+          "name": "kind",
+          "in": "query",
+          "required": false,
+          "description": "indicators | features | boundaries | grid | crosswalk | codelist"
+        },
+        {
+          "name": "published",
+          "in": "query",
+          "required": false,
+          "description": "`true` (default): datasets in the current release; `false`: registered but not released; `all`: the whole registry"
+        },
+        {
+          "name": "updated_since",
+          "in": "query",
+          "required": false,
+          "description": "YYYY-MM-DD: only datasets whose current version was published on or after this day (UTC)"
+        },
+        {
+          "name": "sort",
+          "in": "query",
+          "required": false,
+          "description": "Comma-separated keys `id`, `title`, `updated_at`; a leading `-` sorts descending"
+        },
+        {
+          "name": "fields",
+          "in": "query",
+          "required": false,
+          "description": "Comma-separated members to return (`id` is always kept): id, title, description, kind, publication_class, themes, levels, licences, licence_statuses, indicator_count, published, dsv, vintage, updated_at, time_from, time_to"
+        },
+        {
+          "name": "cursor",
+          "in": "query",
+          "required": false,
+          "description": "Opaque cursor from `links.next` of the previous page; only valid with the same filters (else 400 `invalid_cursor`)"
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "required": false,
+          "description": "Page size, 1–500"
         }
       ]
     },
@@ -403,80 +880,40 @@ export const API_REFERENCE: ApiReference = {
       ]
     },
     {
-      "id": "document",
+      "id": "dataset_attribution",
       "method": "GET",
-      "path": "/v2/documents/{doc_id}",
-      "tag": "documents",
-      "summary": "An archived gazette: its title, files (status, pages, size, hash) and the publisher's URL",
+      "path": "/v2/datasets/{id}/attribution",
+      "tag": "catalog",
+      "summary": "Dataset attribution",
       "collection": false,
       "params": [
         {
-          "name": "doc_id",
+          "name": "id",
           "in": "path",
           "required": true,
-          "description": "document id, e.g"
-        }
-      ]
-    },
-    {
-      "id": "document_pdf",
-      "method": "GET",
-      "path": "/v2/documents/{doc_id}/{lang}.pdf",
-      "tag": "documents",
-      "summary": "The archived PDF of one language: streamed from the blob store while the store has it, otherwise a `302` to the file's stable GitHub URL, where the public PDFs live (13 §1.4)",
-      "collection": false,
-      "params": [
-        {
-          "name": "doc_id",
-          "in": "path",
-          "required": true,
-          "description": "document id, e.g"
+          "description": "Dataset id"
         },
         {
-          "name": "lang",
-          "in": "path",
-          "required": true,
-          "description": "`en`, `si` or `ta`"
+          "name": "format",
+          "in": "query",
+          "required": false,
+          "description": "`json` (default, the envelope), `text` (`text/plain`) or `html` (`text/html` fragment)"
         }
       ]
     },
     {
-      "id": "features_list",
+      "id": "dataset_versions",
       "method": "GET",
-      "path": "/v2/features/{dataset}",
-      "tag": "features",
-      "summary": "Features of a dataset in the current release, as GeoJSON",
+      "path": "/v2/datasets/{id}/versions",
+      "tag": "catalog",
+      "summary": "Dataset versions",
       "collection": true,
       "params": [
         {
-          "name": "dataset",
+          "name": "id",
           "in": "path",
           "required": true,
-          "description": "Features dataset, e.g"
-        },
-        {
-          "name": "bbox",
-          "in": "query",
-          "required": false,
-          "description": "`west,south,east,north` (WGS84)"
-        },
-        {
-          "name": "within",
-          "in": "query",
-          "required": false,
-          "description": "Admin unit code: features in it or below it"
-        },
-        {
-          "name": "kind",
-          "in": "query",
-          "required": false,
-          "description": "Comma-separated kinds, e.g"
-        },
-        {
-          "name": "q",
-          "in": "query",
-          "required": false,
-          "description": "Name contains (case-insensitive)"
+          "description": "Dataset id"
         },
         {
           "name": "cursor",
@@ -488,81 +925,180 @@ export const API_REFERENCE: ApiReference = {
           "name": "limit",
           "in": "query",
           "required": false,
-          "description": "1–2000 (default 500)"
-        },
-        {
-          "name": "format",
-          "in": "query",
-          "required": false,
-          "description": "`json` (default, enveloped) | `geojson` (bare FeatureCollection)"
+          "description": "Page size, 1–200"
         }
       ]
     },
     {
-      "id": "points",
+      "id": "api_docs",
       "method": "GET",
-      "path": "/v2/features/{dataset}/points",
-      "tag": "features",
-      "summary": "Every feature of a dataset as columnar points (Arrow IPC or JSON)",
+      "path": "/v2/docs",
+      "tag": "meta",
+      "summary": "API reference (HTML)",
       "collection": false,
+      "params": []
+    },
+    {
+      "id": "document",
+      "method": "GET",
+      "path": "/v2/documents/{doc_id}",
+      "tag": "documents",
+      "summary": "An archived gazette",
+      "collection": false,
+      "params": [
+        {
+          "name": "doc_id",
+          "in": "path",
+          "required": true,
+          "description": "Document id"
+        }
+      ]
+    },
+    {
+      "id": "document_pdf",
+      "method": "GET",
+      "path": "/v2/documents/{doc_id}/{lang}.pdf",
+      "tag": "documents",
+      "summary": "An archived PDF",
+      "collection": false,
+      "params": [
+        {
+          "name": "doc_id",
+          "in": "path",
+          "required": true,
+          "description": "Document id"
+        },
+        {
+          "name": "lang",
+          "in": "path",
+          "required": true,
+          "description": "`en`, `si` or `ta` (the path segment is `en.pdf`)"
+        }
+      ]
+    },
+    {
+      "id": "features",
+      "method": "GET",
+      "path": "/v2/features/{dataset}",
+      "tag": "features",
+      "summary": "Features of a dataset",
+      "collection": true,
       "params": [
         {
           "name": "dataset",
           "in": "path",
           "required": true,
-          "description": "Features dataset"
-        },
-        {
-          "name": "fields",
-          "in": "query",
-          "required": false,
-          "description": "Comma-separated declared fields (plus `kind`, `name`)"
-        },
-        {
-          "name": "kind",
-          "in": "query",
-          "required": false,
-          "description": "Comma-separated kinds"
-        },
-        {
-          "name": "within",
-          "in": "query",
-          "required": false,
-          "description": "Admin unit code: features in it or below it"
+          "description": "A features dataset id (kind `features` in `/v2/catalog`)"
         },
         {
           "name": "bbox",
           "in": "query",
           "required": false,
-          "description": "`west,south,east,north`"
+          "description": "Bounding box `west,south,east,north` (WGS84 decimal degrees): features whose geometry intersects it"
+        },
+        {
+          "name": "within",
+          "in": "query",
+          "required": false,
+          "description": "Admin p-code: features whose unit is it or lies below it (404 `unknown_area` for no such unit)"
+        },
+        {
+          "name": "kind",
+          "in": "query",
+          "required": false,
+          "description": "Comma-separated feature kinds"
+        },
+        {
+          "name": "q",
+          "in": "query",
+          "required": false,
+          "description": "Case-insensitive substring of the English name"
+        },
+        {
+          "name": "cursor",
+          "in": "query",
+          "required": false,
+          "description": "Opaque cursor from `links.next` of the previous page; only valid with the same filters (else 400 `invalid_cursor`)"
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "required": false,
+          "description": "Page size, 1–2000 (default 500)"
         },
         {
           "name": "format",
           "in": "query",
           "required": false,
-          "description": "`arrow` (default) | `json` (≤ 2,000 rows)"
+          "description": "`json` (default): the envelope with a GeoJSON FeatureCollection in `data`; `geojson`: the bare FeatureCollection as `application/geo+json` (paging in the `Link` header); `csv`: one row per feature with its properties (the dataset's fields after the core ones) and `lon`, `lat` of its representative point (the point itself for points, an on-geometry point for lines and polygons; the full geometry is in `geojson`)"
         }
       ]
     },
     {
-      "id": "feature_one",
+      "id": "feature_points",
       "method": "GET",
-      "path": "/v2/features/{dataset}/{key}",
+      "path": "/v2/features/{dataset}/points",
       "tag": "features",
-      "summary": "One feature by its upstream key (e.g",
+      "summary": "Columnar points",
       "collection": false,
       "params": [
         {
           "name": "dataset",
           "in": "path",
           "required": true,
-          "description": "Features dataset"
+          "description": "A features dataset id"
+        },
+        {
+          "name": "fields",
+          "in": "query",
+          "required": false,
+          "description": "Comma-separated fields to add as columns: the dataset's declared fields, plus `kind` and `name`"
+        },
+        {
+          "name": "kind",
+          "in": "query",
+          "required": false,
+          "description": "Comma-separated feature kinds"
+        },
+        {
+          "name": "within",
+          "in": "query",
+          "required": false,
+          "description": "Admin p-code: features whose unit is it or lies below it (404 `unknown_area` for no such unit)"
+        },
+        {
+          "name": "bbox",
+          "in": "query",
+          "required": false,
+          "description": "Bounding box `west,south,east,north` (WGS84): representative points inside it"
+        },
+        {
+          "name": "format",
+          "in": "query",
+          "required": false,
+          "description": "`arrow` (default, Arrow IPC stream, ≤ 250,000 rows) | `json` (enveloped columns, ≤ 2,000 rows)"
+        }
+      ]
+    },
+    {
+      "id": "feature",
+      "method": "GET",
+      "path": "/v2/features/{dataset}/{key}",
+      "tag": "features",
+      "summary": "One feature",
+      "collection": false,
+      "params": [
+        {
+          "name": "dataset",
+          "in": "path",
+          "required": true,
+          "description": "A features dataset id"
         },
         {
           "name": "key",
           "in": "path",
           "required": true,
-          "description": "Upstream key, e.g"
+          "description": "Upstream key; may contain `/` (`node/123`, `way/456`)"
         }
       ]
     },
@@ -637,7 +1173,7 @@ export const API_REFERENCE: ApiReference = {
       ]
     },
     {
-      "id": "search",
+      "id": "gazettes",
       "method": "GET",
       "path": "/v2/gazettes",
       "tag": "gazettes",
@@ -699,12 +1235,6 @@ export const API_REFERENCE: ApiReference = {
           "description": "`new`, `old` or `best` (default `best` with `q`, else `new`)"
         },
         {
-          "name": "page",
-          "in": "query",
-          "required": false,
-          "description": "Page number, from 1 (default 1), of pages of `limit` results"
-        },
-        {
           "name": "cursor",
           "in": "query",
           "required": false,
@@ -714,23 +1244,23 @@ export const API_REFERENCE: ApiReference = {
           "name": "limit",
           "in": "query",
           "required": false,
-          "description": "1 to 50 (default 20)"
+          "description": "Page size, 1 to 50 (default 20)"
         }
       ]
     },
     {
-      "id": "feed",
+      "id": "gazettes_feed",
       "method": "GET",
       "path": "/v2/gazettes/feed.atom",
       "tag": "gazettes",
-      "summary": "The latest 50 gazettes matching the filters of `/v2/gazettes`, as an Atom 1.0 feed (`?format=rss`: RSS 2.0), newest first",
+      "summary": "Gazette feed",
       "collection": false,
       "params": [
         {
           "name": "q",
           "in": "query",
           "required": false,
-          "description": "As for `/v2/gazettes`"
+          "description": "Words to find, as for `/v2/gazettes`"
         },
         {
           "name": "type",
@@ -741,47 +1271,53 @@ export const API_REFERENCE: ApiReference = {
         {
           "name": "no",
           "in": "query",
-          "required": false
+          "required": false,
+          "description": "A gazette number or a part of one, as for `/v2/gazettes`"
         },
         {
           "name": "from",
           "in": "query",
-          "required": false
+          "required": false,
+          "description": "Issued on or after this date (YYYY-MM-DD)"
         },
         {
           "name": "to",
           "in": "query",
-          "required": false
+          "required": false,
+          "description": "Issued on or before this date (YYYY-MM-DD)"
         },
         {
           "name": "kind",
           "in": "query",
-          "required": false
+          "required": false,
+          "description": "Comma list of kinds, as for `/v2/gazettes`"
         },
         {
           "name": "place",
           "in": "query",
-          "required": false
+          "required": false,
+          "description": "A p-code or a place name, as for `/v2/gazettes`"
         },
         {
           "name": "in",
           "in": "query",
-          "required": false
+          "required": false,
+          "description": "Language of the text to search: `en`, `si` or `ta`"
         },
         {
           "name": "format",
           "in": "query",
           "required": false,
-          "description": "`atom` (default) or `rss`"
+          "description": "`atom` (default) or `rss`; anything else is 406 `not_acceptable`"
         }
       ]
     },
     {
-      "id": "gazette_meta",
+      "id": "gazettes_meta",
       "method": "GET",
       "path": "/v2/gazettes/meta",
       "tag": "gazettes",
-      "summary": "What the archive holds: gazettes by kind (and which kinds are title only), the newest gazette, and for each language how many PDFs have searchable text",
+      "summary": "What the archive holds",
       "collection": false,
       "params": [
         {
@@ -793,11 +1329,11 @@ export const API_REFERENCE: ApiReference = {
       ]
     },
     {
-      "id": "gazette_one",
+      "id": "gazette",
       "method": "GET",
       "path": "/v2/gazettes/{doc_id}",
       "tag": "gazettes",
-      "summary": "One document by id (`gze-2412-08`, `gzw-2026-11-27-s1`, `act-2026-28`, `bill-2026-092`) or, for an extraordinary gazette, by number (`2412/08`, `2412-08`; a slash must be sent as `%2F`)",
+      "summary": "One gazette",
       "collection": false,
       "params": [
         {
@@ -809,57 +1345,86 @@ export const API_REFERENCE: ApiReference = {
       ]
     },
     {
-      "id": "list",
+      "id": "grids",
       "method": "GET",
       "path": "/v2/grids",
       "tag": "grids",
-      "summary": "Every grid layer with its periods; `tiles` is set for served layers",
-      "collection": false,
-      "params": []
-    },
-    {
-      "id": "detail",
-      "method": "GET",
-      "path": "/v2/grids/{id}",
-      "tag": "grids",
-      "summary": "One grid layer: every period with encoding, statistics, style, COG path and value tiles",
-      "collection": false,
+      "summary": "Grid layers",
+      "collection": true,
       "params": [
         {
-          "name": "id",
-          "in": "path",
-          "required": true
+          "name": "cursor",
+          "in": "query",
+          "required": false,
+          "description": "Opaque cursor from `links.next` of the previous page; only valid with the same filters (else 400 `invalid_cursor`)"
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "required": false,
+          "description": "Page size, 1–500 (default 200)"
         }
       ]
     },
     {
-      "id": "tile",
+      "id": "grid",
+      "method": "GET",
+      "path": "/v2/grids/{id}",
+      "tag": "grids",
+      "summary": "One grid layer",
+      "collection": true,
+      "params": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Grid layer id (`id` in `/v2/grids`)"
+        },
+        {
+          "name": "cursor",
+          "in": "query",
+          "required": false,
+          "description": "Opaque cursor from `links.next` of the previous page; only valid with the same filters (else 400 `invalid_cursor`)"
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "required": false,
+          "description": "Page size, 1–500 (default 200)"
+        }
+      ]
+    },
+    {
+      "id": "grid_tile",
       "method": "GET",
       "path": "/v2/grids/{id}/tiles/{z}/{x}/{y}.png",
       "tag": "grids",
-      "summary": "A 256 × 256 PNG tile (web mercator) of a served layer",
+      "summary": "Grid PNG tile",
       "collection": false,
       "params": [
         {
           "name": "id",
           "in": "path",
-          "required": true
+          "required": true,
+          "description": "A served grid layer id"
         },
         {
           "name": "z",
           "in": "path",
-          "required": true
+          "required": true,
+          "description": "Zoom, 0–18"
         },
         {
           "name": "x",
           "in": "path",
-          "required": true
+          "required": true,
+          "description": "Column"
         },
         {
           "name": "y",
           "in": "path",
           "required": true,
-          "description": "`<y>.png`"
+          "description": "Row with `.png`"
         },
         {
           "name": "period",
@@ -870,33 +1435,36 @@ export const API_REFERENCE: ApiReference = {
       ]
     },
     {
-      "id": "values_tile",
+      "id": "grid_values_tile",
       "method": "GET",
       "path": "/v2/grids/{id}/values/{z}/{x}/{y}.png",
       "tag": "grids",
-      "summary": "A 256 × 256 `ldl-v16` value tile of a served layer (10 §3.2): `R·256+G` = q, value = q·scale + offset (see `/v2/grids/{id}` `values`), q = 65535 no data, `B` = valid-cell share, `A` = 255",
+      "summary": "Grid value tile",
       "collection": false,
       "params": [
         {
           "name": "id",
           "in": "path",
-          "required": true
+          "required": true,
+          "description": "A served grid layer id"
         },
         {
           "name": "z",
           "in": "path",
-          "required": true
+          "required": true,
+          "description": "Zoom, 0–16"
         },
         {
           "name": "x",
           "in": "path",
-          "required": true
+          "required": true,
+          "description": "Column"
         },
         {
           "name": "y",
           "in": "path",
           "required": true,
-          "description": "`<y>.png`"
+          "description": "Row with `.png`"
         },
         {
           "name": "period",
@@ -908,7 +1476,7 @@ export const API_REFERENCE: ApiReference = {
           "name": "v",
           "in": "query",
           "required": false,
-          "description": "The layer's sha16; when it matches, the tile is `immutable`"
+          "description": "The layer's sha16 (`values` of `/v2/grids/{id}` carries it); when it matches, the tile is `immutable`"
         }
       ]
     },
@@ -925,6 +1493,80 @@ export const API_REFERENCE: ApiReference = {
           "in": "query",
           "required": false,
           "description": "`1` (or `true`) adds the PostGIS version, migration version, replica lag and counts"
+        }
+      ]
+    },
+    {
+      "id": "list_indicators",
+      "method": "GET",
+      "path": "/v2/indicators",
+      "tag": "indicators",
+      "summary": "List indicators",
+      "collection": true,
+      "params": [
+        {
+          "name": "q",
+          "in": "query",
+          "required": false,
+          "description": "Words that must all appear in the id, the label or the dataset title (case-insensitive)"
+        },
+        {
+          "name": "dataset",
+          "in": "query",
+          "required": false,
+          "description": "Only indicators of this dataset"
+        },
+        {
+          "name": "level",
+          "in": "query",
+          "required": false,
+          "description": "Only indicators published at this admin level: 0 (national) … 4, or `adm2`"
+        },
+        {
+          "name": "class",
+          "in": "query",
+          "required": false,
+          "description": "Indicator class: official | third_party | derived | estimated"
+        },
+        {
+          "name": "theme",
+          "in": "query",
+          "required": false,
+          "description": "EU DCAT theme code of the dataset's sources (see `/v2/themes`)"
+        },
+        {
+          "name": "published",
+          "in": "query",
+          "required": false,
+          "description": "`true` (default): indicators of released datasets; `false`: of unreleased ones; `all`: both"
+        },
+        {
+          "name": "cursor",
+          "in": "query",
+          "required": false,
+          "description": "Opaque cursor from `links.next` of the previous page; only valid with the same filters (else 400 `invalid_cursor`)"
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "required": false,
+          "description": "Page size, 1–500"
+        }
+      ]
+    },
+    {
+      "id": "indicator",
+      "method": "GET",
+      "path": "/v2/indicators/{id}",
+      "tag": "indicators",
+      "summary": "Indicator definition",
+      "collection": false,
+      "params": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Indicator id"
         }
       ]
     },
@@ -1009,6 +1651,15 @@ export const API_REFERENCE: ApiReference = {
       ]
     },
     {
+      "id": "llms_txt",
+      "method": "GET",
+      "path": "/v2/llms.txt",
+      "tag": "meta",
+      "summary": "Guide for AI agents",
+      "collection": false,
+      "params": []
+    },
+    {
       "id": "mcp_discovery",
       "method": "GET",
       "path": "/v2/mcp",
@@ -1022,42 +1673,44 @@ export const API_REFERENCE: ApiReference = {
       "method": "GET",
       "path": "/v2/nearest",
       "tag": "features",
-      "summary": "Nearest features to a point, by geodesic distance to the geometry",
+      "summary": "Nearest features",
       "collection": false,
       "params": [
         {
           "name": "lat",
           "in": "query",
-          "required": false
+          "required": false,
+          "description": "Latitude, WGS84 decimal degrees"
         },
         {
           "name": "lon",
           "in": "query",
-          "required": false
+          "required": false,
+          "description": "Longitude, WGS84 decimal degrees"
         },
         {
           "name": "dataset",
           "in": "query",
           "required": false,
-          "description": "Comma-separated features datasets (1–8)"
+          "description": "Comma-separated features datasets, 1–8 (more is 400 `limit_exceeded`)"
         },
         {
           "name": "kind",
           "in": "query",
           "required": false,
-          "description": "Comma-separated kinds"
+          "description": "Comma-separated feature kinds"
         },
         {
           "name": "limit",
           "in": "query",
           "required": false,
-          "description": "1–50 (default 10)"
+          "description": "How many features, 1–50 (default 10)"
         },
         {
           "name": "radius_km",
           "in": "query",
           "required": false,
-          "description": "Search radius, ≤ 50 km (default 50)"
+          "description": "Search radius in km, 0 < r ≤ 50 (default 50); above 50 is 400 `limit_exceeded`"
         }
       ]
     },
@@ -1131,14 +1784,14 @@ export const API_REFERENCE: ApiReference = {
       "method": "GET",
       "path": "/v2/places/{pcode}/government",
       "tag": "places",
-      "summary": "Who governs a place and what the government has said about it: the Provincial Governor and Chief Secretary (today and over time, each term with the gazette that prints it), the gazettes whose title names the place (by kind and by year, the newest of each kind), and the bodies that issued them",
+      "summary": "Who governs a place",
       "collection": false,
       "params": [
         {
           "name": "pcode",
           "in": "path",
           "required": true,
-          "description": "admin p-code of level 1 to 3, e.g"
+          "description": "Admin p-code of level 1 to 3"
         }
       ]
     },
@@ -1147,40 +1800,48 @@ export const API_REFERENCE: ApiReference = {
       "method": "GET",
       "path": "/v2/point",
       "tag": "grids",
-      "summary": "Values of the served grid layers at a point, plus the admin units there",
+      "summary": "Values at a point",
       "collection": false,
       "params": [
         {
           "name": "lat",
           "in": "query",
-          "required": false
+          "required": false,
+          "description": "Latitude, WGS84 decimal degrees"
         },
         {
           "name": "lon",
           "in": "query",
-          "required": false
+          "required": false,
+          "description": "Longitude, WGS84 decimal degrees"
         },
         {
           "name": "layers",
           "in": "query",
           "required": false,
           "description": "Comma-separated layer ids (default: every served layer, every mapped period)"
+        },
+        {
+          "name": "radius_m",
+          "in": "query",
+          "required": false,
+          "description": "A radius in metres, 0 < r ≤ 50,000 (above is 400 `limit_exceeded`): adds `radius`, the people living within it (sum of the WorldPop population grid over the cells whose centre is inside)"
         }
       ]
     },
     {
-      "id": "qr",
+      "id": "qr_svg",
       "method": "GET",
       "path": "/v2/qr.svg",
       "tag": "gazettes",
-      "summary": "A QR code (SVG) of one of this site's own feed links, so a phone can follow a search that was set up on a computer",
+      "summary": "QR code of a feed link",
       "collection": false,
       "params": [
         {
           "name": "path",
           "in": "query",
           "required": false,
-          "description": "A path and query on this site: `/v2/gazettes/feed.atom?q=electricity`"
+          "description": "A path and query on this site (one of `path`, `data` is required)"
         },
         {
           "name": "data",
@@ -1267,40 +1928,96 @@ export const API_REFERENCE: ApiReference = {
       ]
     },
     {
-      "id": "radius_handler",
+      "id": "radius",
       "method": "GET",
       "path": "/v2/radius",
       "tag": "grids",
-      "summary": "Sum (count layers) or area-weighted mean of a grid layer within a radius (≤ 50 km)",
+      "summary": "Statistic within a radius",
       "collection": false,
       "params": [
         {
           "name": "lat",
           "in": "query",
-          "required": false
+          "required": false,
+          "description": "Latitude, WGS84 decimal degrees"
         },
         {
           "name": "lon",
           "in": "query",
-          "required": false
+          "required": false,
+          "description": "Longitude, WGS84 decimal degrees"
         },
         {
           "name": "km",
           "in": "query",
           "required": false,
-          "description": "Radius in km (0 < km ≤ 50)"
+          "description": "Radius in km, 0 < km ≤ 50 (above is 400 `limit_exceeded`)"
         },
         {
           "name": "layer",
           "in": "query",
           "required": false,
-          "description": "Layer id (a served layer)"
+          "description": "A served layer id (`/v2/grids`)"
         },
         {
           "name": "period",
           "in": "query",
           "required": false,
-          "description": "Period (default: the latest mapped)"
+          "description": "Period of the layer (default: the latest mapped)"
+        }
+      ]
+    },
+    {
+      "id": "list_releases",
+      "method": "GET",
+      "path": "/v2/releases",
+      "tag": "releases",
+      "summary": "List releases",
+      "collection": true,
+      "params": [
+        {
+          "name": "cursor",
+          "in": "query",
+          "required": false,
+          "description": "Opaque cursor from `links.next` of the previous page; only valid with the same filters (else 400 `invalid_cursor`)"
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "required": false,
+          "description": "Page size, 1–200"
+        }
+      ]
+    },
+    {
+      "id": "release",
+      "method": "GET",
+      "path": "/v2/releases/{data_version}",
+      "tag": "releases",
+      "summary": "Release",
+      "collection": false,
+      "params": [
+        {
+          "name": "data_version",
+          "in": "path",
+          "required": true,
+          "description": "Release id (YYYYMMDD.N)"
+        }
+      ]
+    },
+    {
+      "id": "release_changelog",
+      "method": "GET",
+      "path": "/v2/releases/{data_version}/changelog",
+      "tag": "releases",
+      "summary": "Release changelog",
+      "collection": false,
+      "params": [
+        {
+          "name": "data_version",
+          "in": "path",
+          "required": true,
+          "description": "Release id (YYYYMMDD.N)"
         }
       ]
     },
@@ -1485,36 +2202,71 @@ export const API_REFERENCE: ApiReference = {
       ]
     },
     {
-      "id": "tiles_index",
+      "id": "list_themes",
+      "method": "GET",
+      "path": "/v2/themes",
+      "tag": "catalog",
+      "summary": "List themes",
+      "collection": true,
+      "params": [
+        {
+          "name": "cursor",
+          "in": "query",
+          "required": false,
+          "description": "Opaque cursor from `links.next` of the previous page; only valid with the same filters (else 400 `invalid_cursor`)"
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "required": false,
+          "description": "Page size, 1–100 (there are 13 themes)"
+        }
+      ]
+    },
+    {
+      "id": "tiles",
       "method": "GET",
       "path": "/v2/tiles",
       "tag": "features",
-      "summary": "Built vector tilesets (newest build of each)",
-      "collection": false,
-      "params": []
+      "summary": "Vector tilesets",
+      "collection": true,
+      "params": [
+        {
+          "name": "cursor",
+          "in": "query",
+          "required": false,
+          "description": "Opaque cursor from `links.next` of the previous page; only valid with the same filters (else 400 `invalid_cursor`)"
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "required": false,
+          "description": "Page size, 1–500 (default 100)"
+        }
+      ]
     },
     {
       "id": "tilejson",
       "method": "GET",
       "path": "/v2/tiles/{tileset}.json",
       "tag": "features",
-      "summary": "TileJSON 3.0.0 of a tileset (`/v2/tiles/{tileset}.json`)",
+      "summary": "TileJSON",
       "collection": false,
       "params": [
         {
           "name": "tileset",
           "in": "path",
           "required": true,
-          "description": "Tileset id, e.g"
+          "description": "Tileset id (`id` in `/v2/tiles`)"
         }
       ]
     },
     {
-      "id": "tile",
+      "id": "vector_tile",
       "method": "GET",
       "path": "/v2/tiles/{tileset}/{z}/{x}/{y}.mvt",
       "tag": "features",
-      "summary": "One Mapbox Vector Tile (`.mvt`), gzip-encoded as stored; 204 when empty",
+      "summary": "Vector tile",
       "collection": false,
       "params": [
         {
@@ -1539,16 +2291,16 @@ export const API_REFERENCE: ApiReference = {
           "name": "y",
           "in": "path",
           "required": true,
-          "description": "Row, with .mvt"
+          "description": "Row with its extension: `.mvt` (also `.pbf`, `.png`)"
         }
       ]
     },
     {
-      "id": "units_list",
+      "id": "units",
       "method": "GET",
       "path": "/v2/units",
       "tag": "areas",
-      "summary": "Every unit of one admin level (optionally below a parent): codes, names, parent, centroid, area",
+      "summary": "Admin units",
       "collection": true,
       "params": [
         {
@@ -1561,7 +2313,13 @@ export const API_REFERENCE: ApiReference = {
           "name": "parent",
           "in": "query",
           "required": false,
-          "description": "Any ancestor p-code: only units below it, e.g"
+          "description": "Any ancestor p-code: only units below it (`LK1`, `LK1103`)"
+        },
+        {
+          "name": "q",
+          "in": "query",
+          "required": false,
+          "description": "Case-insensitive substring of a unit's name (English, Sinhala or Tamil) or code"
         },
         {
           "name": "cursor",
@@ -1573,7 +2331,7 @@ export const API_REFERENCE: ApiReference = {
           "name": "limit",
           "in": "query",
           "required": false,
-          "description": "1–20000 (default 2000)"
+          "description": "Page size, 1–20000 (default 2000): every GN division fits in one page at the maximum"
         }
       ]
     },
@@ -1582,14 +2340,14 @@ export const API_REFERENCE: ApiReference = {
       "method": "GET",
       "path": "/v2/units/{pcode}/geometry",
       "tag": "areas",
-      "summary": "One unit's boundary as a GeoJSON Feature (reference boundary set, ≤ 6 decimals)",
+      "summary": "Unit boundary",
       "collection": false,
       "params": [
         {
           "name": "pcode",
           "in": "path",
           "required": true,
-          "description": "p-code, e.g"
+          "description": "p-code of any level"
         },
         {
           "name": "simplify",
@@ -1601,7 +2359,7 @@ export const API_REFERENCE: ApiReference = {
           "name": "format",
           "in": "query",
           "required": false,
-          "description": "`json` (default, enveloped) | `geojson` (bare Feature, `application/geo+json`)"
+          "description": "`json` (default): the envelope with the Feature in `data`; `geojson`: the bare Feature as `application/geo+json` (also `Accept: application/geo+json`)"
         }
       ]
     }

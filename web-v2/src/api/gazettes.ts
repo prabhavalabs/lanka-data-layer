@@ -120,6 +120,8 @@ export const PAGE_SIZE = 20
 export type GazettePage = Sampled<SearchPage> & { next: string | null }
 
 const NO_FACETS: SearchPage['facets'] = { kind: [], year: [], language: [] }
+/** `meta.search` of `/v2/gazettes`: how the query was read and what it covers. */
+type SearchInfo = Pick<SearchPage, 'total' | 'total_is_estimate' | 'restricted_in_scope' | 'exact' | 'place'> & { detected: { number: string | null; script: SearchPage['detected']['script'] } }
 
 /**
  * The first page of a search (`next` null), or the page `links.next` of the one before names. The engine's
@@ -129,19 +131,18 @@ async function readSearch(params: Raw, next: string | null, signal?: AbortSignal
   const sampleCursor = next && !next.startsWith('/')
   if (!sampleCursor && (await apiAvailable())) {
     try {
-      const doc = next ? await getEnvelope<SearchPage | Gazette[]>(next, {}, { signal }) : await getEnvelope<SearchPage | Gazette[]>('/v2/gazettes', params, { signal })
-      const body: Partial<SearchPage> = Array.isArray(doc.data) ? { items: doc.data } : doc.data
-      const items = body.items ?? []
+      // `data` is the page's items; `meta.search` and `meta.facets` describe every match, `links.next` the next page
+      const doc = next ? await getEnvelope<Gazette[]>(next, {}, { signal }) : await getEnvelope<Gazette[]>('/v2/gazettes', params, { signal })
+      const info = (doc.meta.search ?? {}) as Partial<SearchInfo>
       return {
-        total_is_estimate: false,
-        restricted_in_scope: 0,
-        detected: { number: null, place: null, script: 'latn' },
-        exact: null,
-        facets: NO_FACETS,
-        place: null,
-        ...body,
-        items,
-        total: body.total ?? doc.meta.page?.total ?? items.length,
+        total: info.total ?? doc.meta.page?.total ?? doc.data.length,
+        total_is_estimate: info.total_is_estimate ?? false,
+        restricted_in_scope: info.restricted_in_scope ?? 0,
+        detected: { place: null, ...(info.detected ?? { number: null, script: 'latn' }) },
+        exact: info.exact ?? null,
+        place: info.place ?? null,
+        facets: (doc.meta.facets as SearchPage['facets'] | undefined) ?? NO_FACETS,
+        items: doc.data,
         sample: false,
         next: doc.links.next ?? null,
       }
@@ -257,7 +258,7 @@ export const gazetteMetaQuery = (type: TypeFilter = DEFAULT_TYPE) =>
   })
 
 export type PlaceOption = { pcode: string; level: 2 | 3; name: Trilingual }
-type UnitList = { units: { pcode: string; name_en: string; name_si?: string | null; name_ta?: string | null }[] }
+type Unit = { pcode: string; name_en: string; name_si?: string | null; name_ta?: string | null }
 /** Districts and divisional secretariats, to suggest places in the reader's language (the search itself takes the p-code). */
 export const gazettePlacesQuery = () =>
   queryOptions({
@@ -265,7 +266,7 @@ export const gazettePlacesQuery = () =>
     queryFn: async (): Promise<PlaceOption[]> => {
       if (await apiAvailable()) {
         try {
-          const read = async (level: 2 | 3) => (await getAll<UnitList['units'][number]>('/v2/units', { level, limit: 2000 }, { key: 'units' })).items.map((u): PlaceOption => ({ pcode: u.pcode, level, name: { en: u.name_en, si: u.name_si, ta: u.name_ta } }))
+          const read = async (level: 2 | 3) => (await getAll<Unit>('/v2/units', { level, limit: 2000 })).items.map((u): PlaceOption => ({ pcode: u.pcode, level, name: { en: u.name_en, si: u.name_si, ta: u.name_ta } }))
           return [...(await read(2)), ...(await read(3))]
         } catch {
           /* the sample list below */

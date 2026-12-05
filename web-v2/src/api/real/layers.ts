@@ -4,7 +4,7 @@
 // A source the engine does not serve resolves to `unavailable`/`denied`, and the caller falls back to the
 // bundled sample data for that one source.
 import type { Feature, FeatureCollection, Geometry } from 'geojson'
-import { absoluteApiUrl, ApiProblem, apiAvailable, getBytes, getEnvelope, postJson, type Attribution } from '@/api/http'
+import { absoluteApiUrl, ApiProblem, apiAvailable, getAllFeatures, getBytes, getEnvelope, postJson, type Attribution } from '@/api/http'
 import { featureMeta, gridMeta, indicatorMeta, type AdminTiles, type DataClass, type FeaturesPayload, type FieldMeta, type FrameColumn, type FramePayload, type LayerData } from '@/mocks/layers'
 import type { MapDocument, Source } from '@/lib/map-spec'
 import { POINT_KINDS, REAL_FEATURES, REAL_GRIDS, REAL_INDICATORS } from './registry'
@@ -228,8 +228,8 @@ function fieldsOf(dataset: string, info: FieldInfo[] | undefined, collection?: F
 
 async function geojson(source: Extract<Source, { kind: 'features' }>, r: ResolvedSource): Promise<FeaturesPayload> {
   // `format=geojson` is a bare FeatureCollection, not an envelope; its properties are flat (`key, kind, name, …fields`)
-  const fc = (await (await getBytes(r.url!)).json()) as FeatureCollection
-  const collection: FeatureCollection = { type: 'FeatureCollection', features: (fc.features ?? []).map((f) => ({ ...f, id: (f.properties?.key as string | undefined) ?? f.id })) }
+  const features = await getAllFeatures<FeatureCollection['features'][number]>(r.url!)
+  const collection: FeatureCollection = { type: 'FeatureCollection', features: features.map((f) => ({ ...f, id: (f.properties?.key as string | undefined) ?? f.id })) }
   const meta = featureMeta(source.dataset)
   return { kind: 'features', origin: 'api', geometry: geometryOf(source.dataset, source.featureKind, collection.features[0]?.geometry), collection, fields: fieldsOf(source.dataset, r.fields, collection), title: 'name', class: meta?.class ?? 'official', count: r.count }
 }

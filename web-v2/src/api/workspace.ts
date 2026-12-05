@@ -6,7 +6,7 @@
 // the engine cannot be reached, loads the bundled sample data instead, marked `origin: 'sample'`.
 import { keepPreviousData, queryOptions } from '@tanstack/react-query'
 import { currentLang, i18n } from '@/i18n'
-import { ApiProblem, apiAvailable, getJson } from './http'
+import { ApiProblem, apiAvailable, getAll, getJson } from './http'
 import { adminLevels, adminTiles, engineSource, loadResolved, resolvedKey, resolveKey, resolveSources, servable, type Resolved, type ResolvedSource } from './real/layers'
 import { outputs as engineOutputs, planAnalysis, runAnalysisOnEngine, toEngine, type EngineRequest } from './real/analysis'
 import { realCatalogue, realChoropleth, REAL_INDICATORS } from './real/registry'
@@ -54,7 +54,7 @@ export const catalogueQuery = (scheme: Theme) =>
  */
 export async function datasetMapDoc(id: string, catalogue: CatalogueItem[]): Promise<MapDocument | null> {
   const item = catalogue.find((c) => (c.dataset ?? c.id) === id)
-  const tiles = await getJson<{ id: string; bounds?: [number, number, number, number] }[]>('/v2/tiles').catch(() => [])
+  const tiles = await getAll<{ id: string; bounds?: [number, number, number, number] }>('/v2/tiles').then((r) => r.items).catch(() => [])
   const bounds = tiles.find((t) => t.id === id)?.bounds ?? null
   if (item) return maps.datasetMap(item, bounds)
   const metas = REAL_INDICATORS.filter((m) => m.dataset === id)
@@ -91,7 +91,7 @@ export function resolveRequest<T extends AnalysisRequest>(req: T, sources: Recor
 /** The request as the engine runs it, or null when it names sample data (then the mock runs it). */
 export const engineRequest = (req: AnalysisRequest | null | undefined, sources: Record<string, Source>): EngineRequest | null => (req ? toEngine(req, sources) : null)
 /**
- * `POST /v2/analyses` → 303 → the result, when the engine can run the request; otherwise the mock on the
+ * `POST /v2/analyses` → 201/200 with the result, when the engine can run the request; otherwise the mock on the
  * synthetic sample. The engine's refusals (400 with JSON-pointer problems, 422, 429, 503) surface as errors.
  */
 export function analysisQuery<T extends AnalysisRequest>(req: T | null | undefined, sources: Record<string, Source>) {
