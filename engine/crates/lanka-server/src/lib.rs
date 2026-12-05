@@ -26,7 +26,7 @@ use axum::routing::get;
 use lanka_core::envelope::{Link, PageMeta};
 pub use lanka_core::http::{ApiError, StrictQuery};
 use lanka_core::http::{page_limit, paging_headers};
-use lanka_core::query::{self, CatalogQuery, MapQuery, SeriesQuery};
+use lanka_core::query::{self, CatalogQuery};
 use lanka_core::status;
 use lanka_core::{Catalog, Envelope, Meta, Pcode};
 use lanka_core::{ProblemCode, ProblemItem, cursor};
@@ -41,6 +41,7 @@ use utoipa::IntoParams;
 
 pub mod analysis_api;
 pub mod civic_api;
+pub mod data_api;
 pub mod docs_api;
 pub mod features_api;
 pub mod frame_codec;
@@ -940,20 +941,35 @@ pub struct SeriesParams {
     /// Last period (inclusive).
     #[param(example = "2024")]
     pub to: Option<String>,
-    /// Canonical dims key; default: every combination.
-    #[param(example = "sex=female")]
+    /// Dimension codes `key:code,…` (the canonical `key=code;…` is accepted too): the exact
+    /// combination; default: every combination.
+    #[param(example = "sex:female")]
     pub dims: Option<String>,
+    /// `json` (default) | `csv` (RFC 4180, the long-form columns of `/v2/data`); or `Accept`.
+    #[param(default = "json", example = "csv")]
+    pub format: Option<String>,
+    /// `YYYY-MM-DD`: redirect (302) to this URL pinned to the last release on or before that
+    /// date. Not taken by `/v2/r/{data_version}/…`.
+    #[param(example = "2026-12-01")]
+    pub as_of: Option<String>,
 }
 
 /// Indicator time series
 ///
-/// Time series of one indicator for up to 25 areas, with the observation id of every point.
+/// Time series of one indicator for up to 25 areas, with the observation id of every point;
+/// values rounded. `format=csv` returns the long-form rows of `/v2/data` (RFC 4180, provenance
+/// in `Link: rel="describedby"`). The response carries `Link: </v2/r/<data_version>/…>;
+/// rel="permalink"`; `as_of=YYYY-MM-DD` redirects (302) to the URL pinned to the last release on
+/// or before that date (404 `unknown_release` when none).
 #[utoipa::path(get, path = "/v2/indicators/{id}/series", tag = "indicators", operation_id = "series",
     params(("id" = String, Path, description = "Indicator id", example = "wdi.sp_pop_totl"), SeriesParams),
-    responses((status = 200, description = "The series", body = Envelope<query::Series>),
+    responses((status = 200, description = "The series (JSON envelope; CSV with `format=csv`)",
+               content((Envelope<query::Series> = "application/json"), (String = "text/csv"))),
+              (status = 302, description = "`as_of`: the pinned URL of the release in `Location`"),
+              (status = 304, description = "Not modified"),
               (status = 400, response = BadRequest), (status = 404, response = NotFound),
-              (status = 405, response = MethodNotAllowed), (status = 500, response = InternalError),
-              (status = 503, response = Unavailable)))]
+              (status = 405, response = MethodNotAllowed), (status = 406, response = NotAcceptable),
+              (status = 500, response = InternalError), (status = 503, response = Unavailable)))]
 async fn series(
     State(st): State<AppState>,
     Path(id): Path<String>,
@@ -961,38 +977,7 @@ async fn series(
     headers: HeaderMap,
     uri: Uri,
 ) -> ApiResult {
-    let cat = st.catalog();
-    let geos: Vec<String> = p
-        .geo
-        .unwrap_or_default()
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .collect();
-    let q = SeriesQuery {
-        geos,
-        from: p.from,
-        to: p.to,
-        dims: p.dims,
-    };
-    let s = query::series(&st.pool, &cat, &id, &q)
-        .await
-        .map_err(|e| ApiError::from(e).with_version(cat.data_version.clone()))?;
-    let next = s
-        .series
-        .iter()
-        .take(1)
-        .filter_map(|l| l.points.last())
-        .map(|pt| {
-            Link::new(
-                "provenance",
-                format!("/v2/observations/{}/provenance", pt.obs_id),
-            )
-        })
-        .collect();
-    let meta = cat.meta_for([s.indicator.dataset_id.as_str()], next);
-    respond(&headers, &uri, s, meta)
+    data_api::series_response(&st, None, id, p, &headers, &uri).await
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -1007,9 +992,17 @@ pub struct MapParams {
     /// Only units under this p-code.
     #[param(example = "LK1")]
     pub parent: Option<String>,
-    /// Canonical dims key; default: the first available.
-    #[param(example = "sex=total")]
+    /// Dimension codes `key:code,…` (the canonical `key=code;…` is accepted too): the exact
+    /// combination; default: the first available.
+    #[param(example = "sex:total")]
     pub dims: Option<String>,
+    /// `json` (default) | `csv` (RFC 4180, the long-form columns of `/v2/data`); or `Accept`.
+    #[param(default = "json", example = "csv")]
+    pub format: Option<String>,
+    /// `YYYY-MM-DD`: redirect (302) to this URL pinned to the last release on or before that
+    /// date. Not taken by `/v2/r/{data_version}/…`.
+    #[param(example = "2026-12-01")]
+    pub as_of: Option<String>,
 }
 
 fn parse_level(v: Option<&str>, default: Option<i16>) -> Result<i16, ApiError> {
@@ -1026,13 +1019,19 @@ fn parse_level(v: Option<&str>, default: Option<i16>) -> Result<i16, ApiError> {
 /// Choropleth data
 ///
 /// Values of one indicator on one admin level as parallel arrays (`pcodes[i]` ↔ `values[i]`)
-/// plus quantile breaks; no geometry.
+/// plus quantile breaks; no geometry; values rounded. `format=csv` returns one long-form row per
+/// unit (the columns of `/v2/data`, `obs_id` empty). The response carries `Link:
+/// </v2/r/<data_version>/…>; rel="permalink"`; `as_of=YYYY-MM-DD` redirects (302) to the URL
+/// pinned to the last release on or before that date (404 `unknown_release` when none).
 #[utoipa::path(get, path = "/v2/indicators/{id}/map", tag = "indicators", operation_id = "indicator_map",
     params(("id" = String, Path, description = "Indicator id", example = "census24.pop_total"), MapParams),
-    responses((status = 200, description = "The map arrays", body = Envelope<query::MapData>),
+    responses((status = 200, description = "The map arrays (JSON envelope; CSV with `format=csv`)",
+               content((Envelope<query::MapData> = "application/json"), (String = "text/csv"))),
+              (status = 302, description = "`as_of`: the pinned URL of the release in `Location`"),
+              (status = 304, description = "Not modified"),
               (status = 400, response = BadRequest), (status = 404, response = NotFound),
-              (status = 405, response = MethodNotAllowed), (status = 500, response = InternalError),
-              (status = 503, response = Unavailable)))]
+              (status = 405, response = MethodNotAllowed), (status = 406, response = NotAcceptable),
+              (status = 500, response = InternalError), (status = 503, response = Unavailable)))]
 async fn indicator_map(
     State(st): State<AppState>,
     Path(id): Path<String>,
@@ -1040,20 +1039,7 @@ async fn indicator_map(
     headers: HeaderMap,
     uri: Uri,
 ) -> ApiResult {
-    let cat = st.catalog();
-    let level = parse_level(p.level.as_deref(), Some(2))?;
-    let q = MapQuery {
-        level,
-        period: p.period,
-        parent: p.parent,
-        dims: p.dims,
-    };
-    let m = query::map(&st.pool, &cat, &id, &q)
-        .await
-        .map_err(|e| ApiError::from(e).with_version(cat.data_version.clone()))?;
-    let ds = m.dataset_id.clone();
-    let meta = cat.meta_for(with_boundaries(&cat, [ds.as_str()]), Vec::new());
-    respond(&headers, &uri, m, meta)
+    data_api::map_response(&st, None, id, p, &headers, &uri).await
 }
 
 #[derive(Debug, Default, Deserialize, IntoParams)]
@@ -1080,16 +1066,21 @@ pub struct FrameParams {
     /// Last period (inclusive).
     #[param(example = "2024")]
     pub to: Option<String>,
-    /// `[<indicator>:]<dims>` entries separated by `|`; an entry selects the combinations
-    /// containing its pairs (default: every combination).
-    #[param(example = "census24.pop_total:sex=total|sex=female")]
+    /// `[<indicator>:]<pairs>` entries separated by `|`, pairs `key:code,…` (or the canonical
+    /// `key=code;…`); an entry selects the combinations containing its pairs (default: every
+    /// combination).
+    #[param(example = "census24.pop_total:sex:total|sex:female")]
     pub dims: Option<String>,
     /// Comma-separated exact dataset versions (`dsv_…`) to read instead of the release's.
     #[param(example = "dsv_0123456789abcdef")]
     pub dsv: Option<String>,
-    /// `json` | `arrow` (Arrow IPC stream) | `csv`.
+    /// `json` | `arrow` (Arrow IPC stream) | `parquet` | `csv`; or `Accept`.
     #[param(default = "json", example = "json")]
     pub format: Option<String>,
+    /// `YYYY-MM-DD`: redirect (302) to this URL pinned to the last release on or before that
+    /// date. Not taken by `/v2/r/{data_version}/frame`.
+    #[param(example = "2026-12-01")]
+    pub as_of: Option<String>,
 }
 
 fn split_list(s: Option<&str>) -> Vec<String> {
@@ -1110,19 +1101,23 @@ async fn frame_response(
 ) -> ApiResult {
     let cat = st.catalog();
     let dv = || cat.data_version.clone();
-    let level = parse_level(p.level.as_deref(), None).map_err(|e| e.with_version(dv()))?;
-    let format = p.format.as_deref().unwrap_or("json");
-    if !matches!(format, "json" | "arrow" | "csv") {
+    if p.as_of.is_some() && release.is_some() {
         return Err(ApiError::code(
-            ProblemCode::NotAcceptable,
-            format!("format \"{format}\" is not offered here; valid values: json | arrow | csv"),
+            ProblemCode::InvalidQuery,
+            "`as_of` resolves an unpinned URL to a release; this URL is already pinned.",
         )
-        .with_item(
-            ProblemItem::new("format", "not offered by this endpoint")
-                .suggest(format, ["json", "arrow", "csv"]),
-        )
-        .with_version(dv()));
+        .with_item(ProblemItem::new("as_of", "not taken by pinned URLs")));
     }
+    if let Some(a) = p.as_of.as_deref() {
+        return data_api::as_of_redirect(st, uri, a).await;
+    }
+    let level = parse_level(p.level.as_deref(), None).map_err(|e| e.with_version(dv()))?;
+    let format = data_api::negotiate(
+        p.format.as_deref(),
+        headers,
+        &["json", "arrow", "parquet", "csv"],
+    )
+    .map_err(|e| e.with_version(dv()))?;
     let q = lanka_core::frame::FrameQuery {
         indicators: split_list(p.indicators.as_deref()),
         level,
@@ -1148,7 +1143,8 @@ async fn frame_response(
             .filter_map(|i| cat.indicators.get(i).map(|x| x.dataset_id.as_str()))
             .collect();
         let etag = etag_of(uri, &cat.meta_for(with_boundaries(&cat, ds), Vec::new()));
-        if let Some(r) = not_modified(headers, &etag, cache) {
+        if let Some(mut r) = not_modified(headers, &etag, cache) {
+            data_api::permalink(&mut r, &cat, uri);
             return Ok(r);
         }
     }
@@ -1171,18 +1167,24 @@ async fn frame_response(
             }
         }
     }
-    match format {
-        "arrow" | "csv" => {
+    let mut res = match format {
+        "arrow" | "parquet" | "csv" => {
             let etag = etag_of(uri, &meta);
             if let Some(r) = not_modified(headers, &etag, cache) {
                 return Ok(r);
             }
-            let (body, ctype) = if format == "arrow" {
-                let b = frame_codec::arrow(&f, &meta)
-                    .map_err(|e| ApiError::internal(format!("arrow encode: {e}")))?;
-                (b, frame_codec::ARROW_STREAM)
-            } else {
-                (frame_codec::csv(&f).into_bytes(), "text/csv; charset=utf-8")
+            let (body, ctype) = match format {
+                "arrow" => (
+                    frame_codec::arrow(&f, &meta)
+                        .map_err(|e| ApiError::internal(format!("arrow encode: {e}")))?,
+                    frame_codec::ARROW_STREAM,
+                ),
+                "parquet" => (
+                    frame_codec::parquet(&f, &meta)
+                        .map_err(|e| ApiError::internal(format!("parquet encode: {e}")))?,
+                    frame_codec::PARQUET,
+                ),
+                _ => (frame_codec::csv(&f).into_bytes(), "text/csv; charset=utf-8"),
             };
             let mut res = body.into_response();
             let h = res.headers_mut();
@@ -1205,10 +1207,14 @@ async fn frame_response(
             if let Some(d) = meta.dataset_versions.first() {
                 lanka_core::http::described_by(h, &format!("/v2/datasets/{}", d.dataset));
             }
-            with_cache(res, &etag, cache)
+            with_cache(res, &etag, cache)?
         }
-        _ => respond_cached(headers, uri, f, meta, cache),
+        _ => respond_cached(headers, uri, f, meta, cache)?,
+    };
+    if !pinned {
+        data_api::permalink(&mut res, &cat, uri);
     }
+    Ok(res)
 }
 
 /// Indicator frame
@@ -1216,13 +1222,18 @@ async fn frame_response(
 /// Values of up to 8 indicators on one admin level, across periods and dims, as one code array
 /// plus one value array per (indicator, dims, period) — for MapLibre `feature-state` joins
 /// (10 §3.1). `codes` are every unit of the reference boundary set at the level (under
-/// `parent`); `null` = no value. `format=arrow` returns the same table as an Arrow IPC stream
-/// (Float64 values), `format=csv` a CSV. Limits: 64 columns, 64 periods per indicator,
-/// codes × columns ≤ 500,000.
+/// `parent`); `null` = no value; values rounded. `format=arrow` returns the same table as an
+/// Arrow IPC stream (Float64 values), `format=parquet` as Parquet (zstd; the Arrow schema with
+/// `ldl:frame` / `ldl:meta` embedded), `format=csv` a CSV. Limits: 64 columns, 64 periods per
+/// indicator, codes × columns ≤ 500,000. The response carries `Link:
+/// </v2/r/<data_version>/frame?…>; rel="permalink"`; `as_of=YYYY-MM-DD` redirects (302) to the
+/// frame pinned to the last release on or before that date.
 #[utoipa::path(get, path = "/v2/frame", tag = "indicators", operation_id = "frame", params(FrameParams),
-    responses((status = 200, description = "Frame (JSON envelope; Arrow IPC stream with `format=arrow`; CSV with `format=csv`)",
+    responses((status = 200, description = "Frame (JSON envelope; Arrow IPC stream with `format=arrow`; Parquet with `format=parquet`; CSV with `format=csv`)",
                content((Envelope<lanka_core::frame::Frame> = "application/json"),
-                       (Vec<u8> = "application/vnd.apache.arrow.stream"), (String = "text/csv"))),
+                       (Vec<u8> = "application/vnd.apache.arrow.stream"),
+                       (Vec<u8> = "application/vnd.apache.parquet"), (String = "text/csv"))),
+              (status = 302, description = "`as_of`: the pinned URL of the release in `Location`"),
               (status = 304, description = "Not modified (ETag tied to the release and dataset versions)"),
               (status = 400, response = BadRequest), (status = 404, response = NotFound),
               (status = 405, response = MethodNotAllowed), (status = 406, response = NotAcceptable),
@@ -1239,12 +1250,13 @@ async fn frame(
 /// Indicator frame at a release
 ///
 /// A frame pinned to a release (`data_version`): the values that release served, cacheable
-/// for a day. Same parameters and formats as `/v2/frame`.
+/// for a day. Same parameters (except `as_of`) and formats as `/v2/frame`.
 #[utoipa::path(get, path = "/v2/r/{data_version}/frame", tag = "indicators", operation_id = "frame_release",
     params(("data_version" = String, Path, description = "Release id (YYYYMMDD.N)", example = "20261122.1"), FrameParams),
     responses((status = 200, description = "Frame at that release",
                content((Envelope<lanka_core::frame::Frame> = "application/json"),
-                       (Vec<u8> = "application/vnd.apache.arrow.stream"), (String = "text/csv"))),
+                       (Vec<u8> = "application/vnd.apache.arrow.stream"),
+                       (Vec<u8> = "application/vnd.apache.parquet"), (String = "text/csv"))),
               (status = 304, description = "Not modified"),
               (status = 400, response = BadRequest), (status = 404, response = NotFound),
               (status = 405, response = MethodNotAllowed), (status = 406, response = NotAcceptable),
@@ -1576,6 +1588,18 @@ pub fn router(state: AppState) -> Router {
             ])
             .expose_headers(lanka_core::http::EXPOSE_HEADERS),
     );
+    // POST /v2/query (data_api) likewise has its own CORS.
+    let query_post = data_api::post_routes().with_state(state.clone()).layer(
+        CorsLayer::new()
+            .allow_origin(tower_http::cors::Any)
+            .allow_methods([axum::http::Method::POST])
+            .allow_headers([
+                header::CONTENT_TYPE,
+                header::ACCEPT,
+                lanka_core::http::X_REQUEST_ID,
+            ])
+            .expose_headers(lanka_core::http::EXPOSE_HEADERS),
+    );
     let v2 = Router::new()
         .route("/v2/health", get(health))
         .route("/v2/status", get(status_summary))
@@ -1608,6 +1632,7 @@ pub fn router(state: AppState) -> Router {
         .merge(civic_api::routes())
         .merge(docs_api::routes())
         .merge(places_api::routes())
+        .merge(data_api::routes())
         .fallback(lanka_core::http::not_found_fallback)
         .with_state(state)
         .layer(
@@ -1619,7 +1644,7 @@ pub fn router(state: AppState) -> Router {
         );
     // The app plane keeps its own CORS and limits; off = its routes do not
     // exist (404 through the /v2 fallback) and /v2 is unchanged.
-    let v2 = analysis.merge(v2);
+    let v2 = analysis.merge(query_post).merge(v2);
     let all = match app_plane {
         Some(app) => app.merge(v2),
         None => v2,

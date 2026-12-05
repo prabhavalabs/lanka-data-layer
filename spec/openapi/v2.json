@@ -119,6 +119,96 @@
         ],
         "type": "object"
       },
+      "AggregateRow": {
+        "description": "One group.",
+        "properties": {
+          "dims": {
+            "description": "The dimension codes of the group: grouped dimensions, filtered ones and\nthe total codes used for the others.",
+            "type": "object"
+          },
+          "fn": {
+            "description": "`sum` | `mean` | `min` | `max` | `count`.",
+            "example": "sum",
+            "type": "string"
+          },
+          "geo": {
+            "description": "The ancestor unit of the group (`group_by=adm<N>`); null = every unit aggregated together.",
+            "example": "LK1",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "geo_level": {
+            "description": "Level of `geo` (null with `geo`).",
+            "example": 1,
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "geo_name": {
+            "example": "Western",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "indicator": {
+            "example": "census24.pop_total",
+            "type": "string"
+          },
+          "missing": {
+            "description": "Observations of the group without a value (skipped).",
+            "example": 0,
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "n": {
+            "description": "Observations with a value that went into it.",
+            "example": 3,
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "period": {
+            "description": "The period of the group.",
+            "example": "2024",
+            "type": "string"
+          },
+          "unit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unit_mult": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "value": {
+            "description": "The aggregate (rounded); null when no unit had a value.",
+            "example": 6165000.0,
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "indicator",
+          "period",
+          "dims",
+          "fn",
+          "n",
+          "missing",
+          "unit_mult"
+        ],
+        "type": "object"
+      },
       "AmendmentChanges": {
         "properties": {
           "amends": {
@@ -880,6 +970,204 @@
         ],
         "type": "object"
       },
+      "CompareGeo": {
+        "description": "An area of the comparison.",
+        "properties": {
+          "geo": {
+            "example": "LK11",
+            "type": "string"
+          },
+          "level": {
+            "example": 2,
+            "format": "int32",
+            "type": "integer"
+          },
+          "name": {
+            "example": "Colombo",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "geo",
+          "level"
+        ],
+        "type": "object"
+      },
+      "CompareIndicator": {
+        "description": "An indicator of the comparison.",
+        "properties": {
+          "class": {
+            "description": "official | third_party | derived | estimated",
+            "type": "string"
+          },
+          "dataset": {
+            "type": "string"
+          },
+          "id": {
+            "example": "census24.pop_total",
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "unit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unit_label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unit_mult": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "unit_mult",
+          "class",
+          "dataset"
+        ],
+        "type": "object"
+      },
+      "CompareRow": {
+        "description": "One cell of the matrix: an (indicator, dims, area) value and its rank.",
+        "properties": {
+          "basis": {
+            "type": "string"
+          },
+          "dims": {
+            "type": "object"
+          },
+          "geo": {
+            "example": "LK11",
+            "type": "string"
+          },
+          "geo_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hi": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "indicator": {
+            "example": "census24.pop_total",
+            "type": "string"
+          },
+          "lo": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "obs_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "of": {
+            "description": "Units of the level with a value in that period.",
+            "example": 25,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "period": {
+            "description": "The period of the value (the area's latest, or `period`).",
+            "example": "2024",
+            "type": "string"
+          },
+          "rank": {
+            "description": "Rank among every unit of the level in that period (1 = highest);\nnull when the areas are at different levels or the value is missing.",
+            "example": 1,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "value": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "indicator",
+          "dims",
+          "geo",
+          "period",
+          "basis",
+          "status",
+          "obs_id"
+        ],
+        "type": "object"
+      },
+      "Comparison": {
+        "description": "The comparison matrix in long form.",
+        "properties": {
+          "geos": {
+            "items": {
+              "$ref": "#/components/schemas/CompareGeo"
+            },
+            "type": "array"
+          },
+          "indicators": {
+            "items": {
+              "$ref": "#/components/schemas/CompareIndicator"
+            },
+            "type": "array"
+          },
+          "notes": {
+            "description": "Indicators without values, capped dims, mixed levels.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "rank_basis": {
+            "example": "rank 1 = highest value among all units of the level, same period",
+            "type": "string"
+          },
+          "rows": {
+            "description": "Ordered by indicator (as requested), dims, then area (as requested).",
+            "items": {
+              "$ref": "#/components/schemas/CompareRow"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "geos",
+          "indicators",
+          "rows",
+          "notes",
+          "rank_basis"
+        ],
+        "type": "object"
+      },
       "Component": {
         "description": "One row of the status page.",
         "properties": {
@@ -1036,6 +1324,115 @@
           "seq",
           "dsv",
           "row_count"
+        ],
+        "type": "object"
+      },
+      "DataRow": {
+        "description": "One observation in long form.",
+        "properties": {
+          "basis": {
+            "description": "reported | computed | estimated | forecast",
+            "example": "reported",
+            "type": "string"
+          },
+          "dims": {
+            "description": "Dimension codes, e.g. `{\"sex\": \"female\"}`; `{}` when the indicator has none.",
+            "type": "object"
+          },
+          "geo": {
+            "description": "Geography code (p-code, or `scheme:code`).",
+            "example": "LK11",
+            "type": "string"
+          },
+          "geo_level": {
+            "description": "Admin level of the unit (0 = country).",
+            "example": 2,
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "geo_name": {
+            "description": "Unit name in the requested `lang` (English fallback).",
+            "example": "Colombo",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hi": {
+            "description": "Upper interval bound.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "indicator": {
+            "description": "Indicator id.",
+            "example": "census24.pop_total",
+            "type": "string"
+          },
+          "lo": {
+            "description": "Lower interval bound.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "obs_id": {
+            "description": "Observation id (`/v2/observations/{obs_id}/provenance`); null where the\nsource representation has none (map CSV).",
+            "example": 1099511627777,
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "period": {
+            "description": "Period code (`2024`, `2024-Q1`, `2024-03`).",
+            "example": "2024",
+            "type": "string"
+          },
+          "status": {
+            "description": "normal | provisional | revised | break | low_reliability | missing | nil | suppressed",
+            "example": "normal",
+            "type": "string"
+          },
+          "unit": {
+            "description": "UCUM unit code.",
+            "example": "{person}",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unit_mult": {
+            "description": "Power of ten applied to values (SDMX `UNIT_MULT`).",
+            "example": 0,
+            "format": "int32",
+            "type": "integer"
+          },
+          "value": {
+            "description": "The value (rounded, no float noise); null when missing.",
+            "example": 2374461.0,
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "indicator",
+          "geo",
+          "period",
+          "dims",
+          "unit_mult",
+          "basis",
+          "status"
         ],
         "type": "object"
       },
@@ -1732,6 +2129,66 @@
               "ancestors",
               "children",
               "indicators"
+            ],
+            "type": "object"
+          },
+          "links": {
+            "$ref": "#/components/schemas/Links"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "data",
+          "meta",
+          "links"
+        ],
+        "type": "object"
+      },
+      "Envelope_Comparison": {
+        "description": "A success document: the resource (or a collection's items) in `data`.",
+        "properties": {
+          "data": {
+            "description": "The comparison matrix in long form.",
+            "properties": {
+              "geos": {
+                "items": {
+                  "$ref": "#/components/schemas/CompareGeo"
+                },
+                "type": "array"
+              },
+              "indicators": {
+                "items": {
+                  "$ref": "#/components/schemas/CompareIndicator"
+                },
+                "type": "array"
+              },
+              "notes": {
+                "description": "Indicators without values, capped dims, mixed levels.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "rank_basis": {
+                "example": "rank 1 = highest value among all units of the level, same period",
+                "type": "string"
+              },
+              "rows": {
+                "description": "Ordered by indicator (as requested), dims, then area (as requested).",
+                "items": {
+                  "$ref": "#/components/schemas/CompareRow"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "geos",
+              "indicators",
+              "rows",
+              "notes",
+              "rank_basis"
             ],
             "type": "object"
           },
@@ -3914,6 +4371,116 @@
         ],
         "type": "object"
       },
+      "Envelope_Vec_AggregateRow": {
+        "description": "A success document: the resource (or a collection's items) in `data`.",
+        "properties": {
+          "data": {
+            "items": {
+              "description": "One group.",
+              "properties": {
+                "dims": {
+                  "description": "The dimension codes of the group: grouped dimensions, filtered ones and\nthe total codes used for the others.",
+                  "type": "object"
+                },
+                "fn": {
+                  "description": "`sum` | `mean` | `min` | `max` | `count`.",
+                  "example": "sum",
+                  "type": "string"
+                },
+                "geo": {
+                  "description": "The ancestor unit of the group (`group_by=adm<N>`); null = every unit aggregated together.",
+                  "example": "LK1",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "geo_level": {
+                  "description": "Level of `geo` (null with `geo`).",
+                  "example": 1,
+                  "format": "int32",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "geo_name": {
+                  "example": "Western",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "indicator": {
+                  "example": "census24.pop_total",
+                  "type": "string"
+                },
+                "missing": {
+                  "description": "Observations of the group without a value (skipped).",
+                  "example": 0,
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "n": {
+                  "description": "Observations with a value that went into it.",
+                  "example": 3,
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "period": {
+                  "description": "The period of the group.",
+                  "example": "2024",
+                  "type": "string"
+                },
+                "unit": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "unit_mult": {
+                  "format": "int32",
+                  "type": "integer"
+                },
+                "value": {
+                  "description": "The aggregate (rounded); null when no unit had a value.",
+                  "example": 6165000.0,
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "indicator",
+                "period",
+                "dims",
+                "fn",
+                "n",
+                "missing",
+                "unit_mult"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "links": {
+            "$ref": "#/components/schemas/Links"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "data",
+          "meta",
+          "links"
+        ],
+        "type": "object"
+      },
       "Envelope_Vec_CatalogEntry": {
         "description": "A success document: the resource (or a collection's items) in `data`.",
         "properties": {
@@ -4024,6 +4591,135 @@
                 "non_cabinet",
                 "state",
                 "deputy"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "links": {
+            "$ref": "#/components/schemas/Links"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "data",
+          "meta",
+          "links"
+        ],
+        "type": "object"
+      },
+      "Envelope_Vec_DataRow": {
+        "description": "A success document: the resource (or a collection's items) in `data`.",
+        "properties": {
+          "data": {
+            "items": {
+              "description": "One observation in long form.",
+              "properties": {
+                "basis": {
+                  "description": "reported | computed | estimated | forecast",
+                  "example": "reported",
+                  "type": "string"
+                },
+                "dims": {
+                  "description": "Dimension codes, e.g. `{\"sex\": \"female\"}`; `{}` when the indicator has none.",
+                  "type": "object"
+                },
+                "geo": {
+                  "description": "Geography code (p-code, or `scheme:code`).",
+                  "example": "LK11",
+                  "type": "string"
+                },
+                "geo_level": {
+                  "description": "Admin level of the unit (0 = country).",
+                  "example": 2,
+                  "format": "int32",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "geo_name": {
+                  "description": "Unit name in the requested `lang` (English fallback).",
+                  "example": "Colombo",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "hi": {
+                  "description": "Upper interval bound.",
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "indicator": {
+                  "description": "Indicator id.",
+                  "example": "census24.pop_total",
+                  "type": "string"
+                },
+                "lo": {
+                  "description": "Lower interval bound.",
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "obs_id": {
+                  "description": "Observation id (`/v2/observations/{obs_id}/provenance`); null where the\nsource representation has none (map CSV).",
+                  "example": 1099511627777,
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "period": {
+                  "description": "Period code (`2024`, `2024-Q1`, `2024-03`).",
+                  "example": "2024",
+                  "type": "string"
+                },
+                "status": {
+                  "description": "normal | provisional | revised | break | low_reliability | missing | nil | suppressed",
+                  "example": "normal",
+                  "type": "string"
+                },
+                "unit": {
+                  "description": "UCUM unit code.",
+                  "example": "{person}",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "unit_mult": {
+                  "description": "Power of ten applied to values (SDMX `UNIT_MULT`).",
+                  "example": 0,
+                  "format": "int32",
+                  "type": "integer"
+                },
+                "value": {
+                  "description": "The value (rounded, no float noise); null when missing.",
+                  "example": 2374461.0,
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "indicator",
+                "geo",
+                "period",
+                "dims",
+                "unit_mult",
+                "basis",
+                "status"
               ],
               "type": "object"
             },
@@ -4680,6 +5376,156 @@
                 "institutions",
                 "changes",
                 "changes_applied"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "links": {
+            "$ref": "#/components/schemas/Links"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "data",
+          "meta",
+          "links"
+        ],
+        "type": "object"
+      },
+      "Envelope_Vec_LookupItem": {
+        "description": "A success document: the resource (or a collection's items) in `data`.",
+        "properties": {
+          "data": {
+            "items": {
+              "description": "One candidate.",
+              "properties": {
+                "ancestors": {
+                  "description": "Root first; empty in suggest mode.",
+                  "items": {
+                    "$ref": "#/components/schemas/AreaRef"
+                  },
+                  "type": "array"
+                },
+                "cell_id": {
+                  "description": "Canonical grid cell (coordinates only).",
+                  "format": "int32",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "distance_m": {
+                  "description": "Distance to the unit for a `nearest` coordinate match, metres.",
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "description": "`coordinate` | `postal` | `pcode` | `name`.",
+                  "example": "name",
+                  "type": "string"
+                },
+                "label": {
+                  "description": "Display label (the unit's name in `lang`; the code for a postal code).",
+                  "example": "Colombo",
+                  "type": "string"
+                },
+                "lat": {
+                  "description": "The query point (coordinates), the postal point, or the unit's centroid; 6 decimals.",
+                  "example": 6.9271,
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "level": {
+                  "example": 2,
+                  "format": "int32",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "lon": {
+                  "example": 79.8612,
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "match_kind": {
+                  "description": "`contains` | `nearest` (coordinates), `exact` (postal, p-code),\n`code` | `exact` | `prefix` | `word` | `contains` (names).",
+                  "example": "exact",
+                  "type": "string"
+                },
+                "name_en": {
+                  "example": "Colombo",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "name_si": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "name_ta": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "pcode": {
+                  "description": "The unit's p-code (null for a postal point outside every unit).",
+                  "example": "LK11",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "place": {
+                  "description": "The postal point's place name.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "postal_code": {
+                  "example": "00100",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "score": {
+                  "description": "0–1, best first (coordinate, postal and p-code matches are 1).",
+                  "example": 1.0,
+                  "format": "double",
+                  "type": "number"
+                },
+                "sublabel": {
+                  "description": "Context: the ancestors' names, or the postal place name.",
+                  "example": "Western, Sri Lanka",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "label",
+                "sublabel",
+                "ancestors",
+                "score",
+                "match_kind"
               ],
               "type": "object"
             },
@@ -7614,6 +8460,136 @@
         ],
         "type": "object"
       },
+      "LookupItem": {
+        "description": "One candidate.",
+        "properties": {
+          "ancestors": {
+            "description": "Root first; empty in suggest mode.",
+            "items": {
+              "$ref": "#/components/schemas/AreaRef"
+            },
+            "type": "array"
+          },
+          "cell_id": {
+            "description": "Canonical grid cell (coordinates only).",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "distance_m": {
+            "description": "Distance to the unit for a `nearest` coordinate match, metres.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "kind": {
+            "description": "`coordinate` | `postal` | `pcode` | `name`.",
+            "example": "name",
+            "type": "string"
+          },
+          "label": {
+            "description": "Display label (the unit's name in `lang`; the code for a postal code).",
+            "example": "Colombo",
+            "type": "string"
+          },
+          "lat": {
+            "description": "The query point (coordinates), the postal point, or the unit's centroid; 6 decimals.",
+            "example": 6.9271,
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "level": {
+            "example": 2,
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "lon": {
+            "example": 79.8612,
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "match_kind": {
+            "description": "`contains` | `nearest` (coordinates), `exact` (postal, p-code),\n`code` | `exact` | `prefix` | `word` | `contains` (names).",
+            "example": "exact",
+            "type": "string"
+          },
+          "name_en": {
+            "example": "Colombo",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name_si": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name_ta": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pcode": {
+            "description": "The unit's p-code (null for a postal point outside every unit).",
+            "example": "LK11",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "place": {
+            "description": "The postal point's place name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "postal_code": {
+            "example": "00100",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "score": {
+            "description": "0–1, best first (coordinate, postal and p-code matches are 1).",
+            "example": 1.0,
+            "format": "double",
+            "type": "number"
+          },
+          "sublabel": {
+            "description": "Context: the ancestors' names, or the postal place name.",
+            "example": "Western, Sri Lanka",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "label",
+          "sublabel",
+          "ancestors",
+          "score",
+          "match_kind"
+        ],
+        "type": "object"
+      },
       "MapData": {
         "description": "Compact columnar payload for choropleths: join `pcodes[i]` to the\n`admin.pmtiles` feature id client-side; no geometry on the wire.",
         "properties": {
@@ -9561,6 +10537,141 @@
         ],
         "type": "object"
       },
+      "QueryBody": {
+        "additionalProperties": false,
+        "description": "The body of `POST /v2/query`: the parameters of `GET /v2/data` as JSON.",
+        "properties": {
+          "dataset": {
+            "description": "Every indicator of this dataset.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dims": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Dimension codes, e.g. `{\"sex\": \"female\"}` (as `dims` of `/v2/data`).",
+            "example": {
+              "sex": "female"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "fields": {
+            "description": "Columns (default all).",
+            "example": [
+              "geo",
+              "period",
+              "value"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "format": {
+            "description": "`json` (default) | `csv` | `parquet`.",
+            "example": "json",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "from": {
+            "description": "First period (inclusive).",
+            "example": "2012",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "geo": {
+            "description": "Geography codes (at most 1,000). Give this or `level`.",
+            "example": [
+              "LK11",
+              "LK12",
+              "LK13"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "indicators": {
+            "description": "Indicator ids (at most 8). Give this or `dataset`.",
+            "example": [
+              "census24.pop_total"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "lang": {
+            "description": "`en` | `si` | `ta` for `geo_name`.",
+            "example": "en",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "level": {
+            "description": "Admin level 0–4 (instead of `geo`).",
+            "format": "int32",
+            "maximum": 4,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "parent": {
+            "description": "With `level`: only units below this p-code.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sort": {
+            "description": "Sort keys (`indicator`, `geo`, `period`, `value`; `-` descending).",
+            "example": [
+              "-value"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "to": {
+            "description": "Last period (inclusive).",
+            "example": "2024",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "RadiusResult": {
         "properties": {
           "area_km2": {
@@ -11107,6 +12218,158 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/v2/aggregate": {
+      "get": {
+        "description": "Groups and totals one indicator's observations: the units of `level` (under `parent`) rolled\nup to their ancestors at a coarser level (`group_by=adm1`, `adm2`, …) and/or grouped by\ndimension codes and `period`, with `fn=sum|mean|min|max|count`. Each item is one group: `geo`\n(the ancestor, null when units are not grouped), `period`, `dims` (grouped codes plus the\ncodes held fixed), `value` (rounded), `n` (values aggregated), `missing`. Dimensions neither\ngrouped nor filtered use their total code, so totals and their parts are never added\ntogether. Without `period` in `group_by` the latest period (within `from`/`to`) is used.\nSumming a rate, share, ratio, mean, index, score, rank or category is refused: 400\n`invalid_query` explaining why (sum the numerator and denominator instead); `mean` is the\nunweighted mean of the units. Paged: `limit` 1–10,000 (default 1,000), `meta.page.total`\nis the number of groups.",
+        "operationId": "aggregate",
+        "parameters": [
+          {
+            "description": "Indicator id. Required.",
+            "example": "census24.pop_total",
+            "in": "query",
+            "name": "indicator",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Admin level of the observations aggregated, 0–4. Required.",
+            "example": "3",
+            "in": "query",
+            "name": "level",
+            "required": false,
+            "schema": {
+              "maximum": 4,
+              "minimum": 0,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only units below this p-code.",
+            "example": "LK1",
+            "in": "query",
+            "name": "parent",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Comma list of groupings: `adm<N>` (one admin level at or above `level`: roll units up to\ntheir ancestors), `period`, and dimension ids. Default: one total.",
+            "example": "adm2,sex",
+            "in": "query",
+            "name": "group_by",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`sum` | `mean` | `min` | `max` | `count`. Required. `sum` needs an additive indicator\n(`measure_type` count or sum); `mean` is unweighted.",
+            "example": "sum",
+            "in": "query",
+            "name": "fn",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "First period (inclusive). Without `period` in `group_by` the latest period in range is used.",
+            "example": "2012",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Last period (inclusive).",
+            "example": "2024",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Dimension codes `key:code,…` to keep (the canonical `key=code;…` is accepted too); other\nungrouped dimensions use their total code.",
+            "example": "sex:female",
+            "in": "query",
+            "name": "dims",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Page size, 1–10,000.",
+            "example": 1000,
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 1000,
+              "format": "int64",
+              "maximum": 10000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "description": "`en` | `si` | `ta`: the language of `geo_name`.",
+            "example": "en",
+            "in": "query",
+            "name": "lang",
+            "required": false,
+            "schema": {
+              "default": "en",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_Vec_AggregateRow"
+                }
+              }
+            },
+            "description": "A page of groups"
+          },
+          "304": {
+            "description": "Not modified"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "summary": "Aggregate an indicator",
+        "tags": [
+          "data"
+        ]
+      }
+    },
     "/v2/areas/{pcode}": {
       "get": {
         "description": "Hierarchy, children and the latest value of every indicator for one p-code.",
@@ -11913,6 +13176,302 @@
         ]
       }
     },
+    "/v2/compare": {
+      "get": {
+        "description": "Side-by-side values of 2–25 areas on 1–8 indicators: for every (indicator, dims, area) the\nlatest value (or the value in `period`) with its rank among every unit of the areas' level in\nthat period (`rank` 1 = highest, `of` = units with a value). `data.rows` is the matrix in long\nform, ordered by indicator, dims and area as requested; `data.geos` and `data.indicators`\nlabel it; `data.notes` says what is missing. Ranks are null when the areas are at different\nlevels. At most 6 dimension combinations per indicator (filter with `dims`). 400\n`limit_exceeded` outside 2–25 areas or 1–8 indicators; 404 `unknown_area`,\n`unknown_indicator`.",
+        "operationId": "compare",
+        "parameters": [
+          {
+            "description": "Comma-separated p-codes, 2–25 (ranks are given when they share a level).",
+            "example": "LK11,LK21,LK31",
+            "in": "query",
+            "name": "geo",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Comma-separated indicator ids, 1–8.",
+            "example": "census24.pop_total,census24.sex_ratio",
+            "in": "query",
+            "name": "indicators",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "One period for every area; default: each area's latest.",
+            "example": "2024",
+            "in": "query",
+            "name": "period",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Dimension codes `key:code,…` (the canonical `key=code;…` is accepted too); default: every\ncombination (at most 6 per indicator).",
+            "example": "sex:total",
+            "in": "query",
+            "name": "dims",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_Comparison"
+                }
+              }
+            },
+            "description": "The comparison"
+          },
+          "304": {
+            "description": "Not modified"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "summary": "Compare areas",
+        "tags": [
+          "data"
+        ]
+      }
+    },
+    "/v2/data": {
+      "get": {
+        "description": "The general tabular slice: observations of up to 8 indicators (or every indicator of one\n`dataset`) for up to 25 geographies (`geo`) or every unit of one admin `level` (optionally\nunder `parent`), in long form — one row per observation with `indicator, geo, geo_name,\ngeo_level, period, dims, value, unit, unit_mult, lo, hi, basis, status, obs_id`. Values are\nrounded (no float noise); missing values are null. Filters: `from`/`to` (inclusive),\n`dims=key:code,…` (an indicator with those dimensions keeps those codes and the total of its\nother dimensions; omitted = every combination). `fields=` selects columns, `sort=` orders\n(`indicator`, `geo`, `period`, `value`, `-` descending). Cursor-paged: `limit` 1–10,000\n(default 1,000), follow `links.next`; `meta.page.total` is the full count up to 1,000,000.\nFormats: `json` (default), `csv` (RFC 4180, header row; paging in `Link`/`X-Total-Count`,\nprovenance in `Link: rel=\"describedby\"`), `parquet` (zstd; `ldl:meta` in the schema\nmetadata). For whole datasets use the bulk files in `links.related`. Unpinned responses carry\n`Link: rel=\"permalink\"`; `as_of=YYYY-MM-DD` redirects to the pinned URL. 400\n`limit_exceeded` above 8 indicators or 25 geographies; 404 `unknown_indicator`,\n`unknown_dataset`, `unknown_area`.",
+        "operationId": "data",
+        "parameters": [
+          {
+            "description": "Comma-separated indicator ids (at most 8). Give this or `dataset`.",
+            "example": "census24.pop_total,census24.sex_ratio",
+            "in": "query",
+            "name": "indicators",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Every indicator of this dataset (instead of `indicators`).",
+            "example": "dcs-census-2024-population",
+            "in": "query",
+            "name": "dataset",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Comma-separated geography codes (at most 25; p-codes or `scheme:code`). Give this or `level`.",
+            "example": "LK11,LK12",
+            "in": "query",
+            "name": "geo",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Admin level 0 (national) … 4 (GN division): every unit of the level (instead of `geo`).",
+            "example": "2",
+            "in": "query",
+            "name": "level",
+            "required": false,
+            "schema": {
+              "maximum": 4,
+              "minimum": 0,
+              "type": "string"
+            }
+          },
+          {
+            "description": "With `level`: only units below this p-code.",
+            "example": "LK1",
+            "in": "query",
+            "name": "parent",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "First period (inclusive): YYYY, YYYY-Qn, YYYY-MM or YYYY-MM-DD.",
+            "example": "2012",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Last period (inclusive, compared by period start).",
+            "example": "2024",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Dimension codes `key:code,…` (the canonical `key=code;…` is accepted too). An indicator\nwith these dimensions keeps those codes and the total of its other dimensions; default:\nevery combination.",
+            "example": "sex:female",
+            "in": "query",
+            "name": "dims",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Comma-separated columns (default all): indicator, geo, geo_name, geo_level, period, dims,\nvalue, unit, unit_mult, lo, hi, basis, status, obs_id.",
+            "example": "geo,period,value",
+            "in": "query",
+            "name": "fields",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Comma-separated sort keys of indicator, geo, period, value; `-` descending (default\n`indicator,geo,period`; ties by dims and observation id; nulls last).",
+            "example": "-value",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`json` (default) | `csv` (RFC 4180) | `parquet`; or `Accept`.",
+            "example": "csv",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "json",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Page size, 1–10,000.",
+            "example": 1000,
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 1000,
+              "format": "int64",
+              "maximum": 10000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "description": "`YYYY-MM-DD`: redirect (302) to this URL pinned to the last release on or before that\ndate. Not taken by `/v2/r/{data_version}/…`.",
+            "example": "2026-12-01",
+            "in": "query",
+            "name": "as_of",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`en` | `si` | `ta`: the language of `geo_name` (English fallback).",
+            "example": "si",
+            "in": "query",
+            "name": "lang",
+            "required": false,
+            "schema": {
+              "default": "en",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_Vec_DataRow"
+                }
+              },
+              "application/vnd.apache.parquet": {
+                "schema": {
+                  "items": {
+                    "format": "int32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A page of rows (JSON envelope; CSV with `format=csv`; Parquet with `format=parquet`)"
+          },
+          "302": {
+            "description": "`as_of`: the pinned URL of the release in `Location`"
+          },
+          "304": {
+            "description": "Not modified"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "406": {
+            "$ref": "#/components/responses/NotAcceptable"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "summary": "Observations as a table",
+        "tags": [
+          "data"
+        ]
+      }
+    },
     "/v2/datasets/{id}": {
       "get": {
         "description": "Description, limits, licences, sources, indicators, current version and freshness of one dataset.",
@@ -12323,7 +13882,7 @@
     },
     "/v2/frame": {
       "get": {
-        "description": "Values of up to 8 indicators on one admin level, across periods and dims, as one code array\nplus one value array per (indicator, dims, period) — for MapLibre `feature-state` joins\n(10 §3.1). `codes` are every unit of the reference boundary set at the level (under\n`parent`); `null` = no value. `format=arrow` returns the same table as an Arrow IPC stream\n(Float64 values), `format=csv` a CSV. Limits: 64 columns, 64 periods per indicator,\ncodes × columns ≤ 500,000.",
+        "description": "Values of up to 8 indicators on one admin level, across periods and dims, as one code array\nplus one value array per (indicator, dims, period) — for MapLibre `feature-state` joins\n(10 §3.1). `codes` are every unit of the reference boundary set at the level (under\n`parent`); `null` = no value; values rounded. `format=arrow` returns the same table as an\nArrow IPC stream (Float64 values), `format=parquet` as Parquet (zstd; the Arrow schema with\n`ldl:frame` / `ldl:meta` embedded), `format=csv` a CSV. Limits: 64 columns, 64 periods per\nindicator, codes × columns ≤ 500,000. The response carries `Link:\n</v2/r/<data_version>/frame?…>; rel=\"permalink\"`; `as_of=YYYY-MM-DD` redirects (302) to the\nframe pinned to the last release on or before that date.",
         "operationId": "frame",
         "parameters": [
           {
@@ -12399,8 +13958,8 @@
             }
           },
           {
-            "description": "`[<indicator>:]<dims>` entries separated by `|`; an entry selects the combinations\ncontaining its pairs (default: every combination).",
-            "example": "census24.pop_total:sex=total|sex=female",
+            "description": "`[<indicator>:]<pairs>` entries separated by `|`, pairs `key:code,…` (or the canonical\n`key=code;…`); an entry selects the combinations containing its pairs (default: every\ncombination).",
+            "example": "census24.pop_total:sex:total|sex:female",
             "in": "query",
             "name": "dims",
             "required": false,
@@ -12419,13 +13978,23 @@
             }
           },
           {
-            "description": "`json` | `arrow` (Arrow IPC stream) | `csv`.",
+            "description": "`json` | `arrow` (Arrow IPC stream) | `parquet` | `csv`; or `Accept`.",
             "example": "json",
             "in": "query",
             "name": "format",
             "required": false,
             "schema": {
               "default": "json",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`YYYY-MM-DD`: redirect (302) to this URL pinned to the last release on or before that\ndate. Not taken by `/v2/r/{data_version}/frame`.",
+            "example": "2026-12-01",
+            "in": "query",
+            "name": "as_of",
+            "required": false,
+            "schema": {
               "type": "string"
             }
           }
@@ -12448,13 +14017,26 @@
                   "type": "array"
                 }
               },
+              "application/vnd.apache.parquet": {
+                "schema": {
+                  "items": {
+                    "format": "int32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                }
+              },
               "text/csv": {
                 "schema": {
                   "type": "string"
                 }
               }
             },
-            "description": "Frame (JSON envelope; Arrow IPC stream with `format=arrow`; CSV with `format=csv`)"
+            "description": "Frame (JSON envelope; Arrow IPC stream with `format=arrow`; Parquet with `format=parquet`; CSV with `format=csv`)"
+          },
+          "302": {
+            "description": "`as_of`: the pinned URL of the release in `Location`"
           },
           "304": {
             "description": "Not modified (ETag tied to the release and dataset versions)"
@@ -13106,7 +14688,7 @@
     },
     "/v2/indicators/{id}/map": {
       "get": {
-        "description": "Values of one indicator on one admin level as parallel arrays (`pcodes[i]` ↔ `values[i]`)\nplus quantile breaks; no geometry.",
+        "description": "Values of one indicator on one admin level as parallel arrays (`pcodes[i]` ↔ `values[i]`)\nplus quantile breaks; no geometry; values rounded. `format=csv` returns one long-form row per\nunit (the columns of `/v2/data`, `obs_id` empty). The response carries `Link:\n</v2/r/<data_version>/…>; rel=\"permalink\"`; `as_of=YYYY-MM-DD` redirects (302) to the URL\npinned to the last release on or before that date (404 `unknown_release` when none).",
         "operationId": "indicator_map",
         "parameters": [
           {
@@ -13153,10 +14735,31 @@
             }
           },
           {
-            "description": "Canonical dims key; default: the first available.",
-            "example": "sex=total",
+            "description": "Dimension codes `key:code,…` (the canonical `key=code;…` is accepted too): the exact\ncombination; default: the first available.",
+            "example": "sex:total",
             "in": "query",
             "name": "dims",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`json` (default) | `csv` (RFC 4180, the long-form columns of `/v2/data`); or `Accept`.",
+            "example": "csv",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "json",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`YYYY-MM-DD`: redirect (302) to this URL pinned to the last release on or before that\ndate. Not taken by `/v2/r/{data_version}/…`.",
+            "example": "2026-12-01",
+            "in": "query",
+            "name": "as_of",
             "required": false,
             "schema": {
               "type": "string"
@@ -13170,9 +14773,20 @@
                 "schema": {
                   "$ref": "#/components/schemas/Envelope_MapData"
                 }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
               }
             },
-            "description": "The map arrays"
+            "description": "The map arrays (JSON envelope; CSV with `format=csv`)"
+          },
+          "302": {
+            "description": "`as_of`: the pinned URL of the release in `Location`"
+          },
+          "304": {
+            "description": "Not modified"
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
@@ -13182,6 +14796,9 @@
           },
           "405": {
             "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "406": {
+            "$ref": "#/components/responses/NotAcceptable"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -13198,7 +14815,7 @@
     },
     "/v2/indicators/{id}/series": {
       "get": {
-        "description": "Time series of one indicator for up to 25 areas, with the observation id of every point.",
+        "description": "Time series of one indicator for up to 25 areas, with the observation id of every point;\nvalues rounded. `format=csv` returns the long-form rows of `/v2/data` (RFC 4180, provenance\nin `Link: rel=\"describedby\"`). The response carries `Link: </v2/r/<data_version>/…>;\nrel=\"permalink\"`; `as_of=YYYY-MM-DD` redirects (302) to the URL pinned to the last release on\nor before that date (404 `unknown_release` when none).",
         "operationId": "series",
         "parameters": [
           {
@@ -13242,10 +14859,31 @@
             }
           },
           {
-            "description": "Canonical dims key; default: every combination.",
-            "example": "sex=female",
+            "description": "Dimension codes `key:code,…` (the canonical `key=code;…` is accepted too): the exact\ncombination; default: every combination.",
+            "example": "sex:female",
             "in": "query",
             "name": "dims",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`json` (default) | `csv` (RFC 4180, the long-form columns of `/v2/data`); or `Accept`.",
+            "example": "csv",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "json",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`YYYY-MM-DD`: redirect (302) to this URL pinned to the last release on or before that\ndate. Not taken by `/v2/r/{data_version}/…`.",
+            "example": "2026-12-01",
+            "in": "query",
+            "name": "as_of",
             "required": false,
             "schema": {
               "type": "string"
@@ -13259,9 +14897,111 @@
                 "schema": {
                   "$ref": "#/components/schemas/Envelope_Series"
                 }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
               }
             },
-            "description": "The series"
+            "description": "The series (JSON envelope; CSV with `format=csv`)"
+          },
+          "302": {
+            "description": "`as_of`: the pinned URL of the release in `Location`"
+          },
+          "304": {
+            "description": "Not modified"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "406": {
+            "$ref": "#/components/responses/NotAcceptable"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "summary": "Indicator time series",
+        "tags": [
+          "indicators"
+        ]
+      }
+    },
+    "/v2/lookup": {
+      "get": {
+        "description": "Classifies `q` and answers from the matching source: a coordinate pair (`6.9271,79.8612`,\n`6.93° N, 79.84° E`) → the unit containing it (404 `not_in_coverage` outside the country);\nfive digits → the points of the GeoNames postal-code dataset with that code and their units;\na p-code → that unit (404 `unknown_area` when none); anything else → fuzzy admin-unit name\nsearch in English, Sinhala and Tamil, best first. `data` is the list of candidates, best\nfirst; each carries `kind` (the classification: `coordinate` | `postal` | `pcode` | `name`),\nthe unit (`pcode`, `level`, `name_en` / `name_si` / `name_ta`, `ancestors`), `label` and\n`sublabel` for display, `score` (0–1), `match_kind`, the point (`lat`, `lon`; the unit's\ncentroid for p-codes and names) and, for postal codes, `postal_code` and `place`; members\nthat do not apply are null. A postal code or name with no match is an empty list. One page\n(`limit` 1–25, default 8; `meta.page.next_cursor` is always null). `suggest=1` is for\ntype-ahead: at most 10 results (default 10), no ancestors.",
+        "operationId": "lookup",
+        "parameters": [
+          {
+            "description": "A place name (English, Sinhala or Tamil), a 5-digit postal code, a p-code, or `lat,lon`. Required.",
+            "example": "Nugegoda",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Most candidates: 1–25 (default 8); with `suggest`, 1–10 (default 10).",
+            "example": 8,
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 8,
+              "format": "int64",
+              "maximum": 25,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`1` | `true`: type-ahead mode (at most 10 items, no ancestors).",
+            "example": "1",
+            "in": "query",
+            "name": "suggest",
+            "required": false,
+            "schema": {
+              "default": "0",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`en` | `si` | `ta`: the language of `label` and `sublabel`.",
+            "example": "en",
+            "in": "query",
+            "name": "lang",
+            "required": false,
+            "schema": {
+              "default": "en",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_Vec_LookupItem"
+                }
+              }
+            },
+            "description": "The candidates"
+          },
+          "304": {
+            "description": "Not modified"
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
@@ -13279,9 +15019,9 @@
             "$ref": "#/components/responses/Unavailable"
           }
         },
-        "summary": "Indicator time series",
+        "summary": "Universal lookup",
         "tags": [
-          "indicators"
+          "areas"
         ]
       }
     },
@@ -13743,9 +15483,307 @@
         ]
       }
     },
+    "/v2/query": {
+      "post": {
+        "description": "The request of `GET /v2/data` as a JSON body (`Content-Type: application/json`, else 415\n`unsupported_media_type`), for geography lists too long for a URL: `geo` takes up to 1,000\ncodes. Members: `indicators` or `dataset`; `geo` or `level` (+ `parent`); `from`, `to`;\n`dims` (an object, `{\"sex\": \"female\"}`); `fields`; `sort`; `format` (`json` | `csv` |\n`parquet`); `lang`. Unknown members or a body that is not JSON → 400 `invalid_body`. The\nanswer is the whole result in one page (same shape as `/v2/data`), at most 5,000 rows:\nlarger results are 400 `limit_exceeded` (page through `GET /v2/data` or use the bulk files).\nNot cached.",
+        "operationId": "query",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QueryBody"
+              }
+            }
+          },
+          "description": "The query",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_Vec_DataRow"
+                }
+              },
+              "application/vnd.apache.parquet": {
+                "schema": {
+                  "items": {
+                    "format": "int32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Every matching row (≤ 5,000)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "406": {
+            "$ref": "#/components/responses/NotAcceptable"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`unsupported_media_type`: the body is not `application/json`"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "summary": "Query observations (JSON body)",
+        "tags": [
+          "data"
+        ]
+      }
+    },
+    "/v2/r/{data_version}/data": {
+      "get": {
+        "description": "`/v2/data` pinned to a release (`data_version`): the rows that release served, cached for a\nday. Same parameters (except `as_of`), formats and paging as `/v2/data`; 404\n`unknown_release` for a release that does not exist.",
+        "operationId": "data_release",
+        "parameters": [
+          {
+            "description": "Release id (YYYYMMDD.N)",
+            "example": "20261204.1",
+            "in": "path",
+            "name": "data_version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Comma-separated indicator ids (at most 8). Give this or `dataset`.",
+            "example": "census24.pop_total,census24.sex_ratio",
+            "in": "query",
+            "name": "indicators",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Every indicator of this dataset (instead of `indicators`).",
+            "example": "dcs-census-2024-population",
+            "in": "query",
+            "name": "dataset",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Comma-separated geography codes (at most 25; p-codes or `scheme:code`). Give this or `level`.",
+            "example": "LK11,LK12",
+            "in": "query",
+            "name": "geo",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Admin level 0 (national) … 4 (GN division): every unit of the level (instead of `geo`).",
+            "example": "2",
+            "in": "query",
+            "name": "level",
+            "required": false,
+            "schema": {
+              "maximum": 4,
+              "minimum": 0,
+              "type": "string"
+            }
+          },
+          {
+            "description": "With `level`: only units below this p-code.",
+            "example": "LK1",
+            "in": "query",
+            "name": "parent",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "First period (inclusive): YYYY, YYYY-Qn, YYYY-MM or YYYY-MM-DD.",
+            "example": "2012",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Last period (inclusive, compared by period start).",
+            "example": "2024",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Dimension codes `key:code,…` (the canonical `key=code;…` is accepted too). An indicator\nwith these dimensions keeps those codes and the total of its other dimensions; default:\nevery combination.",
+            "example": "sex:female",
+            "in": "query",
+            "name": "dims",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Comma-separated columns (default all): indicator, geo, geo_name, geo_level, period, dims,\nvalue, unit, unit_mult, lo, hi, basis, status, obs_id.",
+            "example": "geo,period,value",
+            "in": "query",
+            "name": "fields",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Comma-separated sort keys of indicator, geo, period, value; `-` descending (default\n`indicator,geo,period`; ties by dims and observation id; nulls last).",
+            "example": "-value",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`json` (default) | `csv` (RFC 4180) | `parquet`; or `Accept`.",
+            "example": "csv",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "json",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Page size, 1–10,000.",
+            "example": 1000,
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 1000,
+              "format": "int64",
+              "maximum": 10000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "description": "`YYYY-MM-DD`: redirect (302) to this URL pinned to the last release on or before that\ndate. Not taken by `/v2/r/{data_version}/…`.",
+            "example": "2026-12-01",
+            "in": "query",
+            "name": "as_of",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`en` | `si` | `ta`: the language of `geo_name` (English fallback).",
+            "example": "si",
+            "in": "query",
+            "name": "lang",
+            "required": false,
+            "schema": {
+              "default": "en",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_Vec_DataRow"
+                }
+              },
+              "application/vnd.apache.parquet": {
+                "schema": {
+                  "items": {
+                    "format": "int32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A page of rows at that release"
+          },
+          "304": {
+            "description": "Not modified"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "406": {
+            "$ref": "#/components/responses/NotAcceptable"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "summary": "Observations as a table, at a release",
+        "tags": [
+          "data"
+        ]
+      }
+    },
     "/v2/r/{data_version}/frame": {
       "get": {
-        "description": "A frame pinned to a release (`data_version`): the values that release served, cacheable\nfor a day. Same parameters and formats as `/v2/frame`.",
+        "description": "A frame pinned to a release (`data_version`): the values that release served, cacheable\nfor a day. Same parameters (except `as_of`) and formats as `/v2/frame`.",
         "operationId": "frame_release",
         "parameters": [
           {
@@ -13831,8 +15869,8 @@
             }
           },
           {
-            "description": "`[<indicator>:]<dims>` entries separated by `|`; an entry selects the combinations\ncontaining its pairs (default: every combination).",
-            "example": "census24.pop_total:sex=total|sex=female",
+            "description": "`[<indicator>:]<pairs>` entries separated by `|`, pairs `key:code,…` (or the canonical\n`key=code;…`); an entry selects the combinations containing its pairs (default: every\ncombination).",
+            "example": "census24.pop_total:sex:total|sex:female",
             "in": "query",
             "name": "dims",
             "required": false,
@@ -13851,13 +15889,23 @@
             }
           },
           {
-            "description": "`json` | `arrow` (Arrow IPC stream) | `csv`.",
+            "description": "`json` | `arrow` (Arrow IPC stream) | `parquet` | `csv`; or `Accept`.",
             "example": "json",
             "in": "query",
             "name": "format",
             "required": false,
             "schema": {
               "default": "json",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`YYYY-MM-DD`: redirect (302) to this URL pinned to the last release on or before that\ndate. Not taken by `/v2/r/{data_version}/frame`.",
+            "example": "2026-12-01",
+            "in": "query",
+            "name": "as_of",
+            "required": false,
+            "schema": {
               "type": "string"
             }
           }
@@ -13871,6 +15919,16 @@
                 }
               },
               "application/vnd.apache.arrow.stream": {
+                "schema": {
+                  "items": {
+                    "format": "int32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                }
+              },
+              "application/vnd.apache.parquet": {
                 "schema": {
                   "items": {
                     "format": "int32",
@@ -13911,6 +15969,271 @@
           }
         },
         "summary": "Indicator frame at a release",
+        "tags": [
+          "indicators"
+        ]
+      }
+    },
+    "/v2/r/{data_version}/indicators/{id}/map": {
+      "get": {
+        "description": "`/v2/indicators/{id}/map` pinned to a release (`data_version`), cached for a day. Same\nparameters (except `as_of`) and formats (`json`, `csv`); 404 `unknown_release` for a release\nthat does not exist.",
+        "operationId": "indicator_map_release",
+        "parameters": [
+          {
+            "description": "Release id (YYYYMMDD.N)",
+            "example": "20261204.1",
+            "in": "path",
+            "name": "data_version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Indicator id",
+            "example": "census24.pop_total",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Admin level 0–4.",
+            "example": "2",
+            "in": "query",
+            "name": "level",
+            "required": false,
+            "schema": {
+              "default": 2,
+              "maximum": 4,
+              "minimum": 0,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Period; default: the latest held at that level.",
+            "example": "2024",
+            "in": "query",
+            "name": "period",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only units under this p-code.",
+            "example": "LK1",
+            "in": "query",
+            "name": "parent",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Dimension codes `key:code,…` (the canonical `key=code;…` is accepted too): the exact\ncombination; default: the first available.",
+            "example": "sex:total",
+            "in": "query",
+            "name": "dims",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`json` (default) | `csv` (RFC 4180, the long-form columns of `/v2/data`); or `Accept`.",
+            "example": "csv",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "json",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`YYYY-MM-DD`: redirect (302) to this URL pinned to the last release on or before that\ndate. Not taken by `/v2/r/{data_version}/…`.",
+            "example": "2026-12-01",
+            "in": "query",
+            "name": "as_of",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_MapData"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The map arrays at that release (JSON envelope; CSV with `format=csv`)"
+          },
+          "304": {
+            "description": "Not modified"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "406": {
+            "$ref": "#/components/responses/NotAcceptable"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "summary": "Choropleth data at a release",
+        "tags": [
+          "indicators"
+        ]
+      }
+    },
+    "/v2/r/{data_version}/indicators/{id}/series": {
+      "get": {
+        "description": "`/v2/indicators/{id}/series` pinned to a release (`data_version`): the values that release\nserved, cached for a day. Same parameters (except `as_of`) and formats (`json`, `csv`); 404\n`unknown_release` for a release that does not exist.",
+        "operationId": "series_release",
+        "parameters": [
+          {
+            "description": "Release id (YYYYMMDD.N)",
+            "example": "20261204.1",
+            "in": "path",
+            "name": "data_version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Indicator id",
+            "example": "wdi.sp_pop_totl",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Comma-separated p-codes (at most 25).",
+            "example": "LK,LK11",
+            "in": "query",
+            "name": "geo",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "First period (inclusive): YYYY, YYYY-Qn, YYYY-MM or YYYY-MM-DD.",
+            "example": "2015",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Last period (inclusive).",
+            "example": "2024",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Dimension codes `key:code,…` (the canonical `key=code;…` is accepted too): the exact\ncombination; default: every combination.",
+            "example": "sex:female",
+            "in": "query",
+            "name": "dims",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`json` (default) | `csv` (RFC 4180, the long-form columns of `/v2/data`); or `Accept`.",
+            "example": "csv",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "json",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`YYYY-MM-DD`: redirect (302) to this URL pinned to the last release on or before that\ndate. Not taken by `/v2/r/{data_version}/…`.",
+            "example": "2026-12-01",
+            "in": "query",
+            "name": "as_of",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_Series"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The series at that release (JSON envelope; CSV with `format=csv`)"
+          },
+          "304": {
+            "description": "Not modified"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "406": {
+            "$ref": "#/components/responses/NotAcceptable"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "summary": "Indicator time series at a release",
         "tags": [
           "indicators"
         ]
@@ -14782,6 +17105,10 @@
     {
       "description": "Government linked to places: office holders, gazettes and issuing bodies of a province, district or division",
       "name": "places"
+    },
+    {
+      "description": "Observations as tables: slices, queries, comparisons, aggregates",
+      "name": "data"
     }
   ]
 }
