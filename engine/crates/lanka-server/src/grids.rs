@@ -501,7 +501,8 @@ pub fn summaries(gs: &GridSet) -> Vec<GridSummary> {
 
 // ───────────────────────────── handlers ────────────────────────────────────
 
-use axum::extract::{Path as UrlPath, Query, State};
+use crate::StrictQuery;
+use axum::extract::{Path as UrlPath, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::IntoResponse;
 use lanka_core::envelope::Link;
@@ -529,6 +530,7 @@ fn datasets_of<'a>(it: impl IntoIterator<Item = &'a GridLayerInfo>) -> Vec<&'a s
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct PointParams {
     pub lat: Option<String>,
     pub lon: Option<String>,
@@ -542,7 +544,7 @@ pub struct PointParams {
               (status = 404, body = ErrorBody)))]
 pub async fn point(
     State(st): State<AppState>,
-    Query(p): Query<PointParams>,
+    StrictQuery(p): StrictQuery<PointParams>,
     headers: HeaderMap,
     uri: Uri,
 ) -> ApiResult {
@@ -622,6 +624,7 @@ pub async fn point(
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct RadiusParams {
     pub lat: Option<String>,
     pub lon: Option<String>,
@@ -639,7 +642,7 @@ pub struct RadiusParams {
               (status = 404, body = ErrorBody)))]
 pub async fn radius_handler(
     State(st): State<AppState>,
-    Query(p): Query<RadiusParams>,
+    StrictQuery(p): StrictQuery<RadiusParams>,
     headers: HeaderMap,
     uri: Uri,
 ) -> ApiResult {
@@ -741,6 +744,7 @@ pub async fn detail(
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct TileParams {
     /// Period (default: the latest mapped).
     pub period: Option<String>,
@@ -753,7 +757,7 @@ pub struct TileParams {
 pub async fn tile(
     State(st): State<AppState>,
     UrlPath((id, z, x, y)): UrlPath<(String, u8, u32, String)>,
-    Query(p): Query<TileParams>,
+    StrictQuery(p): StrictQuery<TileParams>,
     headers: HeaderMap,
 ) -> ApiResult {
     let y: u32 = y
@@ -953,6 +957,7 @@ pub fn pyramid(m: &MappedGrid, info: &GridLayerInfo) -> Result<Arc<Pyramid>> {
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct ValuesParams {
     /// Period (default: the latest mapped).
     pub period: Option<String>,
@@ -972,7 +977,7 @@ const CACHE_VALUES_PINNED: &str = "public, max-age=31536000, immutable";
 pub async fn values_tile(
     State(st): State<AppState>,
     UrlPath((id, z, x, y)): UrlPath<(String, u8, u32, String)>,
-    Query(p): Query<ValuesParams>,
+    StrictQuery(p): StrictQuery<ValuesParams>,
     headers: HeaderMap,
 ) -> ApiResult {
     let y: u32 = y

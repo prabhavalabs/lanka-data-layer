@@ -684,7 +684,7 @@ pub async fn portrait_file(pool: &PgPool, key: &str, size: u16) -> CoreResult<Po
 pub fn offices_meta(meta: &mut crate::Meta, seed_used: bool, portraits: &[&Portrait]) {
     const SEED_ATTRIBUTION: &str = "Lanka Data Layer contributors (hand-reviewed seed, drafted from Wikidata, CC0); terms before 2010 are not yet verified against a gazette";
     if seed_used {
-        meta.source.push(SourceRef {
+        meta.sources.push(SourceRef {
             id: "civic-seed".to_owned(),
             publisher: "Lanka Data Layer".to_owned(),
             title: "Presidents and prime ministers since 1978 (registry/civic/terms-seed.yaml)"
@@ -705,10 +705,10 @@ pub fn offices_meta(meta: &mut crate::Meta, seed_used: bool, portraits: &[&Portr
     }
     for p in portraits {
         let attribution = format!("{}, {}", p.artist, p.licence);
-        if meta.source.iter().any(|s| s.url == p.source_url) {
+        if meta.sources.iter().any(|s| s.url == p.source_url) {
             continue;
         }
-        meta.source.push(SourceRef {
+        meta.sources.push(SourceRef {
             id: format!(
                 "commons:{}",
                 p.source_url.rsplit('/').next().unwrap_or("file")

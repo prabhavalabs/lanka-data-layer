@@ -8,8 +8,9 @@
 //! Both read the reference boundary set; `meta` cites the boundary dataset,
 //! so the ETag changes with the release and the boundary dsv.
 
+use crate::StrictQuery;
 use axum::Router;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::IntoResponse;
 use axum::routing::get;
@@ -36,6 +37,7 @@ fn err(st: &AppState, e: lanka_core::CoreError) -> ApiError {
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct UnitsParams {
     /// Admin level, 0 (country) … 4 (GN division). Required.
     pub level: Option<i16>,
@@ -53,7 +55,7 @@ pub struct UnitsParams {
               (status = 404, body = ErrorBody)))]
 async fn units_list(
     State(st): State<AppState>,
-    Query(p): Query<UnitsParams>,
+    StrictQuery(p): StrictQuery<UnitsParams>,
     headers: HeaderMap,
     uri: Uri,
 ) -> ApiResult {
@@ -98,6 +100,7 @@ async fn units_list(
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct GeometryParams {
     /// `full` (default) | `display` (stored, 0.0005° ≈ 55 m) | `coarse` (0.005°) |
     /// a tolerance in degrees, `0 < t ≤ 0.1` (`ST_SimplifyPreserveTopology`).
@@ -114,7 +117,7 @@ pub struct GeometryParams {
 async fn unit_geometry(
     State(st): State<AppState>,
     Path(pcode): Path<String>,
-    Query(p): Query<GeometryParams>,
+    StrictQuery(p): StrictQuery<GeometryParams>,
     headers: HeaderMap,
     uri: Uri,
 ) -> ApiResult {

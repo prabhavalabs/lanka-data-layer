@@ -152,7 +152,7 @@ pub fn is_estimate_basis(basis: &str) -> bool {
 fn meta_values(cat: &Catalog, datasets: &[String]) -> (lanka_core::Meta, Value, Value, Value) {
     let ids: Vec<&str> = datasets.iter().map(String::as_str).collect();
     let meta = cat.meta_for(ids, Vec::new());
-    let attribution = serde_json::to_value(&meta.source).unwrap_or(Value::Array(Vec::new()));
+    let attribution = serde_json::to_value(&meta.sources).unwrap_or(Value::Array(Vec::new()));
     let licences = serde_json::to_value(&meta.licences).unwrap_or(Value::Array(Vec::new()));
     let versions = serde_json::to_value(&meta.dataset_versions).unwrap_or(Value::Array(Vec::new()));
     (meta, attribution, licences, versions)
@@ -165,9 +165,9 @@ fn footer(meta: &lanka_core::Meta, next: &[Next]) -> String {
         "data_version: {}",
         meta.data_version.as_deref().unwrap_or("none")
     ));
-    if !meta.source.is_empty() {
+    if !meta.sources.is_empty() {
         let mut parts: Vec<String> = Vec::new();
-        for s in &meta.source {
+        for s in &meta.sources {
             let status = meta
                 .licences
                 .iter()
@@ -399,6 +399,21 @@ impl From<CoreError> for ToolError {
             .hints(json!({ "hint": "latitude/longitude must fall inside Sri Lanka (about 5.9–9.9 N, 79.5–81.9 E)" })),
             CoreError::BadRequest(m) => Self::bad(m.into_owned()),
             CoreError::Invalid { message, problem } => Self::bad(message).hints(problem),
+            CoreError::Coded(c) => {
+                let kind = match c.code.status() {
+                    404 => "not_found",
+                    429 => "rate_limited",
+                    503 | 504 => "unavailable",
+                    500..=599 => "internal",
+                    _ => "bad_request",
+                };
+                let hints = if c.errors.is_empty() && c.extensions.is_empty() {
+                    Value::Null
+                } else {
+                    json!({ "code": c.code, "errors": c.errors, "extensions": c.extensions })
+                };
+                Self::new(kind, c.detail).hints(hints)
+            }
             CoreError::Db(err) => {
                 tracing::error!(error = %err, "mcp: database error");
                 Self::new("internal", "internal error")

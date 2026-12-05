@@ -18,8 +18,9 @@ use std::path::{Path as FsPath, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
+use crate::StrictQuery;
 use axum::Router;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::IntoResponse;
 use axum::routing::get;
@@ -74,6 +75,7 @@ fn bad(msg: impl Into<String>) -> ApiError {
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct FeaturesParams {
     /// `west,south,east,north` (WGS84).
     pub bbox: Option<String>,
@@ -99,7 +101,7 @@ pub struct FeaturesParams {
 async fn features_list(
     State(st): State<AppState>,
     Path(dataset): Path<String>,
-    Query(p): Query<FeaturesParams>,
+    StrictQuery(p): StrictQuery<FeaturesParams>,
     headers: HeaderMap,
     uri: Uri,
 ) -> ApiResult {
@@ -184,6 +186,7 @@ async fn feature_one(
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct NearestParams {
     pub lat: Option<f64>,
     pub lon: Option<f64>,
@@ -203,7 +206,7 @@ pub struct NearestParams {
               (status = 404, body = ErrorBody)))]
 async fn nearest(
     State(st): State<AppState>,
-    Query(p): Query<NearestParams>,
+    StrictQuery(p): StrictQuery<NearestParams>,
     headers: HeaderMap,
     uri: Uri,
 ) -> ApiResult {
@@ -687,7 +690,7 @@ mod tests {
         ] {
             let (status, v) = get(uri).await;
             assert_eq!(status, code, "{uri}: {v}");
-            assert_eq!(v["success"], false, "{uri}");
+            assert!(v["code"].is_string(), "{uri}");
         }
     }
 
