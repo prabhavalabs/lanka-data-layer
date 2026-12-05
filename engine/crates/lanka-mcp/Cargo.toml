@@ -12,6 +12,7 @@ lanka-core.workspace = true
 lanka-analysis.workspace = true
 lanka-app.workspace = true
 lanka-mapdoc.workspace = true
+lanka-export.workspace = true
 rmcp.workspace = true
 anyhow.workspace = true
 tokio.workspace = true
@@ -23,6 +24,7 @@ tower-http.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+lanka-core = { workspace = true, features = ["http"] }
 tower = { version = "=0.5.3", features = ["util"] }
 http-body-util = "=0.1.5"
 
