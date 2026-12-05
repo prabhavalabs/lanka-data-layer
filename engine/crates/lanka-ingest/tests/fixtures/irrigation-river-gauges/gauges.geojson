@@ -1,0 +1,135 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "id": 1580496,
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     81.6702516666667,
+     7.291065
+    ]
+   },
+   "properties": {
+    "objectid": 1580496,
+    "globalid": "436b63df-55c8-425b-bee5-2e7b8eba9538",
+    "basin": "Gal Oya",
+    "gauge": "Ampara",
+    "water_level": 0,
+    "rain_fall": 0,
+    "CreationDate": 1796466664332,
+    "Creator": "",
+    "EditDate": 1796466664332,
+    "Editor": "",
+    "alertpull": null,
+    "minorpull": null,
+    "majorpull": null
+   }
+  },
+  {
+   "type": "Feature",
+   "id": 1580510,
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     80.1608233333333,
+     6.63121833333333
+    ]
+   },
+   "properties": {
+    "objectid": 1580510,
+    "globalid": "e1fc8431-8d31-47b7-9b09-7d3be275dc73",
+    "basin": "Kalu Ganga",
+    "gauge": "Kalawellawa (Millakanda)",
+    "water_level": 4.94,
+    "rain_fall": 0,
+    "CreationDate": 1796466781933,
+    "Creator": "",
+    "EditDate": 1796466781933,
+    "Editor": "",
+    "alertpull": 5,
+    "minorpull": 6.5,
+    "majorpull": 8
+   }
+  },
+  {
+   "type": "Feature",
+   "id": 1580499,
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     80.4194466666667,
+     6.99132166666667
+    ]
+   },
+   "properties": {
+    "objectid": 1580499,
+    "globalid": "0504823d-830c-449d-83d8-18e37e7b2e94",
+    "basin": "Kelani Ganga",
+    "gauge": "Kithulgala",
+    "water_level": 1.73,
+    "rain_fall": 0,
+    "CreationDate": 1796466698856,
+    "Creator": "",
+    "EditDate": 1796466698856,
+    "Editor": "",
+    "alertpull": 3,
+    "minorpull": 4,
+    "majorpull": 6
+   }
+  },
+  {
+   "type": "Feature",
+   "id": 1580515,
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     79.8786033333333,
+     6.95809166666667
+    ]
+   },
+   "properties": {
+    "objectid": 1580515,
+    "globalid": "1a168c75-5617-4192-892a-f64817f64485",
+    "basin": "Kelani Ganga",
+    "gauge": "Nagalagam Street",
+    "water_level": 1.3,
+    "rain_fall": 0,
+    "CreationDate": 1796466849750,
+    "Creator": "",
+    "EditDate": 1796466849750,
+    "Editor": "",
+    "alertpull": 4,
+    "minorpull": 5,
+    "majorpull": 7
+   }
+  },
+  {
+   "type": "Feature",
+   "id": 1580526,
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     80.592395,
+     7.26901833333333
+    ]
+   },
+   "properties": {
+    "objectid": 1580526,
+    "globalid": "ccc87077-00d5-400b-a3b6-7ce31fb6ad77",
+    "basin": "Mahaweli Ganga",
+    "gauge": "Peradeniya",
+    "water_level": 2.7,
+    "rain_fall": 0,
+    "CreationDate": 1796467036949,
+    "Creator": "",
+    "EditDate": 1796467036949,
+    "Editor": "",
+    "alertpull": 5,
+    "minorpull": 7,
+    "majorpull": 9
+   }
+  }
+ ]
+}

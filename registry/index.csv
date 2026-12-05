@@ -159,7 +159,7 @@ ilostat-lka,ILO labour statistics,ilostat,ECON,national,annual,attribution,P2,S,
 imf-portwatch-lka,Port activity and trade estimates (IMF PortWatch),imf-portwatch,TRAN ECON INTR,point,weekly,attribution,P1,S,A
 imf-weo-lka,IMF World Economic Outlook series (Sri Lanka),imf-data,ECON,national,quarterly,permission_unclear,P2,S,A
 irrigation-reservoir-levels,Major reservoir storage,irrigation-dept,ENVI AGRI ENER,point,realtime,permission_unclear,P2,S,B
-irrigation-river-water-levels,River water levels and flood alert status,nuuuwan-lk-irrigation irrigation-dept,ENVI,point,realtime,permission_unclear,P1,S,A
+irrigation-river-water-levels,River water levels and flood alert status,irrigation-river-gauges irrigation-dept,ENVI,point,realtime,permission_unclear,P1,S,A
 jrc-river-flood-hazard,River flood depth by return period (JRC),jrc-flood-hazard,ENVI,raster adm1 adm2 adm3 adm4,irregular,attribution,P0,S,A
 jrc-surface-water,Surface water occurrence and change 1984-2021,jrc-gsw,ENVI,raster adm1 adm2 adm3 adm4,irregular,attribution,P1,S,A
 kontur-population-h3,Population on H3 hexagons (Kontur),kontur-population,SOCI,raster adm1 adm2 adm3 adm4,annual,attribution,P3,S,A

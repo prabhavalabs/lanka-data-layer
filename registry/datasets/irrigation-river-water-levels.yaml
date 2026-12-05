@@ -1,9 +1,9 @@
 id: irrigation-river-water-levels
 title: River gauging stations and flood thresholds
 description: The Irrigation Department's 40 river gauging stations (Hydrology and Disaster Management Division) as point
-  features, with river and the alert, minor-flood and major-flood water levels of each gauge.
+  features, with river basin, the alert, minor-flood and major-flood water levels of each gauge, and its latest reading.
 source_ids:
-- nuuuwan-lk-irrigation
+- irrigation-river-gauges
 - irrigation-dept
 indicators:
 - id: water.river_gauges
@@ -19,15 +19,14 @@ indicators:
   period_type: snapshot
 time_coverage:
   from: '2026'
-method: 'Station register data/static/stations.json of nuuuwan/lk_irrigation (git_files, pinned to a commit), parsed by
-  nuuuwan from the Irrigation Department river-water-level dashboard (ArcGIS layer gauges_2_view). Coordinates as published
-  (WGS84), thresholds in metres. The admin unit of each gauge comes from point-in-polygon at staging, not from the
-  repository''s district_id list (kept as an attribute: several gauges list the districts they warn).'
+method: 'The department''s public ArcGIS FeatureServer (services3.arcgis.com/J7ZFXmR8rSmQ3FGf, service gauges_2_view, layer 0),
+  read with queryTopFeatures so that each gauge contributes its newest reading (geo_file driver). Coordinates as published
+  (WGS84), levels in metres, rainfall in millimetres. The admin unit of each gauge comes from point-in-polygon at staging.'
 limits:
 - Gauges cover major rivers only.
-- Thresholds of 0 mean "not set" upstream (Ampara).
-- Readings (several a day, about 7 days kept by the official layer) are not in this dataset yet; nuuuwan/lk_irrigation keeps
-  the history since 2022.
+- A threshold that is not set upstream (Ampara) is left empty.
+- The official layer keeps about 7 days of readings; this dataset holds the latest reading of each gauge, not the history.
+- A gauge with no reading in the last 7 days drops out of the layer and so out of this dataset.
 enrichment:
   joins:
   - 'point-in-polygon: each feature gets its ADM4 p-code (and ADM3/ADM2/ADM1 by hierarchy) via the grid lookup'
@@ -39,7 +38,10 @@ publication_class: A
 searchable: true
 fields:
 - {name: river, type: string, label: River}
-- {name: districts_warned, type: string, label: "Districts listed for the gauge (ISO 3166-2, upstream)"}
+- {name: basin, type: string, label: River basin}
 - {name: alert_level_m, type: number, label: Alert level (m)}
 - {name: minor_flood_level_m, type: number, label: Minor flood level (m)}
 - {name: major_flood_level_m, type: number, label: Major flood level (m)}
+- {name: water_level_m, type: number, label: Latest water level (m)}
+- {name: rainfall_mm, type: number, label: Latest rainfall (mm)}
+- {name: observed_at_ms, type: integer, label: "Time of the latest reading (Unix epoch milliseconds, UTC)"}

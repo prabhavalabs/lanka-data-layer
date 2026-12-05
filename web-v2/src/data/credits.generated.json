@@ -1399,6 +1399,22 @@
    ]
   },
   {
+   "id": "irrigation-river-gauges",
+   "publisher": "Irrigation Department, Sri Lanka (Hydrology and Disaster Management Division)",
+   "title": "River gauging stations - latest water level and flood thresholds",
+   "homepage": "https://www.irrigation.gov.lk/",
+   "status": "active",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Irrigation Department, Sri Lanka"
+   },
+   "datasets": [
+    "irrigation-river-water-levels"
+   ]
+  },
+  {
    "id": "jaxa-aw3d30",
    "publisher": "Japan Aerospace Exploration Agency",
    "title": "ALOS World 3D 30 m (AW3D30)",
@@ -2036,22 +2052,6 @@
    },
    "datasets": [
     "company-registrations"
-   ]
-  },
-  {
-   "id": "nuuuwan-lk-irrigation",
-   "publisher": "Nuwan Senaratna (nuuuwan) - data from Irrigation Department",
-   "title": "lk_irrigation: live river water levels",
-   "homepage": "https://github.com/nuuuwan/lk_irrigation",
-   "status": "active",
-   "licence": {
-    "id": "mit-code+lk-gov-unstated",
-    "status": "permission_unclear",
-    "url": null,
-    "attribution": "Data: Irrigation Department, Sri Lanka. Parsed/scraped by Nuwan Senaratna (nuuuwan), code MIT."
-   },
-   "datasets": [
-    "irrigation-river-water-levels"
    ]
   },
   {

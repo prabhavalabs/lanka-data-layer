@@ -60,7 +60,7 @@ dc catalogue snapshot: 140 datasets (2026-10/11). **139 mapped to our datasets, 
 | `housing-occupancy-tenure` | Housing occupancy and tenure | `dcs-census-2024-housing` | `dcs-census-2024` | permission_unclear |  |
 | `informal-sector-employment-district` | Informal-sector employment by district | `dcs-lfs-annual-subnational` | `dcs-lfs` | permission_unclear |  |
 | `inpatient-morbidity-mortality` | Inpatient morbidity and mortality | `moh-immr` | `moh-health` | permission_unclear |  |
-| `irrigation-gauges` | River gauges | `irrigation-river-water-levels` | `nuuuwan-lk-irrigation` | permission_unclear |  |
+| `irrigation-gauges` | River gauges | `irrigation-river-water-levels` | `irrigation-river-gauges` | permission_unclear |  |
 | `labour-employment-profile-history` | Employment by age, education and work status | `dcs-lfs-quarterly` | `dcs-lfs` | permission_unclear |  |
 | `labour-force-sex-history` | Labour force by sex | `dcs-lfs-quarterly` | `dcs-lfs` | permission_unclear |  |
 | `labour-force` | Labour-force participation and unemployment | `dcs-lfs-annual-subnational` | `dcs-lfs` | permission_unclear |  |
