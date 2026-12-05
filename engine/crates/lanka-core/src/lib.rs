@@ -5,6 +5,7 @@
 //! other crate uses: country profile, geography codes, periods, units,
 //! basis/status/flags, dimensions and dataset-version hashing.
 
+pub mod aggregate;
 pub mod basis;
 pub mod catalog;
 pub mod civic;
@@ -12,6 +13,7 @@ pub mod civic_ministers;
 pub mod civic_offices;
 pub mod civic_places;
 pub mod civic_timeline;
+pub mod compare;
 pub mod cursor;
 pub mod db;
 pub mod dims;
@@ -29,13 +31,16 @@ pub mod health;
 #[cfg(feature = "http")]
 pub mod http;
 pub mod legacy_script;
+pub mod lookup;
 pub mod period;
+pub mod pin;
 pub mod places;
 pub mod problem;
 pub mod profile;
 pub mod public;
 pub mod query;
 pub mod request;
+pub mod rows;
 pub mod status;
 pub mod units;
 

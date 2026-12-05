@@ -406,12 +406,13 @@ pub fn column_stats(values: &[Option<f64>]) -> ColumnStats {
     v.sort_by(f64::total_cmp);
     #[allow(clippy::cast_precision_loss)]
     let mean = v.iter().sum::<f64>() / v.len() as f64;
+    let r = |x: f64| crate::envelope::round_value(x, crate::envelope::DEFAULT_DECIMALS);
     ColumnStats {
         n: v.len(),
         min: v.first().copied(),
         max: v.last().copied(),
-        mean: Some(mean),
-        q: Some([0.0, 0.05, 0.25, 0.5, 0.75, 0.95, 1.0].map(|p| quantile(&v, p))),
+        mean: Some(r(mean)),
+        q: Some([0.0, 0.05, 0.25, 0.5, 0.75, 0.95, 1.0].map(|p| r(quantile(&v, p)))),
     }
 }
 
@@ -849,12 +850,12 @@ pub async fn frame(pool: &PgPool, cat: &Catalog, q: &FrameQuery) -> CoreResult<F
                 continue;
             };
             let col = &mut columns[c];
-            col.values[i] = v;
+            col.values[i] = crate::rows::round_opt(v);
             if let Some(x) = col.lo.as_mut() {
-                x[i] = lo;
+                x[i] = crate::rows::round_opt(lo);
             }
             if let Some(x) = col.hi.as_mut() {
-                x[i] = hi;
+                x[i] = crate::rows::round_opt(hi);
             }
             if let Some(x) = col.flags.as_mut() {
                 x[i] = f;
