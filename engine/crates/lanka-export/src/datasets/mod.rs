@@ -541,22 +541,17 @@ async fn build_locked(pool: &PgPool, store: &FsStore, opts: &BuildOpts) -> Resul
         .map(|d| (d.id.clone(), d.dsv.clone()))
         .collect();
     let prev: BTreeMap<String, String> = match &rel.previous {
-        Some(p) => sqlx::query_as::<_, (String, String)>(
-            "SELECT rd.dataset_id, v.dsv FROM data.release_datasets rd
-             JOIN data.dataset_versions v ON v.id = rd.version_id WHERE rd.data_version = $1",
-        )
-        .bind(p)
-        .fetch_all(pool)
-        .await?
-        .into_iter()
-        // A dataset no longer in the catalogue, or now internal, is not named.
-        .filter(|(id, _)| {
-            cat.datasets
-                .get(id)
-                .is_some_and(|d| licensing(&cat, &d.source_ids).2.listed())
-                || listed.contains_key(id)
-        })
-        .collect(),
+        Some(p) => lanka_core::releases::release_dsvs(pool, p)
+            .await?
+            .into_iter()
+            // A dataset no longer in the catalogue, or now internal, is not named.
+            .filter(|(id, _)| {
+                cat.datasets
+                    .get(id)
+                    .is_some_and(|d| licensing(&cat, &d.source_ids).2.listed())
+                    || listed.contains_key(id)
+            })
+            .collect(),
         None => BTreeMap::new(),
     };
     let titles: BTreeMap<String, String> = cat

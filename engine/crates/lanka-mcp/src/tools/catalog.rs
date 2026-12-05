@@ -2,8 +2,9 @@
 
 use lanka_core::Catalog;
 use lanka_core::catalog::IndicatorInfo;
+use lanka_core::catalogue::{self, DatasetFilter, IndicatorFilter, Published};
 use lanka_core::places;
-use lanka_core::query::{self, CatalogQuery};
+use lanka_core::query;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -76,50 +77,19 @@ pub async fn search_catalog(
             .hints(json!({ "valid": ["official", "third_party", "derived", "estimated"] })));
     }
 
-    // Datasets: every word must hit (catalog_list matches one phrase at a time).
-    let mut datasets: Vec<query::CatalogEntry> = Vec::new();
-    if tokens.is_empty() {
-        datasets = query::catalog_list(
-            cat,
-            &CatalogQuery {
-                q: None,
-                theme: a.theme.clone(),
-            },
-        );
-    } else {
-        for (n, t) in tokens.iter().enumerate() {
-            let hits = query::catalog_list(
-                cat,
-                &CatalogQuery {
-                    q: Some(t.clone()),
-                    theme: a.theme.clone(),
-                },
-            );
-            if n == 0 {
-                datasets = hits;
-            } else {
-                datasets.retain(|d| hits.iter().any(|h| h.id == d.id));
-            }
-        }
-    }
-
-    let ind_ok = |i: &IndicatorInfo| {
-        class.as_deref().is_none_or(|c| i.class == c)
-            && level
-                .as_deref()
-                .is_none_or(|l| i.geo_levels.iter().any(|g| g == l))
-    };
-    if class.is_some() || level.is_some() {
-        datasets.retain(|d| {
-            d.kind == "indicators"
-                && cat.datasets.get(&d.id).is_some_and(|ds| {
-                    ds.indicator_ids
-                        .iter()
-                        .filter_map(|i| cat.indicators.get(i))
-                        .any(ind_ok)
-                })
-        });
-    }
+    // The filters are the catalogue's own (`/v2/datasets`, `/v2/indicators`):
+    // every word must hit; level and class keep datasets with a matching indicator.
+    let mut datasets: Vec<query::CatalogEntry> = catalogue::datasets(
+        cat,
+        &DatasetFilter {
+            q: Some(a.query.clone()),
+            theme: a.theme.clone(),
+            level: a.level.map(|l| l.0),
+            indicator_class: class.clone(),
+            published: Published::All,
+            ..DatasetFilter::default()
+        },
+    );
     let title_hits = |d: &query::CatalogEntry| {
         let t = d.title.to_lowercase();
         !tokens.is_empty() && tokens.iter().all(|k| t.contains(k))
@@ -129,46 +99,30 @@ pub async fn search_catalog(
     });
 
     // Indicators: every word in id + label + dataset title.
-    let mut inds: Vec<(&IndicatorInfo, bool, usize)> = cat
-        .indicators
-        .values()
-        .filter(|i| ind_ok(i))
-        .filter(|i| {
-            if let Some(t) = &a.theme {
-                let t = t.to_uppercase();
-                let themes = cat.datasets.get(&i.dataset_id).map(|d| {
-                    d.source_ids
-                        .iter()
-                        .filter_map(|s| cat.sources.get(s))
-                        .flat_map(|s| s.themes.iter())
-                        .any(|x| *x == t)
-                });
-                if themes != Some(true) {
-                    return false;
-                }
-            }
-            true
-        })
-        .filter_map(|i| {
-            let ds = cat.datasets.get(&i.dataset_id);
-            let hay = format!(
-                "{} {} {}",
-                i.id.to_lowercase(),
-                i.label.to_lowercase(),
-                ds.map(|d| d.title.to_lowercase()).unwrap_or_default()
-            );
-            if !tokens.iter().all(|t| hay.contains(t.as_str())) {
-                return None;
-            }
-            let in_label = tokens
-                .iter()
-                .filter(|t| {
-                    i.label.to_lowercase().contains(t.as_str()) || i.id.contains(t.as_str())
-                })
-                .count();
-            Some((i, ds.is_some_and(|d| d.current.is_some()), in_label))
-        })
-        .collect();
+    let mut inds: Vec<(&IndicatorInfo, bool, usize)> = catalogue::indicators(
+        cat,
+        &IndicatorFilter {
+            q: Some(a.query.clone()),
+            theme: a.theme.clone(),
+            level: a.level.map(|l| l.0),
+            class: class.clone(),
+            published: Published::All,
+            dataset: None,
+        },
+    )
+    .into_iter()
+    .map(|i| {
+        let published = cat
+            .datasets
+            .get(&i.dataset_id)
+            .is_some_and(|d| d.current.is_some());
+        let in_label = tokens
+            .iter()
+            .filter(|t| i.label.to_lowercase().contains(t.as_str()) || i.id.contains(t.as_str()))
+            .count();
+        (i, published, in_label)
+    })
+    .collect();
     inds.sort_by(|a, b| {
         (!a.1, std::cmp::Reverse(a.2), &a.0.id).cmp(&(!b.1, std::cmp::Reverse(b.2), &b.0.id))
     });
@@ -487,27 +441,11 @@ pub async fn describe_indicator(
                 .next(search_hint(&tail)),
         );
     };
+    let detail = catalogue::indicator_detail(cat, id)
+        .map_err(|e| ToolError::from(e).next(search_hint(id)))?;
     let ds = cat.datasets.get(&i.dataset_id);
-    let dims: Vec<Value> = i
-        .dims
-        .iter()
-        .map(|d| json!({ "dim": d, "codes": cat.dims.codes_of(d) }))
-        .collect();
-    let completed_by: Vec<&String> = cat
-        .completed_by
-        .get(&i.id)
-        .map(|v| v.iter().collect())
-        .unwrap_or_default();
-    let siblings: Vec<&str> = ds
-        .map(|d| {
-            d.indicator_ids
-                .iter()
-                .filter(|x| **x != i.id)
-                .map(String::as_str)
-                .take(12)
-                .collect()
-        })
-        .unwrap_or_default();
+    let completed_by: Vec<&String> = detail.completed_by.iter().collect();
+    let siblings: Vec<&str> = detail.same_dataset.iter().map(String::as_str).collect();
     let published = ds.and_then(|d| d.current.as_ref());
     let mut text = format!("INDICATOR {} — {}\n", i.id, i.label);
     text.push_str(&format!(
@@ -556,18 +494,14 @@ pub async fn describe_indicator(
                 .join(", ")
         ));
     }
-    for d in &dims {
-        let codes: Vec<&str> = d["codes"]
-            .as_array()
-            .map(|a| a.iter().filter_map(Value::as_str).collect())
-            .unwrap_or_default();
+    for d in &detail.dimensions {
         text.push_str(&format!(
             "dim {}: {}\n",
-            d["dim"].as_str().unwrap_or("?"),
-            if codes.is_empty() {
+            d.dim,
+            if d.codes.is_empty() {
                 "no codes recorded".to_owned()
             } else {
-                codes.join(", ")
+                d.codes.join(", ")
             }
         ));
     }
@@ -583,14 +517,8 @@ pub async fn describe_indicator(
         }
     }
     let estimate = is_estimate_indicator(&i.id, &i.class);
-    let result = json!({
-        "indicator": i,
-        "dimensions": dims,
-        "dataset": ds.map(|d| json!({ "id": d.id, "title": d.title, "kind": d.kind, "limits": d.limits, "time_from": d.time_from, "time_to": d.time_to, "current": d.current })),
-        "completed_by": completed_by,
-        "same_dataset": siblings,
-        "levels_note": "levels are those the registry declares for the indicator; the latest period at a level comes with query_indicator or rank_areas",
-    });
+    let result = serde_json::to_value(&detail)
+        .map_err(|e| ToolError::new("internal", format!("serialising the definition: {e}")))?;
     let mut out = Out::new(result, text)
         .datasets([i.dataset_id.clone()])
         .estimate(estimate);

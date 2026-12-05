@@ -3,8 +3,9 @@ import { ArrowRight, ArrowUpRight, Landmark as LandmarkIcon, Moon, Search, Ship,
 import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
-import { landmarksQuery, statsQuery } from '@/api/queries'
-import type { Landmark } from '@/api/types'
+import { statsQuery } from '@/api/queries'
+import { landmarkFactsQuery } from './facts'
+import { LANDMARKS, type Landmark } from './sites'
 import { Kbd, PcodePlate } from '@/components/common/bits'
 import { useCommandPalette } from '@/components/shell/CommandPalette'
 import { Button } from '@/components/ui/button'
@@ -129,22 +130,11 @@ function PinnedCard({ at, tint, children }: { at: CardPlacement; tint: string; c
   )
 }
 
-/** the labels the landmark facts arrive with (English, from the API) and the keys they are translated by */
-const FACT_KEYS: Record<string, 'dsPopulation' | 'treeCover' | 'hospital' | 'annualRain' | 'density' | 'builtUp' | 'elevation' | 'station' | 'harbourArea'> = {
-  'DS population': 'dsPopulation',
-  'Tree cover': 'treeCover',
-  Hospital: 'hospital',
-  'Annual rain': 'annualRain',
-  Density: 'density',
-  'Built-up': 'builtUp',
-  Elevation: 'elevation',
-  Station: 'station',
-  'Harbour area': 'harbourArea',
-}
-
 function LandmarkCard({ lm, at }: { lm: Landmark; at: CardPlacement }) {
   const { t } = useTranslation('landing')
   const { main, rest } = useNameOrder(lm.name)
+  // the division and district at the landmark, and that division's latest figures, as the API has them
+  const live = useQuery(landmarkFactsQuery(lm)).data
   return (
     <PinnedCard at={at} tint="var(--ink2)">
       <div className="glass w-[236px] rounded-[14px] p-3.5 text-left max-sm:p-3">
@@ -153,25 +143,27 @@ function LandmarkCard({ lm, at }: { lm: Landmark; at: CardPlacement }) {
             <div className="truncate font-mono text-[10.5px] text-ink3">{t(`landmark.kind.${lm.id}` as 'landmark.kind.sigiriya', { defaultValue: lm.kind })}</div>
             <div lang={main.lang} className="mt-0.5 text-[15px] leading-tight font-semibold tracking-[-0.015em] text-ink">{main.text}</div>
           </div>
-          <PcodePlate code={lm.pcode} size="sm" />
+          <PcodePlate code={live?.pcode ?? lm.pcode} size="sm" />
         </div>
         <div className="mt-1.5 flex flex-wrap gap-x-2 text-[12.5px] leading-snug text-ink2">
           <span lang={rest[0].lang}>{rest[0].text}</span>
           <span className="text-ink3">·</span>
           <span lang={rest[1].lang}>{rest[1].text}</span>
         </div>
-        <dl className="mt-3 grid grid-cols-3 gap-2 border-t border-glass-line pt-2.5 max-sm:mt-2.5 max-sm:pt-2">
-          {lm.facts.map((f) => (
-            <div key={f.label} className="min-w-0">
-              <dt className="truncate text-[10.5px] text-ink3">{FACT_KEYS[f.label] ? t(`landmark.fact.${FACT_KEYS[f.label]}`) : f.label}</dt>
-              <dd className="t-num mt-0.5 truncate text-[12.5px] font-medium text-ink">{f.value}</dd>
-            </div>
-          ))}
-        </dl>
+        {!!live?.facts.length && (
+          <dl className="mt-3 grid grid-cols-3 gap-2 border-t border-glass-line pt-2.5 max-sm:mt-2.5 max-sm:pt-2">
+            {live.facts.map((f) => (
+              <div key={f.id} className="min-w-0" title={`${f.label} · ${f.period}`}>
+                <dt lang="en" className="truncate text-[10.5px] text-ink3">{f.label}</dt>
+                <dd className="t-num mt-0.5 truncate text-[12.5px] font-medium text-ink">{f.value}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
         {/* phones: the island has to share the screen with the headline, so the card gives up its last row */}
         <div className="mt-2.5 flex items-center justify-between font-mono text-[10.5px] text-ink3 max-sm:hidden">
           <span>{fmtCoord(lm.lat, lm.lon)}</span>
-          <span>{lm.district}</span>
+          <span>{live?.district ?? lm.district}</span>
         </div>
       </div>
     </PinnedCard>
@@ -235,7 +227,7 @@ export function Hero() {
   const coarse = useMediaQuery('(pointer: coarse)')
   const narrow = useMediaQuery('(max-width: 767px)')
   const { open } = useCommandPalette()
-  const { data: landmarks = [] } = useQuery(landmarksQuery())
+  const landmarks = LANDMARKS
   const { data: stats } = useQuery(statsQuery())
 
   // Maritime is on from the start: it gives the open sea in the foreground something to do and never covers land.

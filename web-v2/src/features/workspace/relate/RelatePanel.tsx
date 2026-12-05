@@ -8,7 +8,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDownUp, Ban, Check, CircleAlert, Info, Layers2, Loader2, Play, Plus, Quote } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ApiError, getJson } from '@/api/http'
+import { ApiProblem, getJson } from '@/api/http'
 import { analysisQuery, engineRequest, INDICATOR_META, indicatorMeta, LEVELS, planQuery, type CompareResult, type RelateResult } from '@/api/workspace'
 import { i18n } from '@/i18n'
 import { fmt2, fmtInt, fmtList, fmtNum, fmtPct, fmtSigned } from '@/lib/format'
@@ -383,7 +383,7 @@ function PlanBar({ doc, req, dirty, onRun, onOverride }: { doc: MapDocument; req
   const plan = useQuery({ ...planQuery(req, doc.sources), enabled: !!engine && dirty })
   const preview = useQuery({ ...previewQuery(req, doc.sources), enabled: !!engine && dirty })
   if (!dirty) return null
-  const err = plan.error instanceof ApiError ? plan.error : null
+  const err = plan.error instanceof ApiProblem ? plan.error : null
   const ok = !engine || (!!plan.data && !err)
   const n = plan.data?.support.n_expected
   // a block the plan already knows: shown before Run, with its acknowledgement when it has one
@@ -396,7 +396,7 @@ function PlanBar({ doc, req, dirty, onRun, onOverride }: { doc: MapDocument; req
             <span className="t-label">{t('relate.planning')}</span>
           ) : err ? (
             <span className="text-bad">
-              {err.problem?.problems?.map((p) => `${p.message}`).join('; ') || err.message}
+              {err.errors.map((p) => p.message).join('; ') || err.message}
               {err.availablePeriods && <span className="t-num ml-1 font-mono text-[11.5px] text-ink2">· {t('relate.hasData', { periods: err.availablePeriods.join(', ') })}</span>}
             </span>
           ) : plan.data ? (
@@ -488,7 +488,7 @@ export function RelatePanel() {
       setAck({ busy: false })
       actions.setAnalysis('rel', next, t('relate.periodAcknowledged'))
     } catch (err) {
-      setAck({ busy: false, error: err instanceof ApiError ? err.problem?.problems?.map((p) => p.message).join('; ') || err.message : String(err) })
+      setAck({ busy: false, error: err instanceof ApiProblem ? err.errors.map((p) => p.message).join('; ') || err.message : String(err) })
     }
   }
 
@@ -549,9 +549,9 @@ export function RelatePanel() {
       {rel.error ? (
         <section className="border-t border-glass-line px-4 pt-4 pb-5">
           <div className="t-label mb-2.5 tracking-[0.08em] uppercase">{t('relate.notRun')}</div>
-          <p className="text-[12.5px] leading-[1.5] text-bad">{rel.error instanceof ApiError ? (rel.error.problem?.problems?.map((p) => `${p.path}: ${p.message}`).join('; ') || rel.error.message) : String(rel.error)}</p>
-          {rel.error instanceof ApiError && rel.error.availablePeriods && <p className="t-label mt-1.5">{t('relate.dataExists', { periods: rel.error.availablePeriods.join(', ') })}</p>}
-          {rel.error instanceof ApiError && rel.error.retryAfter !== null && <p className="t-label mt-1.5">{t('relate.tryAgain', { seconds: fmtInt(rel.error.retryAfter) })}</p>}
+          <p className="text-[12.5px] leading-[1.5] text-bad">{rel.error instanceof ApiProblem ? rel.error.summary : String(rel.error)}</p>
+          {rel.error instanceof ApiProblem && rel.error.availablePeriods && <p className="t-label mt-1.5">{t('relate.dataExists', { periods: rel.error.availablePeriods.join(', ') })}</p>}
+          {rel.error instanceof ApiProblem && rel.error.retryAfter !== null && <p className="t-label mt-1.5">{t('relate.tryAgain', { seconds: fmtInt(rel.error.retryAfter) })}</p>}
         </section>
       ) : !r ? (
         <div className="space-y-3 border-t border-glass-line p-4">
@@ -687,7 +687,7 @@ export function RelatePanel() {
             <section className="border-t border-glass-line px-4 pt-3.5 pb-4">
               <h3 className="t-label mb-2.5 tracking-[0.08em] uppercase">{z?.['x-engine'] ? t('relate.zoneEngine') : t('relate.zoneSample')}</h3>
               {zone.error ? (
-                <p className="text-[12.5px] leading-[1.5] text-bad">{zone.error instanceof ApiError ? zone.error.message : String(zone.error)}</p>
+                <p className="text-[12.5px] leading-[1.5] text-bad">{zone.error instanceof ApiProblem ? zone.error.message : String(zone.error)}</p>
               ) : z?.['x-engine'] && z.estimates ? (
                 <>
                   <Guards guards={z.guards} />

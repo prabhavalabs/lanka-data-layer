@@ -78,14 +78,15 @@ Links that stay inside the API are relative whatever the base: `links` (`self`, 
 
 | Resource | Endpoint | Notes |
 |---|---|---|
-| **Catalogue** | `GET /v2/datasets?q=&theme=&level=&class=&licence_status=&kind=&cursor=` | replaces `/v2/catalog` (kept as an alias) |
-| | `GET /v2/datasets/{id}` | card: description, method, **limits**, sources, licence, indicators, coverage, current version, freshness, quality summary, distributions |
-| | `GET /v2/datasets/{id}/versions`, `/versions/{dsv}`, `/versions/{dsv}/diff?against={dsv}` | version list, validation report, row-level diff (paged) |
-| | `GET /v2/datasets/{id}/quality` | expectations, cross-source checks, validation scores |
-| | `GET /v2/datasets/{id}/attribution?format=text\|html\|json` | ready-made credit line |
-| | `GET /v2/indicators?q=&dataset=&level=&class=&sdg=` · `GET /v2/indicators/{id}` | definition, unit, dims with codelists, aggregation rule, coverage per level, related (`estimates_of`) |
-| | `GET /v2/codelists/{id}` · `GET /v2/units-of-measure` · `GET /v2/sources/{id}` · `GET /v2/methods/{id}` · `GET /v2/recipes/{id}` | reference data |
-| | `GET /v2/catalog.jsonld` | DCAT-AP 3 |
+| **Catalogue** | `GET /v2/datasets?q=&theme=&level=&class=&licence_status=&kind=&published=&updated_since=&sort=&fields=&cursor=&limit=` (**implemented**) | cursor-paged (`limit` 1–500, default 100; `meta.page.total` = full count); `published=true` (default: the current release) \| `false` (registered, not released) \| `all`; `q` words must all match title, description or an indicator id/label; `level` 0–4 or `adm2` (datasets with an indicator at that level); `class` = publication class A\|B\|C; `updated_since=YYYY-MM-DD` (current version published on/after); `sort=id\|title\|updated_at` with `-` for descending; `fields=` trims items. Item: `id, title, description, kind, publication_class, themes, levels, licences, licence_statuses, indicator_count, published, dsv, vintage, updated_at, time_from, time_to`. An unknown filter value is 400 `invalid_parameter` with the valid values. `/v2/catalog` is the same handler, documented `deprecated` |
+| | `GET /v2/datasets/{id}` (**implemented**) | card: description, method, **limits**, sources, licences (with `terms_url` = the sources' registry `licence.url`, and `checked_on` = their earliest `verified_at`), indicators, current version, freshness, and a ready-made `citation` (`Publisher (year). Title [dataset], version dsv, Lanka Data Layer release dv. <site>/data/{id}`); `links.related`: series, `/v2/data?dataset=`, `/dl/datasets/{id}/latest/`, versions, attribution. Quality summary and distributions: planned |
+| | `GET /v2/datasets/{id}/versions` (**implemented**) · `/versions/{dsv}`, `/versions/{dsv}/diff?against={dsv}` (planned) | released versions newest first (`dsv, seq, vintage, status, row_count, published_at, releases[], current`), paged (`limit` 1–200, default 50); validation report and row-level diff planned |
+| | `GET /v2/datasets/{id}/quality` (planned) | expectations, cross-source checks, validation scores |
+| | `GET /v2/datasets/{id}/attribution?format=text\|html\|json` (**implemented**) | ready-made credit line: `<source credit> (<SPDX or licence id>)` per source, then the dataset, version, release and page; `text`/`html` are bare bodies with `Link: rel="describedby"`, `json` the envelope (also `Accept: text/plain\|text/html`); other formats 406 |
+| | `GET /v2/indicators?q=&dataset=&level=&class=&theme=&published=&cursor=&limit=` · `GET /v2/indicators/{id}` (**implemented**; `sdg=` planned) | list: paged (`limit` 1–500, default 100), id order, `class` = indicator class official\|third_party\|derived\|estimated; item `id, label, dataset, dataset_title, unit, unit_label, unit_mult, class, levels, dims, frequency, period_type, measure_type, aggregation, themes, published, dsv`. Detail: definition, unit, dims with their codes, aggregation rule, levels, dataset (limits, current version), `completed_by`, `same_dataset`, themes, `coverage` per level (first/last period, number of periods). `estimates_of` planned |
+| | `GET /v2/themes` (**implemented**) | EU DCAT themes with published dataset and indicator counts and registered datasets (a one-page collection) |
+| | `GET /v2/codelists/{id}` · `GET /v2/units-of-measure` · `GET /v2/sources/{id}` · `GET /v2/methods/{id}` · `GET /v2/recipes/{id}` (planned) | reference data |
+| | `GET /v2/catalog.jsonld` (planned) | DCAT-AP 3 |
 | **Data** | `GET /v2/indicators/{id}/series?geo=LK11,LK12&from=&to=&dims=sex:female&format=json\|csv&as_of=` (**implemented**) | ≤ 25 geographies; `dims` = the exact combination (`key:code,…`, or the canonical `key=code;…`), omitted = every combination; `format=csv` = the long-form rows of `/v2/data`. `basis=` is planned |
 | | `GET /v2/indicators/{id}/map?level=3&parent=LK1&period=&dims=&format=json\|csv&as_of=` (**implemented**) | columnar `{pcodes[], values[], lo[], hi[], basis[], status[], breaks[], available_dims[]}`; no geometry; `period` default = the latest at the level; `format=csv` = one long-form row per unit (`obs_id` empty) |
 | | `GET /v2/data?indicators=a,b\|dataset=&geo=\|level=&parent=&from=&to=&dims=&fields=&sort=&limit=&cursor=&format=json\|csv\|parquet&as_of=&lang=` (**implemented**) | the general tabular slice: ≤ 8 indicators (or every indicator of one dataset), ≤ 25 geographies or one level (under `parent`); rows `{indicator, geo, geo_name, geo_level, period, dims{…}, value, unit, unit_mult, lo, hi, basis, status, obs_id}` (values rounded, nulls kept); `dims=key:code,…` keeps those codes and the total code of the indicator's other dimensions (omitted = every combination); `fields=` any of those columns; `sort=` `indicator`, `geo`, `period`, `value` (`-` descending; default `indicator,geo,period`; ties by dims, `obs_id`; nulls last); keyset cursor pages (`limit` 1–10,000, default 1,000; `meta.page.total` up to 1,000,000); `links.related` names the bulk Parquet of each dataset read. `sdmx-csv` is planned |
@@ -94,22 +95,24 @@ Links that stay inside the API are relative whatever the base: `links` (`self`, 
 | | `GET /v2/observations/{obs_id}` · `/provenance?depth=` · `/history` | one value; where it came from; every value that key ever had |
 | | `GET /v2/live/{indicator}/series?geo=&from=&to=&step=` | `obs_hf`, optional downsampling (`step=PT1H`, mean/max) |
 | **Places** | `GET /v2/areas/{code}` | unit, hierarchy, children, area, bbox, xrefs, values grouped `official / third_party / derived / estimated` from `serve.area_latest` |
-| | `GET /v2/areas/{code}/geometry?simplified=1` · `/children?level=` · `/neighbours` · `/history` | geometry (GeoJSON, 6 dp); vintage history + successors |
-| | `GET /v2/areas?scheme=&level=&parent=&q=` · `GET /v2/schemes` · `GET /v2/crosswalks?from_set=&to_set=&code=` | |
-| | `GET /v2/units?level=&parent=&cursor=&limit=` (**implemented**) | every unit of one level, optionally below any ancestor `parent`: `pcode`, `level`, `parent`, `name_en/si/ta`, `centroid` `[lon, lat]` (point on surface, 6 dp), `area_km2`; ordered by code, keyset pages (`cursor` = last code, `limit` 1–20,000, default 2,000; `total` and `next_cursor` in the payload, `meta.next` rel `next`); reference boundary set; `meta` cites the boundary dataset, so the ETag follows the release and the boundary dsv. The bulk form of `/v2/areas?level=&parent=` above |
-| | `GET /v2/units/{code}/geometry?simplify=full\|display\|coarse\|<degrees>&format=json\|geojson` (**implemented**) | one GeoJSON Feature (`id` = code, `bbox`, properties `pcode`, `level`, `parent`, names, `boundary_set`, `area_km2`, `simplify_tolerance`), coordinates ≤ 6 dp; `display` = the stored 0.0005° simplification, `coarse` = 0.005°, a number = `ST_SimplifyPreserveTopology` tolerance (0 < t ≤ 0.1); `format=geojson` returns the bare Feature as `application/geo+json`. Same resource as the planned `/v2/areas/{code}/geometry` |
+| | `GET /v2/areas/{pcode}/geometry?simplify=full\|display\|coarse\|<degrees>&format=json\|geojson` (**implemented**) | one GeoJSON Feature (`id` = code, `bbox`, properties `pcode`, `level`, `parent`, names, `boundary_set`, `area_km2`, `simplify_tolerance`), coordinates ≤ 6 dp; `display` = the stored 0.0005° simplification, `coarse` = 0.005°, a number = `ST_SimplifyPreserveTopology` tolerance (0 < t ≤ 0.1); `format=geojson` (or `Accept: application/geo+json`) returns the bare Feature as `application/geo+json` with `Link: </v2/datasets/{boundary dataset}>; rel="describedby"`; another `format` is 406. 404 `unknown_area` for no such unit |
+| | `GET /v2/areas/{code}/children?level=` · `/neighbours` · `/history` (planned) | vintage history + successors |
+| | `GET /v2/areas?level=&parent=&q=&limit=&cursor=` (**implemented**) | the geographic units of the reference boundary set as a cursor-paged collection ordered by code: `pcode`, `level`, `parent`, `name_en/si/ta`, `centroid` `[lon, lat]` (point on surface, 6 dp), `area_km2`. `level` 0–4 (without it every level), `parent` = any ancestor (404 `unknown_area` when unknown), `q` = case-insensitive substring of a name in any language or of the code; `limit` 1–20,000 (default 2,000: every GN division fits in one page at the maximum); `meta.page.total` = matching units; `meta` cites the boundary dataset, so the ETag follows the release and the boundary dsv. `scheme=` (non-admin schemes), `GET /v2/schemes` and `GET /v2/crosswalks?from_set=&to_set=&code=` are planned |
+| | `GET /v2/units?…` · `GET /v2/units/{pcode}/geometry?…` (**implemented**) | the same resources as `/v2/areas` and `/v2/areas/{pcode}/geometry` under their older names, with the same parameters |
 | | `GET /v2/reverse?lat=&lon=&schemes=admin,ed,la,moh` | deepest unit per scheme + chain + cell; `match: contains\|nearest` (kept) |
 | | `GET /v2/lookup?q=&limit=&suggest=1&lang=` (**implemented**) | universal lookup (v1 semantics), `lanka_core::lookup` (the CLI's `lanka lookup` runs the same): `lat,lon` → reverse (404 `not_in_coverage` outside), 5 digits → the `geonames-postal-codes` points with that code, p-code → the unit (404 `unknown_area`), else fuzzy admin-unit names (en/si/ta) over `geo.units`; `data` = candidates `{kind: coordinate\|postal\|pcode\|name, pcode, level, name_en/si/ta, label, sublabel, ancestors[], score, match_kind, postal_code, place, lat, lon, cell_id, distance_m}` (null where it does not apply), one page (`limit` 1–25, default 8); `suggest=1`: ≤ 10, no ancestors. Over `serve.search` (places, features) is planned |
 | | `GET /v2/compare?geo=LK11,LK12,LK13&indicators=&period=&dims=` (**implemented**) | 2–25 areas × 1–8 indicators (else 400 `limit_exceeded`); `data = {geos[], indicators[], rows[{indicator, dims{…}, geo, geo_name, period, value, lo, hi, basis, status, obs_id, rank, of}], notes[], rank_basis}`; latest value per area (or `period`), rank 1 = highest among every unit of the level in that period, null across levels; ≤ 6 dims combinations per indicator; MCP `compare_areas` runs the same `lanka_core::compare` |
-| **Grid** | `GET /v2/point?lat=&lon=&layers=` | values of grid layers at a point + units |
-| | `GET /v2/radius?lat=&lon=&km=&layer=` | sums/means within a radius (≤ 50 km) |
-| | `GET /v2/grids` · `/v2/grids/{id}` · `/v2/grids/{id}/tiles/{z}/{x}/{y}.png?period=` | layer index, PNG tiles |
-| **Features** | `GET /v2/features/{dataset}?bbox=&within={code}&kind=&q=&cursor=` · `/v2/features/{dataset}/{key}` | GeoJSON FeatureCollection in `data`; also via OGC |
-| | `GET /v2/nearest?lat=&lon=&dataset=&kind=&limit=` | KNN, ≤ 50 |
-| | `GET /v2/tiles` · `/v2/tiles/{tileset}.json` (TileJSON 3) · `/v2/tiles/{tileset}/{z}/{x}/{y}.mvt` | |
-| **Releases** | `GET /v2/releases` · `/v2/releases/{data_version}` · `/v2/releases/{data_version}/changelog` | manifest and changelog |
+| **Grid** | `GET /v2/point?lat=&lon=&layers=&radius_m=` (**implemented**) | the canonical cell at a point (id, bounds, area), the values of the served grid layers there, and the units (`reverse`); with `radius_m` (0 < r ≤ 50,000; above is 400 `limit_exceeded`) a `radius` block: the people within it (sum of the WorldPop population grid over the cells whose centre is inside, whole people) with the cells counted. 404 `not_in_coverage` outside the grid |
+| | `GET /v2/radius?lat=&lon=&km=&layer=&period=` (**implemented**) | sum (count layers) or area-weighted mean of one served layer within a radius (≤ 50 km; above is 400 `limit_exceeded`) |
+| | `GET /v2/grids?limit=&cursor=` · `/v2/grids/{id}` · `/v2/grids/{id}/tiles/{z}/{x}/{y}.png?period=` · `/v2/grids/{id}/values/{z}/{x}/{y}.png?period=&v=` (**implemented**) | layer index and a layer's periods (collections, `limit` 1–500, default 200), PNG tiles, `ldl-v16` value tiles |
+| **Features** | `GET /v2/features/{dataset}?bbox=&within={code}&kind=&q=&limit=&cursor=&format=json\|geojson\|csv` (**implemented**) | a cursor-paged collection whose `data` is a GeoJSON FeatureCollection (`limit` 1–2,000, default 500; `meta.page.total` null); `format=geojson` = the bare FeatureCollection (`application/geo+json`), `format=csv` = one row per feature: the core properties, the dataset's own fields, `geometry_type` and `lon`, `lat` of the representative point (lines and polygons: an on-geometry point; the geometry itself is in `geojson`); both with the paging in `Link` and `Link: </v2/datasets/{id}>; rel="describedby"`. 404 `unknown_dataset` / `unknown_area`; another `format` is 406. Also via OGC (planned) |
+| | `GET /v2/features/{dataset}/{key}` · `GET /v2/features/{dataset}/points?fields=&kind=&within=&bbox=&format=arrow\|json` (**implemented**) | one feature (404 `unknown_feature`); columnar points (Arrow IPC ≤ 250,000 rows or JSON ≤ 2,000; more is 413 `result_too_large`) |
+| | `GET /v2/nearest?lat=&lon=&dataset=&kind=&limit=&radius_km=` (**implemented**) | KNN by geodesic distance: a collection of one page (`limit` ≤ 50, `links.next` always null); `radius_km` ≤ 50 and ≤ 8 datasets, else 400 `limit_exceeded`; 404 `not_in_coverage` outside the country |
+| | `GET /v2/tiles?limit=&cursor=` · `/v2/tiles/{tileset}.json` (TileJSON 3) · `/v2/tiles/{tileset}/{z}/{x}/{y}.mvt` · `/dl/tiles/{tileset}/{sha16}.pmtiles` (**implemented**) | tileset index (a collection), TileJSON, MVT tiles, the PMTiles file with HTTP range requests |
+| **Releases** | `GET /v2/releases` · `/v2/releases/{data_version}` · `/v2/releases/{data_version}/changelog` (**implemented**) | releases newest first, paged (`limit` 1–200, default 50; item `data_version, created_at, notes, previous_release, current, datasets`); one release: its dataset versions and `downloads` (`/dl/releases/{v}/manifest.json`, `CHANGELOG.md`); changelog: datasets `added` / `changed` (`from_dsv` → `to_dsv`, + row counts when recorded) / `removed` against the previous release, `unchanged` — `lanka_core::changelog`, shared with MCP `get_changelog`, on the same diff `lanka-export` writes to `CHANGELOG.md` (`lanka_core::releases::diff_releases`); internal-tier datasets are never named, here or in the release lists and `/v2/changes` |
+| | `GET /v2/changes?since=YYYY-MM-DD&cursor=&limit=` · `GET /v2/changes.atom?since=` (**implemented**) | datasets whose dsv changed in releases cut on/after `since`, newest first (`dataset, title, change, dsv, previous_dsv, data_version, published_at`), paged (`limit` 1–500, default 100, `total` null); the Atom 1.0 feed carries the latest 50 (`application/atom+xml`, not enveloped) |
 | **Ops** | `GET /v2/health` · `/v2/status` · `/v2/status/sources` · `/v2/status/datasets` · `/v2/status/runs` · `/v2/status/events` | [07 §4](07-operations.md#4-health-and-status-apis) |
-| **Meta** | `GET /v2/openapi.json` · `/v2/docs` · `/llms.txt` · `/v2/conformance` | |
+| **Meta** | `GET /v2` · `/v2/openapi.json` · `/v2/docs` · `/v2/llms.txt` (**implemented**) · `/v2/conformance` (planned) | `/v2`: index (contract and API version, release, links to every entry point, developers page, MCP); `/v2/docs`: HTML reference (Redoc 2.1.5 from jsDelivr, pinned with SRI; the response CSP allows only that script); `/v2/llms.txt`: Markdown guide generated from the OpenAPI document and the catalogue (§7); the site-level `/llms.txt` is the same document (nginx proxy) |
 
 *Naming note (2026-11-22):* `/v2/units` names **geographic units** (`geo.units`); the units-of-measure reference list planned under that path earlier is `GET /v2/units-of-measure`.
 
@@ -146,29 +149,54 @@ QGIS is the acceptance client: "Add WFS / OGC API – Features layer" against `/
 
 ## 4. MCP server
 
-Anonymous, read-only. Streamable HTTP at `/mcp` (same process as REST) and stdio via `lanka mcp` (PgBackend with `DATABASE_URL`, PackBackend with `--pack`). Crate `lanka-mcp` on the official Rust MCP SDK (`rmcp`) **[A: pin the SDK and protocol revision at WP-14]**. All tools are annotated `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`.
+Anonymous and read-only. Streamable HTTP at `/mcp` (same process as REST; stateless, one JSON body per POST, clients send `Accept: application/json, text/event-stream`) and stdio via `lanka mcp` (Postgres through `DATABASE_URL`; the offline `--pack` mode is **planned**, see §5). Crate `lanka-mcp` on the official Rust MCP SDK, pinned at `rmcp` 3.4.0; it speaks every protocol revision that SDK implements (2024-11-05 … 2026-07-28, listed by `GET /v2/mcp`). Every tool calls the same query-core function as the REST route that returns the same data, so the numbers agree by construction (ADR 0015). Every tool except `create_map_link` is annotated `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`. `tools/list` and `GET /v2/mcp` are generated from the tools the running server registers; nothing else is advertised.
+
+**Implemented.** Registered on every server:
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `search_catalog` | `query, theme?, level?, class?` | datasets + indicators with coverage, licence status, `next` |
-| `describe_dataset` | `dataset_id` | card: limits first, then indicators, dims, levels, periods, freshness, preset calls |
-| `describe_indicator` | `indicator_id` | definition, unit, dims/codes, coverage per level, related estimates |
-| `resolve_place` | `query` or `lat, lon` | candidate units with codes, level, parent chain, confidence |
-| `get_area_profile` | `geo, themes?, classes?` | grouped latest values with `basis`, period, source |
-| `query_indicator` | `indicator_id, geo[] \| (level, parent), from?, to?, dims?` | rows (≤ 500) with `basis`, `status`, `lo/hi`; overflow → download URL |
-| `compare_areas` | `geo[], indicator_ids[]` | table + ranks within level |
-| `rank_areas` | `indicator_id, level, parent?, period?, order, limit` | top/bottom units |
-| `analyze_point` | `lat, lon, radius_km?` | units, grid values, nearest facilities, exposure summaries |
-| `find_features` | `dataset, within? \| near?, kind?, limit` | features with codes |
-| `get_provenance` | `obs_id, depth?` | document locator or derivation tree |
-| `get_method` | `method_id \| dataset_id` | method page text, limits, validation score |
-| `list_releases` / `get_changelog` | `since?` / `data_version` | what changed |
-| `get_download` | `dataset_id, format?` | URLs, sizes, checksums, licence |
-| `travel_reach` (after WP-18) | `lat, lon, mode, minutes` | population and facilities reachable (precomputed surfaces only) |
+| `search_catalog` | `query, theme?, level?, class?, limit?` | datasets and indicators matching all words, with coverage and licence status |
+| `describe_dataset` | `dataset_id` | the dataset card: limits first, then description, sources and licences, indicators, levels, periods, freshness, example calls |
+| `describe_indicator` | `indicator_id` | definition, unit, dimensions and codes, levels, period type, class, the dataset's limits, roll-ups |
+| `resolve_place` | `query` or `lat, lon`; `level?, parent?, limit?` | candidate units with p-code, level, parent chain, confidence |
+| `get_area_profile` | `geo, themes?, classes?, limit?` | latest value of every indicator for one unit, grouped by class, with `basis`, period and source |
+| `analyze_point` | `lat, lon, radius_km?` (default 5, ≤ 50) | the unit chain at the point (`query::reverse` through the grid fast path), the value of every served grid layer in its cell (the set `/v2/point` reads), the modelled population within the radius (WorldPop, as `/v2/radius`), the nearest hospitals and schools (`features::nearest`, when those datasets are published). Without mapped grids it answers with units and facilities and says so in `meta.notices` |
+| `query_indicator` | `indicator_id, geo[] \| (level, parent?), from?, to?, dims?` | rows (≤ 500) with `basis`, `status`, `lo/hi`, `obs_id` |
+| `rank_areas` | `indicator_id, level, parent?, period?, dims?, order?, limit?` | top or bottom units |
+| `compare_areas` | `geo[] (2–25), indicator_ids[] (1–8), period?, dims?` | table of latest values with each area's rank within its level |
+| `find_features` | `dataset, within? \| bbox? \| near{lat, lon, radius_km?}, kind?, q?, limit?, cursor?` | features with keys, kinds, names, p-codes and representative points (no geometry) |
+| `get_provenance` | `obs_id` | one value traced: introducing and closing dataset versions, the upstream token, its locator in the archived file, method, review, artifact sha256 (`query::provenance`, as `/v2/observations/{id}/provenance`) |
+| `get_download` | `dataset_id, format?` (`parquet \| csv \| geojson`) | the bulk files of the current release from the release manifest (`<store>/releases/<v>/manifest.json`, written by `lanka-export::datasets`): URLs, bytes, sha256, media types, licences and the redistribution tier; a dataset without files says why (`link` tier, export pending, no files for its kind). A server that cannot read the store returns the version directory and the tier from the catalogue (`from_manifest: false`) |
+| `list_releases` | `since?, limit?` | releases, newest first |
+| `get_changelog` | `data_version?` (default current) | datasets added, changed (old and new `dsv`, row counts of the change) and removed against the previous release (`lanka_core::changelog`, the rules of the bulk `CHANGELOG.md`) |
+| `list_analysis_methods` | `tier?` | the analysis engine's methods, guards and when to use each (static; needs no engine) |
 
-Result rules: structured content plus a compact text rendering; every result carries `data_version`, `attribution[]`, `licences[]`, `next[]` (ready-to-send follow-up calls) and — when relevant — the estimate notice in the **text** block ([04 §8](04-enrichment.md#8-labelling)). Errors carry the same `hints` as REST. Resources: `lanka://dataset/{id}`, `lanka://area/{code}`, `lanka://method/{id}` (dataset cards and method pages as Markdown). Prompts: none in v1.
+Registered only with the analysis engine (role `lanka_analysis` and the blob store available; production runs without it):
 
-Limits: 60 calls/min per IP (nginx zone), 500 rows per result, 256 KB per result. No tool writes, fetches arbitrary URLs, or accepts SQL.
+| Tool | Arguments | Returns |
+|---|---|---|
+| `analyze_relationship` | `x, y, controls?, level?, support?, within?, transforms?, period?` | correlations with intervals, spatially adjusted significance, OLS and robust fits; never causal, guards first |
+| `get_analysis` | `id` | a stored analysis result |
+
+Registered only with the app plane (`LANKA_APP_PLANE=on`; production runs without it):
+
+| Tool | Arguments | Returns |
+|---|---|---|
+| `create_map_link` | `title, layers[], description?, center?, zoom?` | an immutable, content-addressed map snapshot `/m/{id}` (the one tool that stores anything; `readOnlyHint: false`) |
+
+**Planned** (not registered, not advertised): `get_method` (method page text, limits, validation score; after the method pages exist), `travel_reach` (`lat, lon, mode, minutes`; needs the routing engine and the travel-time surfaces of WP-18), resources (`lanka://dataset/{id}`, `lanka://area/{code}`, `lanka://method/{id}` as Markdown) and the stdio `--pack` mode. Prompts: none.
+
+**Result rules** (ADR 0030 carried over MCP). A successful call's `structuredContent` is the REST success document `{data, meta, links}`:
+
+- `data` is the tool's result.
+- `meta` has the REST members — `request_id` (the HTTP request's `X-Request-Id` on Streamable HTTP, one call per POST; a fresh ULID per call over stdio), `contract_version` (3), `data_version`, `dataset_versions[]`, `sources[]`, `licences[]`, and `page` when the result is one page or was capped — plus three MCP members that are always present: `estimate_notice` (the notice of [04 §8](04-enrichment.md#8-labelling) when any value is modelled, else `null`), `notices[]`, `truncated` (`{at, kept, of}` when the byte cap trimmed a list, else `null`).
+- `links.self` is the call itself (`{tool, arguments}`); `links.related` lists the follow-up calls in **tool form**, `{tool, arguments, why, href}`, because that is what an MCP client can send as a `tools/call`. `href` is the REST route or bulk file with the same data when there is one; an entry with `tool: null` is a REST/bulk link only.
+
+The text block stays compact: the estimate notice first when relevant, the tool's own rendering, then a footer with the data version, the attributions with licence status and up to four follow-up calls.
+
+A failed call is `isError: true` with the RFC 9457 problem document of ADR 0030 §4 as `structuredContent`: the same `code`s (`invalid_parameter`, `unknown_parameter`, `unknown_dataset`, `unknown_indicator`, `unknown_area`, `unknown_release`, `not_in_coverage`, `limit_exceeded`, `unavailable`, `internal_error`, …), `status`, `title`, `detail`, `instance` (`/mcp`), `request_id`, `data_version` and `errors[]` (`valid`, `did_you_mean`), plus the extension members `tool`, `related` (follow-up calls in tool form) and `retry_after_s` when known. An argument a tool does not take is refused with `unknown_parameter` (ADR 0030 §6). A call to a tool that is not registered is a JSON-RPC `invalid_params` error listing the registered tools.
+
+Limits: 60 calls/min per IP (nginx zone), 500 rows per result, 256 KB per result (structured content and text together). Truncation is always explicit: a row cap sets `meta.page` (`total`, `returned`) and puts the REST route of the whole result (`/v2/data?…`) first in `links.related`; `find_features` pages with `meta.page.next_cursor` (its next `cursor` argument); the byte cap sets `meta.truncated`. No tool fetches arbitrary URLs or accepts SQL.
 
 ## 5. CLI
 
@@ -277,7 +305,9 @@ The web app is a separate track; the data layer provides what it needs:
 - `GET /v2/embed/spec?type=map|series|profile&…` returns a self-contained JSON spec (the pinned data URLs, labels, breaks, attribution) that the web track's `/embed/…` route renders. nginx sends `Content-Security-Policy: frame-ancestors *` for `/embed/` only.
 - oEmbed: `GET /v2/oembed?url=` for dataset, indicator and area URLs (type `rich`, iframe to `/embed/…`).
 - Every embed shows attribution and, when applicable, the estimate notice; both come from the spec, so an embed cannot drop them.
-- `/llms.txt` and `/v2/docs` describe the API for agents and people; dataset and indicator pages carry schema.org JSON-LD generated by the API (`Accept: application/ld+json`), so the SPA can inline it without re-deriving anything.
+- `/v2/llms.txt` (**implemented**; the site-level `/llms.txt` proxies to it) is the guide for AI agents, generated at request time from the live OpenAPI document and catalogue, never hand-written: base URL, how to work (no key; follow `links.next`; branch on the problem `code`; cite `meta.sources` and licences; ask for slices with `/v2/data` and `/v2/aggregate`; pin with `/v2/r/{v}`; poll `/v2/changes`), the envelope, the error-code table from `ProblemCode`, every endpoint with its parameters, and the published dataset ids. `text/markdown`, ETag-cached.
+- `/v2/docs` (**implemented**) renders `/v2/openapi.json` for people (Redoc, pinned version + SRI, a CSP allowing only that script).
+- Dataset and indicator pages carrying schema.org JSON-LD generated by the API (`Accept: application/ld+json`) are planned.
 - `sitemap.xml` data (datasets, indicators, areas ADM0–ADM3) is produced by `lanka-export` at each release as `/dl/releases/<v>/sitemap-data.json` for the web build.
 
 ## 8. `/v1` compatibility

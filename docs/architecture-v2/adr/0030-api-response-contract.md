@@ -133,6 +133,8 @@ On cacheable GETs: `ETag` and `Cache-Control` as today; `If-None-Match` → 304.
 
 Non-JSON success bodies (CSV, Arrow, PNG, MVT, PDF, Atom, Markdown) are not wrapped; their metadata travels in these headers.
 
+Request ids: nginx gives every request an id (`$request_id`, 32 hex) and passes it to the engine as `X-Request-Id`, which the engine echoes, so the proxy log and the engine log share one id. A response served from the proxy cache is a stored copy and carries the `request_id` of the request that produced it; the ETag never depends on it. Answers nginx gives itself (429 over the rate limit, 503 when the engine is unreachable) are problem documents of §4 too.
+
 ## 8. Status codes
 
 `200` success · `201` a POST that created a stored resource (with `Location`) · `202` accepted, result later (with `Location`) · `304` not modified · the 4xx/5xx of §4.1. Nothing else. A successful response is never sent with an error code, and an error never with `200`.

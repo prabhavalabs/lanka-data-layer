@@ -6,6 +6,7 @@ const common = {
   previous: 'Previous',
   loading: 'Loading…',
   retry: 'Try again',
+  requestId: 'Request ID {{id}}: quote it when you report this.',
   search: 'Search',
   clear: 'Clear',
   copy: 'Copy',
@@ -36,7 +37,6 @@ const common = {
     untranslatedNote: 'Names appear as printed in the English gazette.',
   },
   theme: { toLight: 'Switch to light theme', toDark: 'Switch to dark theme' },
-  pagination: { label: 'Pages of results', page: 'Page {{n}}', current: 'Page {{n}}, current page', status: 'Page {{page}} of {{pages}}' },
   error: { generic: 'Something went wrong.', notFound: 'Not found.' },
 }
 

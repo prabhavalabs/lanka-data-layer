@@ -14,9 +14,10 @@
 
 use anyhow::Result;
 use clap::Args;
+use lanka_core::catalogue::{self, DatasetFilter};
 use lanka_core::db::{self, PoolRole};
 use lanka_core::features::FeatureQuery;
-use lanka_core::query::{self, CatalogQuery, SeriesQuery};
+use lanka_core::query::{self, SeriesQuery};
 use lanka_core::{Catalog, CoreError};
 use serde::Serialize;
 use serde_json::Value;
@@ -471,17 +472,19 @@ pub async fn search(g: &Global, a: SearchArgs) -> Result<()> {
     let doc = match Backend::open(g, &a.remote).await? {
         Backend::Api(c) => {
             c.get_all(
-                "/v2/catalog",
+                "/v2/datasets",
                 &[("q", text), ("theme", a.theme.clone().unwrap_or_default())],
             )
             .await?
         }
         Backend::Db(dbs) => {
-            let list = query::catalog_list(
+            // the same filter and default (published datasets only) as /v2/datasets
+            let list = catalogue::datasets(
                 &dbs.cat,
-                &CatalogQuery {
+                &DatasetFilter {
                     q: Some(text),
                     theme: a.theme.clone(),
+                    ..DatasetFilter::default()
                 },
             );
             let ids: Vec<&str> = list.iter().map(|e| e.id.as_str()).collect();
@@ -838,11 +841,11 @@ mod db_tests {
     #[tokio::test]
     async fn series_and_search_in_db_mode() {
         let Some(s) = side().await else { return };
-        let list = query::catalog_list(
+        let list = catalogue::datasets(
             &s.cat,
-            &CatalogQuery {
+            &DatasetFilter {
                 q: Some("population".into()),
-                theme: None,
+                ..DatasetFilter::default()
             },
         );
         assert!(!list.is_empty(), "the catalogue has population datasets");

@@ -547,7 +547,7 @@ async fn run(url: String) {
     .await;
     let v = r.json();
     assert_eq!(v["result"]["isError"], false, "{v}");
-    let mrows = &v["result"]["structuredContent"]["result"]["rows"];
+    let mrows = &v["result"]["structuredContent"]["data"]["rows"];
     assert_eq!(
         (
             mrows[1]["geo"].as_str(),
