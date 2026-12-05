@@ -3,16 +3,17 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "High-fidelity clickable mockups for Lanka Data Layer v2 (mock data only)",
+  "description": "The Lanka Data Layer web app on the v2 API",
   "scripts": {
     "dev": "vite",
-    "build": "node scripts/build-credits.mjs && tsc -b && vite build",
+    "build": "node scripts/build-credits.mjs && node scripts/build-api-reference.mjs && tsc -b && vite build",
     "lint": "tsc -b --noEmit",
-    "test": "node scripts/check-i18n.mjs",
+    "test": "node scripts/check-i18n.mjs && node scripts/build-api-reference.mjs --check",
     "preview": "vite preview",
     "geo": "node scripts/build-geo.mjs",
     "logo": "node scripts/build-logo.mjs",
     "credits": "node scripts/build-credits.mjs",
+    "api-reference": "node scripts/build-api-reference.mjs",
     "poster": "node scripts/build-poster.mjs"
   },
   "dependencies": {

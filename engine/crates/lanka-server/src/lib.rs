@@ -26,7 +26,7 @@ use axum::routing::get;
 use lanka_core::envelope::{Link, PageMeta};
 pub use lanka_core::http::{ApiError, StrictQuery};
 use lanka_core::http::{page_limit, paging_headers};
-use lanka_core::query::{self, CatalogQuery, MapQuery, SeriesQuery};
+use lanka_core::query::{self, MapQuery, SeriesQuery};
 use lanka_core::status;
 use lanka_core::{Catalog, Envelope, Meta, Pcode};
 use lanka_core::{ProblemCode, ProblemItem, cursor};
@@ -40,6 +40,7 @@ use tower_http::trace::TraceLayer;
 use utoipa::IntoParams;
 
 pub mod analysis_api;
+pub mod catalog_api;
 pub mod civic_api;
 mod collection;
 pub mod docs_api;
@@ -154,17 +155,24 @@ impl AppState {
     }
 
     /// What the MCP tools read from: the pool, the swapped catalogue
-    /// snapshot, the grid fast path for reverse geocoding, and — when
-    /// mounted — the analysis engine and the app plane.
+    /// snapshot, the grid fast path for reverse geocoding, the mapped grid
+    /// layers (`analyze_point`), the store (release manifests for
+    /// `get_download`) and — when mounted — the analysis engine and the app
+    /// plane.
     #[must_use]
     pub fn mcp_context(&self) -> lanka_mcp::McpContext {
         let st = self.clone();
+        let gs = self.clone();
         lanka_mcp::McpContext {
             pool: self.pool.clone(),
             catalog: self.catalog_fn(),
             analysis: self.analysis.clone(),
             app: self.app.clone(),
             reverse: Some(Arc::new(move |lat, lon| st.grids().reverse(lat, lon))),
+            grids: Some(Arc::new(move |lat, lon, km| {
+                grids::mcp_probe(&gs.grids(), lat, lon, km)
+            })),
+            store_dir: self.store_dir.clone(),
         }
     }
 
@@ -366,7 +374,6 @@ pub(crate) fn page_response<T: Serialize>(
 }
 
 /// [`page_response`] with ETag/Cache-Control, honouring If-None-Match.
-#[allow(dead_code)] // the shared collection responder; adopted endpoint by endpoint
 pub(crate) fn respond_page<T: Serialize>(
     headers: &HeaderMap,
     uri: &Uri,
@@ -810,77 +817,6 @@ async fn status_incidents(
     .await
     .map_err(|e| ApiError::from(e).with_version(cat.data_version.clone()))?;
     Ok(ops_ok(&cat, rows))
-}
-
-#[derive(Debug, Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
-pub struct CatalogParams {
-    /// Free-text filter over titles, descriptions and indicator labels.
-    #[param(example = "population")]
-    pub q: Option<String>,
-    /// EU DCAT theme code (ECON, SOCI, REGI …).
-    #[param(example = "SOCI")]
-    pub theme: Option<String>,
-}
-
-/// Search the catalogue
-///
-/// Every published dataset matching the filters, with its indicators, licence and freshness.
-#[utoipa::path(get, path = "/v2/catalog", tag = "catalog", operation_id = "catalog", params(CatalogParams),
-    responses((status = 200, description = "Matching datasets", body = Envelope<Vec<query::CatalogEntry>>),
-              (status = 400, response = BadRequest), (status = 405, response = MethodNotAllowed),
-              (status = 500, response = InternalError)))]
-async fn catalog(
-    State(st): State<AppState>,
-    StrictQuery(p): StrictQuery<CatalogParams>,
-    headers: HeaderMap,
-    uri: Uri,
-) -> ApiResult {
-    let cat = st.catalog();
-    let list = query::catalog_list(
-        &cat,
-        &CatalogQuery {
-            q: p.q,
-            theme: p.theme,
-        },
-    );
-    let ids: Vec<&str> = list.iter().map(|e| e.id.as_str()).collect();
-    let meta = cat.meta_for(ids, Vec::new());
-    respond(&headers, &uri, list, meta)
-}
-
-/// Dataset card
-///
-/// Description, limits, licences, sources, indicators, current version and freshness of one dataset.
-#[utoipa::path(get, path = "/v2/datasets/{id}", tag = "catalog", operation_id = "dataset",
-    params(("id" = String, Path, description = "Dataset id", example = "wdi-lka"), NoParams),
-    responses((status = 200, description = "The dataset card", body = Envelope<query::DatasetCard>),
-              (status = 400, response = BadRequest), (status = 404, response = NotFound),
-              (status = 405, response = MethodNotAllowed), (status = 500, response = InternalError),
-              (status = 503, response = Unavailable)))]
-async fn dataset(
-    State(st): State<AppState>,
-    Path(id): Path<String>,
-    StrictQuery(_none): StrictQuery<NoParams>,
-    headers: HeaderMap,
-    uri: Uri,
-) -> ApiResult {
-    let cat = st.catalog();
-    let card = query::dataset_card(&st.pool, &cat, &id)
-        .await
-        .map_err(|e| ApiError::from(e).with_version(cat.data_version.clone()))?;
-    let next = card
-        .indicators
-        .first()
-        .map(|i| {
-            vec![Link::new(
-                "series",
-                format!("/v2/indicators/{}/series?geo=LK", i.id),
-            )]
-        })
-        .unwrap_or_default();
-    let meta = cat.meta_for([id.as_str()], next);
-    respond(&headers, &uri, card, meta)
 }
 
 /// Area profile
@@ -1586,8 +1522,6 @@ pub fn router(state: AppState) -> Router {
         .route("/v2/status/events", get(status_events))
         .route("/v2/status/incidents", get(status_incidents))
         .route("/v2/status/outages", get(status_outages))
-        .route("/v2/catalog", get(catalog))
-        .route("/v2/datasets/{id}", get(dataset))
         .route("/v2/areas/{pcode}", get(area))
         .route("/v2/indicators/{id}/series", get(series))
         .route("/v2/indicators/{id}/map", get(indicator_map))
@@ -1604,6 +1538,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v2/grids/{id}/values/{z}/{x}/{y}", get(grids::values_tile))
         .route("/v2/mcp", get(mcp_discovery))
         .route("/v2/openapi.json", get(openapi_json))
+        .merge(catalog_api::routes())
         .merge(features_api::routes())
         .merge(units_api::routes())
         .merge(civic_api::routes())
@@ -2042,7 +1977,8 @@ mod tests {
             "errors": [{
                 "parameter": "theem",
                 "message": "not a parameter of this endpoint",
-                "valid": ["q", "theme", "lang"],
+                "valid": ["q", "theme", "level", "class", "licence_status", "kind", "published",
+                          "updated_since", "sort", "fields", "cursor", "limit", "lang"],
                 "did_you_mean": "theme",
             }],
         });
@@ -2148,8 +2084,14 @@ mod tests {
                 "dataset_versions": [],
                 "sources": [],
                 "licences": [],
+                "page": { "limit": 100, "returned": 0, "total": 0, "next_cursor": null },
             },
-            "links": { "self": "/v2/catalog?q=anything", "related": [] },
+            "links": {
+                "self": "/v2/catalog?q=anything",
+                "first": "/v2/catalog?q=anything",
+                "next": null,
+                "related": [],
+            },
         });
         assert_eq!(v, want);
         // a 304 carries the contract headers too
@@ -2190,10 +2132,16 @@ mod tests {
             .as_array()
             .map(|a| a.iter().filter_map(|t| t["name"].as_str()).collect())
             .unwrap_or_default();
-        assert!(
-            names.contains(&"search_catalog") && names.contains(&"resolve_place"),
-            "{names:?}"
-        );
+        for t in [
+            "search_catalog",
+            "resolve_place",
+            "analyze_point",
+            "get_provenance",
+            "get_download",
+            "get_changelog",
+        ] {
+            assert!(names.contains(&t), "{t}: {names:?}");
+        }
         assert!(
             !names.contains(&"analyze_relationship") && !names.contains(&"create_map_link"),
             "{names:?}"

@@ -8,7 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
-import { ApiError, apiAvailable } from '@/api/http'
+import { ApiProblem, apiAvailable } from '@/api/http'
 import { createSnapshot } from '@/api/real/share'
 import { BASE_MAP, baseMap, catalogueQuery, datasetMapQuery, DEFAULT_MAP, glance, isStarter, mapQuery, saveMap } from '@/api/workspace'
 import type { DocActions } from '@/features/workspace/DocBar'
@@ -34,11 +34,11 @@ const readDraft = (key: string): MapDocument | null => {
 
 /** A sentence for a refused snapshot: when to try again, the JSON pointer of the problem, or that the server could not be reached. */
 function shareError(e: unknown): string {
-  if (!(e instanceof ApiError)) return i18n.t('workspace:doc.share.errNetwork')
-  if (e.status === 429) return i18n.t('workspace:doc.share.errRate', { minutes: Math.ceil((e.retryAfter ?? 60) / 60) })
-  if (e.status === 413) return i18n.t('workspace:doc.share.errTooLarge')
-  const first = e.problem?.problems?.[0]
-  return first ? i18n.t('workspace:doc.share.errNotShareable', { path: first.path || '/', message: first.message }) : e.message
+  if (!(e instanceof ApiProblem)) return i18n.t('workspace:doc.share.errNetwork')
+  if (e.code === 'rate_limited') return i18n.t('workspace:doc.share.errRate', { minutes: Math.ceil((e.retryAfter ?? 60) / 60) })
+  if (e.code === 'body_too_large' || e.code === 'result_too_large') return i18n.t('workspace:doc.share.errTooLarge')
+  const first = e.errors[0]
+  return first ? i18n.t('workspace:doc.share.errNotShareable', { path: first.parameter || '/', message: first.message }) : e.message
 }
 
 /** `shared`: a snapshot opened at `/m/{id}` (read from the app plane, never written back: snapshots are immutable). */

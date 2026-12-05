@@ -7,6 +7,8 @@
 
 pub mod basis;
 pub mod catalog;
+pub mod catalogue;
+pub mod changelog;
 pub mod civic;
 pub mod civic_ministers;
 pub mod civic_offices;
@@ -35,6 +37,7 @@ pub mod problem;
 pub mod profile;
 pub mod public;
 pub mod query;
+pub mod releases;
 pub mod request;
 pub mod status;
 pub mod units;

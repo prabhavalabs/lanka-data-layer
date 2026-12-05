@@ -166,13 +166,9 @@ const gazettes = {
     newSince_one: '{{n}} new since {{date}}',
     newSince_other: '{{n}} new since {{date}}',
     exact: 'Gazette {{number}}: this is the gazette with that number.',
-    range: 'Results {{from}}–{{to}} of {{total}}',
-    capped: 'Showing the first {{shown}} of {{total}}. Narrow your search to reach the rest.',
-    noPage: {
-      title: 'There is no page {{page}} of these results',
-      body: 'The search may have fewer results now than when this link was made.',
-      first: 'Go to the first page',
-    },
+    range: 'Showing {{shown}} of {{total}}',
+    more: 'Show {{n}} more',
+    moreLoading: 'Loading more…',
   },
   coverage: { thin: '{{language}} text is searchable in {{n}} of {{total}} gazettes so far. Try the English word too.' },
   empty: {

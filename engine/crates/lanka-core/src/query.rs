@@ -858,19 +858,7 @@ pub fn quantile_breaks(values: &[Option<f64>], classes: usize) -> Vec<f64> {
 
 // ───────────────────────────── catalog / datasets ──────────────────────────
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct CatalogEntry {
-    pub id: String,
-    pub title: String,
-    pub description: String,
-    pub kind: String,
-    pub publication_class: String,
-    pub themes: Vec<String>,
-    pub licence_statuses: Vec<String>,
-    pub indicator_count: usize,
-    pub published: bool,
-    pub dsv: Option<String>,
-}
+pub use crate::catalogue::CatalogEntry;
 
 #[derive(Debug, Clone, Default)]
 pub struct CatalogQuery {
@@ -878,67 +866,19 @@ pub struct CatalogQuery {
     pub theme: Option<String>,
 }
 
+/// Every registered dataset (published or not) matching `q` (all words) and
+/// `theme`, in id order. The full filter set is [`crate::catalogue::datasets`].
 #[must_use]
 pub fn catalog_list(cat: &Catalog, q: &CatalogQuery) -> Vec<CatalogEntry> {
-    let needle =
-        q.q.as_deref()
-            .map(str::to_lowercase)
-            .filter(|s| !s.is_empty());
-    let theme = q.theme.as_deref().map(str::to_uppercase);
-    cat.dataset_order
-        .iter()
-        .filter_map(|id| cat.datasets.get(id))
-        .filter_map(|d| {
-            let sources: Vec<&SourceInfo> = d
-                .source_ids
-                .iter()
-                .filter_map(|s| cat.sources.get(s))
-                .collect();
-            let mut themes: Vec<String> = sources
-                .iter()
-                .flat_map(|s| s.themes.iter().cloned())
-                .collect();
-            themes.sort();
-            themes.dedup();
-            if let Some(t) = &theme
-                && !themes.contains(t)
-            {
-                return None;
-            }
-            if let Some(n) = &needle {
-                let hit = d.title.to_lowercase().contains(n)
-                    || d.description.to_lowercase().contains(n)
-                    || d.indicator_ids.iter().any(|i| {
-                        i.contains(n.as_str())
-                            || cat
-                                .indicators
-                                .get(i)
-                                .is_some_and(|ii| ii.label.to_lowercase().contains(n))
-                    });
-                if !hit {
-                    return None;
-                }
-            }
-            let mut licence_statuses: Vec<String> = sources
-                .iter()
-                .filter_map(|s| cat.licences.get(&s.licence_id).map(|l| l.status.clone()))
-                .collect();
-            licence_statuses.sort();
-            licence_statuses.dedup();
-            Some(CatalogEntry {
-                id: d.id.clone(),
-                title: d.title.clone(),
-                description: d.description.clone(),
-                kind: d.kind.clone(),
-                publication_class: d.publication_class.clone(),
-                themes,
-                licence_statuses,
-                indicator_count: d.indicator_ids.len(),
-                published: d.current.is_some(),
-                dsv: d.current.as_ref().map(|c| c.dsv.clone()),
-            })
-        })
-        .collect()
+    crate::catalogue::datasets(
+        cat,
+        &crate::catalogue::DatasetFilter {
+            q: q.q.clone(),
+            theme: q.theme.clone(),
+            published: crate::catalogue::Published::All,
+            ..Default::default()
+        },
+    )
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema, FromRow)]
@@ -958,9 +898,30 @@ pub struct DatasetCard {
     #[serde(flatten)]
     pub dataset: DatasetInfo,
     pub sources: Vec<SourceInfo>,
-    pub licences: Vec<LicenceInfo>,
+    pub licences: Vec<CardLicence>,
     pub indicators: Vec<IndicatorInfo>,
     pub freshness: Vec<SourceFreshness>,
+}
+
+/// A licence of a dataset card, with where its terms are and when they were
+/// last checked.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct CardLicence {
+    #[serde(flatten)]
+    pub licence: LicenceInfo,
+    /// The terms page the dataset's sources point to (their registry
+    /// `licence.url`, else the licence's).
+    pub terms_url: Option<String>,
+    /// The earliest registry `verified_at` of the dataset's sources under
+    /// this licence; null when never recorded.
+    pub checked_on: Option<NaiveDate>,
+}
+
+impl std::ops::Deref for CardLicence {
+    type Target = LicenceInfo;
+    fn deref(&self) -> &LicenceInfo {
+        &self.licence
+    }
 }
 
 /// Freshness of the given sources from `ops.source_freshness` (migration
@@ -991,9 +952,25 @@ pub async fn dataset_card(pool: &PgPool, cat: &Catalog, id: &str) -> CoreResult<
         .iter()
         .filter_map(|s| cat.sources.get(s).cloned())
         .collect();
-    let mut licences: Vec<LicenceInfo> = sources
+    let terms: Vec<(String, Option<NaiveDate>, Option<String>)> = sqlx::query_as(
+        "SELECT s.licence_id, min(s.verified_at),
+                min(nullif(btrim(s.spec #>> '{licence,url}'), ''))
+         FROM catalog.sources s WHERE s.id = ANY($1) GROUP BY s.licence_id",
+    )
+    .bind(&d.source_ids)
+    .fetch_all(pool)
+    .await?;
+    let mut licences: Vec<CardLicence> = sources
         .iter()
         .filter_map(|s| cat.licences.get(&s.licence_id).cloned())
+        .map(|l| {
+            let t = terms.iter().find(|t| t.0 == l.id);
+            CardLicence {
+                terms_url: t.and_then(|t| t.2.clone()).or_else(|| l.url.clone()),
+                checked_on: t.and_then(|t| t.1),
+                licence: l,
+            }
+        })
         .collect();
     licences.sort_by(|a, b| a.id.cmp(&b.id));
     licences.dedup_by(|a, b| a.id == b.id);

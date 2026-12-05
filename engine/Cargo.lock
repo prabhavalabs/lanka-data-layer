@@ -2041,6 +2041,7 @@ dependencies = [
  "lanka-analysis",
  "lanka-app",
  "lanka-core",
+ "lanka-export",
  "lanka-mapdoc",
  "rmcp",
  "serde",

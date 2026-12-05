@@ -13,7 +13,7 @@ use crate::out::{
     num, value_text,
 };
 
-fn level_label(cat: &Catalog, level: i16) -> String {
+pub(crate) fn level_label(cat: &Catalog, level: i16) -> String {
     let names = cat
         .profile
         .as_deref()

@@ -3,7 +3,7 @@
 // only admin join keys): a unit layer keeps the units inside the area, or the one unit that contains it;
 // features keep what the engine places in the area (`within`).
 import type { Feature, FeatureCollection, Geometry, MultiPolygon, Polygon } from 'geojson'
-import { apiUrl, getBytes, getEnvelope, getJson } from '@/api/http'
+import { apiUrl, getAll, getBytes, getEnvelope, nextLink } from '@/api/http'
 import type { ResolvedSource } from '@/api/workspace'
 import { i18n } from '@/i18n'
 import type { Trilingual } from '@/i18n/localized'
@@ -15,18 +15,10 @@ export type Area = { pcode: string; level: number; name: string; names?: Triling
 export type AreaShape = Feature<Polygon | MultiPolygon> & { bbox: [number, number, number, number] }
 
 type UnitRow = { pcode: string; level: number; parent: string | null; name_en: string; name_si?: string | null; name_ta?: string | null }
-type UnitPage = { units: UnitRow[]; next_cursor: string | null }
 
-/** Every unit of a level (optionally under a parent), following the cursor. */
+/** Every unit of a level (optionally under a parent), following `links.next`. */
 async function units(level: number, parent?: string): Promise<UnitRow[]> {
-  const out: UnitRow[] = []
-  let cursor: string | null = null
-  do {
-    const page: UnitPage = await getJson<UnitPage>('/v2/units', { level, parent, limit: 20000, cursor })
-    out.push(...page.units)
-    cursor = page.next_cursor
-  } while (cursor)
-  return out
+  return (await getAll<UnitRow>('/v2/units', { level, parent, limit: 20000 }, { key: 'units' })).items
 }
 
 /** Provinces, districts and DS divisions: what an export can be clipped to (GN divisions are too many to pick from a list). */
@@ -102,7 +94,7 @@ export async function layerData(ex: Exportable, source: Source, r: ResolvedSourc
     const parent = parentFor(source.level, area)
     if (parent) url.searchParams.set('parent', parent)
     else url.searchParams.delete('parent')
-    const { payload: f } = await getEnvelope<ServerFrame>(url.pathname + url.search)
+    const { data: f } = await getEnvelope<ServerFrame>(url.pathname + url.search)
     const keep = f.codes.map((c, i) => [c, i] as const).filter(([c]) => inArea(c, area))
     const names = await unitNames(f.support.level, parent)
     const cols = f.columns.map((c) => ({ key: `${c.indicator}${Object.keys(c.dims ?? {}).length ? `[${Object.values(c.dims).join(',')}]` : ''}:${c.period}`, values: c.values }))
@@ -127,17 +119,17 @@ export async function layerData(ex: Exportable, source: Source, r: ResolvedSourc
   if (source.kind === 'features') {
     // the features endpoint itself, whatever the layer is drawn from (tiles, points, a file): paged, inside the area
     const features: Feature[] = []
-    let cursor: number | null = null
-    do {
-      const qs = new URLSearchParams({ format: 'geojson', limit: '2000' })
-      if (area) qs.set('within', area.pcode)
-      if (source.featureKind) qs.set('kind', source.featureKind)
-      if (cursor !== null) qs.set('cursor', String(cursor))
-      const page = (await (await getBytes(`/v2/features/${encodeURIComponent(source.dataset)}?${qs}`)).json()) as FeatureCollection & { next_cursor?: number | null }
-      features.push(...page.features)
-      cursor = page.next_cursor ?? null
+    const qs = new URLSearchParams({ format: 'geojson', limit: '2000' })
+    if (area) qs.set('within', area.pcode)
+    if (source.featureKind) qs.set('kind', source.featureKind)
+    // a bare FeatureCollection names its next page in the `Link` header
+    let next: string | null = `/v2/features/${encodeURIComponent(source.dataset)}?${qs}`
+    while (next && features.length < 200_000) {
+      const res = await getBytes(next)
+      features.push(...((await res.json()) as FeatureCollection).features)
+      next = nextLink(res)
       onProgress?.(features.length, r.count ?? features.length)
-    } while (cursor !== null && features.length < 200_000)
+    }
     return { name: `${base}.geojson`, type: 'application/geo+json', body: JSON.stringify({ type: 'FeatureCollection', features } satisfies FeatureCollection) }
   }
   throw new Error(i18n.t('workspace:export.cannotExport', { name: ex.layer.name }))

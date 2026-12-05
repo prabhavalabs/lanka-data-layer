@@ -5,8 +5,8 @@
 // result's `sample` list, which the pages render as a "sample data" mark.
 import * as db from '@/mocks/db'
 import { SITE } from '@/lib/site'
-import type { Area, AreaProfile, ChildRow, Dataset, DatasetDetail, Headline, LicenceStatus, Meta, Provenance, PyramidRow, RankItem, SampleKeys, Stats, ThemeId } from '../types'
-import { getEnvelope, getJson, type Meta as ApiMeta } from '../http'
+import type { Area, AreaProfile, ChildRow, Dataset, DatasetDetail, Headline, LicenceStatus, Meta, Provenance, PyramidRow, RankItem, SampleKeys, SearchHit, Stats, ThemeId, ThemeInfo } from '../types'
+import { asItems, getAll, getBytes, getEnvelope, getJson, type Meta as ApiMeta } from '../http'
 
 /* ------------------------------ plumbing ------------------------------ */
 const memo = new Map<string, Promise<unknown>>()
@@ -157,11 +157,12 @@ function toDataset(e: CatalogEntry, raw: RawDataset | null): Dataset {
   }
 }
 
+/** The published catalogue: `GET /v2/datasets` (published only by default), every page. */
 export async function datasets(): Promise<Dataset[]> {
-  const cat = await getJson<CatalogEntry[]>('/v2/catalog')
-  const published = cat.filter((e) => e.published)
+  const { items: cat } = await getAll<CatalogEntry>('/v2/datasets')
+  const published = cat.filter((e) => e.published !== false)
   if (!published.length) throw new Error('empty catalogue')
-  return Promise.all(published.map(async (e) => toDataset(e, (await orNull(detail(e.id)))?.payload ?? null)))
+  return Promise.all(published.map(async (e) => toDataset(e, (await orNull(detail(e.id)))?.data ?? null)))
 }
 
 /* ------------------------------ dataset page ------------------------------ */
@@ -209,8 +210,29 @@ async function preview(raw: RawDataset, d: Dataset): Promise<Pick<DatasetDetail,
 }
 const fmtN = (n: number) => n.toLocaleString('en')
 
+/* ------------------------------ bulk files of the current release ------------------------------ */
+type ManifestFile = { name: string; url: string; bytes: number; sha256: string; media_type: string; compression?: string }
+type Manifest = { release: string; datasets: { id: string; dsv: string; files: ManifestFile[]; note?: string | null }[] }
+const FILE_LABEL: Record<string, string> = { 'data.parquet': 'Parquet', 'data.csv.gz': 'CSV (gzip)', 'features.geojson.gz': 'GeoJSON (gzip)', 'README.md': 'README', 'LICENSE.txt': 'Licence', 'datapackage.json': 'Data Package' }
+const fmtBytes = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(2)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : n >= 1e3 ? `${Math.round(n / 1e3)} KB` : `${n} B`)
+/** The release's manifest: `/dl/releases/latest.json` names it; every file is listed with its size and SHA-256. */
+const manifest = () =>
+  once('manifest', async () => {
+    const latest = (await (await getBytes('/dl/releases/latest.json')).json()) as { manifest: string }
+    return (await (await getBytes(latest.manifest)).json()) as Manifest
+  })
+/** A dataset's files in the current release (none, with the reason, when its licence allows links only); null when the release has no entry for it. */
+async function releaseFiles(id: string): Promise<{ files: DatasetDetail['downloads']; note?: string } | null> {
+  const entry = (await manifest()).datasets.find((d) => d.id === id)
+  if (!entry) return null
+  return {
+    files: entry.files.map((f) => ({ format: FILE_LABEL[f.name] ?? f.name, label: f.name, size: fmtBytes(f.bytes), href: f.url, sha256: f.sha256 })),
+    note: entry.files.length ? undefined : (entry.note ?? undefined),
+  }
+}
+
 export async function dataset(id: string): Promise<DatasetDetail> {
-  const { payload: raw, meta } = await detail(id)
+  const { data: raw, meta } = await detail(id)
   const base = toDataset({ id: raw.id, title: raw.title, description: raw.description, kind: raw.kind, themes: [], published: true }, raw)
   const pv = await orNull(preview(raw, base))
   const fallback = pv ? null : db.datasetDetail('admin-boundaries')
@@ -219,7 +241,8 @@ export async function dataset(id: string): Promise<DatasetDetail> {
   const method = steps.length > 8 ? [...steps.slice(0, 7), steps.slice(7).join(' ')] : steps
   const year = (base.vintage.match(/\d{4}/)?.[0] ?? base.updated.slice(0, 4)) || String(new Date().getFullYear())
   const lic = (id: string | null) => raw.licences.find((l) => l.id === id)
-  const sample = ['downloads', 'sizeMb', ...(pv ? [] : ['preview'])]
+  const files = await orNull(releaseFiles(id))
+  const sample = [...(files ? [] : ['downloads']), 'sizeMb', ...(pv ? [] : ['preview'])]
   return {
     ...base,
     sample,
@@ -240,8 +263,9 @@ export async function dataset(id: string): Promise<DatasetDetail> {
     preview: pv?.preview ?? fallback!.preview,
     previewColumns: pv?.previewColumns ?? fallback!.columns.map((c) => c.name),
     previewNote: pv?.previewNote,
-    downloads: base.formats.map((f) => ({ format: f, label: `${id}.${f === 'GeoJSON' ? 'geojson' : 'json'}`, size: `${base.sizeMb.toFixed(2)} MB`, href: '#' })),
-    versions: raw.current ? [{ dsv: raw.current.dsv, date: day(raw.current.published_at), note: 'Current release', added: raw.current.row_count ?? 0, changed: 0, removed: 0 }] : [],
+    downloads: files ? files.files : base.formats.map((f) => ({ format: f, label: `${id}.${f === 'GeoJSON' ? 'geojson' : 'json'}`, size: `${base.sizeMb.toFixed(2)} MB`, href: '#' })),
+    downloadsNote: files?.note,
+    versions: raw.current ? [{ dsv: raw.current.dsv, date: day(raw.current.published_at), note: 'Current release', rows: raw.current.row_count ?? 0 }] : [],
     usedIn: [
       { label: 'Area profiles (all levels)', href: '/area/LK11' },
       { label: 'Explore map', href: '/explore' },
@@ -416,14 +440,14 @@ function calibratePyramid(rows: PyramidRow[], groups: { g0: number; g15: number;
 function metaFor(env: ApiMeta | undefined): Meta {
   return {
     data_version: env?.data_version ?? db.DATA_VERSION,
-    source: (env?.source ?? []).map((s) => ({ publisher: s.publisher, title: s.title, url: s.url || SITE })),
+    sources: (env?.sources ?? []).map((s) => ({ publisher: s.publisher, title: s.title, url: s.url || SITE })),
     licences: (env?.licences ?? []).map((l) => ({ id: l.id, status: licStatus(l.status), attribution: l.attribution })),
     completeness: { status: 'complete' },
   }
 }
 
 export async function areaProfile(pcodeRaw: string): Promise<AreaProfile> {
-  const { payload: a, meta: env } = await getEnvelope<RawArea>(`/v2/areas/${pcodeRaw.toUpperCase()}`)
+  const { data: a, meta: env } = await getEnvelope<RawArea>(`/v2/areas/${pcodeRaw.toUpperCase()}`)
   const mock = await db.loadAreas()
   const names = (code: string) => mock.byCode.get(code)?.name.en ?? code
   const chain = [...a.ancestors].reverse().map((r) => r.pcode)
@@ -552,8 +576,8 @@ type RawProvenance = {
 }
 
 export async function provenance(id: string): Promise<Provenance> {
-  const { payload: p, meta } = await getEnvelope<RawProvenance>(`/v2/observations/${id}/provenance`)
-  const src = meta?.source?.[0]
+  const { data: p, meta } = await getEnvelope<RawProvenance>(`/v2/observations/${id}/provenance`)
+  const src = meta?.sources?.[0]
   const lic = meta?.licences?.find((l) => l.id === src?.licence) ?? meta?.licences?.[0]
   const loc = p.locator ?? {}
   const value = p.value === null ? '—' : p.value.toLocaleString('en', { maximumFractionDigits: 2 })
@@ -574,3 +598,54 @@ export async function provenance(id: string): Promise<Provenance> {
   }
 }
 
+
+/* ------------------------------ search (command palette) ------------------------------ */
+type LookupUnit = { pcode: string; level: number; name_en: string; name_si?: string | null; name_ta?: string | null; ancestors?: { pcode: string; level: number; name_en: string }[] }
+type LookupItem = LookupUnit & { type: 'area' | 'coordinate' | 'postal' | string; postal_code?: string; place?: string; lat?: number; lon?: number }
+const LEVEL_NAME = ['Country', 'Province', 'District', 'DS division', 'GN division']
+
+/** Places from `GET /v2/lookup?q=` (p-codes, names, postal codes, coordinates) and datasets from `GET /v2/datasets?q=`. */
+export async function search(q: string): Promise<SearchHit[]> {
+  const text = q.trim()
+  const [places, sets] = await Promise.all([
+    text.length >= 2 ? orNull(getJson<unknown>('/v2/lookup', { q: text })) : Promise.resolve(null),
+    getJson<unknown>('/v2/datasets', { q: text || undefined, limit: 8 }),
+  ])
+  const hits: SearchHit[] = []
+  for (const it of asItems<LookupItem>(places, 'results')) {
+    const where = (it.ancestors ?? []).filter((a) => a.level > 0).map((a) => a.name_en).reverse().join(' · ')
+    if (it.type === 'postal' && typeof it.lat === 'number' && typeof it.lon === 'number')
+      hits.push({ kind: 'place', id: `postal:${it.postal_code ?? it.place}`, title: [it.postal_code, it.place].filter(Boolean).join(' '), subtitle: ['Postal code', where].filter(Boolean).join(' · '), href: `/explore?lon=${it.lon}&lat=${it.lat}` })
+    else if (it.pcode)
+      hits.push({ kind: 'area', id: it.pcode, title: it.name_en, subtitle: [LEVEL_NAME[it.level] ?? `Level ${it.level}`, where].filter(Boolean).join(' · '), href: `/area/${it.pcode}`, code: it.pcode })
+  }
+  for (const d of asItems<{ id: string; title: string; description?: string; kind?: string }>(sets, 'items')) hits.push({ kind: 'dataset', id: d.id, title: d.title, subtitle: d.description ?? d.kind ?? '', href: `/data/${d.id}` })
+  return hits
+}
+
+/* ------------------------------ themes ------------------------------ */
+/** The site's themes with the number of published datasets and indicators the catalogue files under each; a theme with none is left out. */
+export async function themes(): Promise<ThemeInfo[]> {
+  const all = await datasets()
+  return db.THEMES.map((t) => {
+    const mine = all.filter((d) => d.theme === t.id)
+    return { ...t, datasets: mine.length, indicators: mine.reduce((n, d) => n + d.indicators, 0) }
+  }).filter((t) => t.datasets > 0)
+}
+
+/* ------------------------------ admin units ------------------------------ */
+type UnitItem = { pcode: string; level: number; parent: string | null; name_en: string; name_si?: string | null; name_ta?: string | null; centroid?: [number, number] | null; area_km2?: number | null }
+/** Admin units of the given levels: `GET /v2/areas?level=`, every page. */
+export async function areas(levels: number[]): Promise<Area[]> {
+  const pages = await Promise.all(levels.map((level) => getAll<UnitItem>('/v2/areas', { level }, { key: 'units' })))
+  return pages.flatMap((p) =>
+    p.items.map((u): Area => ({
+      pcode: u.pcode,
+      level: u.level as Area['level'],
+      name: { en: u.name_en, si: u.name_si ?? u.name_en, ta: u.name_ta ?? u.name_en },
+      parent: u.parent,
+      centroid: u.centroid ?? [0, 0],
+      areaKm2: u.area_km2 ?? 0,
+    })),
+  )
+}

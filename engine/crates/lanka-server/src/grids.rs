@@ -425,6 +425,59 @@ pub fn radius(
     }
 }
 
+/// The grids at a point for the MCP `analyze_point` tool: the value of
+/// every served layer in the cell (as `/v2/point`) and the population
+/// within `km` (as `/v2/radius` on the newest WorldPop count layer).
+/// `None` when no grid is mapped or the point is off the grid.
+#[must_use]
+pub fn mcp_probe(gs: &GridSet, lat: f64, lon: f64, km: f64) -> Option<lanka_mcp::GridProbe> {
+    let g = gs.grid?;
+    let cell = g.cell_id(lat, lon)?;
+    if gs.mapped_count() == 0 {
+        return None;
+    }
+    let values: Vec<lanka_mcp::GridValue> = gs
+        .served()
+        .map(|(m, l)| lanka_mcp::GridValue {
+            layer: l.id.clone(),
+            period: l.period.clone(),
+            dataset: l.dataset_id.clone(),
+            indicator: l.indicator_id.clone(),
+            dims: l.dims.clone(),
+            unit: l.unit.clone(),
+            value: m.value(cell as usize).map(|v| round_to_scale(v, l.scale)),
+        })
+        .collect();
+    // the population count layer: zonal `sum` in persons, WorldPop first, newest period
+    let pop = gs
+        .served()
+        .filter(|(_, l)| l.zonal == "sum" && l.unit == "{person}")
+        .max_by(|(_, a), (_, b)| {
+            (a.id.starts_with("worldpop."), &a.period)
+                .cmp(&(b.id.starts_with("worldpop."), &b.period))
+        })
+        .map(|(m, l)| {
+            let r = radius(&g, m, l, lat, lon, km);
+            lanka_mcp::GridRadius {
+                layer: r.layer,
+                period: r.period,
+                dataset: l.dataset_id.clone(),
+                unit: r.unit,
+                km: r.km,
+                stat: r.stat,
+                value: r.value.map(f64::round),
+                cells: r.cells,
+                cells_with_data: r.cells_with_data,
+                area_km2: (r.area_km2 * 1000.0).round() / 1000.0,
+            }
+        });
+    Some(lanka_mcp::GridProbe {
+        cell_id: cell,
+        values,
+        population: pop,
+    })
+}
+
 /// Resolves a layer's style (ramp names via `spec/map/1/ramps.json`).
 pub fn painter(info: &GridLayerInfo) -> Result<(Painter, Overview)> {
     let mut style: Style = match &info.style {
