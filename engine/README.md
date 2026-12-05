@@ -66,12 +66,76 @@ curl -s 'localhost:8601/v2/units?level=3&parent=LK1' | jq '.payload.total, .payl
 curl -s 'localhost:8601/v2/units/LK11/geometry?simplify=display&format=geojson'
 curl -s localhost:8601/v2/openapi.json
 
-# CLI queries use the same core
+# CLI queries use the same core (DATABASE_URL set: database mode)
 lanka reverse 6.9344 79.8428
-lanka area LK1103
+lanka area LK1103 --md
 ```
 
 `--from` on `hdx-cod-ab-lka` points at the v1 foundry's `foundry/data/artifacts/layers/` (gitignored; produced by `pnpm foundry run build`). The census connector reads statistics.gov.lk directly; pass `--from <dir>` with `a5-sex-age.xlsx`, `a6-ethnicity.xlsx`, `a7-religion.xlsx` to work offline.
+
+## User commands of the `lanka` CLI
+
+User commands read the REST API by default (`--api <url>`, else `LANKA_API`, else the public site; no database,
+no key). With `DATABASE_URL` set and no `--api` they read Postgres through the query core instead, exactly as the
+server does. Both modes print the same text (rendered from the response `data`); `--json` prints the document.
+The REST client (`crates/lanka-cli/src/api_client.rs`) follows ADR 0030: `{data, meta, links}`, paging by
+`links.next`, `application/problem+json` errors printed as `code: detail` with a non-zero exit, `Retry-After` on
+429. It also reads the contract-2 envelope the deployments serve today.
+
+| Command | Example |
+|---|---|
+| `lanka lookup <text\|postal code\|p-code\|"lat,lon"> [--limit n]` | `lanka lookup nugegoda` · `lanka lookup 10250` · `lanka lookup LK1103` · `lanka lookup 6.9271,79.8612` |
+| `lanka reverse <lat> <lon>` | `lanka reverse 6.9271 79.8612` |
+| `lanka area <code> [--json\|--md]` | `lanka area LK11 --md` (JSON by default) |
+| `lanka series <indicator> --geo LK11,LK12 [--from P] [--to P] [--dims key:code]` | `lanka series census24.pop_total --geo LK11,LK21` |
+| `lanka search <text> [--theme T]` | `lanka search population` |
+| `lanka dataset <id>` | `lanka dataset cod-ps-lka-population` |
+| `lanka prov <obs_id>` (alias `provenance`) | `lanka prov 86861418594313` |
+| `lanka geocode-csv <in.csv> --lat <col> --lon <col> [--levels 1,2,3,4] [--lang en\|si\|ta] [--no-postal] [-o out.csv]` | below |
+
+`lookup` classifies the text like v1: coordinates → reverse, five digits → the postal points of
+`geonames-postal-codes`, `LK…` → that unit, anything else → name search (English, Sinhala, Tamil). In API mode
+it calls `/v2/lookup?q=` (being added to the server; until it is deployed the command prints
+`not_found: no such route`).
+
+### `geocode-csv`
+
+Streams a CSV (header row required; `-` for stdin; any field count per row; quoting kept; UTF-8 BOM tolerated;
+`--delimiter`) and appends `adm<L>_pcode`, `adm<L>_name_<lang>` for the requested levels, `postal_code` and
+`match` (`contains | nearest | outside | invalid`). Rows whose lat/lon do not parse are kept with
+`match=invalid`; rows off the island are kept with empty p-codes and `match=outside`. A summary goes to stderr.
+
+Requirements and paths:
+
+- **Database mode** (`DATABASE_URL` + `LANKA_STORE_DIR` with the grid files `grid.gnd_idx` / `grid.land_mask`):
+  the answers equal `/v2/reverse` because they come from the server's code. A row whose cell `land_mask` marks
+  as interior is answered from `gnd_idx` (memoised per cell); every other row takes `query::reverse` (PostGIS,
+  `--concurrency` 32 in flight). Cells more than 2 km offshore (the cell and its eight neighbours have
+  `land_mask` 0) skip the expensive near-shore KNN and run only the containment test, which still catches the
+  few district polygons that cover water outside every GN division. Without the grid files every row takes
+  the polygon path (a warning says so).
+- **API mode** (no `DATABASE_URL`): one `/v2/reverse` call per distinct point at ≤ 10 requests a second
+  (`--rate`), so about 10 rows a second; for small files only.
+- `postal_code`: the nearest GeoNames postal point inside the row's district (GeoNames' own district column,
+  as v1's `cell_lookup`), approximate; `--no-postal` drops the column.
+
+Measured (2026-12-05, release build, Apple M4 Mac mini shared with other builds, load average 10–15, local
+Postgres 18 + PostGIS, the `20261204.1` data): **200,000 uniformly random points on land in 18.6–18.8 s,
+≈ 11 k rows/s** (three runs, `--concurrency 32`). 163,643 rows (82 %) were answered by the grid, 36,357 (18 %)
+fell in boundary or coastal cells and needed PostGIS; those dominate the time. 600,000 random points over the
+grid's bounding box (40 % sea): 64 s, ≈ 9 k rows/s, output byte-identical to the run without the offshore
+shortcut. The 1 M rows/s target of 06 §5 needs the offline `geocoder` pack (boundary cells resolved in
+process); it is not reached today.
+
+### Install
+
+`curl -fsSL https://lanka-data-layer.prabhavalabs.com/install.sh | sh` (source: `web-v2/public/install.sh`)
+detects the OS and CPU, downloads the newest `cli-v*` release, checks it against `SHA256SUMS` and installs to
+`~/.local/bin` (`LANKA_INSTALL_DIR`; `LANKA_VERSION` pins a version). `.github/workflows/cli-release.yml` builds
+the releases on a `cli-v*` tag: macOS arm64 and x86_64 (cross-compiled on the arm64 runner), Linux x86_64 and
+arm64 (glibc 2.35+, OpenSSL linked statically). musl is not built: the workspace's `reqwest` enables
+`native-tls` (OpenSSL) for the ingest connectors' legacy TLS hosts, so a musl build would need a vendored
+OpenSSL. No GDAL/PROJ or other system library is needed.
 
 ## Data model (migration 0002, WP-01)
 
