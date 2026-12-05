@@ -374,6 +374,13 @@ infra/v2/set-archive-token.sh --clear  # job off again
 | `infra/v2/docker-compose.prod.yml`, `postgres/postgresql.prod.conf` | memory and CPU limits, small PostgreSQL |
 | `infra/v2/nginx/` | vhost, http-level config, locations, headers, CSP generator, and the nginx tests (`test/run.sh`, `test/vhost.sh`) |
 
+### 9.9a IPv6-only fetch hosts (CBSL)
+
+`www.cbsl.gov.lk` (AWS CloudFront and WAF) answers HTTP 403 to the server's IPv4 address and 200 to its IPv6 address, with the same user agent and headers; the five `cbsl-*` sources failed with 403 until the worker fetched over IPv6. Two parts make that work:
+
+- **`LANKA_FETCH_IPV6_HOSTS`** (worker environment, default `www.cbsl.gov.lk`): comma-separated exact host names, case-insensitive; empty turns it off. `lanka-ingest`'s `Http` fetches those hosts, in discover and in fetch, with a client bound to the unspecified IPv6 address, so only AAAA records are used. glibc would otherwise prefer IPv4 over a ULA-sourced IPv6 path. It combines with `fetch.legacy_tls_hosts` (a host in both gets the platform TLS stack over IPv6).
+- **The `egress6` network** (`infra/v2/docker-compose.yml`, name `lanka_v2_egress6`): IPv6 only (`enable_ipv4: false`), ULA subnet `fd4c:6c64:6c00::/64`, masqueraded by Docker (29.x). Only the worker joins it, besides `default`; the default network is unchanged. `compose up` creates the new network and recreates only the worker. Check from the host with a throwaway container: `docker run --rm --network lanka_v2_egress6 curlimages/curl -6 -sI https://www.cbsl.gov.lk/` should answer 200.
+
 ### 9.10 One-time cleanup after the move to GHCR, and the WAL
 
 Run once, as root on the VPS, after the change that moves the builds to GitHub is merged AND one deploy from it has succeeded (check `infra/v2/compose.sh ps` and that the containers use `ghcr.io/...` images).
