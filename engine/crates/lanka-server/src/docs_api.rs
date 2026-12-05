@@ -17,26 +17,32 @@
 use std::fmt::Write as _;
 
 use crate::StrictQuery;
+use crate::openapi::{
+    BadRequest, InternalError, MethodNotAllowed, NotAcceptable, NotFound, Unavailable,
+};
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::Response;
 use axum::routing::get;
 use chrono::{DateTime, NaiveDate, Utc};
 use lanka_core::docs_search::{
-    self, Gazette, GazetteDetail, GazetteMeta, SearchPage, SearchParams, kind_label,
+    self, Detected, Facets, Gazette, GazetteDetail, GazetteMeta, PlaceExpansion, SearchParams,
+    kind_label,
 };
-use lanka_core::envelope::Link;
-use lanka_core::{CoreError, Envelope, Meta};
-use serde::Deserialize;
-use utoipa::{IntoParams, OpenApi};
+use lanka_core::envelope::{Link, PageMeta};
+use lanka_core::http::page_limit;
+use lanka_core::{CoreError, Envelope, Meta, ProblemCode};
+use serde::{Deserialize, Serialize};
+use utoipa::{IntoParams, OpenApi, ToSchema};
 
-use crate::{ApiError, ApiResult, AppState, CACHE_FLOATING, ErrorBody};
+use crate::{ApiError, ApiResult, AppState, CACHE_FLOATING, NoParams};
 
 #[derive(OpenApi)]
 #[openapi(
     paths(search, gazette_meta, gazette_one, feed, qr),
+    components(schemas(Facets, GazetteSearchInfo)),
     tags((name = "gazettes", description = "Search the archived gazettes, follow a search as a feed"))
 )]
 pub struct GazettesDoc;
@@ -58,8 +64,8 @@ fn fail(st: &AppState, e: CoreError) -> ApiError {
     ApiError::from(e).with_version(st.catalog().data_version.clone())
 }
 
-fn bad_request(st: &AppState, msg: impl Into<String>) -> ApiError {
-    ApiError::new(StatusCode::BAD_REQUEST, msg).with_version(st.catalog().data_version.clone())
+fn bad_request(st: &AppState, param: &str, msg: impl Into<String>) -> ApiError {
+    ApiError::invalid_param(param, msg).with_version(st.catalog().data_version.clone())
 }
 
 fn meta(st: &AppState, next: Vec<Link>) -> Meta {
@@ -141,7 +147,23 @@ fn json_body<T: serde::Serialize>(
     crate::stable_envelope(payload, meta(st, next))
 }
 
-/// Search the archived gazettes.
+/// `meta.search` of `/v2/gazettes`: how the query was read and what it
+/// covers (additive meta member, ADR 0030 §3).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct GazetteSearchInfo {
+    /// Matches over all pages (also `meta.page.total`); only the first 5,000 can be paged.
+    pub total: i64,
+    pub total_is_estimate: bool,
+    /// Title-only gazettes that were checked by title only for this query (0 without words).
+    pub restricted_in_scope: i64,
+    pub detected: Detected,
+    /// The gazette when `no` names exactly one.
+    pub exact: Option<Gazette>,
+    /// What `place` expanded to.
+    pub place: Option<PlaceExpansion>,
+}
+
+/// Search the archived gazettes
 ///
 /// Ranking (`sort=best`) is title hit, excerpt hit, `ts_rank` and a recency
 /// term. Gazettes of the private-data kinds (`land_acquisition`,
@@ -149,33 +171,83 @@ fn json_body<T: serde::Serialize>(
 /// and place only: `restricted` is true and `snippet` is null. Sinhala and
 /// Tamil gazette text is mostly not Unicode yet: see `/v2/gazettes/meta`.
 ///
-/// Paging: `page` (from 1) with `limit`; the response says which `page` it
-/// is, how many `pages` there are and `pages_capped` when there are more
-/// results than the first 5,000 that can be paged. A page past the last is a
-/// 400 that names the last page. `cursor` (from `next_cursor`) still works,
-/// but not together with `page`.
-#[utoipa::path(get, path = "/v2/gazettes", tag = "gazettes", params(SearchParams),
-    responses((status = 200, body = Envelope<SearchPage>), (status = 400, body = ErrorBody), (status = 404, description = "unknown p-code", body = ErrorBody)))]
+/// A cursor-paged collection: `data` is the array of matching gazettes of this
+/// page. Two additive meta members describe the whole search:
+/// `meta.facets` (`Facets`: counts by type, kind, year and language over every
+/// match, not only this page) and `meta.search` (`GazetteSearchInfo`: `total`,
+/// `total_is_estimate`, `restricted_in_scope`, `detected`, `exact`, `place`).
+/// Paging is in `meta.page` (`total` = every match) and `links.next`; only the
+/// first 5,000 results can be paged (`links.next` stops there: narrow the
+/// search). 404 `unknown_area` for an unknown p-code in `place`.
+#[utoipa::path(get, path = "/v2/gazettes", tag = "gazettes", operation_id = "gazettes", params(SearchParams),
+    responses((status = 200, description = "A page of the search; `meta.facets` (`Facets`) and `meta.search` (`GazetteSearchInfo`) describe every match", body = Envelope<Vec<Gazette>>),
+              (status = 304, description = "Not modified (`If-None-Match`)"),
+              (status = 400, response = BadRequest), (status = 404, response = NotFound),
+              (status = 405, response = MethodNotAllowed), (status = 500, response = InternalError),
+              (status = 503, response = Unavailable)))]
 async fn search(
     State(st): State<AppState>,
-    StrictQuery(p): StrictQuery<SearchParams>,
+    StrictQuery(mut p): StrictQuery<SearchParams>,
     headers: HeaderMap,
+    uri: Uri,
 ) -> ApiResult {
+    let limit = page_limit(
+        p.limit,
+        u32::try_from(docs_search::DEFAULT_LIMIT).unwrap_or(20),
+        u32::try_from(docs_search::MAX_LIMIT).unwrap_or(50),
+    )?;
+    // the opaque cursor carries the offset into the ranked results
+    let offset: Option<i64> = crate::decode_cursor(&uri, p.cursor.as_deref())?;
+    p.limit = Some(i64::from(limit));
+    p.cursor = offset.map(|o| format!("c{o}"));
     let s = docs_search::validate(&p).map_err(|e| fail(&st, e))?;
     let page = docs_search::search(&st.pool, &scheme(&st), &s, false)
         .await
         .map_err(|e| fail(&st, e))?;
     let next = page
+        .next_cursor
+        .as_deref()
+        .and_then(|c| c.strip_prefix('c'))
+        .and_then(|n| n.parse::<i64>().ok())
+        .map(|n| crate::encode_cursor(&uri, &n));
+    let pm = PageMeta::new(
+        limit,
+        page.items.len(),
+        (!page.total_is_estimate)
+            .then(|| u64::try_from(page.total).ok())
+            .flatten(),
+        next,
+    );
+    let related = page
         .items
         .first()
         .map(|h| vec![Link::new("document", format!("/v2/documents/{}", h.doc_id))])
         .unwrap_or_default();
-    respond(
+    let mut m = meta(&st, related);
+    let info = GazetteSearchInfo {
+        total: page.total,
+        total_is_estimate: page.total_is_estimate,
+        restricted_in_scope: page.restricted_in_scope,
+        detected: page.detected,
+        exact: page.exact,
+        place: page.place,
+    };
+    m.extra.insert(
+        "facets".to_owned(),
+        serde_json::to_value(&page.facets).map_err(ApiError::internal)?,
+    );
+    m.extra.insert(
+        "search".to_owned(),
+        serde_json::to_value(&info).map_err(ApiError::internal)?,
+    );
+    crate::collection::hashed(
         &headers,
-        "application/json",
+        &uri,
+        page.items,
+        m,
+        Some(pm),
+        "gz",
         CACHE_FLOATING,
-        json_body(&st, page, next)?,
-        None,
     )
 }
 
@@ -186,13 +258,19 @@ pub struct MetaParams {
     /// `all`: the types the figures are about. `types` in the answer always
     /// lists every type.
     #[serde(rename = "type", alias = "types")]
+    #[param(example = "all")]
     pub doc_type: Option<String>,
 }
 
-/// What the archive holds: gazettes by kind (and which kinds are title only),
-/// the newest gazette, and for each language how many PDFs have searchable text.
-#[utoipa::path(get, path = "/v2/gazettes/meta", tag = "gazettes", params(MetaParams),
-    responses((status = 200, body = Envelope<GazetteMeta>), (status = 400, body = ErrorBody)))]
+/// What the archive holds
+///
+/// Gazettes by kind (and which kinds are title only), the newest gazette, and
+/// for each language how many PDFs have searchable text. One resource.
+#[utoipa::path(get, path = "/v2/gazettes/meta", tag = "gazettes", operation_id = "gazettes_meta", params(MetaParams),
+    responses((status = 200, description = "The archive's figures", body = Envelope<GazetteMeta>),
+              (status = 304, description = "Not modified (`If-None-Match`)"),
+              (status = 400, response = BadRequest), (status = 405, response = MethodNotAllowed),
+              (status = 500, response = InternalError), (status = 503, response = Unavailable)))]
 async fn gazette_meta(
     State(st): State<AppState>,
     StrictQuery(p): StrictQuery<MetaParams>,
@@ -211,6 +289,8 @@ async fn gazette_meta(
     )
 }
 
+/// One gazette
+///
 /// One document by id (`gze-2412-08`, `gzw-2026-11-27-s1`, `act-2026-28`,
 /// `bill-2026-092`) or, for an extraordinary gazette, by number (`2412/08`,
 /// `2412-08`; a slash must be sent as `%2F`).
@@ -218,22 +298,29 @@ async fn gazette_meta(
 /// Every file with its pages, size, SHA-256 and links, and for a gazette that
 /// is not title-only the start of its text (about 1,500 characters, plain
 /// text) per language. A title-only gazette (`restricted`) has no excerpt and
-/// no body text here, as everywhere else (13 §1.5).
-#[utoipa::path(get, path = "/v2/gazettes/{doc_id}", tag = "gazettes",
-    params(("doc_id" = String, Path, description = "`gze-2412-08`, `gzw-2026-11-27-s1`, `act-2026-28`, `bill-2026-092`, or `2412/08` / `2412-08`")),
-    responses((status = 200, body = Envelope<GazetteDetail>), (status = 404, description = "no such gazette", body = ErrorBody)))]
+/// no body text here, as everywhere else (13 §1.5). 404 `not_found` for an
+/// unknown document.
+#[utoipa::path(get, path = "/v2/gazettes/{doc_id}", tag = "gazettes", operation_id = "gazette",
+    params(("doc_id" = String, Path, description = "`gze-2412-08`, `gzw-2026-11-27-s1`, `act-2026-28`, `bill-2026-092`, or `2412/08` / `2412-08`.", example = "gze-2412-08"),
+           NoParams),
+    responses((status = 200, description = "The document", body = Envelope<GazetteDetail>),
+              (status = 304, description = "Not modified (`If-None-Match`)"),
+              (status = 400, response = BadRequest), (status = 404, response = NotFound),
+              (status = 405, response = MethodNotAllowed), (status = 500, response = InternalError),
+              (status = 503, response = Unavailable)))]
 async fn gazette_one(
     State(st): State<AppState>,
     Path(doc_id): Path<String>,
+    StrictQuery(_none): StrictQuery<NoParams>,
     headers: HeaderMap,
 ) -> ApiResult {
     let found = docs_search::get_gazette(&st.pool, &doc_id)
         .await
         .map_err(|e| fail(&st, e))?;
     let Some(g) = found else {
-        return Err(ApiError::new(
-            StatusCode::NOT_FOUND,
-            "no such document: use an id like gze-2412-08, gzw-2026-11-27-s1, act-2026-28 or bill-2026-092, or a gazette number like 2412/08",
+        return Err(ApiError::code(
+            ProblemCode::NotFound,
+            "No such document: use an id like gze-2412-08, gzw-2026-11-27-s1, act-2026-28 or bill-2026-092, or a gazette number like 2412/08.",
         )
         .with_version(st.catalog().data_version.clone()));
     };
@@ -249,20 +336,35 @@ async fn gazette_one(
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct FeedParams {
-    /// As for `/v2/gazettes`.
+    /// Words to find, as for `/v2/gazettes`.
+    #[param(example = "electricity tariff")]
     pub q: Option<String>,
     /// `extraordinary` (default), `weekly`, `act`, `bill` or `all`.
     #[serde(rename = "type", alias = "types")]
+    #[param(example = "extraordinary")]
     pub doc_type: Option<String>,
+    /// A gazette number or a part of one, as for `/v2/gazettes`.
     #[serde(alias = "number")]
+    #[param(example = "2412")]
     pub no: Option<String>,
+    /// Issued on or after this date (YYYY-MM-DD).
+    #[param(example = "2024-01-01")]
     pub from: Option<String>,
+    /// Issued on or before this date (YYYY-MM-DD).
+    #[param(example = "2024-12-31")]
     pub to: Option<String>,
+    /// Comma list of kinds, as for `/v2/gazettes`.
+    #[param(example = "appointments")]
     pub kind: Option<String>,
+    /// A p-code or a place name, as for `/v2/gazettes`.
+    #[param(example = "LK21")]
     pub place: Option<String>,
+    /// Language of the text to search: `en`, `si` or `ta`.
     #[serde(rename = "in", alias = "lang")]
+    #[param(example = "en")]
     pub lang: Option<String>,
-    /// `atom` (default) or `rss`.
+    /// `atom` (default) or `rss`; anything else is 406 `not_acceptable`.
+    #[param(default = "atom", example = "rss")]
     pub format: Option<String>,
 }
 
@@ -560,31 +662,37 @@ fn origins(st: &AppState, headers: &HeaderMap) -> (String, String) {
     (site, api)
 }
 
+/// Gazette feed
+///
 /// The latest 50 gazettes matching the filters of `/v2/gazettes`, as an Atom
 /// 1.0 feed (`?format=rss`: RSS 2.0), newest first. Subscribe in any feed
 /// reader: no account, nothing stored about the reader. `ETag`,
 /// `Last-Modified` and `Cache-Control` are set; `304` on a conditional
 /// request. Title-only kinds are matched by title in feeds too, and their
-/// entries carry no snippet.
-#[utoipa::path(get, path = "/v2/gazettes/feed.atom", tag = "gazettes", params(FeedParams),
-    responses((status = 200, description = "Atom 1.0 (`application/atom+xml`) or RSS 2.0 (`application/rss+xml`)", content_type = "application/atom+xml"),
-              (status = 304, description = "not modified"), (status = 400, body = ErrorBody), (status = 404, body = ErrorBody)))]
+/// entries carry no snippet. Not paged: a feed is the newest 50.
+#[utoipa::path(get, path = "/v2/gazettes/feed.atom", tag = "gazettes", operation_id = "gazettes_feed", params(FeedParams),
+    responses((status = 200, description = "Atom 1.0 (`application/atom+xml`) or RSS 2.0 (`application/rss+xml`)",
+               content((String = "application/atom+xml"), (String = "application/rss+xml"))),
+              (status = 304, description = "Not modified (`If-None-Match` / `If-Modified-Since`)"),
+              (status = 400, response = BadRequest), (status = 404, response = NotFound),
+              (status = 405, response = MethodNotAllowed), (status = 406, response = NotAcceptable),
+              (status = 500, response = InternalError), (status = 503, response = Unavailable)))]
 async fn feed(
     State(st): State<AppState>,
     StrictQuery(p): StrictQuery<FeedParams>,
     headers: HeaderMap,
     uri: axum::http::Uri,
 ) -> ApiResult {
-    let as_rss = match p.format.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        None | Some("atom") => false,
-        Some("rss") => true,
-        Some(o) => {
-            return Err(bad_request(
-                &st,
-                format!("format: expected atom or rss, got {o:?}"),
-            ));
-        }
-    };
+    let as_rss = crate::collection::negotiate(
+        p.format.as_deref(),
+        &headers,
+        &[
+            ("atom", "application/atom+xml"),
+            ("rss", "application/rss+xml"),
+        ],
+    )
+    .map_err(|e| e.with_version(st.catalog().data_version.clone()))?
+        == "rss";
     let s = docs_search::validate(&SearchParams {
         q: p.q.clone(),
         no: p.no.clone(),
@@ -595,7 +703,6 @@ async fn feed(
         place: p.place.clone(),
         lang: p.lang.clone(),
         sort: None,
-        page: None,
         cursor: None,
         limit: None,
     })
@@ -671,9 +778,13 @@ async fn feed(
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct QrParams {
-    /// A path and query on this site: `/v2/gazettes/feed.atom?q=electricity`.
+    /// A path and query on this site (one of `path`, `data` is required).
+    #[param(example = "/v2/gazettes/feed.atom?q=electricity")]
     pub path: Option<String>,
     /// Or the absolute feed URL on this site's own origin.
+    #[param(
+        example = "https://lanka-data-layer.prabhavalabs.com/v2/gazettes/feed.atom?q=electricity"
+    )]
     pub data: Option<String>,
 }
 
@@ -722,13 +833,18 @@ fn qr_svg(url: &str) -> Option<String> {
     )
 }
 
+/// QR code of a feed link
+///
 /// A QR code (SVG) of one of this site's own feed links, so a phone can
 /// follow a search that was set up on a computer. Only links to
 /// `/v2/gazettes/feed.atom` on this site's origin are drawn (up to 600
-/// characters); anything else is a 400, so the endpoint cannot be used to
-/// make codes for other addresses.
-#[utoipa::path(get, path = "/v2/qr.svg", tag = "gazettes", params(QrParams),
-    responses((status = 200, content_type = "image/svg+xml"), (status = 400, body = ErrorBody)))]
+/// characters); anything else is 400 `invalid_parameter`, so the endpoint
+/// cannot be used to make codes for other addresses.
+#[utoipa::path(get, path = "/v2/qr.svg", tag = "gazettes", operation_id = "qr_svg", params(QrParams),
+    responses((status = 200, description = "The QR code", content_type = "image/svg+xml", body = String),
+              (status = 304, description = "Not modified (`If-None-Match`)"),
+              (status = 400, response = BadRequest), (status = 405, response = MethodNotAllowed),
+              (status = 500, response = InternalError)))]
 async fn qr(
     State(st): State<AppState>,
     StrictQuery(p): StrictQuery<QrParams>,
@@ -749,11 +865,16 @@ async fn qr(
     let Some(path) = feed_path(&p, &hosts) else {
         return Err(bad_request(
             &st,
+            if p.data.is_some() && p.path.is_none() {
+                "data"
+            } else {
+                "path"
+            },
             "path: expected one of this site's feed links, /v2/gazettes/feed.atom?… (at most 600 characters)",
         ));
     };
     let svg = qr_svg(&format!("{api}{path}"))
-        .ok_or_else(|| bad_request(&st, "the link is too long for a QR code"))?;
+        .ok_or_else(|| bad_request(&st, "path", "the link is too long for a QR code"))?;
     respond(
         &headers,
         "image/svg+xml",
@@ -816,6 +937,19 @@ mod tests {
         serde_json::from_slice(b).expect("json")
     }
 
+    /// A search page as one object (`items`, `facets` and the members of
+    /// `meta.search`), so the assertions read like the search result; any
+    /// other response: its `data`.
+    fn flat(v: &serde_json::Value) -> serde_json::Value {
+        if !v["data"].is_array() {
+            return v["data"].clone();
+        }
+        let mut o = v["meta"]["search"].clone();
+        o["items"] = v["data"].clone();
+        o["facets"] = v["meta"]["facets"].clone();
+        o
+    }
+
     /// Requests that never reach the database: validation.
     #[tokio::test]
     async fn bad_requests_are_refused_before_any_query() {
@@ -833,7 +967,7 @@ mod tests {
             "/v2/gazettes?sort=random",
             "/v2/gazettes?cursor=nope",
             "/v2/gazettes?no=abc",
-            "/v2/gazettes/feed.atom?format=json",
+            "/v2/gazettes?page=2",
             "/v2/gazettes/feed.atom?from=2025-01-02&to=2025-01-01",
             "/v2/qr.svg",
             "/v2/qr.svg?path=/v2/gazettes",
@@ -843,6 +977,19 @@ mod tests {
             assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}");
             assert!(json(&body)["code"].is_string(), "{uri}");
         }
+        // `page` is gone (ADR 0030 §5); a feed format that is not offered is 406
+        let (_, _, body) = get(&app, "/v2/gazettes?page=2", &[]).await;
+        assert_eq!(json(&body)["code"], "unknown_parameter");
+        let (_, _, body) = get(&app, "/v2/gazettes?cursor=nope", &[]).await;
+        assert_eq!(json(&body)["code"], "invalid_cursor");
+        let (status, _, body) = get(&app, "/v2/gazettes/feed.atom?format=json", &[]).await;
+        assert_eq!(status, StatusCode::NOT_ACCEPTABLE);
+        let body = json(&body);
+        assert_eq!(body["code"], "not_acceptable");
+        assert_eq!(
+            body["errors"][0]["valid"],
+            serde_json::json!(["atom", "rss"])
+        );
     }
 
     /// The search over a small database (gated like the other database tests).
@@ -1008,7 +1155,7 @@ mod tests {
                     "{uri}: {}",
                     String::from_utf8_lossy(&body)
                 );
-                (h, json(&body)["data"].clone())
+                (h, flat(&json(&body)))
             }
         };
         let ids = |p: &serde_json::Value| -> Vec<String> {
@@ -1111,55 +1258,70 @@ mod tests {
             p["facets"]["year"][0],
             serde_json::json!({"id": 2024, "count": 2})
         );
-        let (_, p) = search("/v2/gazettes?sort=old&limit=2").await;
-        assert_eq!(ids(&p), ["gze-2300-05", "gze-2400-02"]);
-        assert_eq!(p["next_cursor"], "c2");
-        assert_eq!(p["page"].as_i64().zip(p["pages"].as_i64()), Some((1, 3)));
-        assert_eq!(p["pages_capped"], false);
-        assert_eq!(p["page_size"], 2);
-        let (_, p2) = search("/v2/gazettes?sort=old&limit=2&cursor=c2").await;
-        assert_eq!(ids(&p2), ["gze-2412-08", "gze-2500-01"]);
-        let (_, p3) = search("/v2/gazettes?sort=old&limit=2&cursor=c4").await;
-        assert_eq!(ids(&p3), ["gze-2510-09"]);
-        assert!(p3["next_cursor"].is_null());
-        assert_eq!(p3["page"].as_i64().zip(p3["pages"].as_i64()), Some((3, 3)));
-
-        // paging by number: the same rows as the cursor, the last page, and no page after it
-        let (_, n2) = search("/v2/gazettes?sort=old&limit=2&page=2").await;
-        assert_eq!(ids(&n2), ids(&p2));
-        assert_eq!(n2["page"].as_i64().zip(n2["pages"].as_i64()), Some((2, 3)));
-        assert_eq!(n2["total"], 5);
-        assert_eq!(n2["next_cursor"], "c4");
-        let (_, n3) = search("/v2/gazettes?sort=old&limit=2&page=3").await;
-        assert_eq!(ids(&n3), ["gze-2510-09"]);
-        assert!(n3["next_cursor"].is_null());
-        let (_, n1) = search("/v2/gazettes?page=1").await;
-        assert_eq!(n1["page"].as_i64().zip(n1["pages"].as_i64()), Some((1, 1)));
-        assert_eq!(n1["page_size"], 20);
-        // no results is still one (empty) page
-        let (_, none) = search("/v2/gazettes?in=si&page=1").await;
-        assert_eq!(
-            none["total"].as_i64().zip(none["pages"].as_i64()),
-            Some((0, 1))
-        );
-        for (uri, says) in [
-            (
-                "/v2/gazettes?sort=old&limit=2&page=4",
-                "this search has 3 pages of 2",
-            ),
-            ("/v2/gazettes?in=si&page=2", "this search has 1 page of 20"),
-            ("/v2/gazettes?page=0", "numbered from 1"),
-            ("/v2/gazettes?page=251", "only the first 5000 results"),
-            ("/v2/gazettes?page=2&cursor=c20", "not both"),
-        ] {
-            let (status, _, body) = get(&app, uri, &[]).await;
-            assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}");
-            assert!(
-                String::from_utf8_lossy(&body).contains(says),
-                "{uri}: {}",
-                String::from_utf8_lossy(&body)
+        // paging (ADR 0030 §5): follow links.next to the end; the facets
+        // and total describe every match on every page
+        let mut uri = "/v2/gazettes?sort=old&limit=2".to_owned();
+        let mut seen: Vec<String> = Vec::new();
+        let mut pages = 0;
+        loop {
+            let (status, h, body) = get(&app, &uri, &[]).await;
+            assert_eq!(status, StatusCode::OK, "{uri}");
+            let v = json(&body);
+            pages += 1;
+            assert_eq!(v["meta"]["page"]["limit"], 2);
+            assert_eq!(v["meta"]["page"]["total"], 5);
+            assert_eq!(v["meta"]["search"]["total"], 5);
+            assert!(v["meta"]["facets"]["year"].is_array());
+            assert_eq!(h["x-total-count"], "5");
+            assert_eq!(v["links"]["first"], "/v2/gazettes?sort=old&limit=2");
+            assert_eq!(
+                v["meta"]["page"]["returned"].as_u64(),
+                v["data"].as_array().map(|a| a.len() as u64)
             );
+            seen.extend(ids(&flat(&v)));
+            match v["links"]["next"].as_str() {
+                Some(next) => {
+                    assert!(
+                        h[header::LINK]
+                            .to_str()
+                            .is_ok_and(|l| l.contains("rel=\"next\""))
+                    );
+                    uri = next.to_owned();
+                }
+                None => {
+                    assert!(v["meta"]["page"]["next_cursor"].is_null());
+                    break;
+                }
+            }
+            assert!(pages < 10, "paging does not end");
         }
+        assert_eq!(pages, 3);
+        assert_eq!(
+            seen,
+            [
+                "gze-2300-05",
+                "gze-2400-02",
+                "gze-2412-08",
+                "gze-2500-01",
+                "gze-2510-09"
+            ]
+        );
+        // a cursor is bound to its filters, and `page` is not a parameter
+        let (_, _, body) = get(&app, "/v2/gazettes?sort=old&limit=2", &[]).await;
+        let next = json(&body)["links"]["next"]
+            .as_str()
+            .expect("next")
+            .replace("sort=old", "sort=new");
+        let (status, _, body) = get(&app, &next, &[]).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(json(&body)["code"], "invalid_cursor");
+        let (_, _, body) = get(&app, "/v2/gazettes?page=2", &[]).await;
+        assert_eq!(json(&body)["code"], "unknown_parameter");
+        // no results is an empty page with no next
+        let (_, _, body) = get(&app, "/v2/gazettes?in=si", &[]).await;
+        let v = json(&body);
+        assert_eq!(v["meta"]["page"]["returned"], 0);
+        assert!(v["links"]["next"].is_null());
         let (_, p) = search("/v2/gazettes?in=si").await;
         assert_eq!(p["total"], 0);
         let (_, p) = search("/v2/gazettes?q=").await;
@@ -1699,7 +1861,7 @@ mod tests {
                     "{uri}: {}",
                     String::from_utf8_lossy(&body)
                 );
-                json(&body)["data"].clone()
+                flat(&json(&body))
             }
         };
         let ids = |p: &serde_json::Value| -> Vec<String> {

@@ -26,14 +26,15 @@
 //! licence in `meta`; the ETag is a hash of the payload, because the
 //! structure changes with `lanka civic build`, not with a data release.
 
-use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 
 use crate::StrictQuery;
+use crate::collection;
+use crate::openapi::{BadRequest, InternalError, MethodNotAllowed, NotFound, Unavailable};
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use chrono::NaiveDate;
@@ -46,13 +47,14 @@ use lanka_core::civic_ministers::{
     self, CountPoint, Family, OfficesAt, TenureQuery, TenuresResponse,
 };
 use lanka_core::civic_offices::{self, EraRow, PersonDetail, Portrait, PresidentRow};
-use lanka_core::envelope::Link;
-use lanka_core::{CoreError, Envelope, Meta};
-use serde::{Deserialize, Serialize};
+use lanka_core::envelope::{Link, PageMeta};
+use lanka_core::http::page_limit;
+use lanka_core::{CoreError, Envelope, Meta, ProblemCode};
+use serde::Deserialize;
 use tokio::io::AsyncReadExt;
 use utoipa::{IntoParams, OpenApi};
 
-use crate::{ApiError, ApiResult, AppState, CACHE_FLOATING, ErrorBody};
+use crate::{ApiError, ApiResult, AppState, CACHE_FLOATING, NoParams};
 
 #[derive(OpenApi)]
 #[openapi(
@@ -107,8 +109,8 @@ async fn fail_dated(st: &AppState, e: CoreError) -> ApiError {
         .with_version(st.catalog().data_version.clone())
 }
 
-fn bad(st: &AppState, msg: impl Into<String>) -> ApiError {
-    ApiError::new(StatusCode::BAD_REQUEST, msg).with_version(st.catalog().data_version.clone())
+fn bad(st: &AppState, param: &str, msg: impl Into<String>) -> ApiError {
+    ApiError::invalid_param(param, msg).with_version(st.catalog().data_version.clone())
 }
 
 fn meta(st: &AppState, next: Vec<Link>) -> Meta {
@@ -122,37 +124,86 @@ fn parse_date(st: &AppState, name: &str, v: &str) -> Result<NaiveDate, ApiError>
     NaiveDate::parse_from_str(v.trim(), "%Y-%m-%d").map_err(|_| {
         bad(
             st,
+            name,
             format!("{name}: expected a date as YYYY-MM-DD, got {v:?}"),
         )
     })
+}
+
+/// An optional date parameter.
+fn opt_date(st: &AppState, name: &str, v: Option<&str>) -> Result<Option<NaiveDate>, ApiError> {
+    v.filter(|s| !s.is_empty())
+        .map(|s| parse_date(st, name, s))
+        .transpose()
+}
+
+/// `from` ≤ `to` when both are given.
+fn ordered(st: &AppState, from: Option<NaiveDate>, to: Option<NaiveDate>) -> Result<(), ApiError> {
+    match (from, to) {
+        (Some(f), Some(t)) if f > t => Err(bad(st, "from", "from must not be after to")),
+        _ => Ok(()),
+    }
 }
 
 fn today() -> NaiveDate {
     chrono::Utc::now().date_naive()
 }
 
-/// An OK envelope whose ETag is a hash of the payload (the data changes with
+/// A single resource whose ETag is a hash of the body (the data changes with
 /// `lanka civic build`, which no release id tracks).
-fn respond_payload<T: Serialize>(headers: &HeaderMap, payload: T, meta: Meta) -> ApiResult {
-    let body = crate::stable_envelope(payload, meta)?;
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    body.hash(&mut h);
-    let etag = format!("\"civic-{:016x}\"", h.finish());
-    if let Some(r) = crate::not_modified(headers, &etag, CACHE_FLOATING) {
-        return Ok(r);
-    }
-    let mut res = Response::new(Body::from(crate::with_request_id(body)));
-    res.headers_mut().insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("application/json"),
-    );
-    crate::with_cache(res, &etag, CACHE_FLOATING)
+fn respond_payload<T: serde::Serialize>(
+    headers: &HeaderMap,
+    uri: &Uri,
+    payload: T,
+    meta: Meta,
+) -> ApiResult {
+    collection::hashed(headers, uri, payload, meta, None, "civic", CACHE_FLOATING)
 }
 
-/// Every instrument, newest first, with its status.
-#[utoipa::path(get, path = "/v2/civic/instruments", tag = "civic",
-    responses((status = 200, body = Envelope<Vec<InstrumentRow>>), (status = 500, body = ErrorBody)))]
-async fn instruments(State(st): State<AppState>, headers: HeaderMap) -> ApiResult {
+/// One page of a bounded civic list (paged in memory), body-hash ETag.
+fn respond_list<T: serde::Serialize>(
+    headers: &HeaderMap,
+    uri: &Uri,
+    items: Vec<T>,
+    meta: Meta,
+    (cursor, limit): (Option<&str>, u32),
+) -> ApiResult {
+    let (items, pm) = collection::slice(uri, items, cursor, limit)?;
+    collection::hashed(headers, uri, items, meta, Some(pm), "civic", CACHE_FLOATING)
+}
+
+/// `limit` / `cursor` of a civic collection.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ListParams {
+    /// Opaque cursor from `links.next`.
+    #[param(example = "AAAAAAAAAAAiNDIi")]
+    pub cursor: Option<String>,
+    /// Page size, 1–1000 (default 500).
+    #[param(default = 500, minimum = 1, maximum = 1000, example = 500)]
+    pub limit: Option<i64>,
+}
+
+const LIST_DEFAULT: u32 = 500;
+const LIST_MAX: u32 = 1000;
+
+/// Instruments
+///
+/// Every Article 44 instrument (baseline schedules and amendments), newest first, with its status
+/// (`validated`, `approved`, `needs_review`, `rejected`, …), the head of state and the number of
+/// portfolios. A cursor-paged collection (`meta.page.total` is the number of instruments).
+#[utoipa::path(get, path = "/v2/civic/instruments", tag = "civic", operation_id = "civic_instruments", params(ListParams),
+    responses((status = 200, description = "A page of instruments", body = Envelope<Vec<InstrumentRow>>),
+              (status = 304, description = "Not modified (`If-None-Match`)"),
+              (status = 400, response = BadRequest), (status = 405, response = MethodNotAllowed),
+              (status = 500, response = InternalError), (status = 503, response = Unavailable)))]
+async fn instruments(
+    State(st): State<AppState>,
+    StrictQuery(p): StrictQuery<ListParams>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> ApiResult {
+    let limit = page_limit(p.limit, LIST_DEFAULT, LIST_MAX)?;
     let rows = civic::instruments(&st.pool)
         .await
         .map_err(|e| fail(&st, e))?;
@@ -166,29 +217,41 @@ async fn instruments(State(st): State<AppState>, headers: HeaderMap) -> ApiResul
             )]
         })
         .unwrap_or_default();
-    respond_payload(&headers, rows, meta(&st, next))
+    respond_list(
+        &headers,
+        &uri,
+        rows,
+        meta(&st, next),
+        (p.cursor.as_deref(), limit),
+    )
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct StructureParams {
-    /// `YYYY-MM-DD`; default today.
+    /// The date, `YYYY-MM-DD` (default today).
+    #[param(example = "2024-12-01")]
     pub at: Option<String>,
 }
 
-/// The ministries in force on a date: functions, institutions and laws, with the amendments since.
-#[utoipa::path(get, path = "/v2/civic/structure", tag = "civic", params(StructureParams),
-    responses((status = 200, body = Envelope<Structure>), (status = 400, body = ErrorBody),
-              (status = 404, body = ErrorBody)))]
+/// Structure on a date
+///
+/// The ministries in force on a date: each portfolio with its functions, institutions and laws, the
+/// holders matched to it, and the amendments applied since the baseline. 404 `not_in_coverage` (with
+/// `earliest`) for a date before the first parsed schedule.
+#[utoipa::path(get, path = "/v2/civic/structure", tag = "civic", operation_id = "civic_structure", params(StructureParams),
+    responses((status = 200, description = "The structure", body = Envelope<Structure>),
+              (status = 304, description = "Not modified (`If-None-Match`)"),
+              (status = 400, response = BadRequest), (status = 404, response = NotFound),
+              (status = 405, response = MethodNotAllowed), (status = 500, response = InternalError),
+              (status = 503, response = Unavailable)))]
 async fn structure(
     State(st): State<AppState>,
     StrictQuery(p): StrictQuery<StructureParams>,
     headers: HeaderMap,
+    uri: Uri,
 ) -> ApiResult {
-    let at = match p.at.as_deref().filter(|s| !s.is_empty()) {
-        Some(v) => parse_date(&st, "at", v)?,
-        None => today(),
-    };
+    let at = opt_date(&st, "at", p.at.as_deref())?.unwrap_or_else(today);
     let s = match civic::structure_with_holders(&st.pool, at).await {
         Ok(s) => s,
         Err(e) => return Err(fail_dated(&st, e).await),
@@ -213,38 +276,45 @@ async fn structure(
         .collect();
     let portraits = civic_ministers::portraits_of(holders.iter().copied());
     civic_offices::offices_meta(&mut m, false, &portraits);
-    respond_payload(&headers, s, m)
+    respond_payload(&headers, &uri, s, m)
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct DiffParams {
-    /// `YYYY-MM-DD`
+    /// The earlier date, `YYYY-MM-DD`. Required.
+    #[param(example = "2024-09-01")]
     pub from: Option<String>,
-    /// `YYYY-MM-DD`; default today.
+    /// The later date, `YYYY-MM-DD` (default today).
+    #[param(example = "2024-12-01")]
     pub to: Option<String>,
 }
 
-/// What changed between the schedules in force on two dates.
-#[utoipa::path(get, path = "/v2/civic/diff", tag = "civic", params(DiffParams),
-    responses((status = 200, body = Envelope<Diff>), (status = 400, body = ErrorBody),
-              (status = 404, body = ErrorBody)))]
+/// Changes between two dates
+///
+/// What changed between the schedules in force on two dates: institutions that moved between
+/// ministries, were added or were removed, and ministries renamed. 404 `not_in_coverage` (with
+/// `earliest`) for a date before the first parsed schedule.
+#[utoipa::path(get, path = "/v2/civic/diff", tag = "civic", operation_id = "civic_diff", params(DiffParams),
+    responses((status = 200, description = "The changes", body = Envelope<Diff>),
+              (status = 304, description = "Not modified (`If-None-Match`)"),
+              (status = 400, response = BadRequest), (status = 404, response = NotFound),
+              (status = 405, response = MethodNotAllowed), (status = 500, response = InternalError),
+              (status = 503, response = Unavailable)))]
 async fn diff(
     State(st): State<AppState>,
     StrictQuery(p): StrictQuery<DiffParams>,
     headers: HeaderMap,
+    uri: Uri,
 ) -> ApiResult {
-    let Some(from) = p.from.as_deref().filter(|s| !s.is_empty()) else {
-        return Err(bad(
-            &st,
+    let Some(from) = opt_date(&st, "from", p.from.as_deref())? else {
+        return Err(ApiError::missing_param(
+            "from",
             "from is required: /v2/civic/diff?from=YYYY-MM-DD&to=YYYY-MM-DD",
-        ));
+        )
+        .with_version(st.catalog().data_version.clone()));
     };
-    let from = parse_date(&st, "from", from)?;
-    let to = match p.to.as_deref().filter(|s| !s.is_empty()) {
-        Some(v) => parse_date(&st, "to", v)?,
-        None => today(),
-    };
+    let to = opt_date(&st, "to", p.to.as_deref())?.unwrap_or_else(today);
     let d = match civic::diff(&st.pool, from, to).await {
         Ok(d) => d,
         Err(e) => return Err(fail_dated(&st, e).await),
@@ -253,15 +323,17 @@ async fn diff(
         Link::new("from", format!("/v2/civic/structure?at={from}")),
         Link::new("to", format!("/v2/civic/structure?at={to}")),
     ];
-    respond_payload(&headers, d, meta(&st, next))
+    respond_payload(&headers, &uri, d, meta(&st, next))
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct LineageParams {
     /// `YYYY-MM-DD`: columns (and interim lists) effective on or after this date.
+    #[param(example = "2015-01-01")]
     pub from: Option<String>,
     /// `YYYY-MM-DD`: columns (and interim lists) effective on or before this date.
+    #[param(example = "2024-12-31")]
     pub to: Option<String>,
 }
 
@@ -286,6 +358,8 @@ async fn cached_lineage(st: &AppState) -> Result<std::sync::Arc<Lineage>, ApiErr
     Ok(l)
 }
 
+/// Lineage of the ministries
+///
 /// How the ministries of the full lists (baseline gazettes) flow from one
 /// list to the next: one column per list, oldest first, and a link for every
 /// ministry pair between consecutive columns. `relation` uses the words of
@@ -299,26 +373,21 @@ async fn cached_lineage(st: &AppState) -> Result<std::sync::Arc<Lineage>, ApiErr
 /// replaces within 30 days is not a column: the columns around it are linked
 /// directly, and `interim` lists it (`doc_id`, `effective_from`, `number`,
 /// `head_of_state_key`, `days_in_force`, `portfolios` as a count). `from` and
-/// `to` filter `interim` by `effective_from` too.
-#[utoipa::path(get, path = "/v2/civic/lineage", tag = "civic", params(LineageParams),
-    responses((status = 200, body = Envelope<Lineage>), (status = 400, body = ErrorBody)))]
+/// `to` filter `interim` by `effective_from` too. One resource (a graph), not paged.
+#[utoipa::path(get, path = "/v2/civic/lineage", tag = "civic", operation_id = "civic_lineage", params(LineageParams),
+    responses((status = 200, description = "The lineage graph", body = Envelope<Lineage>),
+              (status = 304, description = "Not modified (`If-None-Match`)"),
+              (status = 400, response = BadRequest), (status = 405, response = MethodNotAllowed),
+              (status = 500, response = InternalError), (status = 503, response = Unavailable)))]
 async fn lineage(
     State(st): State<AppState>,
     StrictQuery(p): StrictQuery<LineageParams>,
     headers: HeaderMap,
+    uri: Uri,
 ) -> ApiResult {
-    let date = |name: &str, v: &Option<String>| -> Result<Option<NaiveDate>, ApiError> {
-        v.as_deref()
-            .filter(|s| !s.is_empty())
-            .map(|s| parse_date(&st, name, s))
-            .transpose()
-    };
-    let (from, to) = (date("from", &p.from)?, date("to", &p.to)?);
-    if let (Some(f), Some(t)) = (from, to)
-        && f > t
-    {
-        return Err(bad(&st, "from must not be after to"));
-    }
+    let from = opt_date(&st, "from", p.from.as_deref())?;
+    let to = opt_date(&st, "to", p.to.as_deref())?;
+    ordered(&st, from, to)?;
     let full = cached_lineage(&st).await?;
     let mut l = (*full).clone();
     if from.is_some() || to.is_some() {
@@ -347,29 +416,55 @@ async fn lineage(
         })
         .into_iter()
         .collect();
-    respond_payload(&headers, l, meta(&st, next))
+    respond_payload(&headers, &uri, l, meta(&st, next))
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct EntitiesParams {
     /// Case-insensitive substring of the name, an alias or the key.
+    #[param(example = "meteorology")]
     pub q: Option<String>,
-    /// 1–500 (default 50).
+    /// Opaque cursor from `links.next`.
+    #[param(example = "AAAAAAAAAAAiNDIi")]
+    pub cursor: Option<String>,
+    /// Page size, 1–500 (default 50).
+    #[param(default = 50, minimum = 1, maximum = 500, example = 50)]
     pub limit: Option<i64>,
 }
 
-/// Institutions by name, those in a ministry now first.
-#[utoipa::path(get, path = "/v2/civic/entities", tag = "civic", params(EntitiesParams),
-    responses((status = 200, body = Envelope<Vec<EntityRow>>), (status = 400, body = ErrorBody)))]
+/// Institutions
+///
+/// Institutions (departments, boards, corporations …) by name, alias or key, those in a ministry now
+/// first (with the portfolio title), then by name. A cursor-paged collection; `meta.page.total` is
+/// null.
+#[utoipa::path(get, path = "/v2/civic/entities", tag = "civic", operation_id = "civic_entities", params(EntitiesParams),
+    responses((status = 200, description = "A page of institutions", body = Envelope<Vec<EntityRow>>),
+              (status = 304, description = "Not modified (`If-None-Match`)"),
+              (status = 400, response = BadRequest), (status = 405, response = MethodNotAllowed),
+              (status = 500, response = InternalError), (status = 503, response = Unavailable)))]
 async fn entities(
     State(st): State<AppState>,
     StrictQuery(p): StrictQuery<EntitiesParams>,
     headers: HeaderMap,
+    uri: Uri,
 ) -> ApiResult {
-    let rows = civic::entities(&st.pool, p.q.as_deref(), p.limit)
+    let max = u32::try_from(civic::ENTITIES_MAX_LIMIT).unwrap_or(500);
+    let def = u32::try_from(civic::ENTITIES_DEFAULT_LIMIT).unwrap_or(50);
+    let limit = page_limit(p.limit, def, max)?;
+    let offset: i64 = crate::decode_cursor(&uri, p.cursor.as_deref())?.unwrap_or(0);
+    let mut rows = civic::entities_page(&st.pool, p.q.as_deref(), offset, i64::from(limit) + 1)
         .await
         .map_err(|e| fail(&st, e))?;
+    let more = rows.len() > usize::try_from(limit).unwrap_or(usize::MAX);
+    rows.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+    let next_offset = offset + i64::try_from(rows.len()).unwrap_or(0);
+    let pm = PageMeta::new(
+        limit,
+        rows.len(),
+        None,
+        more.then(|| crate::encode_cursor(&uri, &next_offset)),
+    );
     let next = rows
         .first()
         .map(|r| {
@@ -379,34 +474,60 @@ async fn entities(
             )]
         })
         .unwrap_or_default();
-    respond_payload(&headers, rows, meta(&st, next))
+    collection::hashed(
+        &headers,
+        &uri,
+        rows,
+        meta(&st, next),
+        Some(pm),
+        "civic",
+        CACHE_FLOATING,
+    )
 }
 
+/// An amendment's changes
+///
 /// What an amending gazette changes, change by change: the clause as
-/// printed, the change read from it, and whether it applied.
-#[utoipa::path(get, path = "/v2/civic/instruments/{doc_id}/changes", tag = "civic",
-    params(("doc_id" = String, Path, description = "an amendment's document id, e.g. gze-2458-65")),
-    responses((status = 200, body = Envelope<AmendmentChanges>), (status = 404, body = ErrorBody)))]
+/// printed, the change read from it, and whether it applied. 404 `not_found`
+/// for an unknown amendment.
+#[utoipa::path(get, path = "/v2/civic/instruments/{doc_id}/changes", tag = "civic", operation_id = "civic_amendment_changes",
+    params(("doc_id" = String, Path, description = "An amendment's document id.", example = "gze-2458-65"), NoParams),
+    responses((status = 200, description = "The changes", body = Envelope<AmendmentChanges>),
+              (status = 304, description = "Not modified (`If-None-Match`)"),
+              (status = 400, response = BadRequest), (status = 404, response = NotFound),
+              (status = 405, response = MethodNotAllowed), (status = 500, response = InternalError),
+              (status = 503, response = Unavailable)))]
 async fn amendment_changes(
     State(st): State<AppState>,
     Path(doc_id): Path<String>,
+    StrictQuery(_none): StrictQuery<NoParams>,
     headers: HeaderMap,
+    uri: Uri,
 ) -> ApiResult {
     let c = civic::amendment_changes(&st.pool, &doc_id)
         .await
         .map_err(|e| fail(&st, e))?;
     let next = vec![Link::new("document", format!("/v2/documents/{doc_id}"))];
-    respond_payload(&headers, c, meta(&st, next))
+    respond_payload(&headers, &uri, c, meta(&st, next))
 }
 
-/// One institution and the ministries it sat under, oldest first.
-#[utoipa::path(get, path = "/v2/civic/entities/{key}", tag = "civic",
-    params(("key" = String, Path, description = "entity key, e.g. department-of-meteorology")),
-    responses((status = 200, body = Envelope<EntityDetail>), (status = 404, body = ErrorBody)))]
+/// One institution
+///
+/// One institution, its aliases and the ministries it sat under, oldest first, each with the
+/// gazette that put it there. 404 `not_found` for an unknown key.
+#[utoipa::path(get, path = "/v2/civic/entities/{key}", tag = "civic", operation_id = "civic_entity",
+    params(("key" = String, Path, description = "Entity key.", example = "department-of-meteorology"), NoParams),
+    responses((status = 200, description = "The institution", body = Envelope<EntityDetail>),
+              (status = 304, description = "Not modified (`If-None-Match`)"),
+              (status = 400, response = BadRequest), (status = 404, response = NotFound),
+              (status = 405, response = MethodNotAllowed), (status = 500, response = InternalError),
+              (status = 503, response = Unavailable)))]
 async fn entity(
     State(st): State<AppState>,
     Path(key): Path<String>,
+    StrictQuery(_none): StrictQuery<NoParams>,
     headers: HeaderMap,
+    uri: Uri,
 ) -> ApiResult {
     let e = civic::entity(&st.pool, &key)
         .await
@@ -418,82 +539,109 @@ async fn entity(
         .next_back()
         .map(|d| vec![Link::new("document", format!("/v2/documents/{d}"))])
         .unwrap_or_default();
-    respond_payload(&headers, e, meta(&st, next))
+    respond_payload(&headers, &uri, e, meta(&st, next))
 }
 
+/// Presidents
+///
 /// The presidents since 1978, oldest first: term, how it began and ended, the
 /// gazette that prints it (or `verified: false` for the hand-reviewed seed),
 /// and a portrait with its artist and licence (or `null`: show the initials).
-#[utoipa::path(get, path = "/v2/civic/presidents", tag = "civic",
-    responses((status = 200, body = Envelope<Vec<PresidentRow>>), (status = 500, body = ErrorBody)))]
-async fn presidents(State(st): State<AppState>, headers: HeaderMap) -> ApiResult {
+/// A cursor-paged collection (`meta.page.total` is the number of presidents).
+#[utoipa::path(get, path = "/v2/civic/presidents", tag = "civic", operation_id = "civic_presidents", params(ListParams),
+    responses((status = 200, description = "A page of presidents", body = Envelope<Vec<PresidentRow>>),
+              (status = 304, description = "Not modified (`If-None-Match`)"),
+              (status = 400, response = BadRequest), (status = 405, response = MethodNotAllowed),
+              (status = 500, response = InternalError), (status = 503, response = Unavailable)))]
+async fn presidents(
+    State(st): State<AppState>,
+    StrictQuery(p): StrictQuery<ListParams>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> ApiResult {
+    let limit = page_limit(p.limit, LIST_DEFAULT, LIST_MAX)?;
     let rows = civic_offices::presidents(&st.pool)
         .await
         .map_err(|e| fail(&st, e))?;
     let mut m = meta(&st, vec![Link::new("eras", "/v2/civic/eras")]);
     let portraits: Vec<&Portrait> = rows.iter().filter_map(|r| r.portrait.as_ref()).collect();
     civic_offices::offices_meta(&mut m, rows.iter().any(|r| !r.verified), &portraits);
-    respond_payload(&headers, rows, m)
+    respond_list(&headers, &uri, rows, m, (p.cursor.as_deref(), limit))
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct ErasParams {
     /// `YYYY-MM-DD`: eras that end after this date.
+    #[param(example = "2015-01-01")]
     pub from: Option<String>,
     /// `YYYY-MM-DD`: eras that start on or before this date.
+    #[param(example = "2024-12-31")]
     pub to: Option<String>,
+    /// Opaque cursor from `links.next`.
+    #[param(example = "AAAAAAAAAAAiNDIi")]
+    pub cursor: Option<String>,
+    /// Page size, 1–1000 (default 500).
+    #[param(default = 500, minimum = 1, maximum = 1000, example = 500)]
+    pub limit: Option<i64>,
 }
 
+/// Eras
+///
 /// The spine of the Government page: one era per interval in which the
-/// president, the prime minister and the Article 44 structure are all constant.
-#[utoipa::path(get, path = "/v2/civic/eras", tag = "civic", params(ErasParams),
-    responses((status = 200, body = Envelope<Vec<EraRow>>), (status = 400, body = ErrorBody)))]
+/// president, the prime minister and the Article 44 structure are all constant,
+/// oldest first. A cursor-paged collection (`meta.page.total` is the number of eras).
+#[utoipa::path(get, path = "/v2/civic/eras", tag = "civic", operation_id = "civic_eras", params(ErasParams),
+    responses((status = 200, description = "A page of eras", body = Envelope<Vec<EraRow>>),
+              (status = 304, description = "Not modified (`If-None-Match`)"),
+              (status = 400, response = BadRequest), (status = 405, response = MethodNotAllowed),
+              (status = 500, response = InternalError), (status = 503, response = Unavailable)))]
 async fn eras(
     State(st): State<AppState>,
     StrictQuery(p): StrictQuery<ErasParams>,
     headers: HeaderMap,
+    uri: Uri,
 ) -> ApiResult {
-    let date = |name: &str, v: &Option<String>| -> Result<Option<NaiveDate>, ApiError> {
-        v.as_deref()
-            .filter(|s| !s.is_empty())
-            .map(|s| parse_date(&st, name, s))
-            .transpose()
-    };
-    let (from, to) = (date("from", &p.from)?, date("to", &p.to)?);
+    let limit = page_limit(p.limit, LIST_DEFAULT, LIST_MAX)?;
+    let from = opt_date(&st, "from", p.from.as_deref())?;
+    let to = opt_date(&st, "to", p.to.as_deref())?;
     let rows = civic_offices::eras(&st.pool, from, to)
         .await
         .map_err(|e| fail(&st, e))?;
     let mut m = meta(&st, vec![Link::new("presidents", "/v2/civic/presidents")]);
     civic_offices::offices_meta(&mut m, true, &[]);
-    respond_payload(&headers, rows, m)
+    respond_list(&headers, &uri, rows, m, (p.cursor.as_deref(), limit))
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct OfficesParams {
-    /// `YYYY-MM-DD`; default today.
+    /// The date, `YYYY-MM-DD` (default today).
+    #[param(example = "2024-12-01")]
     pub at: Option<String>,
 }
 
+/// Who is in office
+///
 /// Everyone in ministerial office on a date. `cabinet` has one slot for each
 /// heading of the structure in force, in the gazette's order, each with its
 /// `holder_state` (`known`, `none_found`, `vacant`, `multiple`,
 /// `held_by_president`, `not_covered`), the holder, and the deputy and state
 /// ministers matched to it by their words; the ones that match no heading are
 /// in `unmatched`. A heading with no matched holder has `holder: null`: it is
-/// never a guess.
-#[utoipa::path(get, path = "/v2/civic/offices", tag = "civic", params(OfficesParams),
-    responses((status = 200, body = Envelope<OfficesAt>), (status = 400, body = ErrorBody)))]
+/// never a guess. One resource, not paged.
+#[utoipa::path(get, path = "/v2/civic/offices", tag = "civic", operation_id = "civic_offices", params(OfficesParams),
+    responses((status = 200, description = "The offices on the date", body = Envelope<OfficesAt>),
+              (status = 304, description = "Not modified (`If-None-Match`)"),
+              (status = 400, response = BadRequest), (status = 405, response = MethodNotAllowed),
+              (status = 500, response = InternalError), (status = 503, response = Unavailable)))]
 async fn offices(
     State(st): State<AppState>,
     StrictQuery(p): StrictQuery<OfficesParams>,
     headers: HeaderMap,
+    uri: Uri,
 ) -> ApiResult {
-    let at = match p.at.as_deref().filter(|s| !s.is_empty()) {
-        Some(v) => parse_date(&st, "at", v)?,
-        None => today(),
-    };
+    let at = opt_date(&st, "at", p.at.as_deref())?.unwrap_or_else(today);
     let o = civic_ministers::offices(&st.pool, at)
         .await
         .map_err(|e| fail(&st, e))?;
@@ -511,72 +659,98 @@ async fn offices(
         all.iter().any(|h| !h.verified && h.evidence.is_none()),
         &portraits,
     );
-    respond_payload(&headers, o, m)
+    respond_payload(&headers, &uri, o, m)
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct CountsParams {
     /// `YYYY-MM-DD`: the series starts with the value in force on this date.
+    #[param(example = "2015-01-01")]
     pub from: Option<String>,
-    /// `YYYY-MM-DD`
+    /// `YYYY-MM-DD`: the last date of the series.
+    #[param(example = "2024-12-31")]
     pub to: Option<String>,
+    /// Opaque cursor from `links.next`.
+    #[param(example = "AAAAAAAAAAAiNDIi")]
+    pub cursor: Option<String>,
+    /// Page size, 1–5000 (default 2000).
+    #[param(default = 2000, minimum = 1, maximum = 5000, example = 2000)]
+    pub limit: Option<i64>,
 }
 
+/// Office counts over time
+///
 /// How many people hold each kind of ministerial office, as a step series:
-/// one point on each date a number changes. Acting appointments are left out.
-#[utoipa::path(get, path = "/v2/civic/offices/counts", tag = "civic", params(CountsParams),
-    responses((status = 200, body = Envelope<Vec<CountPoint>>), (status = 400, body = ErrorBody)))]
+/// one point on each date a number changes, oldest first. Acting appointments are left out.
+/// A cursor-paged collection (`meta.page.total` is the number of points).
+#[utoipa::path(get, path = "/v2/civic/offices/counts", tag = "civic", operation_id = "civic_office_counts", params(CountsParams),
+    responses((status = 200, description = "A page of the step series", body = Envelope<Vec<CountPoint>>),
+              (status = 304, description = "Not modified (`If-None-Match`)"),
+              (status = 400, response = BadRequest), (status = 405, response = MethodNotAllowed),
+              (status = 500, response = InternalError), (status = 503, response = Unavailable)))]
 async fn offices_counts(
     State(st): State<AppState>,
     StrictQuery(p): StrictQuery<CountsParams>,
     headers: HeaderMap,
+    uri: Uri,
 ) -> ApiResult {
-    let date = |name: &str, v: &Option<String>| -> Result<Option<NaiveDate>, ApiError> {
-        v.as_deref()
-            .filter(|s| !s.is_empty())
-            .map(|s| parse_date(&st, name, s))
-            .transpose()
-    };
-    let (from, to) = (date("from", &p.from)?, date("to", &p.to)?);
-    if let (Some(f), Some(t)) = (from, to)
-        && f > t
-    {
-        return Err(bad(&st, "from must not be after to"));
-    }
+    let limit = page_limit(p.limit, 2000, 5000)?;
+    let from = opt_date(&st, "from", p.from.as_deref())?;
+    let to = opt_date(&st, "to", p.to.as_deref())?;
+    ordered(&st, from, to)?;
     let rows = civic_ministers::counts(&st.pool, from, to)
         .await
         .map_err(|e| fail(&st, e))?;
-    respond_payload(
+    respond_list(
         &headers,
+        &uri,
         rows,
         meta(&st, vec![Link::new("offices", "/v2/civic/offices")]),
+        (p.cursor.as_deref(), limit),
     )
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct TenuresParams {
-    /// An office key, e.g. `minister:finance` or `state-minister:health`.
+    /// An office key.
+    #[param(example = "minister:finance")]
     pub office: Option<String>,
     /// A person key.
+    #[param(example = "ranil-wickremesinghe")]
     pub person: Option<String>,
     /// A ministry family key (`/v2/civic/portfolio-families`): who was minister of this subject over its renames.
+    #[param(example = "lands")]
     pub family: Option<String>,
+    /// Opaque cursor from `links.next` (the `office` / `person` list only).
+    #[param(example = "AAAAAAAAAAAiNDIi")]
+    pub cursor: Option<String>,
+    /// Page size of the `office` / `person` list, 1–1000 (default 500).
+    #[param(default = 500, minimum = 1, maximum = 1000, example = 500)]
+    pub limit: Option<i64>,
 }
 
+/// Tenures
+///
 /// The tenures of one office, one person, or one ministry family. Give exactly
-/// one of `office`, `person`, `family`. With `family` the payload is
-/// `{family_key, label, periods, tenures, gaps}`: the printed ministry title in
-/// each period, every kind of minister, and the stretches of two days or more
-/// with no Cabinet minister on record. Otherwise it is a list, oldest first.
-#[utoipa::path(get, path = "/v2/civic/tenures", tag = "civic", params(TenuresParams),
-    responses((status = 200, body = Envelope<TenuresResponse>), (status = 400, body = ErrorBody),
-              (status = 404, body = ErrorBody)))]
+/// one of `office`, `person`, `family`. With `office` or `person` the answer is a
+/// cursor-paged collection of tenures, oldest first (`meta.page.total` is their
+/// number). With `family` it is one resource, `{family_key, label, periods,
+/// tenures, gaps}`: the printed ministry title in each period, every kind of
+/// minister, and the stretches of two days or more with no Cabinet minister on
+/// record (`limit` and `cursor` do not apply: 400 `invalid_query`).
+#[utoipa::path(get, path = "/v2/civic/tenures", tag = "civic", operation_id = "civic_tenures", params(TenuresParams),
+    responses((status = 200, description = "The tenures (a page of a list, or a family)", body = Envelope<TenuresResponse>),
+              (status = 304, description = "Not modified (`If-None-Match`)"),
+              (status = 400, response = BadRequest), (status = 404, response = NotFound),
+              (status = 405, response = MethodNotAllowed), (status = 500, response = InternalError),
+              (status = 503, response = Unavailable)))]
 async fn tenures(
     State(st): State<AppState>,
     StrictQuery(p): StrictQuery<TenuresParams>,
     headers: HeaderMap,
+    uri: Uri,
 ) -> ApiResult {
     fn given(v: &Option<String>) -> Option<&str> {
         v.as_deref().map(str::trim).filter(|s| !s.is_empty())
@@ -587,60 +761,91 @@ async fn tenures(
         .filter(|x| x.is_some())
         .count();
     if n != 1 {
-        return Err(bad(
-            &st,
-            "give exactly one of office, person, family: /v2/civic/tenures?office=minister:finance",
-        ));
+        return Err(ApiError::code(
+            ProblemCode::InvalidQuery,
+            "Give exactly one of office, person, family: /v2/civic/tenures?office=minister:finance",
+        )
+        .with_version(st.catalog().data_version.clone()));
     }
-    let body = if let Some(f) = family {
-        TenuresResponse::Family(
-            civic_ministers::family_tenures(&st.pool, f)
-                .await
-                .map_err(|e| fail(&st, e))?,
-        )
-    } else {
-        let q = match (office, person) {
-            (Some(o), _) => TenureQuery::Office(o),
-            (_, Some(pk)) => TenureQuery::Person(pk),
-            _ => unreachable!("one of them is given"),
-        };
-        TenuresResponse::Items(
-            civic_ministers::tenures(&st.pool, q)
-                .await
-                .map_err(|e| fail(&st, e))?,
-        )
-    };
+    let limit = page_limit(p.limit, LIST_DEFAULT, LIST_MAX)?;
     let mut m = meta(
         &st,
         vec![Link::new("families", "/v2/civic/portfolio-families")],
     );
-    let ports: Vec<&Portrait> = match &body {
-        TenuresResponse::Items(v) => civic_ministers::portraits_of(v.iter().map(|t| &t.holder)),
-        TenuresResponse::Family(f) => civic_ministers::portraits_of(f.tenures.iter()),
+    if let Some(f) = family {
+        if p.limit.is_some() || given(&p.cursor).is_some() {
+            return Err(ApiError::code(
+                ProblemCode::InvalidQuery,
+                "limit and cursor page the office or person list; a family is one resource",
+            )
+            .with_version(st.catalog().data_version.clone()));
+        }
+        let fam = civic_ministers::family_tenures(&st.pool, f)
+            .await
+            .map_err(|e| fail(&st, e))?;
+        let ports = civic_ministers::portraits_of(fam.tenures.iter());
+        civic_offices::offices_meta(&mut m, false, &ports);
+        return respond_payload(&headers, &uri, TenuresResponse::Family(fam), m);
+    }
+    let q = match (office, person) {
+        (Some(o), _) => TenureQuery::Office(o),
+        (_, Some(pk)) => TenureQuery::Person(pk),
+        _ => unreachable!("one of them is given"),
     };
+    let items = civic_ministers::tenures(&st.pool, q)
+        .await
+        .map_err(|e| fail(&st, e))?;
+    let ports = civic_ministers::portraits_of(items.iter().map(|t| &t.holder));
     civic_offices::offices_meta(&mut m, false, &ports);
-    respond_payload(&headers, body, m)
+    respond_list(&headers, &uri, items, m, (p.cursor.as_deref(), limit))
 }
 
-/// The ministries that are one over time: renamed, never split or merged.
-/// `family_key` is what `/v2/civic/tenures?family=` takes.
-#[utoipa::path(get, path = "/v2/civic/portfolio-families", tag = "civic",
-    responses((status = 200, body = Envelope<Vec<Family>>)))]
-async fn portfolio_families(State(st): State<AppState>, headers: HeaderMap) -> ApiResult {
+/// Ministry families
+///
+/// The ministries that are one over time: renamed, never split or merged, each with its titles.
+/// `family_key` is what `/v2/civic/tenures?family=` takes. A cursor-paged collection
+/// (`meta.page.total` is the number of families).
+#[utoipa::path(get, path = "/v2/civic/portfolio-families", tag = "civic", operation_id = "civic_portfolio_families", params(ListParams),
+    responses((status = 200, description = "A page of families", body = Envelope<Vec<Family>>),
+              (status = 304, description = "Not modified (`If-None-Match`)"),
+              (status = 400, response = BadRequest), (status = 405, response = MethodNotAllowed),
+              (status = 500, response = InternalError), (status = 503, response = Unavailable)))]
+async fn portfolio_families(
+    State(st): State<AppState>,
+    StrictQuery(p): StrictQuery<ListParams>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> ApiResult {
+    let limit = page_limit(p.limit, LIST_DEFAULT, LIST_MAX)?;
     let f = civic_ministers::families(&st.pool)
         .await
         .map_err(|e| fail(&st, e))?;
-    respond_payload(&headers, f, meta(&st, Vec::new()))
+    respond_list(
+        &headers,
+        &uri,
+        f,
+        meta(&st, Vec::new()),
+        (p.cursor.as_deref(), limit),
+    )
 }
 
-/// One person: the portrait, aliases and every tenure with its evidence.
-#[utoipa::path(get, path = "/v2/civic/persons/{key}", tag = "civic",
-    params(("key" = String, Path, description = "person key, e.g. ranil-wickremesinghe")),
-    responses((status = 200, body = Envelope<PersonDetail>), (status = 404, body = ErrorBody)))]
+/// One person
+///
+/// One person: the portrait, aliases, every tenure with its evidence, and the place offices held.
+/// 404 `not_found` for an unknown key.
+#[utoipa::path(get, path = "/v2/civic/persons/{key}", tag = "civic", operation_id = "civic_person",
+    params(("key" = String, Path, description = "Person key.", example = "ranil-wickremesinghe"), NoParams),
+    responses((status = 200, description = "The person", body = Envelope<PersonDetail>),
+              (status = 304, description = "Not modified (`If-None-Match`)"),
+              (status = 400, response = BadRequest), (status = 404, response = NotFound),
+              (status = 405, response = MethodNotAllowed), (status = 500, response = InternalError),
+              (status = 503, response = Unavailable)))]
 async fn person(
     State(st): State<AppState>,
     Path(key): Path<String>,
+    StrictQuery(_none): StrictQuery<NoParams>,
     headers: HeaderMap,
+    uri: Uri,
 ) -> ApiResult {
     let p = civic_offices::person(&st.pool, &key)
         .await
@@ -648,43 +853,51 @@ async fn person(
     let mut m = meta(&st, Vec::new());
     let portraits: Vec<&Portrait> = p.portrait.iter().collect();
     civic_offices::offices_meta(&mut m, p.tenures.iter().any(|t| !t.verified), &portraits);
-    respond_payload(&headers, p, m)
+    respond_payload(&headers, &uri, p, m)
 }
 
+/// A person's portrait
+///
 /// A person's portrait as a square WebP of 96 or 256 px. The licence travels
 /// with it: `Link: <Commons file page>; rel="via"`, `X-Licence`,
-/// `X-Licence-Url` and `X-Artist` (percent-encoded). 404 when there is no
-/// portrait with an allowed licence: the web shows the person's initials.
-#[utoipa::path(get, path = "/v2/civic/persons/{key}/portrait/{size}.webp", tag = "civic",
-    params(("key" = String, Path, description = "person key"),
-           ("size" = String, Path, description = "`96` or `256`, as `96.webp`")),
-    responses((status = 200, description = "square WebP; immutable (the payload's URL carries `?v=` of the content)", content_type = "image/webp"),
-              (status = 404, body = ErrorBody), (status = 503, body = ErrorBody)))]
+/// `X-Licence-Url` and `X-Artist` (percent-encoded). 404 `not_found` when there is no
+/// portrait with an allowed licence: show the person's initials. Immutable.
+#[utoipa::path(get, path = "/v2/civic/persons/{key}/portrait/{size}.webp", tag = "civic", operation_id = "civic_portrait",
+    params(("key" = String, Path, description = "Person key.", example = "ranil-wickremesinghe"),
+           ("size" = String, Path, description = "`96` or `256` (the path segment is `96.webp`).", example = "256"),
+           NoParams),
+    responses((status = 200, description = "Square WebP; immutable (the payload's URL carries `?v=` of the content)", content_type = "image/webp", body = Vec<u8>),
+              (status = 304, description = "Not modified (`If-None-Match`)"),
+              (status = 400, response = BadRequest), (status = 404, response = NotFound),
+              (status = 405, response = MethodNotAllowed), (status = 500, response = InternalError),
+              (status = 503, response = Unavailable)))]
 async fn portrait(
     State(st): State<AppState>,
     Path((key, file)): Path<(String, String)>,
+    StrictQuery(_none): StrictQuery<NoParams>,
     headers: HeaderMap,
 ) -> ApiResult {
+    let dv = || st.catalog().data_version.clone();
     let size: u16 = match file.as_str() {
         "96.webp" => 96,
         "256.webp" => 256,
         _ => {
-            return Err(ApiError::new(
-                StatusCode::NOT_FOUND,
-                "not_found: expected /v2/civic/persons/{key}/portrait/{96|256}.webp",
+            return Err(ApiError::code(
+                ProblemCode::NotFound,
+                "No such file: expected /v2/civic/persons/{key}/portrait/{96|256}.webp.",
             )
-            .with_version(st.catalog().data_version.clone()));
+            .with_version(dv()));
         }
     };
     let f = civic_offices::portrait_file(&st.pool, &key, size)
         .await
         .map_err(|e| fail(&st, e))?;
     let Some(root) = st.store_dir.as_deref() else {
-        return Err(ApiError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "the document store is not configured",
+        return Err(ApiError::code(
+            ProblemCode::Unavailable,
+            "The document store is not configured on this server.",
         )
-        .with_version(st.catalog().data_version.clone()));
+        .with_version(dv()));
     };
     let etag = format!("\"{}\"", f.sha256);
     const IMMUTABLE: &str = "public, max-age=31536000, immutable";
@@ -694,11 +907,8 @@ async fn portrait(
     let path = blob_path(root, &f.sha256);
     let bytes = tokio::fs::read(&path).await.map_err(|e| {
         tracing::error!(path = %path.display(), error = %e, "portrait not readable");
-        ApiError::new(
-            StatusCode::NOT_FOUND,
-            "not_found: the portrait is not in the store",
-        )
-        .with_version(st.catalog().data_version.clone())
+        ApiError::code(ProblemCode::NotFound, "The portrait is not in the store.")
+            .with_version(dv())
     })?;
     let mut res = Response::new(Body::from(bytes));
     let h = res.headers_mut();
@@ -723,14 +933,23 @@ async fn portrait(
     Ok(res)
 }
 
-/// An archived gazette: its title, files (status, pages, size, hash) and the publisher's URL.
-#[utoipa::path(get, path = "/v2/documents/{doc_id}", tag = "documents",
-    params(("doc_id" = String, Path, description = "document id, e.g. gze-2412-08")),
-    responses((status = 200, body = Envelope<Document>), (status = 404, body = ErrorBody)))]
+/// An archived gazette
+///
+/// An archived gazette: its title, files (status, pages, size, hash) and the publisher's URL, with
+/// a `related` link to each archived PDF. 404 `not_found` for an unknown document.
+#[utoipa::path(get, path = "/v2/documents/{doc_id}", tag = "documents", operation_id = "document",
+    params(("doc_id" = String, Path, description = "Document id.", example = "gze-2412-08"), NoParams),
+    responses((status = 200, description = "The document", body = Envelope<Document>),
+              (status = 304, description = "Not modified (`If-None-Match`)"),
+              (status = 400, response = BadRequest), (status = 404, response = NotFound),
+              (status = 405, response = MethodNotAllowed), (status = 500, response = InternalError),
+              (status = 503, response = Unavailable)))]
 async fn document(
     State(st): State<AppState>,
     Path(doc_id): Path<String>,
+    StrictQuery(_none): StrictQuery<NoParams>,
     headers: HeaderMap,
+    uri: Uri,
 ) -> ApiResult {
     let d = civic::document(&st.pool, &doc_id)
         .await
@@ -746,7 +965,7 @@ async fn document(
             )
         })
         .collect();
-    respond_payload(&headers, d, meta(&st, next))
+    respond_payload(&headers, &uri, d, meta(&st, next))
 }
 
 /// `<store>/raw/ab/cd/<sha>` for a hex sha256.
@@ -754,25 +973,32 @@ fn blob_path(root: &std::path::Path, sha: &str) -> PathBuf {
     root.join("raw").join(&sha[0..2]).join(&sha[2..4]).join(sha)
 }
 
+/// An archived PDF
+///
 /// The archived PDF of one language: streamed from the blob store while the
 /// store has it, otherwise a `302` to the file's stable GitHub URL, where the
-/// public PDFs live (13 §1.4). `404` when the file is neither in the store
+/// public PDFs live (13 §1.4). 404 `not_found` when the file is neither in the store
 /// nor mirrored.
-#[utoipa::path(get, path = "/v2/documents/{doc_id}/{lang}.pdf", tag = "documents",
-    params(("doc_id" = String, Path, description = "document id, e.g. gze-2412-08"),
-           ("lang" = String, Path, description = "`en`, `si` or `ta`")),
-    responses((status = 200, description = "the PDF, from the store; `Link: <publisher URL>; rel=\"via\"`", content_type = "application/pdf"),
-              (status = 302, description = "the PDF is not in the store: redirect to its stable GitHub release-asset URL (`Location`)"),
-              (status = 404, body = ErrorBody), (status = 503, body = ErrorBody)))]
+#[utoipa::path(get, path = "/v2/documents/{doc_id}/{lang}.pdf", tag = "documents", operation_id = "document_pdf",
+    params(("doc_id" = String, Path, description = "Document id.", example = "gze-2412-08"),
+           ("lang" = String, Path, description = "`en`, `si` or `ta` (the path segment is `en.pdf`).", example = "en"),
+           NoParams),
+    responses((status = 200, description = "The PDF, from the store; `Link: <publisher URL>; rel=\"via\"`", content_type = "application/pdf", body = Vec<u8>),
+              (status = 302, description = "The PDF is not in the store: redirect to its stable GitHub release-asset URL (`Location`)"),
+              (status = 304, description = "Not modified (`If-None-Match`)"),
+              (status = 400, response = BadRequest), (status = 404, response = NotFound),
+              (status = 405, response = MethodNotAllowed), (status = 500, response = InternalError),
+              (status = 503, response = Unavailable)))]
 async fn document_pdf(
     State(st): State<AppState>,
     Path((doc_id, file)): Path<(String, String)>,
+    StrictQuery(_none): StrictQuery<NoParams>,
     headers: HeaderMap,
 ) -> ApiResult {
     let not_found = || {
-        ApiError::new(
-            StatusCode::NOT_FOUND,
-            "not_found: no such file (expected /v2/documents/{doc_id}/{en|si|ta}.pdf)",
+        ApiError::code(
+            ProblemCode::NotFound,
+            "No such file (expected /v2/documents/{doc_id}/{en|si|ta}.pdf).",
         )
         .with_version(st.catalog().data_version.clone())
     };
@@ -802,9 +1028,9 @@ async fn document_pdf(
     };
     let Some(root) = st.store_dir.as_deref() else {
         return redirect(&f).ok_or_else(|| {
-            ApiError::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "the document store is not configured",
+            ApiError::code(
+                ProblemCode::Unavailable,
+                "The document store is not configured on this server.",
             )
             .with_version(st.catalog().data_version.clone())
         });
@@ -817,9 +1043,9 @@ async fn document_pdf(
                 return Ok(r);
             }
             tracing::error!(path = %path.display(), error = %e, "archived PDF not readable");
-            return Err(ApiError::new(
-                StatusCode::NOT_FOUND,
-                "not_found: the archived file is neither in the store nor mirrored",
+            return Err(ApiError::code(
+                ProblemCode::NotFound,
+                "The archived file is neither in the store nor mirrored.",
             )
             .with_version(st.catalog().data_version.clone()));
         }
@@ -1122,6 +1348,19 @@ mod tests {
         assert_eq!(rows[1]["amends"], "gze-1000-01");
         assert_eq!(rows[0]["number"], "2000/01");
         assert_eq!(rows[0]["status"], "validated");
+        // a collection (ADR 0030 §5): one per page, followed through links.next
+        assert_eq!(v["meta"]["page"]["total"], 3);
+        assert!(v["links"]["next"].is_null());
+        let pages = crate::collection::fixture::follow(&app, "/v2/civic/instruments?limit=1").await;
+        let paged: Vec<&str> = pages
+            .iter()
+            .flat_map(|p| p.as_array().expect("page").iter())
+            .map(|r| r["doc_id"].as_str().expect("id"))
+            .collect();
+        assert_eq!(paged, ids);
+        let (status, _, body) = get(&app, "/v2/civic/instruments?limit=1001").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(json(&body)["errors"][0]["parameter"], "limit");
         assert_eq!(
             v["meta"]["sources"][0]["licence"],
             "public-domain-official-text"
@@ -1270,6 +1509,24 @@ mod tests {
             get(&app, "/v2/civic/entities?limit=0").await.0,
             StatusCode::BAD_REQUEST
         );
+        // entities page by offset cursors bound to `q`
+        let all = json(&get(&app, "/v2/civic/entities?limit=500").await.2)["data"]
+            .as_array()
+            .map_or(0, Vec::len);
+        let pages = crate::collection::fixture::follow(&app, "/v2/civic/entities?limit=1").await;
+        let paged: usize = pages.iter().map(|p| p.as_array().map_or(0, Vec::len)).sum();
+        assert_eq!(paged, all);
+        assert!(all >= 2, "{all}");
+        // specific codes: a missing parameter, a date before the record
+        let (_, _, body) = get(&app, "/v2/civic/diff").await;
+        let v = json(&body);
+        assert_eq!(v["code"], "missing_parameter");
+        assert_eq!(v["errors"][0]["parameter"], "from");
+        let (status, _, body) = get(&app, "/v2/civic/structure?at=1900-01-01").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(json(&body)["code"], "not_in_coverage");
+        let (_, _, body) = get(&app, "/v2/civic/tenures?family=x&limit=5").await;
+        assert_eq!(json(&body)["code"], "invalid_query");
         let (status, _, body) = get(&app, "/v2/civic/entities/sri-lanka-customs").await;
         assert_eq!(status, StatusCode::OK);
         let p = &json(&body)["data"];

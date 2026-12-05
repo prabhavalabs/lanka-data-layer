@@ -188,6 +188,10 @@
         ],
         "type": "object"
       },
+      "AnalysisDocument": {
+        "description": "A JSON document whose schema is `ldl-analysis/1` (a method card, a plan,\na result document, an output); see `spec/analysis/1/` and the method\ncatalogue.",
+        "type": "object"
+      },
       "ApiIndex": {
         "description": "Where everything is (`GET /v2`).",
         "properties": {
@@ -2146,6 +2150,27 @@
         ],
         "type": "object"
       },
+      "Envelope_AnalysisDocument": {
+        "description": "A success document: the resource (or a collection's items) in `data`.",
+        "properties": {
+          "data": {
+            "description": "A JSON document whose schema is `ldl-analysis/1` (a method card, a plan,\na result document, an output); see `spec/analysis/1/` and the method\ncatalogue.",
+            "type": "object"
+          },
+          "links": {
+            "$ref": "#/components/schemas/Links"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "data",
+          "meta",
+          "links"
+        ],
+        "type": "object"
+      },
       "Envelope_ApiIndex": {
         "description": "A success document: the resource (or a collection's items) in `data`.",
         "properties": {
@@ -2651,41 +2676,27 @@
         ],
         "type": "object"
       },
-      "Envelope_FeatureCollection": {
+      "Envelope_FeaturePage": {
         "description": "A success document: the resource (or a collection's items) in `data`.",
         "properties": {
           "data": {
+            "description": "A page of features: a GeoJSON FeatureCollection (ADR 0030 §3).",
             "properties": {
-              "dataset": {
-                "type": "string"
-              },
               "features": {
                 "items": {
                   "$ref": "#/components/schemas/GeoFeature"
                 },
                 "type": "array"
               },
-              "next_cursor": {
-                "description": "Pass as `cursor=` for the next page; absent on the last page.",
-                "format": "int64",
-                "type": [
-                  "integer",
-                  "null"
-                ]
-              },
-              "numberReturned": {
-                "minimum": 0,
-                "type": "integer"
-              },
               "type": {
+                "description": "`FeatureCollection`",
+                "example": "FeatureCollection",
                 "type": "string"
               }
             },
             "required": [
               "type",
-              "dataset",
-              "features",
-              "numberReturned"
+              "features"
             ],
             "type": "object"
           },
@@ -3507,6 +3518,47 @@
         ],
         "type": "object"
       },
+      "Envelope_MethodCatalogue": {
+        "description": "A success document: the resource (or a collection's items) in `data`.",
+        "properties": {
+          "data": {
+            "description": "The method catalogue (`/v2/analysis/methods`).",
+            "properties": {
+              "guards": {
+                "description": "Every guard: id, what it checks, its severity.",
+                "items": {
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "methods": {
+                "description": "One card per method: id, roles, supports, parameter and estimate schemas, minimum n, guards, citations.",
+                "items": {
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "methods",
+              "guards"
+            ],
+            "type": "object"
+          },
+          "links": {
+            "$ref": "#/components/schemas/Links"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "data",
+          "meta",
+          "links"
+        ],
+        "type": "object"
+      },
       "Envelope_OfficesAt": {
         "description": "A success document: the resource (or a collection's items) in `data`.",
         "properties": {
@@ -3822,6 +3874,17 @@
               "lon": {
                 "format": "double",
                 "type": "number"
+              },
+              "radius": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/PointRadius",
+                    "description": "People within `radius_m` of the point (only with `radius_m`)."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "reverse": {
                 "oneOf": [
@@ -4382,111 +4445,6 @@
         ],
         "type": "object"
       },
-      "Envelope_SearchPage": {
-        "description": "A success document: the resource (or a collection's items) in `data`.",
-        "properties": {
-          "data": {
-            "properties": {
-              "detected": {
-                "$ref": "#/components/schemas/Detected"
-              },
-              "exact": {
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/Gazette",
-                    "description": "The gazette when `no` names exactly one."
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "facets": {
-                "$ref": "#/components/schemas/Facets",
-                "description": "Counts over every match, not only this page."
-              },
-              "items": {
-                "items": {
-                  "$ref": "#/components/schemas/Gazette"
-                },
-                "type": "array"
-              },
-              "next_cursor": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "page": {
-                "description": "The page these items are, from 1.",
-                "format": "int64",
-                "type": "integer"
-              },
-              "page_size": {
-                "description": "Results on a full page (the `limit` in use).",
-                "format": "int64",
-                "type": "integer"
-              },
-              "pages": {
-                "description": "How many pages of `limit` there are (at least 1): what `page` accepts.",
-                "format": "int64",
-                "type": "integer"
-              },
-              "pages_capped": {
-                "description": "True when there are more results than the first 5,000 that can be\npaged: `pages` stops there, `total` does not.",
-                "type": "boolean"
-              },
-              "place": {
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/PlaceExpansion"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "restricted_in_scope": {
-                "description": "Title-only gazettes that were checked by title only for this query\n(0 without words).",
-                "format": "int64",
-                "type": "integer"
-              },
-              "total": {
-                "format": "int64",
-                "type": "integer"
-              },
-              "total_is_estimate": {
-                "type": "boolean"
-              }
-            },
-            "required": [
-              "total",
-              "total_is_estimate",
-              "restricted_in_scope",
-              "detected",
-              "items",
-              "page",
-              "pages",
-              "pages_capped",
-              "page_size",
-              "facets"
-            ],
-            "type": "object"
-          },
-          "links": {
-            "$ref": "#/components/schemas/Links"
-          },
-          "meta": {
-            "$ref": "#/components/schemas/Meta"
-          }
-        },
-        "required": [
-          "data",
-          "meta",
-          "links"
-        ],
-        "type": "object"
-      },
       "Envelope_Series": {
         "description": "A success document: the resource (or a collection's items) in `data`.",
         "properties": {
@@ -4656,74 +4614,6 @@
               "bbox",
               "properties",
               "geometry"
-            ],
-            "type": "object"
-          },
-          "links": {
-            "$ref": "#/components/schemas/Links"
-          },
-          "meta": {
-            "$ref": "#/components/schemas/Meta"
-          }
-        },
-        "required": [
-          "data",
-          "meta",
-          "links"
-        ],
-        "type": "object"
-      },
-      "Envelope_UnitList": {
-        "description": "A success document: the resource (or a collection's items) in `data`.",
-        "properties": {
-          "data": {
-            "properties": {
-              "boundary_set": {
-                "type": "string"
-              },
-              "level": {
-                "format": "int32",
-                "type": "integer"
-              },
-              "limit": {
-                "format": "int64",
-                "type": "integer"
-              },
-              "next_cursor": {
-                "description": "Pass as `cursor` for the next page; `null` on the last page.",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "parent": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "scheme": {
-                "type": "string"
-              },
-              "total": {
-                "description": "Units matching `level` (+ `parent`) over all pages.",
-                "format": "int64",
-                "type": "integer"
-              },
-              "units": {
-                "items": {
-                  "$ref": "#/components/schemas/UnitItem"
-                },
-                "type": "array"
-              }
-            },
-            "required": [
-              "scheme",
-              "level",
-              "boundary_set",
-              "total",
-              "limit",
-              "units"
             ],
             "type": "object"
           },
@@ -5407,6 +5297,140 @@
                 "current",
                 "titles",
                 "from"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "links": {
+            "$ref": "#/components/schemas/Links"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "data",
+          "meta",
+          "links"
+        ],
+        "type": "object"
+      },
+      "Envelope_Vec_Gazette": {
+        "description": "A success document: the resource (or a collection's items) in `data`.",
+        "properties": {
+          "data": {
+            "items": {
+              "properties": {
+                "cited_by": {
+                  "items": {
+                    "$ref": "#/components/schemas/CitedBy"
+                  },
+                  "type": "array"
+                },
+                "doc_id": {
+                  "type": "string"
+                },
+                "files": {
+                  "items": {
+                    "$ref": "#/components/schemas/GazetteFile"
+                  },
+                  "type": "array"
+                },
+                "issued_on": {
+                  "format": "date",
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "kind_label": {
+                  "type": "string"
+                },
+                "languages": {
+                  "description": "Languages with an archived PDF, in file order.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "matched_in": {
+                  "description": "`body`, `title`, `number`, `place` or null.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "number": {
+                  "description": "`2412/08` (a gazette), `28/2026` (an act or a bill: number and year);\nnull for a section of the weekly gazette (it is named by its date).",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "places": {
+                  "description": "Districts and divisions the title names (names only).",
+                  "items": {
+                    "$ref": "#/components/schemas/GazettePlace"
+                  },
+                  "type": "array"
+                },
+                "restricted": {
+                  "description": "true: found by title, number, date and place only (13 §1.5); no snippet.",
+                  "type": "boolean"
+                },
+                "restricted_reason": {
+                  "description": "Why: `private_data` (the kind carries personal data) or `unclassified` (not classified yet).",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "score": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "snippet": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Snippet",
+                      "description": "Always null when `restricted`."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "title": {
+                  "$ref": "#/components/schemas/GazetteTitle"
+                },
+                "type": {
+                  "description": "`extraordinary`, `weekly`, `act` or `bill`.",
+                  "type": "string"
+                },
+                "untitled": {
+                  "description": "The title is only the gazette number (or empty).",
+                  "type": "boolean"
+                },
+                "withdrawn": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "doc_id",
+                "type",
+                "issued_on",
+                "title",
+                "untitled",
+                "kind",
+                "kind_label",
+                "restricted",
+                "withdrawn",
+                "places",
+                "languages",
+                "files",
+                "cited_by",
+                "score"
               ],
               "type": "object"
             },
@@ -6458,6 +6482,83 @@
         ],
         "type": "object"
       },
+      "Envelope_Vec_UnitItem": {
+        "description": "A success document: the resource (or a collection's items) in `data`.",
+        "properties": {
+          "data": {
+            "items": {
+              "properties": {
+                "area_km2": {
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "centroid": {
+                  "description": "Point on surface, `[lon, lat]` (GeoJSON order), 6 decimals.",
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
+                "level": {
+                  "format": "int32",
+                  "type": "integer"
+                },
+                "name_en": {
+                  "type": "string"
+                },
+                "name_si": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "name_ta": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "parent": {
+                  "description": "Parent code (`null` for the country).",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "pcode": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "pcode",
+                "level",
+                "name_en"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "links": {
+            "$ref": "#/components/schemas/Links"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "data",
+          "meta",
+          "links"
+        ],
+        "type": "object"
+      },
       "EraRow": {
         "properties": {
           "era_id": {
@@ -6877,38 +6978,24 @@
         ],
         "type": "object"
       },
-      "FeatureCollection": {
+      "FeaturePage": {
+        "description": "A page of features: a GeoJSON FeatureCollection (ADR 0030 §3).",
         "properties": {
-          "dataset": {
-            "type": "string"
-          },
           "features": {
             "items": {
               "$ref": "#/components/schemas/GeoFeature"
             },
             "type": "array"
           },
-          "next_cursor": {
-            "description": "Pass as `cursor=` for the next page; absent on the last page.",
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "numberReturned": {
-            "minimum": 0,
-            "type": "integer"
-          },
           "type": {
+            "description": "`FeatureCollection`",
+            "example": "FeatureCollection",
             "type": "string"
           }
         },
         "required": [
           "type",
-          "dataset",
-          "features",
-          "numberReturned"
+          "features"
         ],
         "type": "object"
       },
@@ -7560,6 +7647,56 @@
           "pcode",
           "level",
           "name"
+        ],
+        "type": "object"
+      },
+      "GazetteSearchInfo": {
+        "description": "`meta.search` of `/v2/gazettes`: how the query was read and what it\ncovers (additive meta member, ADR 0030 §3).",
+        "properties": {
+          "detected": {
+            "$ref": "#/components/schemas/Detected"
+          },
+          "exact": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Gazette",
+                "description": "The gazette when `no` names exactly one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "place": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PlaceExpansion",
+                "description": "What `place` expanded to."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "restricted_in_scope": {
+            "description": "Title-only gazettes that were checked by title only for this query (0 without words).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Matches over all pages (also `meta.page.total`); only the first 5,000 can be paged.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_is_estimate": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "total",
+          "total_is_estimate",
+          "restricted_in_scope",
+          "detected"
         ],
         "type": "object"
       },
@@ -9467,6 +9604,30 @@
         ],
         "type": "object"
       },
+      "MethodCatalogue": {
+        "description": "The method catalogue (`/v2/analysis/methods`).",
+        "properties": {
+          "guards": {
+            "description": "Every guard: id, what it checks, its severity.",
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "methods": {
+            "description": "One card per method: id, roles, supports, parameter and estimate schemas, minimum n, guards, citations.",
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "methods",
+          "guards"
+        ],
+        "type": "object"
+      },
       "Moved": {
         "properties": {
           "entity_key": {
@@ -10314,6 +10475,55 @@
         ],
         "type": "object"
       },
+      "PointRadius": {
+        "description": "People within a radius of the point (`radius_m` of `/v2/point`).",
+        "properties": {
+          "area_km2": {
+            "format": "double",
+            "type": "number"
+          },
+          "cells": {
+            "description": "Cells whose centre lies within the radius …",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cells_with_data": {
+            "description": "… of which have data.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "layer": {
+            "description": "The population layer and its period.",
+            "type": "string"
+          },
+          "people": {
+            "description": "People living within the radius (sum of the population grid), whole people; `null` when no\ncell in the radius has data (the sea).",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "period": {
+            "type": "string"
+          },
+          "radius_m": {
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "required": [
+          "radius_m",
+          "layer",
+          "period",
+          "cells",
+          "cells_with_data",
+          "area_km2"
+        ],
+        "type": "object"
+      },
       "PointResult": {
         "properties": {
           "cell_area_m2": {
@@ -10340,6 +10550,17 @@
           "lon": {
             "format": "double",
             "type": "number"
+          },
+          "radius": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PointRadius",
+                "description": "People within `radius_m` of the point (only with `radius_m`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "reverse": {
             "oneOf": [
@@ -11642,94 +11863,6 @@
         ],
         "type": "object"
       },
-      "SearchPage": {
-        "properties": {
-          "detected": {
-            "$ref": "#/components/schemas/Detected"
-          },
-          "exact": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Gazette",
-                "description": "The gazette when `no` names exactly one."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "facets": {
-            "$ref": "#/components/schemas/Facets",
-            "description": "Counts over every match, not only this page."
-          },
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/Gazette"
-            },
-            "type": "array"
-          },
-          "next_cursor": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "page": {
-            "description": "The page these items are, from 1.",
-            "format": "int64",
-            "type": "integer"
-          },
-          "page_size": {
-            "description": "Results on a full page (the `limit` in use).",
-            "format": "int64",
-            "type": "integer"
-          },
-          "pages": {
-            "description": "How many pages of `limit` there are (at least 1): what `page` accepts.",
-            "format": "int64",
-            "type": "integer"
-          },
-          "pages_capped": {
-            "description": "True when there are more results than the first 5,000 that can be\npaged: `pages` stops there, `total` does not.",
-            "type": "boolean"
-          },
-          "place": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/PlaceExpansion"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "restricted_in_scope": {
-            "description": "Title-only gazettes that were checked by title only for this query\n(0 without words).",
-            "format": "int64",
-            "type": "integer"
-          },
-          "total": {
-            "format": "int64",
-            "type": "integer"
-          },
-          "total_is_estimate": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "total",
-          "total_is_estimate",
-          "restricted_in_scope",
-          "detected",
-          "items",
-          "page",
-          "pages",
-          "pages_capped",
-          "page_size",
-          "facets"
-        ],
-        "type": "object"
-      },
       "Segment": {
         "properties": {
           "hit": {
@@ -12722,57 +12855,6 @@
         ],
         "type": "object"
       },
-      "UnitList": {
-        "properties": {
-          "boundary_set": {
-            "type": "string"
-          },
-          "level": {
-            "format": "int32",
-            "type": "integer"
-          },
-          "limit": {
-            "format": "int64",
-            "type": "integer"
-          },
-          "next_cursor": {
-            "description": "Pass as `cursor` for the next page; `null` on the last page.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "parent": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "scheme": {
-            "type": "string"
-          },
-          "total": {
-            "description": "Units matching `level` (+ `parent`) over all pages.",
-            "format": "int64",
-            "type": "integer"
-          },
-          "units": {
-            "items": {
-              "$ref": "#/components/schemas/UnitItem"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "scheme",
-          "level",
-          "boundary_set",
-          "total",
-          "limit",
-          "units"
-        ],
-        "type": "object"
-      },
       "UnmatchedHolders": {
         "description": "State and deputy ministers not matched to a heading by their words.",
         "properties": {
@@ -12951,6 +13033,98 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/dl/tiles/{tileset}/{file}": {
+      "get": {
+        "description": "A tileset's PMTiles archive (`pmtiles` in `/v2/tiles` and the TileJSON), immutable by name\n(`<sha16>.pmtiles`, the content hash), with single HTTP range requests (`Range: bytes=a-b` →\n206 with `Content-Range`; an unsatisfiable range → 416). Production serves this path from nginx\nwith the same semantics. 404 `not_found` for any other file name.",
+        "operationId": "pmtiles_file",
+        "parameters": [
+          {
+            "description": "Tileset id.",
+            "example": "admin",
+            "in": "path",
+            "name": "tileset",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`<sha16>.pmtiles`: the 16 hex digits of the build's content hash.",
+            "example": "0123456789abcdef.pmtiles",
+            "in": "path",
+            "name": "file",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "One byte range, `bytes=a-b`, `bytes=a-` or `bytes=-n`.",
+            "example": "bytes=0-16383",
+            "in": "header",
+            "name": "Range",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/vnd.pmtiles": {
+                "schema": {
+                  "items": {
+                    "format": "int32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The whole file"
+          },
+          "206": {
+            "content": {
+              "application/vnd.pmtiles": {
+                "schema": {
+                  "items": {
+                    "format": "int32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The requested byte range (`Content-Range`)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "416": {
+            "description": "Range not satisfiable (`Content-Range: bytes */<length>`)"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "summary": "PMTiles file",
+        "tags": [
+          "features"
+        ]
+      }
+    },
     "/v2": {
       "get": {
         "description": "The entry point of `/v2`: name, contract version, the release being served and links to the\nOpenAPI document, the HTML reference, the guide for AI agents, the catalogue, releases and\nchanges, status, the developer pages and the MCP server.",
@@ -12980,6 +13154,528 @@
         "summary": "API index",
         "tags": [
           "meta"
+        ]
+      }
+    },
+    "/v2/analyses": {
+      "post": {
+        "description": "Runs an `ldl-analysis/1` request (JSON body, at most 256 KB) and answers with the result\ndocument: `201 Created` when this request computed it, `200 OK` when it was stored already (the\nid is the content address of the request), with `Location: /v2/analyses/{id}`, where the same\nimmutable document stays. 400 `invalid_body` with `errors[]`\n(JSON pointers) and `hints`; 400 `limit_exceeded` over the synchronous budget; 413\n`body_too_large`; 415 `unsupported_media_type` without `Content-Type: application/json`; 503\n`unavailable` when the engine is off or its pool is busy (`Retry-After`).",
+        "operationId": "analysis_create",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalysisDocument"
+              }
+            }
+          },
+          "description": "An `ldl-analysis/1` request.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_AnalysisDocument"
+                }
+              }
+            },
+            "description": "The result, stored before (`Location`)",
+            "headers": {
+              "Location": {
+                "description": "/v2/analyses/{id}",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_AnalysisDocument"
+                }
+              }
+            },
+            "description": "The result, computed now and stored (`Location`)",
+            "headers": {
+              "Location": {
+                "description": "/v2/analyses/{id}",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`body_too_large`: over 256 KB"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`unsupported_media_type`"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "summary": "Run an analysis",
+        "tags": [
+          "analysis"
+        ]
+      }
+    },
+    "/v2/analyses/plan": {
+      "post": {
+        "description": "A dry run of an `ldl-analysis/1` request: its id, the support and alignment it would use, the\nexpected n and cost, and the guards known in advance. Nothing is computed or stored. Errors as\nfor `POST /v2/analyses`.",
+        "operationId": "analysis_plan",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalysisDocument"
+              }
+            }
+          },
+          "description": "An `ldl-analysis/1` request.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_AnalysisDocument"
+                }
+              }
+            },
+            "description": "The plan"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`body_too_large`: over 256 KB"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`unsupported_media_type`"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "summary": "Plan an analysis",
+        "tags": [
+          "analysis"
+        ]
+      }
+    },
+    "/v2/analyses/{id}": {
+      "get": {
+        "description": "The stored result document of an analysis (estimates, guards that fired, outputs with their\nhrefs, provenance with the data version and dataset versions). Immutable (`ETag` = the id). 404\n`not_found` for an unknown id; 503 `unavailable` when the engine is off.",
+        "operationId": "analysis_result",
+        "parameters": [
+          {
+            "description": "Analysis id: `an_` + 16 hex digits.",
+            "example": "an_0123456789abcdef",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_AnalysisDocument"
+                }
+              }
+            },
+            "description": "The result document"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "summary": "An analysis result",
+        "tags": [
+          "analysis"
+        ]
+      }
+    },
+    "/v2/analyses/{id}/bundle": {
+      "get": {
+        "description": "A zip of everything about one analysis: `result.json`, every output (JSON, frames also CSV),\n`README.md`, `datapackage.json` and `prov.jsonld`. Immutable. 404 `not_found` for an unknown id.",
+        "operationId": "analysis_bundle",
+        "parameters": [
+          {
+            "description": "Analysis id.",
+            "example": "an_0123456789abcdef",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "items": {
+                    "format": "int32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The zip"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "summary": "An analysis bundle",
+        "tags": [
+          "analysis"
+        ]
+      }
+    },
+    "/v2/analyses/{id}/outputs/{output}": {
+      "get": {
+        "description": "One output of an analysis: a frame (`codes` + one column per field), a chart or features. JSON\nin the envelope for every output; frames also as CSV or an Arrow IPC stream. Immutable. 404\n`not_found` for an unknown analysis or output.",
+        "operationId": "analysis_output",
+        "parameters": [
+          {
+            "description": "Analysis id.",
+            "example": "an_0123456789abcdef",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Output id (`outputs[].id` of the result).",
+            "example": "bivariate",
+            "in": "path",
+            "name": "output",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`json` (every output, enveloped) | `csv` | `arrow` (frame outputs only). Anything else is 406\n`not_acceptable` listing what this output offers.",
+            "example": "csv",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "json",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_AnalysisDocument"
+                }
+              },
+              "application/vnd.apache.arrow.stream": {
+                "schema": {
+                  "items": {
+                    "format": "int32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The output"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "406": {
+            "$ref": "#/components/responses/NotAcceptable"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "summary": "An analysis output",
+        "tags": [
+          "analysis"
+        ]
+      }
+    },
+    "/v2/analysis/methods": {
+      "get": {
+        "description": "The method catalogue: every analysis method with its roles, supported supports (areas, grid,\npoints), parameter and estimate schemas, minimum n, guards and citations, and every guard. One\nresource. Served even when the analysis engine is off.",
+        "operationId": "analysis_methods",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_MethodCatalogue"
+                }
+              }
+            },
+            "description": "The method catalogue"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "summary": "Analysis methods",
+        "tags": [
+          "analysis"
+        ]
+      }
+    },
+    "/v2/analysis/methods/{id}": {
+      "get": {
+        "description": "One method's card: roles, supports, parameter and estimate schemas, minimum n, guards and\ncitations. 404 `not_found` for an unknown method (the ids are in `/v2/analysis/methods`).",
+        "operationId": "analysis_method",
+        "parameters": [
+          {
+            "description": "Method id.",
+            "example": "relate",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_AnalysisDocument"
+                }
+              }
+            },
+            "description": "The method card"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "summary": "One analysis method",
+        "tags": [
+          "analysis"
+        ]
+      }
+    },
+    "/v2/areas": {
+      "get": {
+        "description": "The admin units (geographic areas) of the reference boundary set: p-code, level, parent, names\nin English, Sinhala and Tamil, centroid `[lon, lat]` (a point on the surface, 6 decimals) and\narea in km². Filter by `level`, by an ancestor (`parent`) and by name (`q`). A cursor-paged\ncollection ordered by code; `meta.page.total` is the number of matching units. The same resource\nas `/v2/units`. A unit's profile is `/v2/areas/{pcode}`, its boundary\n`/v2/areas/{pcode}/geometry`.",
+        "operationId": "areas",
+        "parameters": [
+          {
+            "description": "Admin level, 0 (country) … 4 (GN division). Without it, every level.",
+            "example": 2,
+            "in": "query",
+            "name": "level",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "maximum": 4,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Any ancestor p-code: only units below it (`LK1`, `LK1103`). With `level`, it must be above\nthat level. An unknown code is 404 `unknown_area`.",
+            "example": "LK1",
+            "in": "query",
+            "name": "parent",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Case-insensitive substring of a unit's name (English, Sinhala or Tamil) or code.",
+            "example": "Colombo",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "description": "Page size, 1–20000 (default 2000): every GN division fits in one page at the maximum.",
+            "example": 2000,
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 2000,
+              "format": "int64",
+              "maximum": 20000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_Vec_UnitItem"
+                }
+              }
+            },
+            "description": "A page of areas"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "summary": "Geographic areas",
+        "tags": [
+          "areas"
         ]
       }
     },
@@ -13027,6 +13723,88 @@
           }
         },
         "summary": "Area profile",
+        "tags": [
+          "areas"
+        ]
+      }
+    },
+    "/v2/areas/{pcode}/geometry": {
+      "get": {
+        "description": "One admin unit's boundary from the reference boundary set as a GeoJSON Feature (`id` = p-code,\n`bbox`, MultiPolygon with ≤ 6 decimals), optionally simplified. `format=geojson` returns the\nbare Feature with `Link: </v2/datasets/{boundary dataset}>; rel=\"describedby\"`. 404\n`unknown_area` for a code that is not a unit.",
+        "operationId": "area_geometry",
+        "parameters": [
+          {
+            "description": "p-code of any level.",
+            "example": "LK11",
+            "in": "path",
+            "name": "pcode",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`full` (default) | `display` (stored, 0.0005° ≈ 55 m) | `coarse` (0.005°) |\na tolerance in degrees, `0 < t ≤ 0.1` (`ST_SimplifyPreserveTopology`).",
+            "example": "display",
+            "in": "query",
+            "name": "simplify",
+            "required": false,
+            "schema": {
+              "default": "full",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`json` (default): the envelope with the Feature in `data`; `geojson`: the bare Feature as\n`application/geo+json` (also `Accept: application/geo+json`). Anything else is 406.",
+            "example": "geojson",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "json",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/geo+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnitGeometry"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_UnitGeometry"
+                }
+              }
+            },
+            "description": "The boundary"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "406": {
+            "$ref": "#/components/responses/NotAcceptable"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "summary": "Area boundary",
         "tags": [
           "areas"
         ]
@@ -13305,10 +14083,12 @@
     },
     "/v2/civic/diff": {
       "get": {
-        "operationId": "diff",
+        "description": "What changed between the schedules in force on two dates: institutions that moved between\nministries, were added or were removed, and ministries renamed. 404 `not_in_coverage` (with\n`earliest`) for a date before the first parsed schedule.",
+        "operationId": "civic_diff",
         "parameters": [
           {
-            "description": "`YYYY-MM-DD`",
+            "description": "The earlier date, `YYYY-MM-DD`. Required.",
+            "example": "2024-09-01",
             "in": "query",
             "name": "from",
             "required": false,
@@ -13317,7 +14097,8 @@
             }
           },
           {
-            "description": "`YYYY-MM-DD`; default today.",
+            "description": "The later date, `YYYY-MM-DD` (default today).",
+            "example": "2024-12-01",
             "in": "query",
             "name": "to",
             "required": false,
@@ -13334,28 +14115,29 @@
                   "$ref": "#/components/schemas/Envelope_Diff"
                 }
               }
-            }
+            },
+            "description": "The changes"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
           },
           "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/BadRequest"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
-        "summary": "What changed between the schedules in force on two dates.",
+        "summary": "Changes between two dates",
         "tags": [
           "civic"
         ]
@@ -13363,10 +14145,12 @@
     },
     "/v2/civic/entities": {
       "get": {
-        "operationId": "entities",
+        "description": "Institutions (departments, boards, corporations …) by name, alias or key, those in a ministry now\nfirst (with the portfolio title), then by name. A cursor-paged collection; `meta.page.total` is\nnull.",
+        "operationId": "civic_entities",
         "parameters": [
           {
             "description": "Case-insensitive substring of the name, an alias or the key.",
+            "example": "meteorology",
             "in": "query",
             "name": "q",
             "required": false,
@@ -13375,12 +14159,19 @@
             }
           },
           {
-            "description": "1–500 (default 50).",
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "description": "Page size, 1–500 (default 50).",
+            "example": 50,
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "default": 50,
               "format": "int64",
+              "maximum": 500,
+              "minimum": 1,
               "type": "integer"
             }
           }
@@ -13393,19 +14184,26 @@
                   "$ref": "#/components/schemas/Envelope_Vec_EntityRow"
                 }
               }
-            }
+            },
+            "description": "A page of institutions"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
           },
           "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
-        "summary": "Institutions by name, those in a ministry now first.",
+        "summary": "Institutions",
         "tags": [
           "civic"
         ]
@@ -13413,10 +14211,12 @@
     },
     "/v2/civic/entities/{key}": {
       "get": {
-        "operationId": "entity",
+        "description": "One institution, its aliases and the ministries it sat under, oldest first, each with the\ngazette that put it there. 404 `not_found` for an unknown key.",
+        "operationId": "civic_entity",
         "parameters": [
           {
-            "description": "entity key, e.g. department-of-meteorology",
+            "description": "Entity key.",
+            "example": "department-of-meteorology",
             "in": "path",
             "name": "key",
             "required": true,
@@ -13433,19 +14233,29 @@
                   "$ref": "#/components/schemas/Envelope_EntityDetail"
                 }
               }
-            }
+            },
+            "description": "The institution"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
-        "summary": "One institution and the ministries it sat under, oldest first.",
+        "summary": "One institution",
         "tags": [
           "civic"
         ]
@@ -13453,10 +14263,12 @@
     },
     "/v2/civic/eras": {
       "get": {
-        "operationId": "eras",
+        "description": "The spine of the Government page: one era per interval in which the\npresident, the prime minister and the Article 44 structure are all constant,\noldest first. A cursor-paged collection (`meta.page.total` is the number of eras).",
+        "operationId": "civic_eras",
         "parameters": [
           {
             "description": "`YYYY-MM-DD`: eras that end after this date.",
+            "example": "2015-01-01",
             "in": "query",
             "name": "from",
             "required": false,
@@ -13466,11 +14278,29 @@
           },
           {
             "description": "`YYYY-MM-DD`: eras that start on or before this date.",
+            "example": "2024-12-31",
             "in": "query",
             "name": "to",
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "description": "Page size, 1–1000 (default 500).",
+            "example": 500,
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 500,
+              "format": "int64",
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
@@ -13482,19 +14312,26 @@
                   "$ref": "#/components/schemas/Envelope_Vec_EraRow"
                 }
               }
-            }
+            },
+            "description": "A page of eras"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
           },
           "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
-        "summary": "The spine of the Government page: one era per interval in which the\npresident, the prime minister and the Article 44 structure are all constant.",
+        "summary": "Eras",
         "tags": [
           "civic"
         ]
@@ -13502,7 +14339,27 @@
     },
     "/v2/civic/instruments": {
       "get": {
-        "operationId": "instruments",
+        "description": "Every Article 44 instrument (baseline schedules and amendments), newest first, with its status\n(`validated`, `approved`, `needs_review`, `rejected`, …), the head of state and the number of\nportfolios. A cursor-paged collection (`meta.page.total` is the number of instruments).",
+        "operationId": "civic_instruments",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "description": "Page size, 1–1000 (default 500).",
+            "example": 500,
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 500,
+              "format": "int64",
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -13511,19 +14368,26 @@
                   "$ref": "#/components/schemas/Envelope_Vec_InstrumentRow"
                 }
               }
-            }
+            },
+            "description": "A page of instruments"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
           },
           "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
-        "summary": "Every instrument, newest first, with its status.",
+        "summary": "Instruments",
         "tags": [
           "civic"
         ]
@@ -13531,10 +14395,12 @@
     },
     "/v2/civic/instruments/{doc_id}/changes": {
       "get": {
-        "operationId": "amendment_changes",
+        "description": "What an amending gazette changes, change by change: the clause as\nprinted, the change read from it, and whether it applied. 404 `not_found`\nfor an unknown amendment.",
+        "operationId": "civic_amendment_changes",
         "parameters": [
           {
-            "description": "an amendment's document id, e.g. gze-2458-65",
+            "description": "An amendment's document id.",
+            "example": "gze-2458-65",
             "in": "path",
             "name": "doc_id",
             "required": true,
@@ -13551,19 +14417,29 @@
                   "$ref": "#/components/schemas/Envelope_AmendmentChanges"
                 }
               }
-            }
+            },
+            "description": "The changes"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
-        "summary": "What an amending gazette changes, change by change: the clause as\nprinted, the change read from it, and whether it applied.",
+        "summary": "An amendment's changes",
         "tags": [
           "civic"
         ]
@@ -13571,10 +14447,12 @@
     },
     "/v2/civic/lineage": {
       "get": {
-        "operationId": "lineage",
+        "description": "How the ministries of the full lists (baseline gazettes) flow from one\nlist to the next: one column per list, oldest first, and a link for every\nministry pair between consecutive columns. `relation` uses the words of\n`/v2/civic/diff`: `same` (same ministry key), `renamed` (a new name,\ninstitutions overlap by at least half), `successor` (took most of the old\nministry's institutions: a split or a merge) and `moved` (institutions that\nchanged ministry between ministries that are not such a pair). `institutions`\non a link counts the institutions carried along it; added and removed\ninstitutions have no ribbon. `from` and `to` keep the columns effective in\nthat range; links are between the columns kept. A full list the next one\nreplaces within 30 days is not a column: the columns around it are linked\ndirectly, and `interim` lists it (`doc_id`, `effective_from`, `number`,\n`head_of_state_key`, `days_in_force`, `portfolios` as a count). `from` and\n`to` filter `interim` by `effective_from` too. One resource (a graph), not paged.",
+        "operationId": "civic_lineage",
         "parameters": [
           {
             "description": "`YYYY-MM-DD`: columns (and interim lists) effective on or after this date.",
+            "example": "2015-01-01",
             "in": "query",
             "name": "from",
             "required": false,
@@ -13584,6 +14462,7 @@
           },
           {
             "description": "`YYYY-MM-DD`: columns (and interim lists) effective on or before this date.",
+            "example": "2024-12-31",
             "in": "query",
             "name": "to",
             "required": false,
@@ -13600,19 +14479,26 @@
                   "$ref": "#/components/schemas/Envelope_Lineage"
                 }
               }
-            }
+            },
+            "description": "The lineage graph"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
           },
           "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
-        "summary": "How the ministries of the full lists (baseline gazettes) flow from one\nlist to the next: one column per list, oldest first, and a link for every\nministry pair between consecutive columns. `relation` uses the words of\n`/v2/civic/diff`: `same` (same ministry key), `renamed` (a new name,\ninstitutions overlap by at least half), `successor` (took most of the old\nministry's institutions: a split or a merge) and `moved` (institutions that\nchanged ministry between ministries that are not such a pair). `institutions`\non a link counts the institutions carried along it; added and removed\ninstitutions have no ribbon. `from` and `to` keep the columns effective in\nthat range; links are between the columns kept. A full list the next one\nreplaces within 30 days is not a column: the columns around it are linked\ndirectly, and `interim` lists it (`doc_id`, `effective_from`, `number`,\n`head_of_state_key`, `days_in_force`, `portfolios` as a count). `from` and\n`to` filter `interim` by `effective_from` too.",
+        "summary": "Lineage of the ministries",
         "tags": [
           "civic"
         ]
@@ -13620,10 +14506,12 @@
     },
     "/v2/civic/offices": {
       "get": {
-        "operationId": "offices",
+        "description": "Everyone in ministerial office on a date. `cabinet` has one slot for each\nheading of the structure in force, in the gazette's order, each with its\n`holder_state` (`known`, `none_found`, `vacant`, `multiple`,\n`held_by_president`, `not_covered`), the holder, and the deputy and state\nministers matched to it by their words; the ones that match no heading are\nin `unmatched`. A heading with no matched holder has `holder: null`: it is\nnever a guess. One resource, not paged.",
+        "operationId": "civic_offices",
         "parameters": [
           {
-            "description": "`YYYY-MM-DD`; default today.",
+            "description": "The date, `YYYY-MM-DD` (default today).",
+            "example": "2024-12-01",
             "in": "query",
             "name": "at",
             "required": false,
@@ -13640,19 +14528,26 @@
                   "$ref": "#/components/schemas/Envelope_OfficesAt"
                 }
               }
-            }
+            },
+            "description": "The offices on the date"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
           },
           "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
-        "summary": "Everyone in ministerial office on a date. `cabinet` has one slot for each\nheading of the structure in force, in the gazette's order, each with its\n`holder_state` (`known`, `none_found`, `vacant`, `multiple`,\n`held_by_president`, `not_covered`), the holder, and the deputy and state\nministers matched to it by their words; the ones that match no heading are\nin `unmatched`. A heading with no matched holder has `holder: null`: it is\nnever a guess.",
+        "summary": "Who is in office",
         "tags": [
           "civic"
         ]
@@ -13660,10 +14555,12 @@
     },
     "/v2/civic/offices/counts": {
       "get": {
-        "operationId": "offices_counts",
+        "description": "How many people hold each kind of ministerial office, as a step series:\none point on each date a number changes, oldest first. Acting appointments are left out.\nA cursor-paged collection (`meta.page.total` is the number of points).",
+        "operationId": "civic_office_counts",
         "parameters": [
           {
             "description": "`YYYY-MM-DD`: the series starts with the value in force on this date.",
+            "example": "2015-01-01",
             "in": "query",
             "name": "from",
             "required": false,
@@ -13672,12 +14569,30 @@
             }
           },
           {
-            "description": "`YYYY-MM-DD`",
+            "description": "`YYYY-MM-DD`: the last date of the series.",
+            "example": "2024-12-31",
             "in": "query",
             "name": "to",
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "description": "Page size, 1–5000 (default 2000).",
+            "example": 2000,
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 2000,
+              "format": "int64",
+              "maximum": 5000,
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
@@ -13689,19 +14604,26 @@
                   "$ref": "#/components/schemas/Envelope_Vec_CountPoint"
                 }
               }
-            }
+            },
+            "description": "A page of the step series"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
           },
           "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
-        "summary": "How many people hold each kind of ministerial office, as a step series:\none point on each date a number changes. Acting appointments are left out.",
+        "summary": "Office counts over time",
         "tags": [
           "civic"
         ]
@@ -13709,10 +14631,12 @@
     },
     "/v2/civic/persons/{key}": {
       "get": {
-        "operationId": "person",
+        "description": "One person: the portrait, aliases, every tenure with its evidence, and the place offices held.\n404 `not_found` for an unknown key.",
+        "operationId": "civic_person",
         "parameters": [
           {
-            "description": "person key, e.g. ranil-wickremesinghe",
+            "description": "Person key.",
+            "example": "ranil-wickremesinghe",
             "in": "path",
             "name": "key",
             "required": true,
@@ -13729,19 +14653,29 @@
                   "$ref": "#/components/schemas/Envelope_PersonDetail"
                 }
               }
-            }
+            },
+            "description": "The person"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
-        "summary": "One person: the portrait, aliases and every tenure with its evidence.",
+        "summary": "One person",
         "tags": [
           "civic"
         ]
@@ -13749,10 +14683,12 @@
     },
     "/v2/civic/persons/{key}/portrait/{size}.webp": {
       "get": {
-        "operationId": "portrait",
+        "description": "A person's portrait as a square WebP of 96 or 256 px. The licence travels\nwith it: `Link: <Commons file page>; rel=\"via\"`, `X-Licence`,\n`X-Licence-Url` and `X-Artist` (percent-encoded). 404 `not_found` when there is no\nportrait with an allowed licence: show the person's initials. Immutable.",
+        "operationId": "civic_portrait",
         "parameters": [
           {
-            "description": "person key",
+            "description": "Person key.",
+            "example": "ranil-wickremesinghe",
             "in": "path",
             "name": "key",
             "required": true,
@@ -13761,7 +14697,8 @@
             }
           },
           {
-            "description": "`96` or `256`, as `96.webp`",
+            "description": "`96` or `256` (the path segment is `96.webp`).",
+            "example": "256",
             "in": "path",
             "name": "size",
             "required": true,
@@ -13773,30 +14710,39 @@
         "responses": {
           "200": {
             "content": {
-              "image/webp": {}
+              "image/webp": {
+                "schema": {
+                  "items": {
+                    "format": "int32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                }
+              }
             },
-            "description": "square WebP; immutable (the payload's URL carries `?v=` of the content)"
+            "description": "Square WebP; immutable (the payload's URL carries `?v=` of the content)"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
           },
           "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/Unavailable"
           }
         },
-        "summary": "A person's portrait as a square WebP of 96 or 256 px. The licence travels\nwith it: `Link: <Commons file page>; rel=\"via\"`, `X-Licence`,\n`X-Licence-Url` and `X-Artist` (percent-encoded). 404 when there is no\nportrait with an allowed licence: the web shows the person's initials.",
+        "summary": "A person's portrait",
         "tags": [
           "civic"
         ]
@@ -13804,7 +14750,27 @@
     },
     "/v2/civic/portfolio-families": {
       "get": {
-        "operationId": "portfolio_families",
+        "description": "The ministries that are one over time: renamed, never split or merged, each with its titles.\n`family_key` is what `/v2/civic/tenures?family=` takes. A cursor-paged collection\n(`meta.page.total` is the number of families).",
+        "operationId": "civic_portfolio_families",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "description": "Page size, 1–1000 (default 500).",
+            "example": 500,
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 500,
+              "format": "int64",
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -13813,10 +14779,26 @@
                   "$ref": "#/components/schemas/Envelope_Vec_Family"
                 }
               }
-            }
+            },
+            "description": "A page of families"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
-        "summary": "The ministries that are one over time: renamed, never split or merged.\n`family_key` is what `/v2/civic/tenures?family=` takes.",
+        "summary": "Ministry families",
         "tags": [
           "civic"
         ]
@@ -13824,10 +14806,12 @@
     },
     "/v2/civic/portfolio-families/{family_key}/places": {
       "get": {
+        "description": "The reverse of `/v2/places/{pcode}/government`: the provinces and districts\nthe gazettes of one ministry name (a ministry over its renames, `family_key`\nof `/v2/civic/portfolio-families`), with counts. A gazette about a division\ncounts for its district and its province. 404 `not_found` for an unknown\nfamily.",
         "operationId": "family_places",
         "parameters": [
           {
-            "description": "ministry family, e.g. `lands`",
+            "description": "A ministry family key.",
+            "example": "lands",
             "in": "path",
             "name": "family_key",
             "required": true,
@@ -13844,19 +14828,29 @@
                   "$ref": "#/components/schemas/Envelope_FamilyPlaces"
                 }
               }
-            }
+            },
+            "description": "The places and counts"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
-        "summary": "The reverse of the route above: the provinces and districts the gazettes\nof one ministry name (a ministry over its renames, `family_key` of\n`/v2/civic/portfolio-families`), with counts. A gazette about a division\ncounts for its district and its province.",
+        "summary": "Places a ministry's gazettes name",
         "tags": [
           "places"
         ]
@@ -13864,7 +14858,27 @@
     },
     "/v2/civic/presidents": {
       "get": {
-        "operationId": "presidents",
+        "description": "The presidents since 1978, oldest first: term, how it began and ended, the\ngazette that prints it (or `verified: false` for the hand-reviewed seed),\nand a portrait with its artist and licence (or `null`: show the initials).\nA cursor-paged collection (`meta.page.total` is the number of presidents).",
+        "operationId": "civic_presidents",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "description": "Page size, 1–1000 (default 500).",
+            "example": 500,
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 500,
+              "format": "int64",
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -13873,19 +14887,26 @@
                   "$ref": "#/components/schemas/Envelope_Vec_PresidentRow"
                 }
               }
-            }
+            },
+            "description": "A page of presidents"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
           },
           "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
-        "summary": "The presidents since 1978, oldest first: term, how it began and ended, the\ngazette that prints it (or `verified: false` for the hand-reviewed seed),\nand a portrait with its artist and licence (or `null`: show the initials).",
+        "summary": "Presidents",
         "tags": [
           "civic"
         ]
@@ -13893,10 +14914,12 @@
     },
     "/v2/civic/structure": {
       "get": {
-        "operationId": "structure",
+        "description": "The ministries in force on a date: each portfolio with its functions, institutions and laws, the\nholders matched to it, and the amendments applied since the baseline. 404 `not_in_coverage` (with\n`earliest`) for a date before the first parsed schedule.",
+        "operationId": "civic_structure",
         "parameters": [
           {
-            "description": "`YYYY-MM-DD`; default today.",
+            "description": "The date, `YYYY-MM-DD` (default today).",
+            "example": "2024-12-01",
             "in": "query",
             "name": "at",
             "required": false,
@@ -13913,28 +14936,29 @@
                   "$ref": "#/components/schemas/Envelope_Structure"
                 }
               }
-            }
+            },
+            "description": "The structure"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
           },
           "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/BadRequest"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
-        "summary": "The ministries in force on a date: functions, institutions and laws, with the amendments since.",
+        "summary": "Structure on a date",
         "tags": [
           "civic"
         ]
@@ -13942,10 +14966,12 @@
     },
     "/v2/civic/tenures": {
       "get": {
-        "operationId": "tenures",
+        "description": "The tenures of one office, one person, or one ministry family. Give exactly\none of `office`, `person`, `family`. With `office` or `person` the answer is a\ncursor-paged collection of tenures, oldest first (`meta.page.total` is their\nnumber). With `family` it is one resource, `{family_key, label, periods,\ntenures, gaps}`: the printed ministry title in each period, every kind of\nminister, and the stretches of two days or more with no Cabinet minister on\nrecord (`limit` and `cursor` do not apply: 400 `invalid_query`).",
+        "operationId": "civic_tenures",
         "parameters": [
           {
-            "description": "An office key, e.g. `minister:finance` or `state-minister:health`.",
+            "description": "An office key.",
+            "example": "minister:finance",
             "in": "query",
             "name": "office",
             "required": false,
@@ -13955,6 +14981,7 @@
           },
           {
             "description": "A person key.",
+            "example": "ranil-wickremesinghe",
             "in": "query",
             "name": "person",
             "required": false,
@@ -13964,11 +14991,29 @@
           },
           {
             "description": "A ministry family key (`/v2/civic/portfolio-families`): who was minister of this subject over its renames.",
+            "example": "lands",
             "in": "query",
             "name": "family",
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "description": "Page size of the `office` / `person` list, 1–1000 (default 500).",
+            "example": 500,
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 500,
+              "format": "int64",
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
@@ -13980,28 +15025,29 @@
                   "$ref": "#/components/schemas/Envelope_TenuresResponse"
                 }
               }
-            }
+            },
+            "description": "The tenures (a page of a list, or a family)"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
           },
           "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/BadRequest"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
-        "summary": "The tenures of one office, one person, or one ministry family. Give exactly\none of `office`, `person`, `family`. With `family` the payload is\n`{family_key, label, periods, tenures, gaps}`: the printed ministry title in\neach period, every kind of minister, and the stretches of two days or more\nwith no Cabinet minister on record. Otherwise it is a list, oldest first.",
+        "summary": "Tenures",
         "tags": [
           "civic"
         ]
@@ -14390,10 +15436,12 @@
     },
     "/v2/documents/{doc_id}": {
       "get": {
+        "description": "An archived gazette: its title, files (status, pages, size, hash) and the publisher's URL, with\na `related` link to each archived PDF. 404 `not_found` for an unknown document.",
         "operationId": "document",
         "parameters": [
           {
-            "description": "document id, e.g. gze-2412-08",
+            "description": "Document id.",
+            "example": "gze-2412-08",
             "in": "path",
             "name": "doc_id",
             "required": true,
@@ -14410,19 +15458,29 @@
                   "$ref": "#/components/schemas/Envelope_Document"
                 }
               }
-            }
+            },
+            "description": "The document"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
-        "summary": "An archived gazette: its title, files (status, pages, size, hash) and the publisher's URL.",
+        "summary": "An archived gazette",
         "tags": [
           "documents"
         ]
@@ -14430,10 +15488,12 @@
     },
     "/v2/documents/{doc_id}/{lang}.pdf": {
       "get": {
+        "description": "The archived PDF of one language: streamed from the blob store while the\nstore has it, otherwise a `302` to the file's stable GitHub URL, where the\npublic PDFs live (13 §1.4). 404 `not_found` when the file is neither in the store\nnor mirrored.",
         "operationId": "document_pdf",
         "parameters": [
           {
-            "description": "document id, e.g. gze-2412-08",
+            "description": "Document id.",
+            "example": "gze-2412-08",
             "in": "path",
             "name": "doc_id",
             "required": true,
@@ -14442,7 +15502,8 @@
             }
           },
           {
-            "description": "`en`, `si` or `ta`",
+            "description": "`en`, `si` or `ta` (the path segment is `en.pdf`).",
+            "example": "en",
             "in": "path",
             "name": "lang",
             "required": true,
@@ -14454,33 +15515,42 @@
         "responses": {
           "200": {
             "content": {
-              "application/pdf": {}
+              "application/pdf": {
+                "schema": {
+                  "items": {
+                    "format": "int32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                }
+              }
             },
-            "description": "the PDF, from the store; `Link: <publisher URL>; rel=\"via\"`"
+            "description": "The PDF, from the store; `Link: <publisher URL>; rel=\"via\"`"
           },
           "302": {
-            "description": "the PDF is not in the store: redirect to its stable GitHub release-asset URL (`Location`)"
+            "description": "The PDF is not in the store: redirect to its stable GitHub release-asset URL (`Location`)"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
           },
           "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/Unavailable"
           }
         },
-        "summary": "The archived PDF of one language: streamed from the blob store while the\nstore has it, otherwise a `302` to the file's stable GitHub URL, where the\npublic PDFs live (13 §1.4). `404` when the file is neither in the store\nnor mirrored.",
+        "summary": "An archived PDF",
         "tags": [
           "documents"
         ]
@@ -14488,10 +15558,12 @@
     },
     "/v2/features/{dataset}": {
       "get": {
-        "operationId": "features_list",
+        "description": "The features of a `features` dataset in the current release, ordered by feature id, as a\ncursor-paged collection: `data` is a GeoJSON FeatureCollection (`{type, features}`), paging is\nin `meta.page` and `links.next` (`meta.page.total` is null). Each feature's `properties` are one\nflat schema: `key`, `kind`, `name`, `name_si`, `name_ta`, `unit`, `unit_match`, `cell_id`, `rep`,\n`flags`, then the dataset's own fields. Coordinates carry at most 6 decimals.\n\n`format=geojson` returns the bare FeatureCollection (`application/geo+json`) and `format=csv` a\nCSV page; both carry the paging in `Link: <…>; rel=\"next\"` and provenance in\n`Link: </v2/datasets/{id}>; rel=\"describedby\"`. 404 `unknown_dataset` for a dataset that is not\na features dataset, `unknown_area` for an unknown `within`.",
+        "operationId": "features",
         "parameters": [
           {
-            "description": "Features dataset, e.g. osm-pois-amenities",
+            "description": "A features dataset id (kind `features` in `/v2/catalog`).",
+            "example": "osm-pois-amenities",
             "in": "path",
             "name": "dataset",
             "required": true,
@@ -14500,7 +15572,8 @@
             }
           },
           {
-            "description": "`west,south,east,north` (WGS84).",
+            "description": "Bounding box `west,south,east,north` (WGS84 decimal degrees): features whose geometry intersects it.",
+            "example": "79.84,6.90,79.88,6.94",
             "in": "query",
             "name": "bbox",
             "required": false,
@@ -14509,7 +15582,8 @@
             }
           },
           {
-            "description": "Admin unit code: features in it or below it.",
+            "description": "Admin p-code: features whose unit is it or lies below it (404 `unknown_area` for no such unit).",
+            "example": "LK11",
             "in": "query",
             "name": "within",
             "required": false,
@@ -14518,7 +15592,8 @@
             }
           },
           {
-            "description": "Comma-separated kinds, e.g. `hospital,clinic`.",
+            "description": "Comma-separated feature kinds.",
+            "example": "hospital,clinic",
             "in": "query",
             "name": "kind",
             "required": false,
@@ -14527,7 +15602,8 @@
             }
           },
           {
-            "description": "Name contains (case-insensitive).",
+            "description": "Case-insensitive substring of the English name.",
+            "example": "general",
             "in": "query",
             "name": "q",
             "required": false,
@@ -14539,21 +15615,27 @@
             "$ref": "#/components/parameters/Cursor"
           },
           {
-            "description": "1–2000 (default 500).",
+            "description": "Page size, 1–2000 (default 500). Above 2000 is 400 `invalid_parameter`; the whole dataset is a bulk file (`/dl/datasets/{id}/latest/`).",
+            "example": 500,
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "default": 500,
               "format": "int64",
+              "maximum": 2000,
+              "minimum": 1,
               "type": "integer"
             }
           },
           {
-            "description": "`json` (default, enveloped) | `geojson` (bare FeatureCollection).",
+            "description": "`json` (default): the envelope with a GeoJSON FeatureCollection in `data`; `geojson`: the bare\nFeatureCollection as `application/geo+json` (paging in the `Link` header); `csv`: one row per\nfeature with its properties (the dataset's fields after the core ones) and `lon`, `lat` of its\nrepresentative point (the point itself for points, an on-geometry point for lines and polygons;\nthe full geometry is in `geojson`). `Accept: application/geo+json` or `text/csv` select the same.\nAnything else is 406 `not_acceptable`.",
+            "example": "geojson",
             "in": "query",
             "name": "format",
             "required": false,
             "schema": {
+              "default": "json",
               "type": "string"
             }
           }
@@ -14561,33 +15643,47 @@
         "responses": {
           "200": {
             "content": {
+              "application/geo+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeaturePage"
+                }
+              },
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Envelope_FeatureCollection"
+                  "$ref": "#/components/schemas/Envelope_FeaturePage"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
                 }
               }
-            }
+            },
+            "description": "A page of features"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
           },
           "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/BadRequest"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "406": {
+            "$ref": "#/components/responses/NotAcceptable"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
-        "summary": "Features of a dataset in the current release, as GeoJSON.",
+        "summary": "Features of a dataset",
         "tags": [
           "features"
         ]
@@ -14595,10 +15691,12 @@
     },
     "/v2/features/{dataset}/points": {
       "get": {
-        "operationId": "points",
+        "description": "Every feature of a features dataset in the current release, one row per feature at its\nrepresentative point, ordered by feature id: `lon`, `lat` (Float32), `key`, then the requested\n`fields` (numbers Float32, text dictionary-encoded). Arrow IPC stream by default (schema metadata\n`ldl:points` and `ldl:meta` carry the query and the provenance; `Link: </v2/datasets/{id}>;\nrel=\"describedby\"`); `format=json` returns the same columns in the envelope. Not a paged\ncollection: the result is one resource, and a result over the row limit (250,000 Arrow / 2,000\nJSON) is 413 `result_too_large` pointing at the vector tileset or a narrower filter.",
+        "operationId": "feature_points",
         "parameters": [
           {
-            "description": "Features dataset",
+            "description": "A features dataset id.",
+            "example": "osm-pois-amenities",
             "in": "path",
             "name": "dataset",
             "required": true,
@@ -14607,7 +15705,8 @@
             }
           },
           {
-            "description": "Comma-separated declared fields (plus `kind`, `name`).",
+            "description": "Comma-separated fields to add as columns: the dataset's declared fields, plus `kind` and `name`.\nAn undeclared field is 400 `invalid_parameter` listing the valid ones.",
+            "example": "kind,name",
             "in": "query",
             "name": "fields",
             "required": false,
@@ -14616,7 +15715,8 @@
             }
           },
           {
-            "description": "Comma-separated kinds.",
+            "description": "Comma-separated feature kinds.",
+            "example": "hospital,clinic",
             "in": "query",
             "name": "kind",
             "required": false,
@@ -14625,7 +15725,8 @@
             }
           },
           {
-            "description": "Admin unit code: features in it or below it.",
+            "description": "Admin p-code: features whose unit is it or lies below it (404 `unknown_area` for no such unit).",
+            "example": "LK11",
             "in": "query",
             "name": "within",
             "required": false,
@@ -14634,7 +15735,8 @@
             }
           },
           {
-            "description": "`west,south,east,north`.",
+            "description": "Bounding box `west,south,east,north` (WGS84): representative points inside it.",
+            "example": "79.84,6.90,79.88,6.94",
             "in": "query",
             "name": "bbox",
             "required": false,
@@ -14643,11 +15745,13 @@
             }
           },
           {
-            "description": "`arrow` (default) | `json` (≤ 2,000 rows).",
+            "description": "`arrow` (default, Arrow IPC stream, ≤ 250,000 rows) | `json` (enveloped columns, ≤ 2,000 rows).\n`Accept: application/json` selects `json`. Anything else is 406 `not_acceptable`.",
+            "example": "json",
             "in": "query",
             "name": "format",
             "required": false,
             "schema": {
+              "default": "arrow",
               "type": "string"
             }
           }
@@ -14660,39 +15764,52 @@
                   "$ref": "#/components/schemas/Envelope_PointsJson"
                 }
               },
-              "application/vnd.apache.arrow.stream": {}
+              "application/vnd.apache.arrow.stream": {
+                "schema": {
+                  "items": {
+                    "format": "int32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                }
+              }
             },
-            "description": "Arrow IPC stream (lon, lat, key, fields)"
+            "description": "Arrow IPC stream (lon, lat, key, fields), or the JSON columns"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
           },
           "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/BadRequest"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "406": {
+            "$ref": "#/components/responses/NotAcceptable"
           },
           "413": {
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            }
+            },
+            "description": "`result_too_large`: more rows than the format allows"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
-        "summary": "Every feature of a dataset as columnar points (Arrow IPC or JSON).",
+        "summary": "Columnar points",
         "tags": [
           "features"
         ]
@@ -14700,10 +15817,12 @@
     },
     "/v2/features/{dataset}/{key}": {
       "get": {
-        "operationId": "feature_one",
+        "description": "One feature of a features dataset in the current release by its upstream key (e.g.\n`way/123456789`, `node/42`): a GeoJSON Feature with the flat property schema of\n`/v2/features/{dataset}`. 404 `unknown_dataset` or `unknown_feature`.",
+        "operationId": "feature",
         "parameters": [
           {
-            "description": "Features dataset",
+            "description": "A features dataset id.",
+            "example": "osm-pois-amenities",
             "in": "path",
             "name": "dataset",
             "required": true,
@@ -14712,7 +15831,8 @@
             }
           },
           {
-            "description": "Upstream key, e.g. node/123 or way/456",
+            "description": "Upstream key; may contain `/` (`node/123`, `way/456`).",
+            "example": "way/123456789",
             "in": "path",
             "name": "key",
             "required": true,
@@ -14729,19 +15849,29 @@
                   "$ref": "#/components/schemas/Envelope_GeoFeature"
                 }
               }
-            }
+            },
+            "description": "The feature"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
-        "summary": "One feature by its upstream key (e.g. `way/123456789`).",
+        "summary": "One feature",
         "tags": [
           "features"
         ]
@@ -14912,11 +16042,12 @@
     },
     "/v2/gazettes": {
       "get": {
-        "description": "Ranking (`sort=best`) is title hit, excerpt hit, `ts_rank` and a recency\nterm. Gazettes of the private-data kinds (`land_acquisition`,\n`land_title_settlement`, `designation_lists`) match on title, number, date\nand place only: `restricted` is true and `snippet` is null. Sinhala and\nTamil gazette text is mostly not Unicode yet: see `/v2/gazettes/meta`.\n\nPaging: `page` (from 1) with `limit`; the response says which `page` it\nis, how many `pages` there are and `pages_capped` when there are more\nresults than the first 5,000 that can be paged. A page past the last is a\n400 that names the last page. `cursor` (from `next_cursor`) still works,\nbut not together with `page`.",
-        "operationId": "search",
+        "description": "Ranking (`sort=best`) is title hit, excerpt hit, `ts_rank` and a recency\nterm. Gazettes of the private-data kinds (`land_acquisition`,\n`land_title_settlement`, `designation_lists`) match on title, number, date\nand place only: `restricted` is true and `snippet` is null. Sinhala and\nTamil gazette text is mostly not Unicode yet: see `/v2/gazettes/meta`.\n\nA cursor-paged collection: `data` is the array of matching gazettes of this\npage. Two additive meta members describe the whole search:\n`meta.facets` (`Facets`: counts by type, kind, year and language over every\nmatch, not only this page) and `meta.search` (`GazetteSearchInfo`: `total`,\n`total_is_estimate`, `restricted_in_scope`, `detected`, `exact`, `place`).\nPaging is in `meta.page` (`total` = every match) and `links.next`; only the\nfirst 5,000 results can be paged (`links.next` stops there: narrow the\nsearch). 404 `unknown_area` for an unknown p-code in `place`.",
+        "operationId": "gazettes",
         "parameters": [
           {
             "description": "Words to find (`websearch` syntax: quotes for a phrase, `-` to exclude).\nIn the title, or in the body of a gazette that is not title-only. At\nmost 200 characters and 12 words. A bare `2412/08` is a number search.",
+            "example": "electricity tariff",
             "in": "query",
             "name": "q",
             "required": false,
@@ -14926,6 +16057,7 @@
           },
           {
             "description": "A gazette number: `2412/08`, `gze-2412-08`, `2412`, or a part (`241`).",
+            "example": "2412/08",
             "in": "query",
             "name": "no",
             "required": false,
@@ -14935,6 +16067,7 @@
           },
           {
             "description": "Issued on or after this date (YYYY-MM-DD).",
+            "example": "2024-01-01",
             "in": "query",
             "name": "from",
             "required": false,
@@ -14944,6 +16077,7 @@
           },
           {
             "description": "Issued on or before this date (YYYY-MM-DD).",
+            "example": "2024-12-31",
             "in": "query",
             "name": "to",
             "required": false,
@@ -14953,6 +16087,7 @@
           },
           {
             "description": "Comma list of kinds: `land_acquisition`, `land_title_settlement`,\n`designation_lists`, `elections`, `appointments`, `regulations`, `act`,\n`bill`, the `weekly_*` sections, `other`.",
+            "example": "appointments,regulations",
             "in": "query",
             "name": "kind",
             "required": false,
@@ -14962,6 +16097,7 @@
           },
           {
             "description": "Comma list of document types: `extraordinary` (the default), `weekly`,\n`act`, `bill`; or `all`. Without it, a search that names kinds covers\nthe types of those kinds, and any other search the extraordinary\ngazettes only.",
+            "example": "extraordinary",
             "in": "query",
             "name": "type",
             "required": false,
@@ -14971,6 +16107,7 @@
           },
           {
             "description": "A p-code (`LK21`) or a place name in English, Sinhala or Tamil.",
+            "example": "LK21",
             "in": "query",
             "name": "place",
             "required": false,
@@ -14980,6 +16117,7 @@
           },
           {
             "description": "Language of the text to search: `en`, `si` or `ta`.",
+            "example": "en",
             "in": "query",
             "name": "in",
             "required": false,
@@ -14989,6 +16127,7 @@
           },
           {
             "description": "`new`, `old` or `best` (default `best` with `q`, else `new`).",
+            "example": "new",
             "in": "query",
             "name": "sort",
             "required": false,
@@ -14997,25 +16136,19 @@
             }
           },
           {
-            "description": "Page number, from 1 (default 1), of pages of `limit` results. Not with\n`cursor`. A page past the last one (`pages` of the response) is a 400.",
-            "in": "query",
-            "name": "page",
-            "required": false,
-            "schema": {
-              "format": "int64",
-              "type": "integer"
-            }
-          },
-          {
             "$ref": "#/components/parameters/Cursor"
           },
           {
-            "description": "1 to 50 (default 20).",
+            "description": "Page size, 1 to 50 (default 20).",
+            "example": 20,
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "default": 20,
               "format": "int64",
+              "maximum": 50,
+              "minimum": 1,
               "type": "integer"
             }
           }
@@ -15025,32 +16158,32 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Envelope_SearchPage"
-                }
-              }
-            }
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
+                  "$ref": "#/components/schemas/Envelope_Vec_Gazette"
                 }
               }
             },
-            "description": "unknown p-code"
+            "description": "A page of the search; `meta.facets` (`Facets`) and `meta.search` (`GazetteSearchInfo`) describe every match"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
-        "summary": "Search the archived gazettes.",
+        "summary": "Search the archived gazettes",
         "tags": [
           "gazettes"
         ]
@@ -15058,10 +16191,12 @@
     },
     "/v2/gazettes/feed.atom": {
       "get": {
-        "operationId": "feed",
+        "description": "The latest 50 gazettes matching the filters of `/v2/gazettes`, as an Atom\n1.0 feed (`?format=rss`: RSS 2.0), newest first. Subscribe in any feed\nreader: no account, nothing stored about the reader. `ETag`,\n`Last-Modified` and `Cache-Control` are set; `304` on a conditional\nrequest. Title-only kinds are matched by title in feeds too, and their\nentries carry no snippet. Not paged: a feed is the newest 50.",
+        "operationId": "gazettes_feed",
         "parameters": [
           {
-            "description": "As for `/v2/gazettes`.",
+            "description": "Words to find, as for `/v2/gazettes`.",
+            "example": "electricity tariff",
             "in": "query",
             "name": "q",
             "required": false,
@@ -15071,6 +16206,7 @@
           },
           {
             "description": "`extraordinary` (default), `weekly`, `act`, `bill` or `all`.",
+            "example": "extraordinary",
             "in": "query",
             "name": "type",
             "required": false,
@@ -15079,6 +16215,8 @@
             }
           },
           {
+            "description": "A gazette number or a part of one, as for `/v2/gazettes`.",
+            "example": "2412",
             "in": "query",
             "name": "no",
             "required": false,
@@ -15087,6 +16225,8 @@
             }
           },
           {
+            "description": "Issued on or after this date (YYYY-MM-DD).",
+            "example": "2024-01-01",
             "in": "query",
             "name": "from",
             "required": false,
@@ -15095,6 +16235,8 @@
             }
           },
           {
+            "description": "Issued on or before this date (YYYY-MM-DD).",
+            "example": "2024-12-31",
             "in": "query",
             "name": "to",
             "required": false,
@@ -15103,6 +16245,8 @@
             }
           },
           {
+            "description": "Comma list of kinds, as for `/v2/gazettes`.",
+            "example": "appointments",
             "in": "query",
             "name": "kind",
             "required": false,
@@ -15111,6 +16255,8 @@
             }
           },
           {
+            "description": "A p-code or a place name, as for `/v2/gazettes`.",
+            "example": "LK21",
             "in": "query",
             "name": "place",
             "required": false,
@@ -15119,6 +16265,8 @@
             }
           },
           {
+            "description": "Language of the text to search: `en`, `si` or `ta`.",
+            "example": "en",
             "in": "query",
             "name": "in",
             "required": false,
@@ -15127,11 +16275,13 @@
             }
           },
           {
-            "description": "`atom` (default) or `rss`.",
+            "description": "`atom` (default) or `rss`; anything else is 406 `not_acceptable`.",
+            "example": "rss",
             "in": "query",
             "name": "format",
             "required": false,
             "schema": {
+              "default": "atom",
               "type": "string"
             }
           }
@@ -15139,33 +16289,42 @@
         "responses": {
           "200": {
             "content": {
-              "application/atom+xml": {}
+              "application/atom+xml": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/rss+xml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
             },
             "description": "Atom 1.0 (`application/atom+xml`) or RSS 2.0 (`application/rss+xml`)"
           },
           "304": {
-            "description": "not modified"
+            "description": "Not modified (`If-None-Match` / `If-Modified-Since`)"
           },
           "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/BadRequest"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "406": {
+            "$ref": "#/components/responses/NotAcceptable"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
-        "summary": "The latest 50 gazettes matching the filters of `/v2/gazettes`, as an Atom\n1.0 feed (`?format=rss`: RSS 2.0), newest first. Subscribe in any feed\nreader: no account, nothing stored about the reader. `ETag`,\n`Last-Modified` and `Cache-Control` are set; `304` on a conditional\nrequest. Title-only kinds are matched by title in feeds too, and their\nentries carry no snippet.",
+        "summary": "Gazette feed",
         "tags": [
           "gazettes"
         ]
@@ -15173,10 +16332,12 @@
     },
     "/v2/gazettes/meta": {
       "get": {
-        "operationId": "gazette_meta",
+        "description": "Gazettes by kind (and which kinds are title only), the newest gazette, and\nfor each language how many PDFs have searchable text. One resource.",
+        "operationId": "gazettes_meta",
         "parameters": [
           {
             "description": "Comma list of `extraordinary` (the default), `weekly`, `act`, `bill`, or\n`all`: the types the figures are about. `types` in the answer always\nlists every type.",
+            "example": "all",
             "in": "query",
             "name": "type",
             "required": false,
@@ -15193,19 +16354,26 @@
                   "$ref": "#/components/schemas/Envelope_GazetteMeta"
                 }
               }
-            }
+            },
+            "description": "The archive's figures"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
           },
           "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
-        "summary": "What the archive holds: gazettes by kind (and which kinds are title only),\nthe newest gazette, and for each language how many PDFs have searchable text.",
+        "summary": "What the archive holds",
         "tags": [
           "gazettes"
         ]
@@ -15213,11 +16381,12 @@
     },
     "/v2/gazettes/{doc_id}": {
       "get": {
-        "description": "Every file with its pages, size, SHA-256 and links, and for a gazette that\nis not title-only the start of its text (about 1,500 characters, plain\ntext) per language. A title-only gazette (`restricted`) has no excerpt and\nno body text here, as everywhere else (13 §1.5).",
-        "operationId": "gazette_one",
+        "description": "One document by id (`gze-2412-08`, `gzw-2026-11-27-s1`, `act-2026-28`,\n`bill-2026-092`) or, for an extraordinary gazette, by number (`2412/08`,\n`2412-08`; a slash must be sent as `%2F`).\n\nEvery file with its pages, size, SHA-256 and links, and for a gazette that\nis not title-only the start of its text (about 1,500 characters, plain\ntext) per language. A title-only gazette (`restricted`) has no excerpt and\nno body text here, as everywhere else (13 §1.5). 404 `not_found` for an\nunknown document.",
+        "operationId": "gazette",
         "parameters": [
           {
-            "description": "`gze-2412-08`, `gzw-2026-11-27-s1`, `act-2026-28`, `bill-2026-092`, or `2412/08` / `2412-08`",
+            "description": "`gze-2412-08`, `gzw-2026-11-27-s1`, `act-2026-28`, `bill-2026-092`, or `2412/08` / `2412-08`.",
+            "example": "gze-2412-08",
             "in": "path",
             "name": "doc_id",
             "required": true,
@@ -15234,20 +16403,29 @@
                   "$ref": "#/components/schemas/Envelope_GazetteDetail"
                 }
               }
-            }
+            },
+            "description": "The document"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "no such gazette"
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
-        "summary": "One document by id (`gze-2412-08`, `gzw-2026-11-27-s1`, `act-2026-28`,\n`bill-2026-092`) or, for an extraordinary gazette, by number (`2412/08`,\n`2412-08`; a slash must be sent as `%2F`).",
+        "summary": "One gazette",
         "tags": [
           "gazettes"
         ]
@@ -15255,7 +16433,27 @@
     },
     "/v2/grids": {
       "get": {
-        "operationId": "list",
+        "description": "Every grid layer on the canonical 0.001° grid with its periods, unit, encoding, zonal statistic\nand overview reducer; served layers carry their PNG tile and `ldl-v16` value-tile templates. A\ncursor-paged collection ordered by id (`meta.page.total` is the number of layers).",
+        "operationId": "grids",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "description": "Page size, 1–500 (default 200).",
+            "example": 200,
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "format": "int64",
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -15264,10 +16462,23 @@
                   "$ref": "#/components/schemas/Envelope_Vec_GridSummary"
                 }
               }
-            }
+            },
+            "description": "A page of grid layers"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
           }
         },
-        "summary": "Every grid layer with its periods; `tiles` is set for served layers.",
+        "summary": "Grid layers",
         "tags": [
           "grids"
         ]
@@ -15275,14 +16486,34 @@
     },
     "/v2/grids/{id}": {
       "get": {
-        "operationId": "detail",
+        "description": "The periods of one grid layer, oldest first, as a collection (`meta.page.total` is the number of\nperiods): encoding (`dtype`, `scale`, `offset`, `nodata`), statistics, style, COG path, content\nhash and, for served layers, the `ldl-v16` value-tile delivery. 404 `not_found` for an unknown\nlayer.",
+        "operationId": "grid",
         "parameters": [
           {
+            "description": "Grid layer id (`id` in `/v2/grids`).",
+            "example": "worldpop.population",
             "in": "path",
             "name": "id",
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "description": "Page size, 1–500 (default 200).",
+            "example": 200,
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "format": "int64",
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
@@ -15294,19 +16525,26 @@
                   "$ref": "#/components/schemas/Envelope_Vec_GridLayerDetail"
                 }
               }
-            }
+            },
+            "description": "The layer's periods"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
           }
         },
-        "summary": "One grid layer: every period with encoding, statistics, style, COG path and value tiles.",
+        "summary": "One grid layer",
         "tags": [
           "grids"
         ]
@@ -15314,9 +16552,12 @@
     },
     "/v2/grids/{id}/tiles/{z}/{x}/{y}.png": {
       "get": {
-        "operationId": "tile",
+        "description": "A 256 × 256 PNG tile (web mercator, z ≤ 18) of a served layer, painted with the layer's style.\n204 outside the grid. The ETag carries the layer's content hash.",
+        "operationId": "grid_tile",
         "parameters": [
           {
+            "description": "A served grid layer id.",
+            "example": "worldpop.population",
             "in": "path",
             "name": "id",
             "required": true,
@@ -15325,6 +16566,8 @@
             }
           },
           {
+            "description": "Zoom, 0–18.",
+            "example": 10,
             "in": "path",
             "name": "z",
             "required": true,
@@ -15335,6 +16578,8 @@
             }
           },
           {
+            "description": "Column.",
+            "example": 739,
             "in": "path",
             "name": "x",
             "required": true,
@@ -15345,7 +16590,8 @@
             }
           },
           {
-            "description": "`<y>.png`",
+            "description": "Row with `.png`.",
+            "example": "492.png",
             "in": "path",
             "name": "y",
             "required": true,
@@ -15355,6 +16601,7 @@
           },
           {
             "description": "Period (default: the latest mapped).",
+            "example": "2025",
             "in": "query",
             "name": "period",
             "required": false,
@@ -15376,20 +16623,29 @@
                   "type": "array"
                 }
               }
-            }
+            },
+            "description": "The tile"
           },
-          "204": {},
+          "204": {
+            "description": "Outside the grid"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
           }
         },
-        "summary": "A 256 × 256 PNG tile (web mercator) of a served layer.",
+        "summary": "Grid PNG tile",
         "tags": [
           "grids"
         ]
@@ -15397,9 +16653,12 @@
     },
     "/v2/grids/{id}/values/{z}/{x}/{y}.png": {
       "get": {
-        "operationId": "values_tile",
+        "description": "A 256 × 256 `ldl-v16` value tile of a served layer (10 §3.2, z ≤ 16): `R·256+G` = q,\nvalue = q·scale + offset (see `values` of `/v2/grids/{id}`), q = 65535 no data,\n`B` = valid-cell share, `A` = 255. 204 outside the grid. Immutable when `v` is the layer's sha16.",
+        "operationId": "grid_values_tile",
         "parameters": [
           {
+            "description": "A served grid layer id.",
+            "example": "worldpop.population",
             "in": "path",
             "name": "id",
             "required": true,
@@ -15408,6 +16667,8 @@
             }
           },
           {
+            "description": "Zoom, 0–16.",
+            "example": 10,
             "in": "path",
             "name": "z",
             "required": true,
@@ -15418,6 +16679,8 @@
             }
           },
           {
+            "description": "Column.",
+            "example": 739,
             "in": "path",
             "name": "x",
             "required": true,
@@ -15428,7 +16691,8 @@
             }
           },
           {
-            "description": "`<y>.png`",
+            "description": "Row with `.png`.",
+            "example": "492.png",
             "in": "path",
             "name": "y",
             "required": true,
@@ -15438,6 +16702,7 @@
           },
           {
             "description": "Period (default: the latest mapped).",
+            "example": "2025",
             "in": "query",
             "name": "period",
             "required": false,
@@ -15446,7 +16711,8 @@
             }
           },
           {
-            "description": "The layer's sha16; when it matches, the tile is `immutable`.",
+            "description": "The layer's sha16 (`values` of `/v2/grids/{id}` carries it); when it matches, the tile is\n`immutable`.",
+            "example": "0123456789abcdef",
             "in": "query",
             "name": "v",
             "required": false,
@@ -15468,20 +16734,29 @@
                   "type": "array"
                 }
               }
-            }
+            },
+            "description": "The value tile"
           },
-          "204": {},
+          "204": {
+            "description": "Outside the grid"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
           }
         },
-        "summary": "A 256 × 256 `ldl-v16` value tile of a served layer (10 §3.2): `R·256+G` = q,\nvalue = q·scale + offset (see `/v2/grids/{id}` `values`), q = 65535 no data,\n`B` = valid-cell share, `A` = 255. 204 outside the grid.",
+        "summary": "Grid value tile",
         "tags": [
           "grids"
         ]
@@ -15945,9 +17220,12 @@
     },
     "/v2/nearest": {
       "get": {
+        "description": "The features of one or more features datasets nearest to a WGS84 point, by geodesic distance to\nthe geometry (`distance_m`, whole metres), nearest first, within `radius_km`. A collection with\na single page: at most `limit` (≤ 50) features, `links.next` is always null and\n`meta.page.total` is null. 404 `not_in_coverage` for a point outside the country,\n`unknown_dataset` for a dataset that is not a features dataset.",
         "operationId": "nearest",
         "parameters": [
           {
+            "description": "Latitude, WGS84 decimal degrees. Required.",
+            "example": 6.9271,
             "in": "query",
             "name": "lat",
             "required": false,
@@ -15957,6 +17235,8 @@
             }
           },
           {
+            "description": "Longitude, WGS84 decimal degrees. Required.",
+            "example": 79.8612,
             "in": "query",
             "name": "lon",
             "required": false,
@@ -15966,7 +17246,8 @@
             }
           },
           {
-            "description": "Comma-separated features datasets (1–8).",
+            "description": "Comma-separated features datasets, 1–8 (more is 400 `limit_exceeded`). Required.",
+            "example": "osm-pois-amenities",
             "in": "query",
             "name": "dataset",
             "required": false,
@@ -15975,7 +17256,8 @@
             }
           },
           {
-            "description": "Comma-separated kinds.",
+            "description": "Comma-separated feature kinds.",
+            "example": "hospital",
             "in": "query",
             "name": "kind",
             "required": false,
@@ -15984,22 +17266,29 @@
             }
           },
           {
-            "description": "1–50 (default 10).",
+            "description": "How many features, 1–50 (default 10).",
+            "example": 10,
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "default": 10,
               "format": "int64",
+              "maximum": 50,
+              "minimum": 1,
               "type": "integer"
             }
           },
           {
-            "description": "Search radius, ≤ 50 km (default 50).",
+            "description": "Search radius in km, 0 < r ≤ 50 (default 50); above 50 is 400 `limit_exceeded`.",
+            "example": 5.0,
             "in": "query",
             "name": "radius_km",
             "required": false,
             "schema": {
+              "default": 50.0,
               "format": "double",
+              "maximum": 50,
               "type": "number"
             }
           }
@@ -16012,28 +17301,29 @@
                   "$ref": "#/components/schemas/Envelope_Vec_NearestHit"
                 }
               }
-            }
+            },
+            "description": "The nearest features (one page)"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
           },
           "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/BadRequest"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
-        "summary": "Nearest features to a point, by geodesic distance to the geometry.",
+        "summary": "Nearest features",
         "tags": [
           "features"
         ]
@@ -16215,10 +17505,12 @@
     },
     "/v2/places/{pcode}/government": {
       "get": {
+        "description": "Who governs a place and what the government has said about it: the\nProvincial Governor and Chief Secretary (today and over time, each term\nwith the gazette that prints it), the gazettes whose title names the place\n(by kind and by year, the newest of each kind), and the bodies that issued\nthem. `pcode` is a province, district or divisional secretariat (levels 1\nto 3). District and divisional secretaries are not appointed by gazette:\nthey are listed in `not_gazetted`, with no holder. 400 `invalid_parameter`\nfor a malformed p-code, 404 `unknown_area` for no such unit,\n`not_in_coverage` for a unit of another level. The ETag is a hash of the\nbody (the record changes with the civic build, not with a data release).",
         "operationId": "place_government",
         "parameters": [
           {
-            "description": "admin p-code of level 1 to 3, e.g. `LK3`, `LK32`, `LK3221`",
+            "description": "Admin p-code of level 1 to 3.",
+            "example": "LK32",
             "in": "path",
             "name": "pcode",
             "required": true,
@@ -16235,29 +17527,29 @@
                   "$ref": "#/components/schemas/Envelope_PlaceGovernment"
                 }
               }
-            }
+            },
+            "description": "The place's government"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
           },
           "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/BadRequest"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "no such unit, or a level without government links"
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
-        "summary": "Who governs a place and what the government has said about it: the\nProvincial Governor and Chief Secretary (today and over time, each term\nwith the gazette that prints it), the gazettes whose title names the place\n(by kind and by year, the newest of each kind), and the bodies that issued\nthem. `pcode` is a province, district or divisional secretariat (levels 1\nto 3). District and divisional secretaries are not appointed by gazette:\nthey are listed in `not_gazetted`, with no holder.",
+        "summary": "Who governs a place",
         "tags": [
           "places"
         ]
@@ -16265,9 +17557,12 @@
     },
     "/v2/point": {
       "get": {
+        "description": "The values of the served grid layers at one WGS84 point (the canonical 0.001° cell that contains\nit: id, bounds, area), plus the admin units there (`reverse`; `null` off shore). With\n`radius_m`, `radius` adds the people living within that radius. Values are rounded to the\nprecision their storage scale carries. 404 `not_in_coverage` outside the country's grid.",
         "operationId": "point",
         "parameters": [
           {
+            "description": "Latitude, WGS84 decimal degrees. Required.",
+            "example": "6.9271",
             "in": "query",
             "name": "lat",
             "required": false,
@@ -16276,6 +17571,8 @@
             }
           },
           {
+            "description": "Longitude, WGS84 decimal degrees. Required.",
+            "example": "79.8612",
             "in": "query",
             "name": "lon",
             "required": false,
@@ -16284,12 +17581,25 @@
             }
           },
           {
-            "description": "Comma-separated layer ids (default: every served layer, every mapped period).",
+            "description": "Comma-separated layer ids (default: every served layer, every mapped period). An id that is\nnot served is 404 `not_found` listing the served ones.",
+            "example": "worldpop.population,terrain.elevation",
             "in": "query",
             "name": "layers",
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "A radius in metres, 0 < r ≤ 50,000 (above is 400 `limit_exceeded`): adds `radius`, the people\nliving within it (sum of the WorldPop population grid over the cells whose centre is inside).",
+            "example": 1000,
+            "in": "query",
+            "name": "radius_m",
+            "required": false,
+            "schema": {
+              "format": "double",
+              "maximum": 50000,
+              "type": "number"
             }
           }
         ],
@@ -16301,28 +17611,29 @@
                   "$ref": "#/components/schemas/Envelope_PointResult"
                 }
               }
-            }
+            },
+            "description": "The cell, its values and units"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
           },
           "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/BadRequest"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
-        "summary": "Values of the served grid layers at a point, plus the admin units there.",
+        "summary": "Values at a point",
         "tags": [
           "grids"
         ]
@@ -16330,10 +17641,12 @@
     },
     "/v2/qr.svg": {
       "get": {
-        "operationId": "qr",
+        "description": "A QR code (SVG) of one of this site's own feed links, so a phone can\nfollow a search that was set up on a computer. Only links to\n`/v2/gazettes/feed.atom` on this site's origin are drawn (up to 600\ncharacters); anything else is 400 `invalid_parameter`, so the endpoint\ncannot be used to make codes for other addresses.",
+        "operationId": "qr_svg",
         "parameters": [
           {
-            "description": "A path and query on this site: `/v2/gazettes/feed.atom?q=electricity`.",
+            "description": "A path and query on this site (one of `path`, `data` is required).",
+            "example": "/v2/gazettes/feed.atom?q=electricity",
             "in": "query",
             "name": "path",
             "required": false,
@@ -16343,6 +17656,7 @@
           },
           {
             "description": "Or the absolute feed URL on this site's own origin.",
+            "example": "https://lanka-data-layer.prabhavalabs.com/v2/gazettes/feed.atom?q=electricity",
             "in": "query",
             "name": "data",
             "required": false,
@@ -16354,20 +17668,28 @@
         "responses": {
           "200": {
             "content": {
-              "image/svg+xml": {}
-            }
-          },
-          "400": {
-            "content": {
-              "application/json": {
+              "image/svg+xml": {
                 "schema": {
-                  "$ref": "#/components/schemas/Problem"
+                  "type": "string"
                 }
               }
-            }
+            },
+            "description": "The QR code"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
           }
         },
-        "summary": "A QR code (SVG) of one of this site's own feed links, so a phone can\nfollow a search that was set up on a computer. Only links to\n`/v2/gazettes/feed.atom` on this site's origin are drawn (up to 600\ncharacters); anything else is a 400, so the endpoint cannot be used to\nmake codes for other addresses.",
+        "summary": "QR code of a feed link",
         "tags": [
           "gazettes"
         ]
@@ -16548,9 +17870,12 @@
     },
     "/v2/radius": {
       "get": {
-        "operationId": "radius_handler",
+        "description": "The sum (count layers, zonal `sum`, e.g. people) or the area-weighted mean (every other layer)\nof one served grid layer over the cells whose centre lies within `km` of the point, with the\nnumber of cells and the area covered. 404 `not_in_coverage` outside the country's grid,\n`not_found` for a layer that is not served.",
+        "operationId": "radius",
         "parameters": [
           {
+            "description": "Latitude, WGS84 decimal degrees. Required.",
+            "example": "6.9271",
             "in": "query",
             "name": "lat",
             "required": false,
@@ -16559,6 +17884,8 @@
             }
           },
           {
+            "description": "Longitude, WGS84 decimal degrees. Required.",
+            "example": "79.8612",
             "in": "query",
             "name": "lon",
             "required": false,
@@ -16567,16 +17894,19 @@
             }
           },
           {
-            "description": "Radius in km (0 < km ≤ 50).",
+            "description": "Radius in km, 0 < km ≤ 50 (above is 400 `limit_exceeded`). Required.",
+            "example": "2",
             "in": "query",
             "name": "km",
             "required": false,
             "schema": {
+              "maximum": 50,
               "type": "string"
             }
           },
           {
-            "description": "Layer id (a served layer).",
+            "description": "A served layer id (`/v2/grids`). Required.",
+            "example": "worldpop.population",
             "in": "query",
             "name": "layer",
             "required": false,
@@ -16585,7 +17915,8 @@
             }
           },
           {
-            "description": "Period (default: the latest mapped).",
+            "description": "Period of the layer (default: the latest mapped).",
+            "example": "2025",
             "in": "query",
             "name": "period",
             "required": false,
@@ -16602,28 +17933,29 @@
                   "$ref": "#/components/schemas/Envelope_RadiusResult"
                 }
               }
-            }
+            },
+            "description": "The statistic"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
           },
           "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/BadRequest"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
-        "summary": "Sum (count layers) or area-weighted mean of a grid layer within a radius (≤ 50 km).",
+        "summary": "Statistic within a radius",
         "tags": [
           "grids"
         ]
@@ -17301,7 +18633,27 @@
     },
     "/v2/tiles": {
       "get": {
-        "operationId": "tiles_index",
+        "description": "The built tilesets (the newest build of each), ordered by id, as a cursor-paged collection\n(`meta.page.total` is the number of tilesets): id, content hash (`sha16`), zoom range, bounds,\nlayers, the datasets drawn, and the TileJSON, tile template and PMTiles file URLs.",
+        "operationId": "tiles",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "description": "Page size, 1–500 (default 100).",
+            "example": 100,
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "format": "int64",
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -17310,10 +18662,26 @@
                   "$ref": "#/components/schemas/Envelope_Vec_TilesetEntry"
                 }
               }
-            }
+            },
+            "description": "A page of tilesets"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
-        "summary": "Built vector tilesets (newest build of each).",
+        "summary": "Vector tilesets",
         "tags": [
           "features"
         ]
@@ -17321,10 +18689,12 @@
     },
     "/v2/tiles/{tileset}.json": {
       "get": {
+        "description": "The TileJSON 3.0.0 document of a tileset: absolute tile URLs on the origin the client called,\nzoom range, bounds, centre, attribution, `vector_layers` with each layer's real zoom range (raster\nDEM tilesets: `encoding`, `tileSize`), the PMTiles file and the datasets drawn (`lanka`). Not\nwrapped in the envelope (TileJSON is a standard document); the ETag is the tileset's content hash.",
         "operationId": "tilejson",
         "parameters": [
           {
-            "description": "Tileset id, e.g. admin",
+            "description": "Tileset id (`id` in `/v2/tiles`).",
+            "example": "admin",
             "in": "path",
             "name": "tileset",
             "required": true,
@@ -17335,19 +18705,35 @@
         ],
         "responses": {
           "200": {
-            "description": "TileJSON 3.0.0"
-          },
-          "404": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Problem"
+                  "type": "object"
                 }
               }
-            }
+            },
+            "description": "TileJSON 3.0.0"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
-        "summary": "TileJSON 3.0.0 of a tileset (`/v2/tiles/{tileset}.json`).",
+        "summary": "TileJSON",
         "tags": [
           "features"
         ]
@@ -17355,10 +18741,12 @@
     },
     "/v2/tiles/{tileset}/{z}/{x}/{y}.mvt": {
       "get": {
-        "operationId": "tile",
+        "description": "One Mapbox Vector Tile of a tileset, read from its PMTiles archive and sent as stored (gzip,\n`Content-Encoding: gzip`); a raster tileset (`dem`) serves PNG under the same template (`.png`).\n204 when the archive has no tile there. A zoom outside the archive's range is 404 `not_found`\nwith `X-Tileset-Maxzoom`: set `minzoom`/`maxzoom` from the TileJSON and over-zoom. Cached by the\ntileset's content hash (`X-Tileset-Version`).",
+        "operationId": "vector_tile",
         "parameters": [
           {
-            "description": "Tileset id",
+            "description": "Tileset id.",
+            "example": "admin",
             "in": "path",
             "name": "tileset",
             "required": true,
@@ -17367,7 +18755,8 @@
             }
           },
           {
-            "description": "Zoom",
+            "description": "Zoom.",
+            "example": 8,
             "in": "path",
             "name": "z",
             "required": true,
@@ -17378,7 +18767,8 @@
             }
           },
           {
-            "description": "Column",
+            "description": "Column.",
+            "example": 190,
             "in": "path",
             "name": "x",
             "required": true,
@@ -17389,7 +18779,8 @@
             }
           },
           {
-            "description": "Row, with .mvt",
+            "description": "Row with its extension: `.mvt` (also `.pbf`, `.png`).",
+            "example": "123.mvt",
             "in": "path",
             "name": "y",
             "required": true,
@@ -17400,22 +18791,53 @@
         ],
         "responses": {
           "200": {
-            "description": "application/vnd.mapbox-vector-tile"
-          },
-          "204": {
-            "description": "no tile"
-          },
-          "404": {
             "content": {
-              "application/json": {
+              "application/vnd.mapbox-vector-tile": {
                 "schema": {
-                  "$ref": "#/components/schemas/Problem"
+                  "items": {
+                    "format": "int32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "items": {
+                    "format": "int32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
                 }
               }
-            }
+            },
+            "description": "The tile"
+          },
+          "204": {
+            "description": "No tile at this position"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
-        "summary": "One Mapbox Vector Tile (`.mvt`), gzip-encoded as stored; 204 when empty.",
+        "summary": "Vector tile",
         "tags": [
           "features"
         ]
@@ -17423,22 +18845,37 @@
     },
     "/v2/units": {
       "get": {
-        "operationId": "units_list",
+        "description": "The same resource as `/v2/areas` (its older name): the admin units of the reference boundary\nset, as a cursor-paged collection ordered by code, with the same parameters.",
+        "operationId": "units",
         "parameters": [
           {
-            "description": "Admin level, 0 (country) … 4 (GN division). Required.",
+            "description": "Admin level, 0 (country) … 4 (GN division). Without it, every level.",
+            "example": 2,
             "in": "query",
             "name": "level",
             "required": false,
             "schema": {
               "format": "int32",
+              "maximum": 4,
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
-            "description": "Any ancestor p-code: only units below it, e.g. `LK1` or `LK1103`.",
+            "description": "Any ancestor p-code: only units below it (`LK1`, `LK1103`). With `level`, it must be above\nthat level. An unknown code is 404 `unknown_area`.",
+            "example": "LK1",
             "in": "query",
             "name": "parent",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Case-insensitive substring of a unit's name (English, Sinhala or Tamil) or code.",
+            "example": "Colombo",
+            "in": "query",
+            "name": "q",
             "required": false,
             "schema": {
               "type": "string"
@@ -17448,12 +18885,16 @@
             "$ref": "#/components/parameters/Cursor"
           },
           {
-            "description": "1–20000 (default 2000).",
+            "description": "Page size, 1–20000 (default 2000): every GN division fits in one page at the maximum.",
+            "example": 2000,
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "default": 2000,
               "format": "int64",
+              "maximum": 20000,
+              "minimum": 1,
               "type": "integer"
             }
           }
@@ -17463,31 +18904,32 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Envelope_UnitList"
+                  "$ref": "#/components/schemas/Envelope_Vec_UnitItem"
                 }
               }
-            }
+            },
+            "description": "A page of units"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
           },
           "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/BadRequest"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
-        "summary": "Every unit of one admin level (optionally below a parent): codes, names, parent, centroid, area.",
+        "summary": "Admin units",
         "tags": [
           "areas"
         ]
@@ -17495,10 +18937,12 @@
     },
     "/v2/units/{pcode}/geometry": {
       "get": {
+        "description": "The same as `/v2/areas/{pcode}/geometry`: one admin unit's boundary as a GeoJSON Feature.",
         "operationId": "unit_geometry",
         "parameters": [
           {
-            "description": "p-code, e.g. LK11 or LK1103005",
+            "description": "p-code of any level.",
+            "example": "LK1103005",
             "in": "path",
             "name": "pcode",
             "required": true,
@@ -17508,19 +18952,23 @@
           },
           {
             "description": "`full` (default) | `display` (stored, 0.0005° ≈ 55 m) | `coarse` (0.005°) |\na tolerance in degrees, `0 < t ≤ 0.1` (`ST_SimplifyPreserveTopology`).",
+            "example": "display",
             "in": "query",
             "name": "simplify",
             "required": false,
             "schema": {
+              "default": "full",
               "type": "string"
             }
           },
           {
-            "description": "`json` (default, enveloped) | `geojson` (bare Feature, `application/geo+json`).",
+            "description": "`json` (default): the envelope with the Feature in `data`; `geojson`: the bare Feature as\n`application/geo+json` (also `Accept: application/geo+json`). Anything else is 406.",
+            "example": "geojson",
             "in": "query",
             "name": "format",
             "required": false,
             "schema": {
+              "default": "json",
               "type": "string"
             }
           }
@@ -17528,33 +18976,42 @@
         "responses": {
           "200": {
             "content": {
+              "application/geo+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnitGeometry"
+                }
+              },
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Envelope_UnitGeometry"
                 }
               }
-            }
+            },
+            "description": "The boundary"
+          },
+          "304": {
+            "description": "Not modified (`If-None-Match`)"
           },
           "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/BadRequest"
           },
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "406": {
+            "$ref": "#/components/responses/NotAcceptable"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
-        "summary": "One unit's boundary as a GeoJSON Feature (reference boundary set, ≤ 6 decimals).",
+        "summary": "Unit boundary",
         "tags": [
           "areas"
         ]
@@ -17629,6 +19086,10 @@
     {
       "description": "Government linked to places: office holders, gazettes and issuing bodies of a province, district or division",
       "name": "places"
+    },
+    {
+      "description": "Relate indicators and areas: the method catalogue, analyses (`ldl-analysis/1`) and their stored, immutable results",
+      "name": "analysis"
     }
   ]
 }

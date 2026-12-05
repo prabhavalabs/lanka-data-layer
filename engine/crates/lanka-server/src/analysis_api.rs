@@ -3,7 +3,7 @@
 //! | Route | |
 //! |---|---|
 //! | `GET /v2/analysis/methods`, `/{id}` | catalogue: roles, supports, parameter/estimate schemas, min n, guards, citations, page |
-//! | `POST /v2/analyses` | `ldl-analysis/1` → `303 See Other` to the result (stored, or computed now); 400 `invalid_body` with `errors[]`/`hints`; 400 `limit_exceeded` over the sync budget; 503 `unavailable` pool busy |
+//! | `POST /v2/analyses` | `ldl-analysis/1` → the result document, `201` computed now / `200` stored before, `Location: /v2/analyses/{id}`; 400 `invalid_body` with `errors[]`/`hints`; 400 `limit_exceeded` over the sync budget; 503 `unavailable` pool busy |
 //! | `POST /v2/analyses/plan` | dry run: id, support, alignment, cost, guards known in advance |
 //! | `GET /v2/analyses/{id}` | the result document, `immutable` |
 //! | `GET /v2/analyses/{id}/outputs/{output}?format=json\|csv\|arrow` | frame/chart outputs |
@@ -29,10 +29,60 @@ use lanka_core::{Meta, ProblemCode, ProblemItem};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{ApiError, AppState, StrictQuery};
+use crate::openapi::{
+    BadRequest, InternalError, MethodNotAllowed, NotAcceptable, NotFound, Unavailable,
+};
+use crate::{ApiError, AppState, NoParams, StrictQuery};
+use lanka_core::Envelope;
+use utoipa::{OpenApi, ToSchema};
 
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
 pub const ANALYSIS_ROLE: &str = "lanka_analysis";
+
+#[derive(OpenApi)]
+#[openapi(
+    paths(methods, method, create, plan, result, output, bundle),
+    tags((name = "analysis", description = "Relate indicators and areas: the method catalogue, analyses (`ldl-analysis/1`) and their stored, immutable results"))
+)]
+pub struct AnalysisDoc;
+
+/// The method catalogue (`/v2/analysis/methods`).
+#[derive(ToSchema)]
+#[allow(dead_code)] // documentation shape
+pub struct MethodCatalogue {
+    /// One card per method: id, roles, supports, parameter and estimate schemas, minimum n, guards, citations.
+    #[schema(value_type = Vec<Object>)]
+    pub methods: Vec<Value>,
+    /// Every guard: id, what it checks, its severity.
+    #[schema(value_type = Vec<Object>)]
+    pub guards: Vec<Value>,
+}
+
+/// A JSON document whose schema is `ldl-analysis/1` (a method card, a plan,
+/// a result document, an output); see `spec/analysis/1/` and the method
+/// catalogue.
+#[derive(ToSchema)]
+#[schema(value_type = Object)]
+#[allow(dead_code)] // documentation shape
+pub struct AnalysisDocument(Value);
+
+/// `415 unsupported_media_type` unless the request says `application/json`.
+#[allow(clippy::result_large_err)]
+fn json_content(headers: &axum::http::HeaderMap) -> Result<(), Response> {
+    let ok = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("application/json"));
+    if ok {
+        Ok(())
+    } else {
+        Err(problem(
+            ProblemCode::UnsupportedMediaType,
+            "Send the analysis request as `Content-Type: application/json`.",
+        ))
+    }
+}
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -161,13 +211,30 @@ fn engine(st: &AppState) -> Option<Arc<Engine>> {
     st.analysis.clone()
 }
 
-async fn methods() -> Response {
+/// Analysis methods
+///
+/// The method catalogue: every analysis method with its roles, supported supports (areas, grid,
+/// points), parameter and estimate schemas, minimum n, guards and citations, and every guard. One
+/// resource. Served even when the analysis engine is off.
+#[utoipa::path(get, path = "/v2/analysis/methods", tag = "analysis", operation_id = "analysis_methods",
+    params(NoParams),
+    responses((status = 200, description = "The method catalogue", body = Envelope<MethodCatalogue>),
+              (status = 400, response = BadRequest), (status = 405, response = MethodNotAllowed),
+              (status = 500, response = InternalError)))]
+async fn methods(
+    State(st): State<AppState>,
+    StrictQuery(_none): StrictQuery<NoParams>,
+) -> Response {
     let reg = lanka_analysis::methods::Registry::builtin();
     let body = json!({
         "methods": reg.iter().map(|m| m.info().to_json()).collect::<Vec<_>>(),
         "guards": lanka_analysis::guards::registry_json(),
     });
-    let mut r = axum::Json(lanka_core::Envelope::ok(body, Meta::bare(None))).into_response();
+    let mut r = axum::Json(lanka_core::Envelope::ok(
+        body,
+        Meta::bare(st.catalog().data_version.clone()),
+    ))
+    .into_response();
     r.headers_mut().insert(
         header::CACHE_CONTROL,
         HeaderValue::from_static("public, max-age=300"),
@@ -175,13 +242,26 @@ async fn methods() -> Response {
     r
 }
 
-async fn method(Path(id): Path<String>) -> Response {
+/// One analysis method
+///
+/// One method's card: roles, supports, parameter and estimate schemas, minimum n, guards and
+/// citations. 404 `not_found` for an unknown method (the ids are in `/v2/analysis/methods`).
+#[utoipa::path(get, path = "/v2/analysis/methods/{id}", tag = "analysis", operation_id = "analysis_method",
+    params(("id" = String, Path, description = "Method id.", example = "relate"), NoParams),
+    responses((status = 200, description = "The method card", body = Envelope<AnalysisDocument>),
+              (status = 400, response = BadRequest), (status = 404, response = NotFound),
+              (status = 405, response = MethodNotAllowed), (status = 500, response = InternalError)))]
+async fn method(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    StrictQuery(_none): StrictQuery<NoParams>,
+) -> Response {
     let reg = lanka_analysis::methods::Registry::builtin();
     match reg.get(&id) {
         Some(m) => {
             let mut r = axum::Json(lanka_core::Envelope::ok(
                 m.info().to_json(),
-                Meta::bare(None),
+                Meta::bare(st.catalog().data_version.clone()),
             ))
             .into_response();
             r.headers_mut().insert(
@@ -212,10 +292,38 @@ fn parse_body(body: &Bytes) -> Result<Value, Response> {
     })
 }
 
-async fn create(State(st): State<AppState>, body: Bytes) -> Response {
+/// Run an analysis
+///
+/// Runs an `ldl-analysis/1` request (JSON body, at most 256 KB) and answers with the result
+/// document: `201 Created` when this request computed it, `200 OK` when it was stored already (the
+/// id is the content address of the request), with `Location: /v2/analyses/{id}`, where the same
+/// immutable document stays. 400 `invalid_body` with `errors[]`
+/// (JSON pointers) and `hints`; 400 `limit_exceeded` over the synchronous budget; 413
+/// `body_too_large`; 415 `unsupported_media_type` without `Content-Type: application/json`; 503
+/// `unavailable` when the engine is off or its pool is busy (`Retry-After`).
+#[utoipa::path(post, path = "/v2/analyses", tag = "analysis", operation_id = "analysis_create",
+    params(NoParams),
+    request_body(content = AnalysisDocument, content_type = "application/json", description = "An `ldl-analysis/1` request."),
+    responses((status = 200, description = "The result, stored before (`Location`)", body = Envelope<AnalysisDocument>,
+               headers(("Location" = String, description = "/v2/analyses/{id}"))),
+              (status = 201, description = "The result, computed now and stored (`Location`)", body = Envelope<AnalysisDocument>,
+               headers(("Location" = String, description = "/v2/analyses/{id}"))),
+              (status = 400, response = BadRequest), (status = 405, response = MethodNotAllowed),
+              (status = 413, description = "`body_too_large`: over 256 KB", body = lanka_core::Problem, content_type = "application/problem+json"),
+              (status = 415, description = "`unsupported_media_type`", body = lanka_core::Problem, content_type = "application/problem+json"),
+              (status = 500, response = InternalError), (status = 503, response = Unavailable)))]
+async fn create(
+    State(st): State<AppState>,
+    StrictQuery(_none): StrictQuery<NoParams>,
+    headers: axum::http::HeaderMap,
+    body: Bytes,
+) -> Response {
     let Some(e) = engine(&st) else {
         return unavailable();
     };
+    if let Err(r) = json_content(&headers) {
+        return r;
+    }
     let v = match parse_body(&body) {
         Ok(v) => v,
         Err(r) => return r,
@@ -223,15 +331,12 @@ async fn create(State(st): State<AppState>, body: Bytes) -> Response {
     match e.run(&v).await {
         Ok(ran) => {
             let loc = format!("/v2/analyses/{}", ran.id);
-            let body = lanka_core::Envelope::ok(
-                json!({"id": ran.id, "state": ran.state, "href": loc, "computed": ran.computed}),
-                Meta::bare(st.catalog().data_version.clone()),
-            );
-            let mut r = json_response(
-                StatusCode::SEE_OTHER,
-                serde_json::to_vec(&body).unwrap_or_default(),
-                "no-store",
-            );
+            let status = if ran.computed {
+                StatusCode::CREATED
+            } else {
+                StatusCode::OK
+            };
+            let mut r = json_response(status, result_body(&e, &ran), "no-store");
             if let Ok(h) = HeaderValue::from_str(&loc) {
                 r.headers_mut().insert(header::LOCATION, h);
             }
@@ -241,10 +346,31 @@ async fn create(State(st): State<AppState>, body: Bytes) -> Response {
     }
 }
 
-async fn plan(State(st): State<AppState>, body: Bytes) -> Response {
+/// Plan an analysis
+///
+/// A dry run of an `ldl-analysis/1` request: its id, the support and alignment it would use, the
+/// expected n and cost, and the guards known in advance. Nothing is computed or stored. Errors as
+/// for `POST /v2/analyses`.
+#[utoipa::path(post, path = "/v2/analyses/plan", tag = "analysis", operation_id = "analysis_plan",
+    params(NoParams),
+    request_body(content = AnalysisDocument, content_type = "application/json", description = "An `ldl-analysis/1` request."),
+    responses((status = 200, description = "The plan", body = Envelope<AnalysisDocument>),
+              (status = 400, response = BadRequest), (status = 405, response = MethodNotAllowed),
+              (status = 413, description = "`body_too_large`: over 256 KB", body = lanka_core::Problem, content_type = "application/problem+json"),
+              (status = 415, description = "`unsupported_media_type`", body = lanka_core::Problem, content_type = "application/problem+json"),
+              (status = 500, response = InternalError), (status = 503, response = Unavailable)))]
+async fn plan(
+    State(st): State<AppState>,
+    StrictQuery(_none): StrictQuery<NoParams>,
+    headers: axum::http::HeaderMap,
+    body: Bytes,
+) -> Response {
     let Some(e) = engine(&st) else {
         return unavailable();
     };
+    if let Err(r) = json_content(&headers) {
+        return r;
+    }
     let v = match parse_body(&body) {
         Ok(v) => v,
         Err(r) => return r,
@@ -263,6 +389,23 @@ async fn plan(State(st): State<AppState>, body: Bytes) -> Response {
     }
 }
 
+/// The envelope of a stored result document (links relative to this
+/// server, `meta.data_version` = the release it was computed on).
+fn result_body(e: &Engine, ran: &lanka_analysis::engine::Ran) -> Vec<u8> {
+    let mut doc = serde_json::from_slice::<Value>(&ran.bytes).ok();
+    let dv: Option<String> = doc
+        .as_ref()
+        .and_then(|d| d["provenance"]["data_version"].as_str().map(str::to_owned));
+    let bytes = match doc.as_mut() {
+        Some(d) => {
+            lanka_analysis::result::relink(d, e.base_url());
+            serde_json::to_vec(d).unwrap_or_else(|_| ran.bytes.to_vec())
+        }
+        None => ran.bytes.to_vec(),
+    };
+    envelope_raw(&bytes, dv.as_deref())
+}
+
 fn valid_id(id: &str) -> bool {
     id.len() == 19
         && id.starts_with("an_")
@@ -275,10 +418,23 @@ fn not_found(id: &str) -> Response {
     problem(ProblemCode::NotFound, format!("No analysis \"{id}\"."))
 }
 
+/// An analysis result
+///
+/// The stored result document of an analysis (estimates, guards that fired, outputs with their
+/// hrefs, provenance with the data version and dataset versions). Immutable (`ETag` = the id). 404
+/// `not_found` for an unknown id; 503 `unavailable` when the engine is off.
+#[utoipa::path(get, path = "/v2/analyses/{id}", tag = "analysis", operation_id = "analysis_result",
+    params(("id" = String, Path, description = "Analysis id: `an_` + 16 hex digits.", example = "an_0123456789abcdef"), NoParams),
+    responses((status = 200, description = "The result document", body = Envelope<AnalysisDocument>),
+              (status = 304, description = "Not modified (`If-None-Match`)"),
+              (status = 400, response = BadRequest), (status = 404, response = NotFound),
+              (status = 405, response = MethodNotAllowed), (status = 500, response = InternalError),
+              (status = 503, response = Unavailable)))]
 async fn result(
     State(st): State<AppState>,
     headers: axum::http::HeaderMap,
     Path(id): Path<String>,
+    StrictQuery(_none): StrictQuery<NoParams>,
 ) -> Response {
     let Some(e) = engine(&st) else {
         return unavailable();
@@ -302,22 +458,7 @@ async fn result(
     }
     match e.get(&id).await {
         Ok(Some(ran)) => {
-            let mut doc = serde_json::from_slice::<Value>(&ran.bytes).ok();
-            let dv: Option<String> = doc
-                .as_ref()
-                .and_then(|d| d["provenance"]["data_version"].as_str().map(str::to_owned));
-            let bytes = match doc.as_mut() {
-                Some(d) => {
-                    lanka_analysis::result::relink(d, e.base_url());
-                    serde_json::to_vec(d).unwrap_or_else(|_| ran.bytes.to_vec())
-                }
-                None => ran.bytes.to_vec(),
-            };
-            let mut r = json_response(
-                StatusCode::OK,
-                envelope_raw(&bytes, dv.as_deref()),
-                IMMUTABLE,
-            );
+            let mut r = json_response(StatusCode::OK, result_body(&e, &ran), IMMUTABLE);
             if let Ok(h) = HeaderValue::from_str(&etag) {
                 r.headers_mut().insert(header::ETAG, h);
             }
@@ -331,7 +472,8 @@ async fn result(
 #[derive(Debug, Deserialize, utoipa::IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct OutputParams {
-    /// `json` (every output) | `csv` | `arrow` (frame outputs).
+    /// `json` (every output, enveloped) | `csv` | `arrow` (frame outputs only). Anything else is 406
+    /// `not_acceptable` listing what this output offers.
     #[param(default = "json", example = "csv")]
     pub format: Option<String>,
 }
@@ -378,6 +520,20 @@ fn frame_arrow(data: &Value) -> anyhow::Result<Vec<u8>> {
     Ok(buf)
 }
 
+/// An analysis output
+///
+/// One output of an analysis: a frame (`codes` + one column per field), a chart or features. JSON
+/// in the envelope for every output; frames also as CSV or an Arrow IPC stream. Immutable. 404
+/// `not_found` for an unknown analysis or output.
+#[utoipa::path(get, path = "/v2/analyses/{id}/outputs/{output}", tag = "analysis", operation_id = "analysis_output",
+    params(("id" = String, Path, description = "Analysis id.", example = "an_0123456789abcdef"),
+           ("output" = String, Path, description = "Output id (`outputs[].id` of the result).", example = "bivariate"),
+           OutputParams),
+    responses((status = 200, description = "The output",
+               content((Envelope<AnalysisDocument> = "application/json"), (String = "text/csv"), (Vec<u8> = "application/vnd.apache.arrow.stream"))),
+              (status = 400, response = BadRequest), (status = 404, response = NotFound),
+              (status = 405, response = MethodNotAllowed), (status = 406, response = NotAcceptable),
+              (status = 500, response = InternalError), (status = 503, response = Unavailable)))]
 async fn output(
     State(st): State<AppState>,
     Path((id, out)): Path<(String, String)>,
@@ -441,7 +597,21 @@ async fn output(
     }
 }
 
-async fn bundle(State(st): State<AppState>, Path(id): Path<String>) -> Response {
+/// An analysis bundle
+///
+/// A zip of everything about one analysis: `result.json`, every output (JSON, frames also CSV),
+/// `README.md`, `datapackage.json` and `prov.jsonld`. Immutable. 404 `not_found` for an unknown id.
+#[utoipa::path(get, path = "/v2/analyses/{id}/bundle", tag = "analysis", operation_id = "analysis_bundle",
+    params(("id" = String, Path, description = "Analysis id.", example = "an_0123456789abcdef"), NoParams),
+    responses((status = 200, description = "The zip", content_type = "application/zip", body = Vec<u8>),
+              (status = 400, response = BadRequest), (status = 404, response = NotFound),
+              (status = 405, response = MethodNotAllowed), (status = 500, response = InternalError),
+              (status = 503, response = Unavailable)))]
+async fn bundle(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    StrictQuery(_none): StrictQuery<NoParams>,
+) -> Response {
     let Some(e) = engine(&st) else {
         return unavailable();
     };

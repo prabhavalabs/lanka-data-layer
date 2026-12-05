@@ -92,6 +92,12 @@ pub struct Meta {
     /// Suggested follow-up calls; serialized as `links.related`.
     #[serde(skip)]
     pub next: Vec<Link>,
+    /// Additive, endpoint-specific members (e.g. `meta.facets` of
+    /// `/v2/gazettes`): summary information about a collection that is not
+    /// one of its items. Each operation documents its own.
+    #[serde(flatten)]
+    #[schema(ignore)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Meta {
