@@ -25,6 +25,8 @@ use crate::error::{CoreError, CoreResult};
 use crate::flags::Flags;
 use crate::geo_code::{GeoCode, Pcode};
 use crate::period::{Freq, Period};
+use crate::pin::Versions;
+use crate::rows::round_opt;
 
 /// Max geographies per series request.
 pub const MAX_SERIES_GEOS: usize = 25;
@@ -491,6 +493,13 @@ struct Resolved<'c> {
     ver: &'c CurrentVersion,
 }
 
+/// An indicator resolved under a pin: its dataset key and the seq read.
+struct Resolved2<'c> {
+    ind: &'c IndicatorInfo,
+    dataset_key: i32,
+    seq: i32,
+}
+
 fn resolve_indicator<'c>(cat: &'c Catalog, id: &str) -> CoreResult<Resolved<'c>> {
     let ind = cat
         .indicators
@@ -544,7 +553,59 @@ pub async fn series(
     indicator_id: &str,
     q: &SeriesQuery,
 ) -> CoreResult<Series> {
-    let r = resolve_indicator(cat, indicator_id)?;
+    series_at(pool, cat, indicator_id, q, &Versions::current(cat)).await
+}
+
+/// The indicator and the `(dataset key, seq, current?)` it is read at under `v`.
+fn resolve_at<'c>(
+    cat: &'c Catalog,
+    id: &str,
+    v: &Versions,
+) -> CoreResult<(&'c IndicatorInfo, i32, i32, bool)> {
+    if !v.is_pinned() {
+        let r = resolve_indicator(cat, id)?;
+        return Ok((r.ind, r.dataset_key, r.ver.seq, true));
+    }
+    let ind = cat
+        .indicators
+        .get(id)
+        .ok_or_else(|| CoreError::not_found(format!("no indicator \"{id}\"")))?;
+    let (seq, current) = v.seq_of(&ind.dataset_id).ok_or_else(|| {
+        CoreError::not_found(format!(
+            "indicator \"{id}\" has no data in release {}",
+            v.release.as_deref().unwrap_or_default()
+        ))
+    })?;
+    let dk = cat.datasets.get(&ind.dataset_id).map_or(0, |d| d.key);
+    Ok((ind, dk, seq, current))
+}
+
+const SERIES_SQL: &str =
+    "SELECT obs_id, geo_key, dims_key, freq, time_start, value, lo, hi, basis, status, flags
+         FROM data.observations
+         WHERE dataset_key = $1 AND indicator_key = $2 AND geo_key = ANY($3)
+           AND vto = 2147483647 AND vfrom <= $4
+           AND ($5::date IS NULL OR time_start >= $5)
+           AND ($6::date IS NULL OR time_start <= $6)
+           AND ($7::int4 IS NULL OR dims_key = $7)";
+const SERIES_PINNED_SQL: &str =
+    "SELECT obs_id, geo_key, dims_key, freq, time_start, value, lo, hi, basis, status, flags
+         FROM data.observations
+         WHERE dataset_key = $1 AND indicator_key = $2 AND geo_key = ANY($3)
+           AND vfrom <= $4 AND vto >= $4
+           AND ($5::date IS NULL OR time_start >= $5)
+           AND ($6::date IS NULL OR time_start <= $6)
+           AND ($7::int4 IS NULL OR dims_key = $7)";
+
+/// [`series`] at the dataset versions of `v` (a pinned release).
+pub async fn series_at(
+    pool: &PgPool,
+    cat: &Catalog,
+    indicator_id: &str,
+    q: &SeriesQuery,
+    v: &Versions,
+) -> CoreResult<Series> {
+    let (ind, dataset_key, seq, current) = resolve_at(cat, indicator_id, v)?;
     let profile = cat.profile()?;
     if q.geos.is_empty() {
         return Err(CoreError::bad_request(format!(
@@ -572,7 +633,7 @@ pub async fn series(
     let to = parse_bound(cat, q.to.as_ref())?;
     let Ok(dims_key) = dims_filter(cat, q.dims.as_deref())? else {
         return Ok(Series {
-            indicator: r.ind.clone(),
+            indicator: ind.clone(),
             series: Vec::new(),
         });
     };
@@ -583,19 +644,15 @@ pub async fn series(
         .map(|(k, c, n)| (*k, (c.as_str(), n.as_str())))
         .collect();
 
-    let mut rows: Vec<SeriesRow> = sqlx::query_as(
-        "SELECT obs_id, geo_key, dims_key, freq, time_start, value, lo, hi, basis, status, flags
-         FROM data.observations
-         WHERE dataset_key = $1 AND indicator_key = $2 AND geo_key = ANY($3)
-           AND vto = 2147483647 AND vfrom <= $4
-           AND ($5::date IS NULL OR time_start >= $5)
-           AND ($6::date IS NULL OR time_start <= $6)
-           AND ($7::int4 IS NULL OR dims_key = $7)",
-    )
-    .bind(r.dataset_key)
-    .bind(r.ind.key)
+    let mut rows: Vec<SeriesRow> = sqlx::query_as(if current {
+        SERIES_SQL
+    } else {
+        SERIES_PINNED_SQL
+    })
+    .bind(dataset_key)
+    .bind(ind.key)
     .bind(&keys)
-    .bind(r.ver.seq)
+    .bind(seq)
     .bind(from)
     .bind(to)
     .bind(dims_key)
@@ -614,9 +671,9 @@ pub async fn series(
     for row in rows {
         let point = SeriesPoint {
             period: render_period(cat, row.freq, row.time_start)?,
-            value: row.value,
-            lo: row.lo,
-            hi: row.hi,
+            value: round_opt(row.value),
+            lo: round_opt(row.lo),
+            hi: round_opt(row.hi),
             basis: basis_of(row.basis).as_str().to_owned(),
             status: status_of(row.status).as_str().to_owned(),
             flags: Flags::from_db_lossy(row.flags),
@@ -635,7 +692,7 @@ pub async fn series(
         }
     }
     Ok(Series {
-        indicator: r.ind.clone(),
+        indicator: ind.clone(),
         series,
     })
 }
@@ -686,7 +743,53 @@ pub async fn map(
     indicator_id: &str,
     q: &MapQuery,
 ) -> CoreResult<MapData> {
-    let shown = resolve_indicator(cat, indicator_id)?.ind;
+    map_at(pool, cat, indicator_id, q, &Versions::current(cat)).await
+}
+
+/// `(latest period, distinct dims, rows)` statements of [`map_at`]:
+/// current-release reads use the partial `vto = open` indexes.
+const MAP_SQL: [[&str; 3]; 2] = [
+    [
+        "SELECT time_start FROM data.observations
+         WHERE dataset_key = $1 AND indicator_key = $2 AND geo_level = $3
+           AND vto = 2147483647 AND vfrom <= $4
+         ORDER BY time_start DESC LIMIT 1",
+        "SELECT DISTINCT dims_key FROM data.observations
+         WHERE dataset_key = $1 AND indicator_key = $2 AND time_start = $3 AND freq = $4
+           AND geo_level = $5 AND vto = 2147483647 AND vfrom <= $6",
+        "SELECT u.code, o.value, o.lo, o.hi, o.basis, o.status
+         FROM data.observations o JOIN geo.units u ON u.key = o.geo_key
+         WHERE o.dataset_key = $1 AND o.indicator_key = $2 AND o.time_start = $3 AND o.freq = $4
+           AND o.geo_level = $5 AND o.dims_key = $6 AND o.vto = 2147483647 AND o.vfrom <= $7
+           AND ($8::int4 IS NULL OR u.anc_keys @> ARRAY[$8::int4])
+         ORDER BY u.code",
+    ],
+    [
+        "SELECT time_start FROM data.observations
+         WHERE dataset_key = $1 AND indicator_key = $2 AND geo_level = $3
+           AND vfrom <= $4 AND vto >= $4
+         ORDER BY time_start DESC LIMIT 1",
+        "SELECT DISTINCT dims_key FROM data.observations
+         WHERE dataset_key = $1 AND indicator_key = $2 AND time_start = $3 AND freq = $4
+           AND geo_level = $5 AND vfrom <= $6 AND vto >= $6",
+        "SELECT u.code, o.value, o.lo, o.hi, o.basis, o.status
+         FROM data.observations o JOIN geo.units u ON u.key = o.geo_key
+         WHERE o.dataset_key = $1 AND o.indicator_key = $2 AND o.time_start = $3 AND o.freq = $4
+           AND o.geo_level = $5 AND o.dims_key = $6 AND o.vfrom <= $7 AND o.vto >= $7
+           AND ($8::int4 IS NULL OR u.anc_keys @> ARRAY[$8::int4])
+         ORDER BY u.code",
+    ],
+];
+
+/// [`map`] at the dataset versions of `v` (a pinned release).
+pub async fn map_at(
+    pool: &PgPool,
+    cat: &Catalog,
+    indicator_id: &str,
+    q: &MapQuery,
+    v: &Versions,
+) -> CoreResult<MapData> {
+    let shown = resolve_at(cat, indicator_id, v)?.0;
     let profile = cat.profile()?;
     let max_level = i16::from(profile.admin.max_level());
     if !(0..=max_level).contains(&q.level) {
@@ -694,14 +797,14 @@ pub async fn map(
             "level must be 0..{max_level}"
         )));
     }
-    let src = crate::frame::source_at_level(pool, cat, shown, q.level, |d| {
-        cat.datasets
-            .get(d)
-            .and_then(|x| x.current.as_ref())
-            .map(|c| (c.seq, true))
-    })
-    .await?;
-    let r = resolve_indicator(cat, &src.id)?;
+    let src = crate::frame::source_at_level(pool, cat, shown, q.level, |d| v.seq_of(d)).await?;
+    let (src_ind, src_key, seq, current) = resolve_at(cat, &src.id, v)?;
+    let r = Resolved2 {
+        ind: src_ind,
+        dataset_key: src_key,
+        seq,
+    };
+    let sql = &MAP_SQL[usize::from(!current)];
     let freq = r.ind.frequency()?;
     let parent_key: Option<i32> = match q.parent.as_deref() {
         None => None,
@@ -725,37 +828,28 @@ pub async fn map(
                 .map_err(|e| CoreError::bad_request(e.to_string()))?
                 .start
         }
-        None => sqlx::query_scalar(
-            "SELECT time_start FROM data.observations
-             WHERE dataset_key = $1 AND indicator_key = $2 AND geo_level = $3
-               AND vto = 2147483647 AND vfrom <= $4
-             ORDER BY time_start DESC LIMIT 1",
-        )
-        .bind(r.dataset_key)
-        .bind(r.ind.key)
-        .bind(q.level)
-        .bind(r.ver.seq)
-        .fetch_optional(pool)
-        .await?
-        .ok_or_else(|| {
-            CoreError::not_found(format!("\"{}\" has no data at level {}", shown.id, q.level))
-        })?,
+        None => sqlx::query_scalar(sql[0])
+            .bind(r.dataset_key)
+            .bind(r.ind.key)
+            .bind(q.level)
+            .bind(r.seq)
+            .fetch_optional(pool)
+            .await?
+            .ok_or_else(|| {
+                CoreError::not_found(format!("\"{}\" has no data at level {}", shown.id, q.level))
+            })?,
     };
     let period = Period { freq, start }.render(&profile.calendars);
 
-    let dims_keys: Vec<i32> = sqlx::query_scalar(
-        "SELECT DISTINCT dims_key FROM data.observations
-         WHERE dataset_key = $1 AND indicator_key = $2 AND time_start = $3 AND freq = $4
-           AND geo_level = $5 AND vto = 2147483647 AND vfrom <= $6",
-    )
-    .bind(r.dataset_key)
-    .bind(r.ind.key)
-    .bind(start)
-    .bind(freq.as_db())
-    .bind(q.level)
-    .bind(r.ver.seq)
-    .fetch_all(pool)
-    .await?;
+    let dims_keys: Vec<i32> = sqlx::query_scalar(sql[1])
+        .bind(r.dataset_key)
+        .bind(r.ind.key)
+        .bind(start)
+        .bind(freq.as_db())
+        .bind(q.level)
+        .bind(r.seq)
+        .fetch_all(pool)
+        .await?;
     let mut available: Vec<(String, i32)> = dims_keys
         .into_iter()
         .map(|k| (dims_text(cat, k), k))
@@ -784,24 +878,17 @@ pub async fn map(
         None => available.first().cloned().unwrap_or_default(),
     };
 
-    let rows: Vec<MapRow> = sqlx::query_as(
-        "SELECT u.code, o.value, o.lo, o.hi, o.basis, o.status
-         FROM data.observations o JOIN geo.units u ON u.key = o.geo_key
-         WHERE o.dataset_key = $1 AND o.indicator_key = $2 AND o.time_start = $3 AND o.freq = $4
-           AND o.geo_level = $5 AND o.dims_key = $6 AND o.vto = 2147483647 AND o.vfrom <= $7
-           AND ($8::int4 IS NULL OR u.anc_keys @> ARRAY[$8::int4])
-         ORDER BY u.code",
-    )
-    .bind(r.dataset_key)
-    .bind(r.ind.key)
-    .bind(start)
-    .bind(freq.as_db())
-    .bind(q.level)
-    .bind(dims_key)
-    .bind(r.ver.seq)
-    .bind(parent_key)
-    .fetch_all(pool)
-    .await?;
+    let rows: Vec<MapRow> = sqlx::query_as(sql[2])
+        .bind(r.dataset_key)
+        .bind(r.ind.key)
+        .bind(start)
+        .bind(freq.as_db())
+        .bind(q.level)
+        .bind(dims_key)
+        .bind(r.seq)
+        .bind(parent_key)
+        .fetch_all(pool)
+        .await?;
 
     let n = rows.len();
     let mut m = MapData {
@@ -824,9 +911,9 @@ pub async fn map(
     };
     for (code, v, lo, hi, b, s) in rows {
         m.pcodes.push(code);
-        m.values.push(v);
-        m.lo.push(lo);
-        m.hi.push(hi);
+        m.values.push(round_opt(v));
+        m.lo.push(round_opt(lo));
+        m.hi.push(round_opt(hi));
         m.basis.push(basis_of(b).as_str().to_owned());
         m.status.push(status_of(s).as_str().to_owned());
     }
