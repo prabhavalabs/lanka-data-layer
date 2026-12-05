@@ -25,6 +25,31 @@
 //!       status: { header_markers: { "(1)": provisional } }
 //! ```
 //!
+//! A publication that issues a new file every week is found from its listing
+//! page instead of a fixed URL:
+//!
+//! ```yaml
+//! discover:
+//!   kind: listing_page
+//!   page: https://www.dengue.health.gov.lk/weekly-report/
+//!   links:
+//!     - key: weekly
+//!       pattern: 'Weekly-Dengue-Update-(\d{4})-Week-(\d{1,2})[^/]*\.pdf$'   # regex on the absolute URL
+//!       edition: "{1}-W{2:02}"                                              # numbered capture groups; {n:02} zero-pads
+//!       latest: 4                                                           # newest editions kept (default 1)
+//! extract:
+//!   tables:
+//!     - { id: t1, file: weekly, template: ndcu-dengue/weekly-update-table-1-district-cases }
+//! ```
+//!
+//! Each kept link is a file keyed `<key>-<edition>` (a reissue of the same
+//! edition under another name keeps the greatest URL). A table whose `file` is
+//! a link key is read from every such file; its cells carry the table id
+//! `<id>@<edition>`, and the edition selects the template edition and, with
+//! `period: { from_edition: true }`, the period. The newest file must read
+//! cleanly; an older one whose layout the template does not read is skipped
+//! with a warning. With `--from DIR` the files are `DIR/<key>-<edition>.pdf`.
+//!
 //! An output may name its own `dataset` (default `standardise.dataset`), so one
 //! publication feeds several datasets; each dataset is one output of the run.
 //! `geo.from_label.level` 2 uses the census district index, any other level the
@@ -78,7 +103,63 @@ pub struct Spec {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DiscoverSpec {
+    /// `listing_page` when the files are found from a page; absent = `static`.
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
     pub files: Vec<FileSpec>,
+    /// The listing page (`kind: listing_page`).
+    #[serde(default)]
+    pub page: Option<String>,
+    #[serde(default)]
+    pub links: Vec<ListingLink>,
+}
+
+/// One kind of file linked from a listing page.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListingLink {
+    pub key: String,
+    /// Regex on the absolute link URL; numbered capture groups feed `edition`.
+    pub pattern: String,
+    /// Edition label from the capture groups: `{1}`, `{2:02}` (zero-padded).
+    pub edition: String,
+    /// How many of the newest editions to keep.
+    #[serde(default = "one_usize")]
+    pub latest: usize,
+}
+
+const fn one_usize() -> usize {
+    1
+}
+
+/// `{1}-W{2:02}` with the capture groups of a match.
+fn render_edition(tpl: &str, group: &dyn Fn(usize) -> Option<String>) -> Result<String> {
+    let mut out = String::new();
+    let mut rest = tpl;
+    while let Some(i) = rest.find('{') {
+        out.push_str(&rest[..i]);
+        let j = rest[i..]
+            .find('}')
+            .with_context(|| format!("edition {tpl:?}: unclosed {{"))?;
+        let spec = &rest[i + 1..i + j];
+        let (n, pad) = match spec.split_once(':') {
+            Some((n, p)) => (n, p.trim_start_matches('0').parse::<usize>().ok()),
+            None => (spec, None),
+        };
+        let n: usize = n
+            .parse()
+            .with_context(|| format!("edition {tpl:?}: {{{spec}}} is not a group number"))?;
+        let g =
+            group(n).with_context(|| format!("edition {tpl:?}: the pattern has no group {n}"))?;
+        match pad {
+            Some(w) => out.push_str(&format!("{g:0>w$}")),
+            None => out.push_str(&g),
+        }
+        rest = &rest[i + j + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -268,6 +349,42 @@ pub struct PdfTable {
     sha256: [u8; 32],
 }
 
+/// The newest `latest` (edition, absolute URL) pairs of a listing page's
+/// links that match `link.pattern`. Several links for one edition (an issue
+/// reissued under a longer name, `-1`, `_edited`) keep the one in the latest
+/// upload folder, then the longest file name.
+fn listing_editions(html: &str, page: &str, link: &ListingLink) -> Result<Vec<(String, String)>> {
+    let rx =
+        regex::Regex::new(&link.pattern).with_context(|| format!("links[{}].pattern", link.key))?;
+    let base = reqwest::Url::parse(page).context("discover.page")?;
+    let doc = scraper::Html::parse_document(html);
+    let sel = scraper::Selector::parse("a[href]").map_err(|e| anyhow::anyhow!("selector: {e}"))?;
+    let rank = |u: &str| {
+        let (dir, name) = u.rsplit_once('/').unwrap_or(("", u));
+        (dir.to_owned(), name.len(), name.to_owned())
+    };
+    let mut found: BTreeMap<String, String> = BTreeMap::new();
+    for a in doc.select(&sel) {
+        let Some(url) = a
+            .value()
+            .attr("href")
+            .and_then(|h| base.join(h.trim()).ok())
+            .map(|u| u.to_string())
+        else {
+            continue;
+        };
+        let Some(c) = rx.captures(&url) else { continue };
+        let edition = render_edition(&link.edition, &|i| c.get(i).map(|m| m.as_str().to_owned()))?;
+        match found.get(&edition) {
+            Some(cur) if rank(cur) >= rank(&url) => {}
+            _ => {
+                found.insert(edition, url);
+            }
+        }
+    }
+    Ok(found.into_iter().rev().take(link.latest).collect())
+}
+
 /// Reader recorded on text-layer cells.
 pub const READER: &str = "pdftotext";
 
@@ -301,10 +418,33 @@ impl PdfTable {
             h.update(sha);
             templates.insert(id.to_owned(), t);
         }
+        match spec.discover.kind.as_deref() {
+            None | Some("static") => ensure!(
+                !spec.discover.files.is_empty() && spec.discover.links.is_empty(),
+                "pdf_table: static discovery needs discover.files (and no links)"
+            ),
+            Some("listing_page") => {
+                ensure!(
+                    spec.discover.page.is_some() && !spec.discover.links.is_empty(),
+                    "pdf_table: listing_page discovery needs discover.page and discover.links"
+                );
+                for l in &spec.discover.links {
+                    let rx = regex::Regex::new(&l.pattern)
+                        .with_context(|| format!("links[{}].pattern", l.key))?;
+                    ensure!(l.latest >= 1, "links[{}].latest must be at least 1", l.key);
+                    // The edition template must only name groups the pattern has.
+                    let n = rx.captures_len();
+                    render_edition(&l.edition, &|i| (i >= 1 && i < n).then(|| "0".to_owned()))
+                        .with_context(|| format!("links[{}].edition", l.key))?;
+                }
+            }
+            Some(k) => bail!("pdf_table: unknown discover.kind {k:?}"),
+        }
         for t in &spec.extract.tables {
             ensure!(
-                spec.discover.files.iter().any(|f| f.key == t.file),
-                "table {}: no file {:?} in discover.files",
+                spec.discover.files.iter().any(|f| f.key == t.file)
+                    || spec.discover.links.iter().any(|l| l.key == t.file),
+                "table {}: no file or link {:?} in discover",
                 t.id,
                 t.file
             );
@@ -350,11 +490,97 @@ impl PdfTable {
         &self.spec
     }
 
-    /// The template of a table id.
+    /// The template of a table id (`id` or `id@edition` for a listing).
     #[must_use]
     pub fn template_of(&self, table_id: &str) -> Option<(&TableSpec, &Template)> {
-        let t = self.spec.extract.tables.iter().find(|t| t.id == table_id)?;
+        let id = table_id.split_once('@').map_or(table_id, |(i, _)| i);
+        let t = self.spec.extract.tables.iter().find(|t| t.id == id)?;
         Some((t, self.templates.get(&t.template)?))
+    }
+
+    /// `discover` for `kind: listing_page`: the newest `latest` editions of
+    /// each link kind found on the page (or, with `--from DIR`, in the dir).
+    async fn discover_listing(&self, ctx: &DiscoverCtx<'_>) -> Result<Discovery> {
+        let d = &self.spec.discover;
+        let page = d.page.as_deref().context("discover.page")?;
+        let html = if ctx.opts.from_dir.is_none() {
+            ctx.http
+                .get(page)
+                .send()
+                .await
+                .and_then(reqwest::Response::error_for_status)
+                .with_context(|| format!("GET {page}"))?
+                .text()
+                .await
+                .with_context(|| format!("reading {page}"))?
+        } else {
+            String::new()
+        };
+        let mut candidates = Vec::new();
+        for l in &d.links {
+            let found: Vec<(String, String)> = if let Some(dir) = &ctx.opts.from_dir {
+                // Fixtures: `DIR/<key>-<edition>.pdf`, newest edition first.
+                let prefix = format!("{}-", l.key);
+                let mut v: Vec<(String, String)> = Vec::new();
+                for e in
+                    std::fs::read_dir(dir).with_context(|| format!("--from {}", dir.display()))?
+                {
+                    let name = e?.file_name().to_string_lossy().into_owned();
+                    if let Some(ed) = name
+                        .strip_prefix(&prefix)
+                        .and_then(|n| n.strip_suffix(".pdf"))
+                    {
+                        v.push((ed.to_owned(), format!("{page}#{name}")));
+                    }
+                }
+                v.sort_by(|a, b| b.0.cmp(&a.0));
+                v.truncate(l.latest);
+                v
+            } else {
+                listing_editions(&html, page, l)?
+            };
+            ensure!(
+                !found.is_empty(),
+                "listing page {page}: no link matches {:?}",
+                l.pattern
+            );
+            for (edition, url) in found {
+                let key = format!("{}-{edition}", l.key);
+                let local_path = ctx
+                    .opts
+                    .from_dir
+                    .as_ref()
+                    .map(|dir| dir.join(format!("{key}.pdf")));
+                candidates.push(Candidate {
+                    key,
+                    url,
+                    local_path,
+                    media_type: Some("application/pdf".to_owned()),
+                    edition: Some(edition),
+                    ..Candidate::default()
+                });
+            }
+        }
+        let mut h = Sha256::new();
+        for c in &candidates {
+            h.update(c.url.as_bytes());
+            h.update([0]);
+        }
+        Ok(Discovery {
+            candidates,
+            fingerprint: ctx.opts.from_dir.is_none().then(|| h.finalize().into()),
+        })
+    }
+
+    /// The file edition of a table id: the `@edition` of a listing table,
+    /// else the edition of its static file.
+    #[must_use]
+    pub fn table_edition(&self, table_id: &str) -> Option<String> {
+        if let Some((_, e)) = table_id.split_once('@') {
+            return Some(e.to_owned());
+        }
+        let (t, _) = self.template_of(table_id)?;
+        self.file(&t.file).and_then(|f| f.edition.clone())
     }
 
     fn file(&self, key: &str) -> Option<&FileSpec> {
@@ -684,6 +910,9 @@ impl Connector for PdfTable {
     }
 
     async fn discover(&self, ctx: &DiscoverCtx<'_>) -> Result<Discovery> {
+        if self.spec.discover.kind.as_deref() == Some("listing_page") {
+            return self.discover_listing(ctx).await;
+        }
         let mut candidates = Vec::new();
         for f in &self.spec.discover.files {
             let local_path = ctx
@@ -713,12 +942,58 @@ impl Connector for PdfTable {
     async fn extract(&self, ctx: &ExtractCtx<'_>, fetched: &[Fetched]) -> Result<Vec<ExtractOut>> {
         let mut cells = Vec::new();
         for t in &self.spec.extract.tables {
+            let tpl = &self.templates[&t.template];
+            if self.spec.discover.links.iter().any(|l| l.key == t.file) {
+                // A listing: the table is read from every file of the link,
+                // newest edition first; only the newest must read.
+                let prefix = format!("{}-", t.file);
+                let mut files: Vec<(usize, &Fetched, &str)> = fetched
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(ai, f)| Some((ai, f, f.key.strip_prefix(&prefix)?)))
+                    .collect();
+                ensure!(
+                    !files.is_empty(),
+                    "table {}: no file of link {} was fetched",
+                    t.id,
+                    t.file
+                );
+                files.sort_by(|a, b| b.2.cmp(a.2));
+                for (n, (ai, f, edition)) in files.into_iter().enumerate() {
+                    let id = format!("{}@{edition}", t.id);
+                    let pdf = f.read()?;
+                    let read = read_table(
+                        ctx.sandbox,
+                        &pdf,
+                        tpl,
+                        Some(edition),
+                        &id,
+                        u32::try_from(ai)?,
+                    )
+                    .await
+                    .with_context(|| format!("table {id} ({})", t.template))
+                    .and_then(|(tc, results)| match failed_summary(&results) {
+                        Some(s) => bail!("table {id} ({}): template check failed: {s}", t.template),
+                        None => Ok(tc),
+                    });
+                    match read {
+                        Ok(tc) => cells.extend(tc),
+                        Err(e) if n > 0 => {
+                            tracing::warn!(
+                                edition,
+                                "skipping an older file the template does not read: {e:#}"
+                            );
+                        }
+                        Err(e) => return Err(e),
+                    }
+                }
+                continue;
+            }
             let (ai, f) = fetched
                 .iter()
                 .enumerate()
                 .find(|(_, f)| f.key == t.file)
                 .with_context(|| format!("table {}: file {} was not fetched", t.id, t.file))?;
-            let tpl = &self.templates[&t.template];
             let edition = self.file(&t.file).and_then(|f| f.edition.as_deref());
             let pdf = f.read()?;
             let (tc, results) =
@@ -791,14 +1066,26 @@ impl Connector for PdfTable {
         let mut by_ds: Vec<(String, Vec<String>, Vec<ObsRow>)> = Vec::new();
         for (ei, x) in extracts.iter().enumerate() {
             let cells = x.data.cells();
-            for o in &s.outputs {
-                if !cells.iter().any(|c| c.table_id == o.table) {
-                    continue;
-                }
+            for (o, inst) in s.outputs.iter().flat_map(|o| {
+                // The table, or one instance per edition of a listing (`id@edition`).
+                let mut ids: Vec<&str> = cells
+                    .iter()
+                    .map(|c| c.table_id.as_str())
+                    .filter(|id| {
+                        *id == o.table
+                            || id
+                                .strip_prefix(o.table.as_str())
+                                .is_some_and(|r| r.starts_with('@'))
+                    })
+                    .collect();
+                ids.sort_unstable();
+                ids.dedup();
+                ids.into_iter().map(move |id| (o, id))
+            }) {
                 let (tspec, tpl) = self
-                    .template_of(&o.table)
+                    .template_of(inst)
                     .with_context(|| format!("unknown table {}", o.table))?;
-                let edition = self.file(&tspec.file).and_then(|f| f.edition.clone());
+                let edition = self.table_edition(inst);
                 let ds_id = ds_of(o);
                 let di = if let Some(i) = by_ds.iter().position(|d| d.0 == ds_id) {
                     i
@@ -812,7 +1099,7 @@ impl Connector for PdfTable {
                     by_ds[di].1.push(e.clone());
                 }
                 let (_, ed) = tpl.edition(edition.as_deref())?;
-                let t = cell_table(cells, &o.table)?;
+                let t = cell_table(cells, inst)?;
                 let month_periods = if o.period.from_label == Some(PeriodParse::RollingMonth) {
                     let e = edition.as_deref().with_context(|| {
                         format!(
@@ -1008,6 +1295,75 @@ impl Connector for PdfTable {
 
 #[cfg(test)]
 mod tests {
+    fn weekly_link(latest: usize) -> ListingLink {
+        ListingLink {
+            key: "weekly".to_owned(),
+            pattern: r"Weekly-Dengue-Update-(\d{4})-Week-(\d{1,2})[^/]*\.pdf$".to_owned(),
+            edition: "{1}-W{2:02}".to_owned(),
+            latest,
+        }
+    }
+
+    #[test]
+    fn edition_templates_pad_and_reject_missing_groups() {
+        let rx = regex::Regex::new(r"(\d{4})-Week-(\d+)").expect("ok");
+        let c = rx.captures("2026-Week-7").expect("ok");
+        let g = |i: usize| c.get(i).map(|m| m.as_str().to_owned());
+        assert_eq!(render_edition("{1}-W{2:02}", &g).expect("ok"), "2026-W07");
+        assert_eq!(render_edition("{1}/{2}", &g).expect("ok"), "2026/7");
+        assert!(render_edition("{3}", &g).is_err());
+        assert!(render_edition("{1", &g).is_err());
+    }
+
+    /// The NDCU weekly-report page (trimmed): the newest issue is found
+    /// whatever order the page lists them, reissues (`-1`, `_edited-AD-1`)
+    /// count once, and the cover images (`...-pdf.jpg`) are not issues.
+    #[test]
+    fn the_weekly_report_listing_yields_the_newest_editions() {
+        let html = include_str!("../../tests/fixtures/ndcu-dengue-listing/weekly-report.html");
+        let page = "https://www.dengue.health.gov.lk/weekly-report/";
+        let got = listing_editions(html, page, &weekly_link(3)).expect("ok");
+        let editions: Vec<&str> = got.iter().map(|(e, _)| e.as_str()).collect();
+        assert_eq!(editions, ["2026-W48", "2026-W47", "2026-W46"]);
+        assert_eq!(
+            got[0].1,
+            "https://www.dengue.health.gov.lk/wp-content/uploads/2026/12/Weekly-Dengue-Update-2026-Week-48.pdf"
+        );
+        assert!(
+            got[1]
+                .1
+                .ends_with("/2026/11/Weekly-Dengue-Update-2026-Week-47-1.pdf")
+        );
+        let all = listing_editions(html, page, &weekly_link(50)).expect("ok");
+        assert_eq!(all.len(), 10);
+        assert!(
+            all.iter()
+                .any(|(e, u)| e == "2026-W44" && u.ends_with("Week-44_edited-AD-1.pdf"))
+        );
+        assert!(all.iter().all(|(_, u)| u.ends_with(".pdf")));
+        // a page without issues is an error upstream (discover ensures non-empty)
+        assert!(
+            listing_editions("<a href='/x.pdf'>x</a>", page, &weekly_link(1))
+                .expect("ok")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_reissue_in_a_later_folder_or_with_a_longer_name_wins() {
+        let html = r#"<a href="/wp-content/uploads/2026/08/Weekly-Dengue-Update-2026-Week-31.pdf"></a>
+            <a href="/wp-content/uploads/2026/08/Weekly-Dengue-Update-2026-Week-31-1.pdf"></a>
+            <a href="/wp-content/uploads/2026/07/Weekly-Dengue-Update-2026-Week-31-9-extra.pdf"></a>"#;
+        let got = listing_editions(html, "https://example.org/list/", &weekly_link(1)).expect("ok");
+        assert_eq!(
+            got,
+            [(
+                "2026-W31".to_owned(),
+                "https://example.org/wp-content/uploads/2026/08/Weekly-Dengue-Update-2026-Week-31-1.pdf"
+                    .to_owned()
+            )]
+        );
+    }
     use super::*;
 
     #[test]

@@ -111,9 +111,29 @@
         "properties": {
           "discover": {
             "type": "object",
-            "required": ["files"],
             "additionalProperties": false,
+            "oneOf": [
+              { "required": ["files"], "not": { "required": ["links"] } },
+              { "required": ["kind", "page", "links"], "properties": { "kind": { "const": "listing_page" } } }
+            ],
             "properties": {
+              "kind": { "enum": ["static", "listing_page"] },
+              "page": { "type": "string", "pattern": "^https?://" },
+              "links": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "required": ["key", "pattern", "edition"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "key": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$" },
+                    "pattern": { "type": "string", "minLength": 1 },
+                    "edition": { "type": "string", "minLength": 1 },
+                    "latest": { "type": "integer", "minimum": 1 }
+                  }
+                }
+              },
               "files": {
                 "type": "array",
                 "minItems": 1,

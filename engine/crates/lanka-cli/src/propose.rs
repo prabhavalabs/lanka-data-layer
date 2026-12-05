@@ -525,6 +525,7 @@ pub async fn template_propose(g: &Global, a: TemplateProposeArgs) -> Result<()> 
                     then_text: None,
                 },
                 span_pages: 1,
+                right_of_anchor: false,
             },
             label: template::LabelSpec::default(),
             columns,
@@ -532,6 +533,7 @@ pub async fn template_propose(g: &Global, a: TemplateProposeArgs) -> Result<()> 
             number: template::NumberSpec::default(),
             superscript_ratio: 0.75,
             right_bound: None,
+            under_lines: 8.0,
             checks: vec![template::Check::RowCount {
                 row_count: template::MinMax {
                     min: Some(1),

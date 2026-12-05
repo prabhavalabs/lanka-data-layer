@@ -37,7 +37,8 @@
                   "then_text": { "type": "string", "minLength": 1 }
                 }
               },
-              "span_pages": { "type": "integer", "minimum": 1, "maximum": 20 }
+              "span_pages": { "type": "integer", "minimum": 1, "maximum": 20 },
+              "right_of_anchor": { "type": "boolean" }
             }
           },
           "label": {
@@ -83,6 +84,7 @@
               "thousands": { "type": "string", "maxLength": 1 },
               "decimal": { "type": "string", "minLength": 1, "maxLength": 1 },
               "missing": { "type": "array", "items": { "type": "string" } },
+              "zero": { "type": "array", "items": { "type": "string", "minLength": 1 } },
               "strip": { "type": "array", "items": { "type": "string", "minLength": 1 } },
               "align": { "enum": ["right", "center"] },
               "squeeze_spaces": { "type": "boolean" }
@@ -90,6 +92,7 @@
           },
           "superscript_ratio": { "type": "number", "minimum": 0, "maximum": 1 },
           "right_bound": { "type": "number", "minimum": 0 },
+          "under_lines": { "type": "number", "exclusiveMinimum": 0, "maximum": 50 },
           "checks": {
             "type": "array",
             "items": {

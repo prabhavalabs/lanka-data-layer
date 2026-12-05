@@ -491,3 +491,169 @@ async fn sltda_unseen_country_name_fails_the_run() {
     let err = test("sltda", &reg, &p).await.expect_err("unmapped");
     assert!(format!("{err:#}").contains("is not in the map"), "{err:#}");
 }
+
+/// NDCU Weekly Dengue Update table 1 (`pdf_table`, files found from a
+/// listing): page 1 of issues 44 (a differently laid out issue whose
+/// footnotes share lines with the running text) and 48, read through the
+/// template; the week of each issue is its edition.
+#[tokio::test]
+async fn ndcu_dengue_weekly_pdf_listing_editions() {
+    if std::process::Command::new("pdftotext")
+        .arg("-v")
+        .output()
+        .is_err()
+    {
+        eprintln!("SKIPPED ndcu_dengue_weekly_pdf_listing_editions: pdftotext not installed");
+        return;
+    }
+    let (reg, p) = registry();
+    let r = test("ndcu-dengue", &reg, &p).await.expect("runs");
+    assert_eq!(r.driver, "pdf_table");
+    let o = r
+        .outputs
+        .iter()
+        .find(|o| o.dataset == "dengue-weekly-cases")
+        .expect("dataset");
+    // 26 reporting units (25 districts, Ampara as two RDHS) × 2 issues; the
+    // national total row is not a district.
+    assert_eq!(o.rows, 52);
+    let cases = |geo: &str, dims: &str, week: &str| {
+        find(
+            &o.first,
+            &[
+                ("indicator", "heal.dengue_cases"),
+                ("geo", geo),
+                ("dims", dims),
+                ("period", week),
+            ],
+        )
+    };
+    let colombo = cases("LK11", "", "2026-W48");
+    assert_eq!(colombo["value"], 604.0);
+    assert_eq!(colombo["verbatim"], "604");
+    assert_eq!(colombo["locator"]["edition"], "2026-W48");
+    assert_eq!(cases("LK23", "", "2026-W48")["value"], 44.0);
+    assert_eq!(cases("LK82", "", "2026-W48")["value"], 26.0);
+    // each issue gives its own week: the previous week printed in issue 48
+    // (week 47) is not loaded; issue 44 gives week 44
+    assert_eq!(cases("LK11", "", "2026-W44")["value"], 262.0);
+    assert!(
+        !o.first
+            .iter()
+            .any(|r| r["geo"] == "LK11" && r["period"] == "2026-W47")
+    );
+    // Ampara district: two RDHS rows, told apart by the rdhs dimension
+    assert_eq!(cases("LK52", "rdhs=ampara", "2026-W48")["value"], 26.0);
+    let kalmunai = cases("LK52", "rdhs=kalmunai", "2026-W48");
+    assert_eq!(kalmunai["value"], 146.0);
+    assert_eq!(kalmunai["locator"]["row"], "Kalmunai*");
+    assert_eq!(kalmunai["locator"]["geo_match"]["method"], "name_alias");
+    assert!(!r.failed(), "no error-severity expectation fails");
+}
+
+/// The 339 DS divisions of COD-AB (p-code, name, district), as the name
+/// matching of the DMC landslide warnings needs them.
+fn lookup_with_ds_divisions() -> Lookup {
+    let mut l = lookup();
+    for line in include_str!("fixtures/dmc-ds-units.csv").lines() {
+        let mut f = line.splitn(3, ',');
+        let (Some(code), Some(name), Some(parent)) = (f.next(), f.next(), f.next()) else {
+            continue;
+        };
+        l.units.push(UnitRef {
+            code: code.into(),
+            level: 3,
+            name_en: name.into(),
+            parent: Some(parent.into()),
+        });
+    }
+    l
+}
+
+/// DMC landslide early warnings (code connector `dmc`): four real messages,
+/// two of them on 2026-11-27 (16:00 and 21:00; the day's value is the last
+/// message's), one with Level 3 areas and lists split over a page break.
+#[tokio::test]
+async fn dmc_landslide_warnings_levels_from_columns() {
+    if std::process::Command::new("pdftotext")
+        .arg("-v")
+        .output()
+        .is_err()
+    {
+        eprintln!("SKIPPED dmc_landslide_warnings_levels_from_columns: pdftotext not installed");
+        return;
+    }
+    let (reg, p) = registry();
+    let dir = root().join("engine/crates/lanka-ingest/tests/fixtures/dmc");
+    let work = std::env::temp_dir().join(format!("lanka-golden-dmc-{}", std::process::id()));
+    let r = run(
+        &reg,
+        &p,
+        "dmc",
+        Some(&dir),
+        &work,
+        &lookup_with_ds_divisions(),
+        usize::MAX,
+    )
+    .await
+    .expect("runs");
+    let o = r
+        .outputs
+        .iter()
+        .find(|o| o.dataset == "dmc-landslide-warnings")
+        .expect("dataset");
+    let on = |day: &str| -> Vec<Value> {
+        o.first
+            .iter()
+            .filter(|r| r["period"].as_str() == Some(day))
+            .cloned()
+            .collect()
+    };
+    let level = |day: &str, ds: &str| -> f64 {
+        on(day)
+            .into_iter()
+            .find(|r| r["locator"]["ds"].as_str() == Some(ds))
+            .unwrap_or_else(|| panic!("{day}: no {ds}"))["value"]
+            .as_f64()
+            .expect("level")
+    };
+    // 2026-11-28 16:00, 5th update: 18 DS divisions, all Level 1
+    let d28 = on("2026-11-28");
+    assert_eq!(d28.len(), 18);
+    assert!(d28.iter().all(|r| r["value"] == 1.0));
+    let udadumbara = find(&d28, &[("verbatim", "Udadumbara")]);
+    assert_eq!(udadumbara["geo"], "LK2118");
+    assert_eq!(udadumbara["locator"]["marker"], "↓");
+    assert_eq!(
+        udadumbara["locator"]["message_id"],
+        "LEWM-28-11-2026-1600-05"
+    );
+    assert_eq!(udadumbara["locator"]["issued_at"], "2026-11-28T16:00");
+    assert_eq!(udadumbara["locator"]["valid_from"], "2026-11-28T16:00");
+    assert_eq!(udadumbara["locator"]["valid_until"], "2026-11-29T16:00");
+    assert_eq!(udadumbara["locator"]["geo_match"]["method"], "name_alias");
+    assert!(
+        udadumbara["locator"]["url"]
+            .as_str()
+            .is_some_and(|u| u.ends_with("lewm-2026-11-28-1600.pdf"))
+    );
+    // 2026-11-27: the 21:00 message replaces the 16:00 one for the day; in it
+    // Udadumbara moved up to Level 2 (the second column)
+    assert_eq!(level("2026-11-27", "Udadumbara"), 2.0);
+    assert_eq!(level("2026-11-27", "Walapane"), 2.0);
+    assert_eq!(level("2026-11-27", "Rattota"), 1.0);
+    assert!(
+        on("2026-11-27")
+            .iter()
+            .all(|r| r["locator"]["message_id"] == "LEWM-27-11-2026-2100-04")
+    );
+    // 2026-10-27: all three levels; lists that sit mid-row, and names printed
+    // with their own spelling matched through the crosswalk
+    assert_eq!(level("2026-10-27", "Dodangoda"), 3.0);
+    assert_eq!(level("2026-10-27", "Bulathsinhala"), 3.0);
+    assert_eq!(level("2026-10-27", "Horana"), 1.0);
+    assert_eq!(level("2026-10-27", "Attanagalla"), 2.0);
+    assert_eq!(level("2026-10-27", "Kuruwita"), 3.0);
+    assert_eq!(level("2026-10-27", "Pelmadulla"), 3.0);
+    assert!(!r.failed());
+}

@@ -6,3 +6,4 @@
 
 pub mod cod_ab;
 pub mod dcs_census;
+pub mod dmc_landslide;

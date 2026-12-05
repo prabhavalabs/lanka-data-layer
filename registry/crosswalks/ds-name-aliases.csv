@@ -4,6 +4,7 @@ level,alias_norm,target_norm,note
 2,killinochchi,kilinochchi,DCS paddy statistics district spelling
 2,kilinochchiya,kilinochchi,DCS paddy statistics district spelling
 2,mullattivu,mullaitivu,WFP VAM district spelling
+2,kalmunai,ampara,NDCU Kalmunai RDHS is part of Ampara district (told apart by the rdhs dimension)
 3,mathugama,matugama,census DS spelling (matched within district)
 3,walallavita,walallawita,census DS spelling (matched within district)
 3,thumpane,tumpane,census DS spelling (matched within district)
@@ -73,3 +74,14 @@ level,alias_norm,target_norm,note
 2,mulativu,mullaitivu,DCS Pocket Book district spelling
 1,sabaragamuva,sabaragamuwa,treasury debt bulletin province spelling
 2,rathnapura,ratnapura,DCS census 2024 housing tables district spelling
+3,kotmaleeast,kothmaleeast,DMC landslide warnings spelling (matched within district)
+3,kotmalewest,kothmalewest,DMC landslide warnings spelling (matched within district)
+3,kuruwita,kuruvita,DMC landslide warnings spelling (matched within district)
+3,openayake,opanayake,DMC landslide warnings spelling (matched within district)
+3,kahawaththa,kahawattha,DMC landslide warnings spelling (matched within district)
+3,haputhale,haputale,DMC landslide warnings spelling (matched within district)
+3,haldumulla,haldummulla,DMC landslide warnings spelling (matched within district)
+3,thalawalele,thalawakele,DMC landslide warnings spelling (matched within district)
+3,meegahakiwula,meegahakiula,DMC landslide warnings spelling (matched within district)
+3,nidandahinna,nildandahinna,DMC landslide warnings spelling (matched within district)
+3,kandyfourgravets,gangawatakorale,DMC landslide warnings name the Gangawata Korale DS as "Kandy Four Gravets or Gangawata Korale"

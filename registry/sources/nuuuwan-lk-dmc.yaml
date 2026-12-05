@@ -21,7 +21,6 @@ themes:
 - ENVI
 datasets:
 - dmc-situation-report-impacts
-- dmc-landslide-warnings
 priority: P1
 effort: M
 status: planned

@@ -1,8 +1,8 @@
 id: dmc-landslide-warnings
 title: Landslide early warnings by DS division
-description: NBRO/DMC landslide warning level (watch/alert/evacuate) per DS division, daily.
+description: NBRO landslide early warning level (1 watch, 2 alert, 3 evacuate) per DS division and day, from the messages
+  the Disaster Management Centre publishes while a warning is in force.
 source_ids:
-- nuuuwan-lk-dmc
 - dmc
 indicators:
 - id: dis.landslide_warning_level
@@ -15,14 +15,21 @@ indicators:
   - adm3
   period_type: day
 time_coverage:
-  from: 2023-01
-  to: 2026-11
-method: Repo parsed warnings (already keyed to DS ids) -> p-codes.
+  from: 2026-10-11
+  to: 2026-11-28
+method: The DMC landslide warning messages (PDF) read cell by cell from the word boxes, the level taken from the column of
+  each list of DS divisions; DS names matched to p-codes inside their district through the registry name crosswalk. One value
+  per DS division and day, from the last message issued that day; the message id, issue time, validity period (24 hours)
+  and PDF address are on each observation.
 limits:
-- Warnings, not observed landslides.
+- Warnings, not observed landslides. The level is a rainfall-threshold warning for the DS division "and surrounding areas".
+- Only DS divisions under warning appear; no row means no warning that day (or no message), not "level 0".
+- Messages are issued only while rain is forecast, so there are long periods with none (the last was 2026-11-28).
+- A division dropped by a later message the same day is not shown for that day.
+- Two names the messages abbreviate ("Kotmale") cannot be matched to East or West and are skipped with a warning.
 enrichment:
   joins:
-  - DCS DS ids -> p-codes via nuuuwan-lk-admin-regions
+  - name->p-code crosswalk at DS division (ADM3) level, matched within the district (ds-name-aliases.csv)
   aggregations:
   - days at alert per DS per year
   - population under warning (worldpop)

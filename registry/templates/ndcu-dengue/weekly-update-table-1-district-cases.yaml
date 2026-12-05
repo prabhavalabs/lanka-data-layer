@@ -1,0 +1,32 @@
+# National Dengue Control Unit, "Weekly Dengue Update", Table 1: suspected dengue cases reported in the week and
+# the week before, 2025 and 2026, by district / RDHS (26 units: Ampara district is reported as two Regional
+# Directorates, Ampara and Kalmunai), with the totals up to the week. The page is two columns of running text and
+# charts; the table is on the right. The week numbers are the printed header ("Week 47" / "Week 48") and move
+# every issue, so the columns are found by position under the year labels: nth counts the "Week" headers left to
+# right (2025 prior week, 2025 this week, 2026 prior week, 2026 this week).
+id: ndcu-dengue/weekly-update-table-1-district-cases
+title: Dengue cases by district / RDHS (NDCU weekly update, table 1)
+editions:
+  - match: { edition: "2025..2030" }
+    locate:
+      page: { find_text: "Table 1: Reported dengue cases" }
+      span_pages: 1
+      right_of_anchor: true
+    label: { key: district, header: "RDHS", slack: 4 }
+    columns:
+      - { key: w25_prev, header: "Week", under: "2025", nth: 1 }
+      - { key: w25_cur,  header: "Week", under: "2025", nth: 2 }
+      - { key: w26_prev, header: "Week", under: "2026", nth: 1 }
+      - { key: w26_cur,  header: "Week", under: "2026", nth: 2 }
+    # The page median word height moves with the running text (the small header words fall below 0.75 of it).
+    superscript_ratio: 0
+    # "2026" also ends the table title, above the "Up to Week" header: only the group label just above counts.
+    under_lines: 2.5
+    rows: { stop_at: ["Source:"] }
+    # The two "Up to Week" total columns to the right are not read.
+    right_bound: 6
+    number: { thousands: ",", zero: ["Nil", "Ni"], strip: ["*"] }
+    checks:
+      - { row_count: { min: 27, max: 27 } }
+      - { rows_present: ["Colombo", "Kalmunai", "Kegalle", "Total"] }
+      - { sum_rows: all_but_last, equals_row: "Total", tol: 12 }
