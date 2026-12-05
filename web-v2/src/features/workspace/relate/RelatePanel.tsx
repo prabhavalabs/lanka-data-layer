@@ -25,6 +25,7 @@ import { Field, Picker, Section, Seg } from '../inspector/controls'
 import { levelPlural, levelPluralLc } from '../inspector/levels'
 import { actions, useDoc } from '../store'
 import { Scatter } from './Scatter'
+import { dimsParam } from '@/api/real/series'
 
 /** Variables a request can name: the engine's at the support level, or the sample's (Western Province, below districts). */
 const varsFor = (real: boolean, level: number) => INDICATOR_META.filter((m) => (real ? m.real && m.levels.includes(level) : !m.real && m.levels.includes(4)))
@@ -435,7 +436,7 @@ function previewQuery(req: RelateRequest, sources: Record<string, Source>) {
     queryKey: ['analysis', 'preview', engine ? JSON.stringify(engine) : null],
     queryFn: async () => {
       const level = engine!.support.level
-      const frame = (v: NonNullable<typeof engine>['variables']['y']) => getJson<{ codes: string[]; columns: { values: (number | null)[] }[] }>('/v2/frame', { indicators: v.indicator, level, dims: v.dims ? Object.entries(v.dims).map(([k, d]) => `${k}=${d}`).join(';') : undefined })
+      const frame = (v: NonNullable<typeof engine>['variables']['y']) => getJson<{ codes: string[]; columns: { values: (number | null)[] }[] }>('/v2/frame', { indicators: v.indicator, level, dims: dimsParam(v.dims) })
       const [k, fx, fy] = await Promise.all([loadKernel(), frame(engine!.variables.x!), frame(engine!.variables.y)])
       if (!k) return null
       const at = new Map(fy.codes.map((c, i) => [c, fy.columns[0]?.values[i]]))

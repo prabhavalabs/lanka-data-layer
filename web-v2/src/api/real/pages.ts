@@ -4,6 +4,7 @@
 // pages never see a half-built object. Anything the API cannot serve yet is filled from the mocks and named in the
 // result's `sample` list, which the pages render as a "sample data" mark.
 import * as db from '@/mocks/db'
+import { currentLang } from '@/i18n'
 import { SITE } from '@/lib/site'
 import type { Area, AreaProfile, ChildRow, Dataset, DatasetDetail, Headline, LicenceStatus, Meta, Provenance, PyramidRow, RankItem, SampleKeys, SearchHit, Stats, ThemeId, ThemeInfo } from '../types'
 import { asItems, getAll, getBytes, getEnvelope, getJson, type Meta as ApiMeta } from '../http'
@@ -302,8 +303,8 @@ async function ranksFor(a: RawArea, names: (code: string) => string): Promise<Ra
     orNull(frame('derived.per_km2', L)),
     orNull(frame('census24.pop_age_sex', L)),
     orNull(frame('lc.class_share', L)),
-    orNull(frame('clim.wc_bio', L, { dims: 'bio_var=BIO12' })),
-    orNull(frame('haz.flood_area_share', L, { dims: 'return_period=rp100' })),
+    orNull(frame('clim.wc_bio', L, { dims: 'bio_var:BIO12' })),
+    orNull(frame('haz.flood_area_share', L, { dims: 'return_period:rp100' })),
   ])
   const area = vec(fArea, () => true)
   const asRatioWeightedByArea = (v: Vec | null) => v && area && v.codes.length === area.codes.length ? v : null
@@ -375,7 +376,7 @@ async function childStats(a: RawArea): Promise<ChildStats | null> {
   if (!kid) return null
   const parent = a.level === 0 ? undefined : a.pcode
   const [fTot, fAge, fDen] = await Promise.all([
-    orNull(frame('census24.pop_total', kid.level, { parent, dims: 'sex=total' })),
+    orNull(frame('census24.pop_total', kid.level, { parent, dims: 'sex:total' })),
     orNull(frame('census24.pop_age_sex', kid.level, { parent })),
     orNull(frame('derived.per_km2', kid.level, { parent })),
   ])
@@ -600,26 +601,40 @@ export async function provenance(id: string): Promise<Provenance> {
 
 
 /* ------------------------------ search (command palette) ------------------------------ */
-type LookupUnit = { pcode: string; level: number; name_en: string; name_si?: string | null; name_ta?: string | null; ancestors?: { pcode: string; level: number; name_en: string }[] }
-type LookupItem = LookupUnit & { type: 'area' | 'coordinate' | 'postal' | string; postal_code?: string; place?: string; lat?: number; lon?: number }
+type LookupItem = {
+  kind: 'coordinate' | 'postal' | 'pcode' | 'name'
+  pcode: string | null
+  level: number | null
+  name_en: string | null
+  label: string | null
+  sublabel: string | null
+  ancestors: { pcode: string; level: number; name_en: string }[] | null
+  postal_code: string | null
+  place: string | null
+  lat: number | null
+  lon: number | null
+}
 const LEVEL_NAME = ['Country', 'Province', 'District', 'DS division', 'GN division']
 
-/** Places from `GET /v2/lookup?q=` (p-codes, names, postal codes, coordinates) and datasets from `GET /v2/datasets?q=`. */
+/**
+ * Places from `GET /v2/lookup?q=` (a name, postal code, p-code or `lat,lon`; `data` is the candidate list, empty when
+ * nothing matches, a 404 `unknown_area` for an unknown p-code) and datasets from `GET /v2/datasets?q=`.
+ */
 export async function search(q: string): Promise<SearchHit[]> {
   const text = q.trim()
   const [places, sets] = await Promise.all([
-    text.length >= 2 ? orNull(getJson<unknown>('/v2/lookup', { q: text })) : Promise.resolve(null),
+    text.length >= 2 ? orNull(getJson<LookupItem[]>('/v2/lookup', { q: text, limit: 8, lang: currentLang() })) : Promise.resolve(null),
     getJson<unknown>('/v2/datasets', { q: text || undefined, limit: 8 }),
   ])
   const hits: SearchHit[] = []
-  for (const it of asItems<LookupItem>(places, 'results')) {
+  for (const it of places ?? []) {
     const where = (it.ancestors ?? []).filter((a) => a.level > 0).map((a) => a.name_en).reverse().join(' · ')
-    if (it.type === 'postal' && typeof it.lat === 'number' && typeof it.lon === 'number')
-      hits.push({ kind: 'place', id: `postal:${it.postal_code ?? it.place}`, title: [it.postal_code, it.place].filter(Boolean).join(' '), subtitle: ['Postal code', where].filter(Boolean).join(' · '), href: `/explore?lon=${it.lon}&lat=${it.lat}` })
+    if (it.kind === 'postal' && typeof it.lat === 'number' && typeof it.lon === 'number')
+      hits.push({ kind: 'place', id: `postal:${it.postal_code ?? it.place}`, title: it.label ?? [it.postal_code, it.place].filter(Boolean).join(' '), subtitle: it.sublabel ?? ['Postal code', where].filter(Boolean).join(' · '), href: `/explore?lon=${it.lon}&lat=${it.lat}` })
     else if (it.pcode)
-      hits.push({ kind: 'area', id: it.pcode, title: it.name_en, subtitle: [LEVEL_NAME[it.level] ?? `Level ${it.level}`, where].filter(Boolean).join(' · '), href: `/area/${it.pcode}`, code: it.pcode })
+      hits.push({ kind: 'area', id: it.pcode, title: it.label ?? it.name_en ?? it.pcode, subtitle: it.sublabel ?? [LEVEL_NAME[it.level ?? -1] ?? `Level ${it.level}`, where].filter(Boolean).join(' · '), href: `/area/${it.pcode}`, code: it.pcode })
   }
-  for (const d of asItems<{ id: string; title: string; description?: string; kind?: string }>(sets, 'items')) hits.push({ kind: 'dataset', id: d.id, title: d.title, subtitle: d.description ?? d.kind ?? '', href: `/data/${d.id}` })
+  for (const d of asItems<{ id: string; title: string; description?: string; kind?: string }>(sets)) hits.push({ kind: 'dataset', id: d.id, title: d.title, subtitle: d.description ?? d.kind ?? '', href: `/data/${d.id}` })
   return hits
 }
 
