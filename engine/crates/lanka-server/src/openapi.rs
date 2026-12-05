@@ -85,8 +85,6 @@ problem_response!(
         super::status_events,
         super::status_incidents,
         super::status_outages,
-        super::catalog,
-        super::dataset,
         super::area,
         super::series,
         super::indicator_map,
@@ -167,6 +165,7 @@ fn limit_param() -> Parameter {
 #[must_use]
 pub fn document(origin: &str) -> serde_json::Value {
     let mut doc = ApiDoc::openapi();
+    doc.merge(super::catalog_api::doc());
     doc.merge(super::features_api::FeaturesDoc::openapi());
     doc.merge(super::units_api::UnitsDoc::openapi());
     doc.merge(super::civic_api::CivicDoc::openapi());
