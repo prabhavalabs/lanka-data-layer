@@ -30,11 +30,11 @@ use lanka_core::catalogue::{
     self, Attribution, CatalogEntry, Citation, DatasetFilter, IndicatorDetail, IndicatorFilter,
     IndicatorSummary, ListPosition, Published, ThemeInfo,
 };
+use lanka_core::changelog::{self, ReleaseChangelog};
 use lanka_core::envelope::{Link, PageMeta};
 use lanka_core::query::{self, DatasetCard};
 use lanka_core::releases::{
-    self, ChangePosition, DatasetChange, DatasetVersion, ReleaseChangelog, ReleaseDetail,
-    ReleaseSummary,
+    self, ChangePosition, DatasetChange, DatasetVersion, ReleaseDetail, ReleaseSummary,
 };
 use lanka_core::{Catalog, CoreError, Envelope, Meta, ProblemCode, ProblemItem};
 use serde::{Deserialize, Serialize};
@@ -700,7 +700,8 @@ pub struct ReleasesParams {
 /// List releases
 ///
 /// Every release, newest first: id (`YYYYMMDD.N`), when it was cut, notes, the release before it,
-/// whether it is the one being served and how many datasets it holds. Cursor-paged (default 50,
+/// whether it is the one being served and how many datasets it holds (those that may be named:
+/// not the internal ones). Cursor-paged (default 50,
 /// at most 200); `meta.page.total` is the full count.
 #[utoipa::path(get, path = "/v2/releases", tag = "releases", operation_id = "list_releases",
     params(ReleasesParams),
@@ -717,7 +718,7 @@ async fn releases_list(
     let cat = st.catalog();
     let limit = crate::page_limit(p.limit, 50, 200)?;
     let before: Option<i64> = decode_cursor(&uri, p.cursor.as_deref())?;
-    let (rows, next, total) = releases::release_page(&st.pool, before, i64::from(limit))
+    let (rows, next, total) = releases::release_page(&st.pool, &cat, before, i64::from(limit))
         .await
         .map_err(|e| fail(&cat, e))?;
     let related = rows
@@ -766,7 +767,7 @@ async fn release(
     if let Some(r) = not_modified(&headers, &etag_of(&uri, &meta), CACHE_FLOATING) {
         return Ok(r);
     }
-    let d = releases::release_detail(&st.pool, &v)
+    let d = releases::release_detail(&st.pool, &cat, &v)
         .await
         .map_err(|e| fail(&cat, e))?;
     meta.next = vec![
@@ -779,9 +780,10 @@ async fn release(
 /// Release changelog
 ///
 /// What a release changed against the release before it, by dataset version: datasets added,
-/// changed (with the previous and the new `dsv` and the row counts when recorded) and removed,
-/// and how many were unchanged. The first release lists every dataset as added. The same diff as
-/// `/dl/releases/{v}/CHANGELOG.md`.
+/// changed (`from_dsv` → `to_dsv`, with the row counts when recorded) and removed, and how many
+/// were unchanged. The first release lists every dataset as added; datasets whose licence keeps
+/// them internal are never named. The same diff as `/dl/releases/{v}/CHANGELOG.md` and the MCP
+/// `get_changelog` tool (`lanka_core::changelog`).
 #[utoipa::path(get, path = "/v2/releases/{data_version}/changelog", tag = "releases", operation_id = "release_changelog",
     params(("data_version" = String, Path, description = "Release id (YYYYMMDD.N)", example = "20261204.1"), NoParams),
     responses((status = 200, description = "The changelog", body = Envelope<ReleaseChangelog>),
@@ -802,7 +804,7 @@ async fn release_changelog(
     if let Some(r) = not_modified(&headers, &etag_of(&uri, &meta), CACHE_FLOATING) {
         return Ok(r);
     }
-    let c = releases::changelog(&st.pool, &cat, &v)
+    let c = changelog::release_changelog(&st.pool, &cat, Some(&v))
         .await
         .map_err(|e| fail(&cat, e))?;
     meta.next = vec![Link::new("release", format!("/v2/releases/{v}"))];

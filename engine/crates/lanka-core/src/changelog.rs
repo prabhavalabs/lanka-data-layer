@@ -18,6 +18,7 @@ use utoipa::ToSchema;
 
 use crate::catalog::Catalog;
 use crate::error::{CoreError, CoreResult, ProblemCode, ProblemItem};
+use crate::releases::{diff_releases, release_dsvs};
 
 /// A dataset version added to, or removed from, a release.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
@@ -80,7 +81,8 @@ struct LogRow {
 /// Whether a dataset may be named: in the catalogue and not `internal`
 /// (every licence of its sources has a known, non-internal redistribution
 /// tier). Mirrors the export's listing rule.
-fn listed(cat: &Catalog, id: &str) -> bool {
+#[must_use]
+pub fn listed(cat: &Catalog, id: &str) -> bool {
     cat.datasets.get(id).is_some_and(|d| {
         d.source_ids.iter().all(|s| {
             cat.sources
@@ -89,20 +91,6 @@ fn listed(cat: &Catalog, id: &str) -> bool {
                 .is_none_or(|l| l.redistribution != "internal")
         })
     })
-}
-
-/// `id → dsv` of a release's datasets.
-async fn versions(pool: &PgPool, release: &str) -> CoreResult<BTreeMap<String, String>> {
-    Ok(sqlx::query_as::<_, (String, String)>(
-        "SELECT rd.dataset_id, v.dsv FROM data.release_datasets rd
-         JOIN data.dataset_versions v ON v.id = rd.version_id
-         WHERE rd.data_version = $1",
-    )
-    .bind(release)
-    .fetch_all(pool)
-    .await?
-    .into_iter()
-    .collect())
 }
 
 /// Whether `s` looks like a release id (`YYYYMMDD.N`).
@@ -153,13 +141,13 @@ pub async fn release_changelog(
         None => CoreError::coded(ProblemCode::NotFound, "No release has been published yet"),
     })?;
 
-    let cur: BTreeMap<String, String> = versions(pool, &rel.data_version)
+    let cur: BTreeMap<String, String> = release_dsvs(pool, &rel.data_version)
         .await?
         .into_iter()
         .filter(|(id, _)| listed(cat, id))
         .collect();
     let prev: BTreeMap<String, String> = match &rel.previous {
-        Some(p) => versions(pool, p)
+        Some(p) => release_dsvs(pool, p)
             .await?
             .into_iter()
             .filter(|(id, _)| listed(cat, id) || cur.contains_key(id))
@@ -190,37 +178,35 @@ pub async fn release_changelog(
         removed: Vec::new(),
         unchanged: 0,
     };
-    for (id, dsv) in &cur {
-        match prev.get(id) {
-            None => out.added.push(ChangelogEntry {
-                dataset: id.clone(),
-                title: title(id),
-                dsv: dsv.clone(),
-            }),
-            Some(p) if p != dsv => {
-                let log = logs.get(id);
-                out.changed.push(ChangelogChange {
-                    dataset: id.clone(),
-                    title: title(id),
-                    from_dsv: p.clone(),
-                    to_dsv: dsv.clone(),
-                    rows_added: log.map(|l| l.rows_added),
-                    rows_removed: log.map(|l| l.rows_removed),
-                    rows_changed: log.map(|l| l.rows_changed),
-                    summary: log.map(|l| l.summary.clone()),
-                });
-            }
-            Some(_) => out.unchanged += 1,
-        }
+    // The same diff as the bulk files' CHANGELOG.md.
+    let diff = diff_releases(&prev, &cur);
+    out.unchanged = diff.unchanged;
+    for (id, dsv) in diff.added {
+        out.added.push(ChangelogEntry {
+            title: title(&id),
+            dataset: id,
+            dsv,
+        });
     }
-    for (id, dsv) in &prev {
-        if !cur.contains_key(id) {
-            out.removed.push(ChangelogEntry {
-                dataset: id.clone(),
-                title: title(id),
-                dsv: dsv.clone(),
-            });
-        }
+    for (id, from, to) in diff.changed {
+        let log = logs.get(&id);
+        out.changed.push(ChangelogChange {
+            title: title(&id),
+            from_dsv: from,
+            to_dsv: to,
+            rows_added: log.map(|l| l.rows_added),
+            rows_removed: log.map(|l| l.rows_removed),
+            rows_changed: log.map(|l| l.rows_changed),
+            summary: log.map(|l| l.summary.clone()),
+            dataset: id,
+        });
+    }
+    for (id, dsv) in diff.removed {
+        out.removed.push(ChangelogEntry {
+            title: title(&id),
+            dataset: id,
+            dsv,
+        });
     }
     Ok(out)
 }

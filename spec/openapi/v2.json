@@ -1012,27 +1012,17 @@
         ],
         "type": "object"
       },
-      "ChangelogEntry": {
-        "description": "One dataset of a changelog.",
+      "ChangelogChange": {
+        "description": "A dataset whose version changed between the two releases.",
         "properties": {
           "dataset": {
             "type": "string"
           },
-          "dsv": {
-            "description": "The version in this release; null when removed.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "previous_dsv": {
-            "description": "The version in the previous release; null when added.",
-            "type": [
-              "string",
-              "null"
-            ]
+          "from_dsv": {
+            "type": "string"
           },
           "rows_added": {
+            "description": "Row counts of the change (`data.changelog`), when recorded.",
             "format": "int64",
             "type": [
               "integer",
@@ -1054,15 +1044,38 @@
             ]
           },
           "summary": {
-            "description": "Row counts against the version it replaced (`data.changelog`), when recorded.",
-            "example": "+12 −0 ~3 rows",
             "type": [
               "string",
               "null"
             ]
           },
           "title": {
-            "description": "Null when the dataset is no longer registered.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "to_dsv": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "dataset",
+          "from_dsv",
+          "to_dsv"
+        ],
+        "type": "object"
+      },
+      "ChangelogEntry": {
+        "description": "A dataset version added to, or removed from, a release.",
+        "properties": {
+          "dataset": {
+            "type": "string"
+          },
+          "dsv": {
+            "type": "string"
+          },
+          "title": {
             "type": [
               "string",
               "null"
@@ -1070,7 +1083,8 @@
           }
         },
         "required": [
-          "dataset"
+          "dataset",
+          "dsv"
         ],
         "type": "object"
       },
@@ -4179,7 +4193,7 @@
         "description": "A success document: the resource (or a collection's items) in `data`.",
         "properties": {
           "data": {
-            "description": "What a release changed against the one before it, by dataset version.",
+            "description": "The changelog of one release.",
             "properties": {
               "added": {
                 "items": {
@@ -4189,20 +4203,23 @@
               },
               "changed": {
                 "items": {
-                  "$ref": "#/components/schemas/ChangelogEntry"
+                  "$ref": "#/components/schemas/ChangelogChange"
                 },
                 "type": "array"
+              },
+              "changelog_md": {
+                "description": "Root-relative URL of the release's `CHANGELOG.md` in the bulk files.",
+                "type": "string"
               },
               "created_at": {
                 "format": "date-time",
                 "type": "string"
               },
               "data_version": {
-                "example": "20261204.1",
                 "type": "string"
               },
-              "downloads": {
-                "$ref": "#/components/schemas/ReleaseDownloads"
+              "is_current": {
+                "type": "boolean"
               },
               "notes": {
                 "type": [
@@ -4210,8 +4227,8 @@
                   "null"
                 ]
               },
-              "previous_release": {
-                "description": "Null for the first release (every dataset is then `added`).",
+              "previous_data_version": {
+                "description": "The release it is compared with; `null` for the first release.",
                 "type": [
                   "string",
                   "null"
@@ -4224,7 +4241,7 @@
                 "type": "array"
               },
               "unchanged": {
-                "description": "Datasets whose version did not change.",
+                "description": "Datasets in both releases at the same version.",
                 "minimum": 0,
                 "type": "integer"
               }
@@ -4232,11 +4249,12 @@
             "required": [
               "data_version",
               "created_at",
+              "is_current",
               "added",
               "changed",
               "removed",
               "unchanged",
-              "downloads"
+              "changelog_md"
             ],
             "type": "object"
           },
@@ -6094,7 +6112,7 @@
                   "type": "string"
                 },
                 "datasets": {
-                  "description": "Datasets in the release.",
+                  "description": "Datasets in the release (those that may be named).",
                   "format": "int64",
                   "type": "integer"
                 },
@@ -11263,7 +11281,7 @@
         "type": "object"
       },
       "ReleaseChangelog": {
-        "description": "What a release changed against the one before it, by dataset version.",
+        "description": "The changelog of one release.",
         "properties": {
           "added": {
             "items": {
@@ -11273,20 +11291,23 @@
           },
           "changed": {
             "items": {
-              "$ref": "#/components/schemas/ChangelogEntry"
+              "$ref": "#/components/schemas/ChangelogChange"
             },
             "type": "array"
+          },
+          "changelog_md": {
+            "description": "Root-relative URL of the release's `CHANGELOG.md` in the bulk files.",
+            "type": "string"
           },
           "created_at": {
             "format": "date-time",
             "type": "string"
           },
           "data_version": {
-            "example": "20261204.1",
             "type": "string"
           },
-          "downloads": {
-            "$ref": "#/components/schemas/ReleaseDownloads"
+          "is_current": {
+            "type": "boolean"
           },
           "notes": {
             "type": [
@@ -11294,8 +11315,8 @@
               "null"
             ]
           },
-          "previous_release": {
-            "description": "Null for the first release (every dataset is then `added`).",
+          "previous_data_version": {
+            "description": "The release it is compared with; `null` for the first release.",
             "type": [
               "string",
               "null"
@@ -11308,7 +11329,7 @@
             "type": "array"
           },
           "unchanged": {
-            "description": "Datasets whose version did not change.",
+            "description": "Datasets in both releases at the same version.",
             "minimum": 0,
             "type": "integer"
           }
@@ -11316,11 +11337,12 @@
         "required": [
           "data_version",
           "created_at",
+          "is_current",
           "added",
           "changed",
           "removed",
           "unchanged",
-          "downloads"
+          "changelog_md"
         ],
         "type": "object"
       },
@@ -11445,7 +11467,7 @@
             "type": "string"
           },
           "datasets": {
-            "description": "Datasets in the release.",
+            "description": "Datasets in the release (those that may be named).",
             "format": "int64",
             "type": "integer"
           },
@@ -16609,7 +16631,7 @@
     },
     "/v2/releases": {
       "get": {
-        "description": "Every release, newest first: id (`YYYYMMDD.N`), when it was cut, notes, the release before it,\nwhether it is the one being served and how many datasets it holds. Cursor-paged (default 50,\nat most 200); `meta.page.total` is the full count.",
+        "description": "Every release, newest first: id (`YYYYMMDD.N`), when it was cut, notes, the release before it,\nwhether it is the one being served and how many datasets it holds (those that may be named:\nnot the internal ones). Cursor-paged (default 50,\nat most 200); `meta.page.total` is the full count.",
         "operationId": "list_releases",
         "parameters": [
           {
@@ -16717,7 +16739,7 @@
     },
     "/v2/releases/{data_version}/changelog": {
       "get": {
-        "description": "What a release changed against the release before it, by dataset version: datasets added,\nchanged (with the previous and the new `dsv` and the row counts when recorded) and removed,\nand how many were unchanged. The first release lists every dataset as added. The same diff as\n`/dl/releases/{v}/CHANGELOG.md`.",
+        "description": "What a release changed against the release before it, by dataset version: datasets added,\nchanged (`from_dsv` → `to_dsv`, with the row counts when recorded) and removed, and how many\nwere unchanged. The first release lists every dataset as added; datasets whose licence keeps\nthem internal are never named. The same diff as `/dl/releases/{v}/CHANGELOG.md` and the MCP\n`get_changelog` tool (`lanka_core::changelog`).",
         "operationId": "release_changelog",
         "parameters": [
           {
