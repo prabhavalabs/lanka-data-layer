@@ -20,12 +20,13 @@
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 
+use crate::StrictQuery;
 use anyhow::Result;
 use arrow_array::types::Int32Type;
 use arrow_array::{ArrayRef, DictionaryArray, Float32Array, RecordBatch, StringArray};
 use arrow_ipc::writer::StreamWriter;
 use arrow_schema::{DataType, Field, Schema};
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::IntoResponse;
 use lanka_core::Meta;
@@ -180,6 +181,7 @@ fn to_json(dataset: &str, p: PointCols) -> PointsJson {
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct PointsParams {
     /// Comma-separated declared fields (plus `kind`, `name`).
     pub fields: Option<String>,
@@ -252,7 +254,7 @@ async fn declared(st: &AppState, dataset: &str) -> Result<Vec<FieldDecl>, ApiErr
 pub async fn points(
     State(st): State<AppState>,
     Path(dataset): Path<String>,
-    Query(p): Query<PointsParams>,
+    StrictQuery(p): StrictQuery<PointsParams>,
     headers: HeaderMap,
     uri: Uri,
 ) -> ApiResult {

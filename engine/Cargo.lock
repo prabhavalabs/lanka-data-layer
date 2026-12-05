@@ -1852,17 +1852,26 @@ dependencies = [
 name = "lanka-core"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "base64 0.22.1",
  "chrono",
+ "form_urlencoded",
  "hex",
+ "http-body-util",
  "ryu",
  "serde",
  "serde_json",
+ "serde_path_to_error",
+ "serde_urlencoded",
  "serde_yaml_ng",
  "sha2",
  "sqlx",
  "thiserror 2.0.21",
  "tokio",
+ "tower",
+ "tower-http 0.7.1",
  "tracing",
+ "ulid",
  "utoipa",
 ]
 
@@ -4218,6 +4227,16 @@ name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
+
+[[package]]
+name = "ulid"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "947dde63b6d514cc5e044edad4e0ca7261afd1099d16c83d942cb2b2f348689c"
+dependencies = [
+ "rand 0.10.4",
+ "web-time",
+]
 
 [[package]]
 name = "unarray"

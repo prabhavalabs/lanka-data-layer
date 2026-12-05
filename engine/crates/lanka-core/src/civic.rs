@@ -1162,7 +1162,7 @@ pub fn gazette_meta(meta: &mut crate::Meta) {
     use crate::envelope::{LicenceRef, SourceRef};
     const ATTRIBUTION: &str =
         "Presidential Secretariat, Government of Sri Lanka (official gazette text)";
-    meta.source.push(SourceRef {
+    meta.sources.push(SourceRef {
         id: "lk-gazette-extraordinary".to_owned(),
         publisher: "Government of Sri Lanka, Department of Government Printing".to_owned(),
         title: "Gazette Extraordinary of the Democratic Socialist Republic of Sri Lanka".to_owned(),

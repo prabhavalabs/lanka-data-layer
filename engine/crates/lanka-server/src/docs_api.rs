@@ -16,9 +16,10 @@
 
 use std::fmt::Write as _;
 
+use crate::StrictQuery;
 use axum::Router;
 use axum::body::Body;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use axum::routing::get;
@@ -116,7 +117,7 @@ fn respond(
         *r.status_mut() = StatusCode::NOT_MODIFIED;
         r
     } else {
-        let mut r = Response::new(Body::from(body));
+        let mut r = Response::new(Body::from(crate::with_request_id(body)));
         r.headers_mut()
             .insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
         r
@@ -137,8 +138,7 @@ fn json_body<T: serde::Serialize>(
     payload: T,
     next: Vec<Link>,
 ) -> Result<Vec<u8>, ApiError> {
-    serde_json::to_vec(&Envelope::ok(payload, meta(st, next)))
-        .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error"))
+    crate::stable_envelope(payload, meta(st, next))
 }
 
 /// Search the archived gazettes.
@@ -158,7 +158,7 @@ fn json_body<T: serde::Serialize>(
     responses((status = 200, body = Envelope<SearchPage>), (status = 400, body = ErrorBody), (status = 404, description = "unknown p-code", body = ErrorBody)))]
 async fn search(
     State(st): State<AppState>,
-    Query(p): Query<SearchParams>,
+    StrictQuery(p): StrictQuery<SearchParams>,
     headers: HeaderMap,
 ) -> ApiResult {
     let s = docs_search::validate(&p).map_err(|e| fail(&st, e))?;
@@ -180,6 +180,7 @@ async fn search(
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct MetaParams {
     /// Comma list of `extraordinary` (the default), `weekly`, `act`, `bill`, or
     /// `all`: the types the figures are about. `types` in the answer always
@@ -194,7 +195,7 @@ pub struct MetaParams {
     responses((status = 200, body = Envelope<GazetteMeta>), (status = 400, body = ErrorBody)))]
 async fn gazette_meta(
     State(st): State<AppState>,
-    Query(p): Query<MetaParams>,
+    StrictQuery(p): StrictQuery<MetaParams>,
     headers: HeaderMap,
 ) -> ApiResult {
     let types = docs_search::parse_types(p.doc_type.as_deref(), &[]).map_err(|e| fail(&st, e))?;
@@ -246,6 +247,7 @@ async fn gazette_one(
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct FeedParams {
     /// As for `/v2/gazettes`.
     pub q: Option<String>,
@@ -569,7 +571,7 @@ fn origins(st: &AppState, headers: &HeaderMap) -> (String, String) {
               (status = 304, description = "not modified"), (status = 400, body = ErrorBody), (status = 404, body = ErrorBody)))]
 async fn feed(
     State(st): State<AppState>,
-    Query(p): Query<FeedParams>,
+    StrictQuery(p): StrictQuery<FeedParams>,
     headers: HeaderMap,
     uri: axum::http::Uri,
 ) -> ApiResult {
@@ -667,6 +669,7 @@ async fn feed(
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct QrParams {
     /// A path and query on this site: `/v2/gazettes/feed.atom?q=electricity`.
     pub path: Option<String>,
@@ -728,7 +731,7 @@ fn qr_svg(url: &str) -> Option<String> {
     responses((status = 200, content_type = "image/svg+xml"), (status = 400, body = ErrorBody)))]
 async fn qr(
     State(st): State<AppState>,
-    Query(p): Query<QrParams>,
+    StrictQuery(p): StrictQuery<QrParams>,
     headers: HeaderMap,
 ) -> ApiResult {
     let (site, api) = origins(&st, &headers);
@@ -838,7 +841,7 @@ mod tests {
         ] {
             let (status, _, body) = get(&app, uri, &[]).await;
             assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}");
-            assert_eq!(json(&body)["success"], false, "{uri}");
+            assert!(json(&body)["code"].is_string(), "{uri}");
         }
     }
 
@@ -1005,7 +1008,7 @@ mod tests {
                     "{uri}: {}",
                     String::from_utf8_lossy(&body)
                 );
-                (h, json(&body)["payload"].clone())
+                (h, json(&body)["data"].clone())
             }
         };
         let ids = |p: &serde_json::Value| -> Vec<String> {
@@ -1206,7 +1209,7 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(h[header::CACHE_CONTROL], "public, max-age=3600");
         assert!(h.contains_key(header::ETAG));
-        let g = json(&body)["payload"].clone();
+        let g = json(&body)["data"].clone();
         assert_eq!(g["doc_id"], "gze-2412-08");
         assert_eq!(g["number"], "2412/08");
         assert_eq!(g["restricted"], false);
@@ -1234,7 +1237,7 @@ mod tests {
         ] {
             let (status, _, body) = get(&app, uri, &[]).await;
             assert_eq!(status, StatusCode::OK, "{uri}");
-            assert_eq!(json(&body)["payload"]["doc_id"], "gze-2412-08", "{uri}");
+            assert_eq!(json(&body)["data"]["doc_id"], "gze-2412-08", "{uri}");
         }
         // a title-only gazette: files and hash, no excerpt and no body text anywhere
         for id in ["gze-2500-01", "gze-2400-02", "gze-2510-09"] {
@@ -1242,13 +1245,13 @@ mod tests {
             assert_eq!(status, StatusCode::OK, "{id}");
             let text = String::from_utf8_lossy(&body).into_owned();
             assert!(!text.contains("Perera"), "{id}: {text}");
-            let g = json(&body)["payload"].clone();
+            let g = json(&body)["data"].clone();
             assert_eq!(g["restricted"], true, "{id}");
             assert_eq!(g["files"][0]["sha256"], sha.as_str(), "{id}");
             assert!(g["files"][0]["excerpt"].is_null(), "{id}");
         }
         let (_, _, body) = get(&app, "/v2/gazettes/gze-2500-01", &[]).await;
-        let g = json(&body)["payload"].clone();
+        let g = json(&body)["data"].clone();
         assert_eq!(g["restricted_reason"], "private_data");
         assert_eq!(g["place_codes"], serde_json::json!(["LK3", "LK32"]));
         // unknown ids and malformed references: 404 with a hint
@@ -1696,7 +1699,7 @@ mod tests {
                     "{uri}: {}",
                     String::from_utf8_lossy(&body)
                 );
-                json(&body)["payload"].clone()
+                json(&body)["data"].clone()
             }
         };
         let ids = |p: &serde_json::Value| -> Vec<String> {

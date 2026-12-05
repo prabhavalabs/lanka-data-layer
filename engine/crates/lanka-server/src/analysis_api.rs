@@ -3,7 +3,7 @@
 //! | Route | |
 //! |---|---|
 //! | `GET /v2/analysis/methods`, `/{id}` | catalogue: roles, supports, parameter/estimate schemas, min n, guards, citations, page |
-//! | `POST /v2/analyses` | `ldl-analysis/1` → `303 See Other` to the result (stored, or computed now); 400 with problems/hints; 422 over the sync budget; 503 pool busy |
+//! | `POST /v2/analyses` | `ldl-analysis/1` → `303 See Other` to the result (stored, or computed now); 400 `invalid_body` with `errors[]`/`hints`; 400 `limit_exceeded` over the sync budget; 503 `unavailable` pool busy |
 //! | `POST /v2/analyses/plan` | dry run: id, support, alignment, cost, guards known in advance |
 //! | `GET /v2/analyses/{id}` | the result document, `immutable` |
 //! | `GET /v2/analyses/{id}/outputs/{output}?format=json\|csv\|arrow` | frame/chart outputs |
@@ -20,16 +20,16 @@ use arrow_ipc::writer::StreamWriter;
 use arrow_schema::{DataType, Field, Schema};
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use lanka_analysis::{Engine, EngineError};
-use lanka_core::{CONTRACT_VERSION, Meta};
+use lanka_core::{Meta, ProblemCode, ProblemItem};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::AppState;
+use crate::{ApiError, AppState, StrictQuery};
 
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
 pub const ANALYSIS_ROLE: &str = "lanka_analysis";
@@ -83,13 +83,18 @@ pub async fn connect(fallback: &sqlx::postgres::PgConnectOptions) -> anyhow::Res
     Ok(pool)
 }
 
+/// `{data, meta, links}` around already-serialized `data` bytes.
 fn envelope_raw(payload: &[u8], data_version: Option<&str>) -> Vec<u8> {
-    let meta = serde_json::to_vec(&Meta::bare(data_version.map(str::to_owned))).unwrap_or_default();
-    let mut out = Vec::with_capacity(payload.len() + meta.len() + 64);
-    out.extend_from_slice(br#"{"success":true,"message":"ok","payload":"#);
+    let env = lanka_core::Envelope::ok((), Meta::bare(data_version.map(str::to_owned)));
+    let meta = serde_json::to_vec(&env.meta).unwrap_or_default();
+    let links = serde_json::to_vec(&env.links).unwrap_or_default();
+    let mut out = Vec::with_capacity(payload.len() + meta.len() + links.len() + 32);
+    out.extend_from_slice(br#"{"data":"#);
     out.extend_from_slice(payload);
     out.extend_from_slice(br#","meta":"#);
     out.extend_from_slice(&meta);
+    out.extend_from_slice(br#","links":"#);
+    out.extend_from_slice(&links);
     out.push(b'}');
     out
 }
@@ -105,15 +110,8 @@ fn json_response(status: StatusCode, body: Vec<u8>, cache: &'static str) -> Resp
     res
 }
 
-fn problem(status: StatusCode, message: &str, payload: Value) -> Response {
-    let body = json!({"success": false, "message": message, "payload": payload,
-                      "meta": {"data_version": null, "contract_version": CONTRACT_VERSION, "dataset_versions": [],
-                               "source": [], "licences": [], "next": []}});
-    json_response(
-        status,
-        serde_json::to_vec(&body).unwrap_or_default(),
-        "no-store",
-    )
+fn problem(code: ProblemCode, detail: impl Into<String>) -> Response {
+    ApiError::code(code, detail).into_response()
 }
 
 fn engine_error(e: EngineError) -> Response {
@@ -122,42 +120,40 @@ fn engine_error(e: EngineError) -> Response {
             message,
             problems,
             hints,
-        } => problem(
-            StatusCode::BAD_REQUEST,
-            &message,
-            json!({"problems": problems, "hints": hints}),
-        ),
-        EngineError::Busy => {
-            let mut r = problem(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "analysis pool busy; retry shortly",
-                Value::Null,
-            );
-            r.headers_mut()
-                .insert(header::RETRY_AFTER, HeaderValue::from_static("2"));
-            r
+        } => {
+            let mut err = ApiError::code(ProblemCode::InvalidBody, message);
+            for p in problems {
+                err = err.with_item(ProblemItem::new(p.path, p.message));
+            }
+            if !hints.is_null() {
+                err = err.with_extension("hints", hints);
+            }
+            err.into_response()
         }
-        EngineError::TooCostly { expected_ms } => problem(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "this analysis is over the synchronous budget; the interactive job lane arrives with WP-30 — narrow `within` or use a coarser level",
-            json!({"expected_ms": expected_ms, "budget_ms": lanka_analysis::engine::SYNC_BUDGET_MS}),
-        ),
-        EngineError::Internal(e) => {
-            tracing::error!(error = %format!("{e:#}"), "analysis failed");
-            problem(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "internal error",
-                Value::Null,
-            )
-        }
+        EngineError::Busy => ApiError::code(
+            ProblemCode::Unavailable,
+            "The analysis pool is busy; retry shortly.",
+        )
+        .retry_after(2)
+        .into_response(),
+        EngineError::TooCostly { expected_ms } => ApiError::code(
+            ProblemCode::LimitExceeded,
+            "This analysis is over the synchronous budget; the interactive job lane arrives with WP-30 — narrow `within` or use a coarser level.",
+        )
+        .with_item(
+            ProblemItem::general("over the synchronous budget")
+                .extra("expected_ms", json!(expected_ms))
+                .extra("budget_ms", json!(lanka_analysis::engine::SYNC_BUDGET_MS)),
+        )
+        .into_response(),
+        EngineError::Internal(e) => ApiError::internal(format!("analysis failed: {e:#}")).into_response(),
     }
 }
 
 fn unavailable() -> Response {
     problem(
-        StatusCode::SERVICE_UNAVAILABLE,
-        "the analysis engine is not available on this server (role lanka_analysis / blob store)",
-        Value::Null,
+        ProblemCode::Unavailable,
+        "The analysis engine is not available on this server (role lanka_analysis / blob store).",
     )
 }
 
@@ -195,9 +191,8 @@ async fn method(Path(id): Path<String>) -> Response {
             r
         }
         None => problem(
-            StatusCode::NOT_FOUND,
-            &format!("not_found: no analysis method \"{id}\""),
-            Value::Null,
+            ProblemCode::NotFound,
+            format!("No analysis method \"{id}\"."),
         ),
     }
 }
@@ -206,17 +201,14 @@ async fn method(Path(id): Path<String>) -> Response {
 fn parse_body(body: &Bytes) -> Result<Value, Response> {
     if body.len() > 262_144 {
         return Err(problem(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "requests are limited to 256 KB",
-            Value::Null,
+            ProblemCode::BodyTooLarge,
+            "Requests are limited to 256 KB.",
         ));
     }
     serde_json::from_slice(body).map_err(|e| {
-        problem(
-            StatusCode::BAD_REQUEST,
-            "the body is not JSON",
-            json!({"problems": [{"path": "", "message": e.to_string()}]}),
-        )
+        ApiError::code(ProblemCode::InvalidBody, "The body is not JSON.")
+            .with_item(ProblemItem::new("", e.to_string()))
+            .into_response()
     })
 }
 
@@ -231,9 +223,10 @@ async fn create(State(st): State<AppState>, body: Bytes) -> Response {
     match e.run(&v).await {
         Ok(ran) => {
             let loc = format!("/v2/analyses/{}", ran.id);
-            let body = json!({"success": true, "message": "see other",
-                              "payload": {"id": ran.id, "state": ran.state, "href": loc, "computed": ran.computed},
-                              "meta": Meta::bare(None)});
+            let body = lanka_core::Envelope::ok(
+                json!({"id": ran.id, "state": ran.state, "href": loc, "computed": ran.computed}),
+                Meta::bare(st.catalog().data_version.clone()),
+            );
             let mut r = json_response(
                 StatusCode::SEE_OTHER,
                 serde_json::to_vec(&body).unwrap_or_default(),
@@ -279,11 +272,7 @@ fn valid_id(id: &str) -> bool {
 }
 
 fn not_found(id: &str) -> Response {
-    problem(
-        StatusCode::NOT_FOUND,
-        &format!("not_found: no analysis \"{id}\""),
-        Value::Null,
-    )
+    problem(ProblemCode::NotFound, format!("No analysis \"{id}\"."))
 }
 
 async fn result(
@@ -339,8 +328,11 @@ async fn result(
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct OutputParams {
+    /// `json` (every output) | `csv` | `arrow` (frame outputs).
+    #[param(default = "json", example = "csv")]
     pub format: Option<String>,
 }
 
@@ -389,7 +381,7 @@ fn frame_arrow(data: &Value) -> anyhow::Result<Vec<u8>> {
 async fn output(
     State(st): State<AppState>,
     Path((id, out)): Path<(String, String)>,
-    Query(q): Query<OutputParams>,
+    StrictQuery(q): StrictQuery<OutputParams>,
 ) -> Response {
     let Some(e) = engine(&st) else {
         return unavailable();
@@ -401,9 +393,8 @@ async fn output(
         Ok(Some(d)) => d,
         Ok(None) => {
             return problem(
-                StatusCode::NOT_FOUND,
-                &format!("not_found: {id} has no output \"{out}\""),
-                Value::Null,
+                ProblemCode::NotFound,
+                format!("{id} has no output \"{out}\"."),
             );
         }
         Err(err) => return engine_error(err),
@@ -437,13 +428,16 @@ async fn output(
             Ok(b) => typed("application/vnd.apache.arrow.stream", b),
             Err(err) => engine_error(EngineError::Internal(err)),
         },
-        f => problem(
-            StatusCode::BAD_REQUEST,
-            &format!(
+        f => ApiError::code(
+            ProblemCode::NotAcceptable,
+            format!(
                 "format \"{f}\": json for every output; csv and arrow for frames (parquet/geojson with WP-30)"
             ),
-            Value::Null,
-        ),
+        )
+        .with_item(ProblemItem::new("format", "not offered for this output").valid(
+            if is_frame { vec!["json", "csv", "arrow"] } else { vec!["json"] },
+        ))
+        .into_response(),
     }
 }
 
@@ -560,15 +554,15 @@ mod tests {
         };
         let (s, v) = send(get("/v2/analysis/methods")).await;
         assert_eq!(s, StatusCode::OK);
-        assert_eq!(v["payload"]["methods"].as_array().map(Vec::len), Some(7));
+        assert_eq!(v["data"]["methods"].as_array().map(Vec::len), Some(7));
         assert!(
-            v["payload"]["guards"]
+            v["data"]["guards"]
                 .as_array()
                 .is_some_and(|g| g.len() == 25)
         );
         let (s, v) = send(get("/v2/analysis/methods/relate")).await;
         assert_eq!(s, StatusCode::OK);
-        assert_eq!(v["payload"]["min_n"]["block"], 10);
+        assert_eq!(v["data"]["min_n"]["block"], 10);
         assert_eq!(
             send(get("/v2/analysis/methods/gwr")).await.0,
             StatusCode::NOT_FOUND

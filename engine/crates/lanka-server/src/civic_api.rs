@@ -29,9 +29,10 @@
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 
+use crate::StrictQuery;
 use axum::Router;
 use axum::body::Body;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -92,20 +93,18 @@ fn fail(st: &AppState, e: CoreError) -> ApiError {
 }
 
 /// A 404 for a date before the first parsed schedule, with the first date in
-/// `payload.problem.earliest`.
+/// the problem's `earliest` member.
 async fn fail_dated(st: &AppState, e: CoreError) -> ApiError {
     let CoreError::NotFound(msg) = &e else {
         return fail(st, e);
     };
     let earliest = civic::earliest(&st.pool).await.ok().flatten();
-    ApiError {
-        problem: Some(serde_json::json!({
-            "code": "not_in_coverage",
-            "earliest": earliest.map(|d| d.to_string()),
-        })),
-        ..ApiError::new(StatusCode::NOT_FOUND, format!("not_found: {msg}"))
-            .with_version(st.catalog().data_version.clone())
-    }
+    ApiError::code(lanka_core::ProblemCode::NotInCoverage, msg.to_string())
+        .with_extension(
+            "earliest",
+            serde_json::json!(earliest.map(|d| d.to_string())),
+        )
+        .with_version(st.catalog().data_version.clone())
 }
 
 fn bad(st: &AppState, msg: impl Into<String>) -> ApiError {
@@ -135,15 +134,14 @@ fn today() -> NaiveDate {
 /// An OK envelope whose ETag is a hash of the payload (the data changes with
 /// `lanka civic build`, which no release id tracks).
 fn respond_payload<T: Serialize>(headers: &HeaderMap, payload: T, meta: Meta) -> ApiResult {
-    let body = serde_json::to_vec(&Envelope::ok(payload, meta))
-        .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error"))?;
+    let body = crate::stable_envelope(payload, meta)?;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     body.hash(&mut h);
     let etag = format!("\"civic-{:016x}\"", h.finish());
     if let Some(r) = crate::not_modified(headers, &etag, CACHE_FLOATING) {
         return Ok(r);
     }
-    let mut res = Response::new(Body::from(body));
+    let mut res = Response::new(Body::from(crate::with_request_id(body)));
     res.headers_mut().insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/json"),
@@ -172,6 +170,7 @@ async fn instruments(State(st): State<AppState>, headers: HeaderMap) -> ApiResul
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct StructureParams {
     /// `YYYY-MM-DD`; default today.
     pub at: Option<String>,
@@ -183,7 +182,7 @@ pub struct StructureParams {
               (status = 404, body = ErrorBody)))]
 async fn structure(
     State(st): State<AppState>,
-    Query(p): Query<StructureParams>,
+    StrictQuery(p): StrictQuery<StructureParams>,
     headers: HeaderMap,
 ) -> ApiResult {
     let at = match p.at.as_deref().filter(|s| !s.is_empty()) {
@@ -218,6 +217,7 @@ async fn structure(
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct DiffParams {
     /// `YYYY-MM-DD`
     pub from: Option<String>,
@@ -231,7 +231,7 @@ pub struct DiffParams {
               (status = 404, body = ErrorBody)))]
 async fn diff(
     State(st): State<AppState>,
-    Query(p): Query<DiffParams>,
+    StrictQuery(p): StrictQuery<DiffParams>,
     headers: HeaderMap,
 ) -> ApiResult {
     let Some(from) = p.from.as_deref().filter(|s| !s.is_empty()) else {
@@ -257,6 +257,7 @@ async fn diff(
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct LineageParams {
     /// `YYYY-MM-DD`: columns (and interim lists) effective on or after this date.
     pub from: Option<String>,
@@ -303,7 +304,7 @@ async fn cached_lineage(st: &AppState) -> Result<std::sync::Arc<Lineage>, ApiErr
     responses((status = 200, body = Envelope<Lineage>), (status = 400, body = ErrorBody)))]
 async fn lineage(
     State(st): State<AppState>,
-    Query(p): Query<LineageParams>,
+    StrictQuery(p): StrictQuery<LineageParams>,
     headers: HeaderMap,
 ) -> ApiResult {
     let date = |name: &str, v: &Option<String>| -> Result<Option<NaiveDate>, ApiError> {
@@ -350,6 +351,7 @@ async fn lineage(
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct EntitiesParams {
     /// Case-insensitive substring of the name, an alias or the key.
     pub q: Option<String>,
@@ -362,7 +364,7 @@ pub struct EntitiesParams {
     responses((status = 200, body = Envelope<Vec<EntityRow>>), (status = 400, body = ErrorBody)))]
 async fn entities(
     State(st): State<AppState>,
-    Query(p): Query<EntitiesParams>,
+    StrictQuery(p): StrictQuery<EntitiesParams>,
     headers: HeaderMap,
 ) -> ApiResult {
     let rows = civic::entities(&st.pool, p.q.as_deref(), p.limit)
@@ -435,6 +437,7 @@ async fn presidents(State(st): State<AppState>, headers: HeaderMap) -> ApiResult
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct ErasParams {
     /// `YYYY-MM-DD`: eras that end after this date.
     pub from: Option<String>,
@@ -448,7 +451,7 @@ pub struct ErasParams {
     responses((status = 200, body = Envelope<Vec<EraRow>>), (status = 400, body = ErrorBody)))]
 async fn eras(
     State(st): State<AppState>,
-    Query(p): Query<ErasParams>,
+    StrictQuery(p): StrictQuery<ErasParams>,
     headers: HeaderMap,
 ) -> ApiResult {
     let date = |name: &str, v: &Option<String>| -> Result<Option<NaiveDate>, ApiError> {
@@ -467,6 +470,7 @@ async fn eras(
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct OfficesParams {
     /// `YYYY-MM-DD`; default today.
     pub at: Option<String>,
@@ -483,7 +487,7 @@ pub struct OfficesParams {
     responses((status = 200, body = Envelope<OfficesAt>), (status = 400, body = ErrorBody)))]
 async fn offices(
     State(st): State<AppState>,
-    Query(p): Query<OfficesParams>,
+    StrictQuery(p): StrictQuery<OfficesParams>,
     headers: HeaderMap,
 ) -> ApiResult {
     let at = match p.at.as_deref().filter(|s| !s.is_empty()) {
@@ -511,6 +515,7 @@ async fn offices(
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct CountsParams {
     /// `YYYY-MM-DD`: the series starts with the value in force on this date.
     pub from: Option<String>,
@@ -524,7 +529,7 @@ pub struct CountsParams {
     responses((status = 200, body = Envelope<Vec<CountPoint>>), (status = 400, body = ErrorBody)))]
 async fn offices_counts(
     State(st): State<AppState>,
-    Query(p): Query<CountsParams>,
+    StrictQuery(p): StrictQuery<CountsParams>,
     headers: HeaderMap,
 ) -> ApiResult {
     let date = |name: &str, v: &Option<String>| -> Result<Option<NaiveDate>, ApiError> {
@@ -550,6 +555,7 @@ async fn offices_counts(
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct TenuresParams {
     /// An office key, e.g. `minister:finance` or `state-minister:health`.
     pub office: Option<String>,
@@ -569,7 +575,7 @@ pub struct TenuresParams {
               (status = 404, body = ErrorBody)))]
 async fn tenures(
     State(st): State<AppState>,
-    Query(p): Query<TenuresParams>,
+    StrictQuery(p): StrictQuery<TenuresParams>,
     headers: HeaderMap,
 ) -> ApiResult {
     fn given(v: &Option<String>) -> Option<&str> {
@@ -965,7 +971,7 @@ mod tests {
         ] {
             let (status, _, body) = get(&app, uri).await;
             assert_eq!(status, want, "{uri}");
-            assert_eq!(json(&body)["success"], false, "{uri}");
+            assert!(json(&body)["code"].is_string(), "{uri}");
         }
     }
 
@@ -1103,8 +1109,8 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert!(h.get(header::ETAG).is_some());
         let v = json(&body);
-        assert_eq!(v["success"], true);
-        let rows = v["payload"].as_array().expect("rows");
+        assert!(v["data"].is_array() || v["data"].is_object());
+        let rows = v["data"].as_array().expect("rows");
         let ids: Vec<&str> = rows
             .iter()
             .map(|r| r["doc_id"].as_str().expect("id"))
@@ -1117,14 +1123,14 @@ mod tests {
         assert_eq!(rows[0]["number"], "2000/01");
         assert_eq!(rows[0]["status"], "validated");
         assert_eq!(
-            v["meta"]["source"][0]["licence"],
+            v["meta"]["sources"][0]["licence"],
             "public-domain-official-text"
         );
 
         // structure at a date
         let (status, _, body) = get(&app, "/v2/civic/structure?at=2020-09-01").await;
         assert_eq!(status, StatusCode::OK);
-        let p = &json(&body)["payload"];
+        let p = &json(&body)["data"];
         assert_eq!(p["instrument"]["doc_id"], "gze-1000-01");
         assert_eq!(p["composed_of"][0]["doc_id"], "gze-1000-01");
         assert_eq!(p["portfolios"][0]["short_title"], "Alpha");
@@ -1138,18 +1144,15 @@ mod tests {
         assert_eq!(p["portfolios"][0]["laws"][0]["item_no"], 1);
         // without `at`: today, which is after the second baseline
         let (_, _, body) = get(&app, "/v2/civic/structure").await;
-        assert_eq!(
-            json(&body)["payload"]["instrument"]["doc_id"],
-            "gze-2000-01"
-        );
+        assert_eq!(json(&body)["data"]["instrument"]["doc_id"], "gze-2000-01");
         let (status, _, body) = get(&app, "/v2/civic/structure?at=2019-01-01").await;
         assert_eq!(status, StatusCode::NOT_FOUND);
-        assert_eq!(json(&body)["payload"]["problem"]["earliest"], "2020-01-01");
+        assert_eq!(json(&body)["earliest"], "2020-01-01");
 
         // diff: Customs is not in the second baseline's assignments
         let (status, _, body) = get(&app, "/v2/civic/diff?from=2020-03-01&to=2021-06-01").await;
         assert_eq!(status, StatusCode::OK);
-        let p = &json(&body)["payload"];
+        let p = &json(&body)["data"];
         assert_eq!(p["from"]["doc_id"], "gze-1000-01");
         assert_eq!(p["to"]["doc_id"], "gze-2000-01");
         assert_eq!(p["removed"][0]["entity_key"], "sri-lanka-customs");
@@ -1172,7 +1175,7 @@ mod tests {
         let (status, _, body) = get(&app, "/v2/civic/lineage").await;
         assert_eq!(status, StatusCode::OK);
         let v = json(&body);
-        let cols = v["payload"]["columns"].as_array().expect("columns");
+        let cols = v["data"]["columns"].as_array().expect("columns");
         assert_eq!(cols.len(), 2, "the amendment is not a full list");
         assert_eq!(cols[0]["doc_id"], "gze-1000-01");
         assert_eq!(cols[0]["number"], "1000/01");
@@ -1181,7 +1184,7 @@ mod tests {
         assert_eq!(cols[0]["portfolios"][0]["short_title"], "Alpha");
         assert_eq!(cols[0]["portfolios"][0]["institutions"], 1);
         assert_eq!(cols[0]["portfolios"][1]["institutions"], 1);
-        let links = v["payload"]["links"].as_array().expect("links");
+        let links = v["data"]["links"].as_array().expect("links");
         assert_eq!(links.len(), 1, "beta has no successor, customs no ribbon");
         assert_eq!(links[0]["from_doc"], "gze-1000-01");
         assert_eq!(links[0]["to_doc"], "gze-2000-01");
@@ -1190,12 +1193,12 @@ mod tests {
         assert_eq!(links[0]["institutions"], 1);
         assert_eq!(links[0]["relation"], "same");
         assert_eq!(
-            v["meta"]["next"][0]["href"],
+            v["links"]["related"][0]["href"],
             "/v2/civic/structure?at=2021-01-01"
         );
         // a date range keeps the columns in it, and links only between them
         let (_, _, body) = get(&app, "/v2/civic/lineage?from=2020-06-01").await;
-        let p = &json(&body)["payload"];
+        let p = &json(&body)["data"];
         assert_eq!(p["columns"].as_array().expect("columns").len(), 1);
         assert_eq!(p["links"].as_array().expect("links").len(), 0);
         assert_eq!(p["interim"].as_array().expect("interim").len(), 0);
@@ -1213,7 +1216,7 @@ mod tests {
               ('gze-1900-01', 1, 'Minister of Alpha', 'alpha', 2), ('gze-1900-01', 2, 'Minister of Beta', 'beta', 4)")
             .execute(&pool).await.expect("interim portfolios");
         let (_, _, body) = get(&app, "/v2/civic/lineage").await;
-        let p = &json(&body)["payload"];
+        let p = &json(&body)["data"];
         let cols = p["columns"].as_array().expect("columns");
         assert_eq!(cols.len(), 2, "the interim list is not a column");
         assert_eq!(cols[1]["doc_id"], "gze-2000-01");
@@ -1231,10 +1234,10 @@ mod tests {
         assert_eq!(links[0]["relation"], "same");
         // interim lists follow the same range filter, by effective_from
         let (_, _, body) = get(&app, "/v2/civic/lineage?from=2021-01-01").await;
-        let p = &json(&body)["payload"];
+        let p = &json(&body)["data"];
         assert_eq!(p["interim"].as_array().expect("interim").len(), 0);
         let (_, _, body) = get(&app, "/v2/civic/lineage?to=2020-12-30").await;
-        let p = &json(&body)["payload"];
+        let p = &json(&body)["data"];
         assert_eq!(p["columns"].as_array().expect("columns").len(), 1);
         assert_eq!(p["interim"].as_array().expect("interim").len(), 1);
         sql("DELETE FROM civic.portfolios WHERE doc_id = 'gze-1900-01'")
@@ -1252,7 +1255,7 @@ mod tests {
 
         // entities
         let (_, _, body) = get(&app, "/v2/civic/entities?q=customs&limit=5").await;
-        let rows = json(&body)["payload"].clone();
+        let rows = json(&body)["data"].clone();
         assert_eq!(rows[0]["entity_key"], "sri-lanka-customs");
         assert!(
             rows[0]["current"].is_null(),
@@ -1260,7 +1263,7 @@ mod tests {
         );
         let (_, _, body) = get(&app, "/v2/civic/entities?q=excise").await;
         assert_eq!(
-            json(&body)["payload"][0]["current"]["portfolio_title"],
+            json(&body)["data"][0]["current"]["portfolio_title"],
             "Minister of Alpha"
         );
         assert_eq!(
@@ -1269,7 +1272,7 @@ mod tests {
         );
         let (status, _, body) = get(&app, "/v2/civic/entities/sri-lanka-customs").await;
         assert_eq!(status, StatusCode::OK);
-        let p = &json(&body)["payload"];
+        let p = &json(&body)["data"];
         assert_eq!(p["aliases"][0], "Customs");
         assert_eq!(p["history"][0]["valid_to"], "2021-01-01");
         assert_eq!(p["history"][0]["doc_id"], "gze-1000-01");
@@ -1282,7 +1285,7 @@ mod tests {
         // documents
         let (status, _, body) = get(&app, "/v2/documents/gze-2000-01").await;
         assert_eq!(status, StatusCode::OK);
-        let p = &json(&body)["payload"];
+        let p = &json(&body)["data"];
         assert_eq!(p["number"], "2000/01");
         assert_eq!(p["files"][0]["lang"], "en");
         assert_eq!(p["files"][0]["pages"], 2);
@@ -1340,7 +1343,7 @@ mod tests {
         let gh_url = "https://github.com/test-org/archive/releases/download/gazettes-2021-01-en/gze-2000-01_en.pdf";
         // not mirrored: no url in the record
         let (_, _, body) = get(&app, "/v2/documents/gze-2000-01").await;
-        assert!(json(&body)["payload"]["files"][0]["url"].is_null());
+        assert!(json(&body)["data"]["files"][0]["url"].is_null());
         // mirrored and verified: the record links GitHub, the store still serves the bytes
         sql("UPDATE docs.files SET mirror_repo = 'test-org/archive', mirror_tag = 'gazettes-2021-01-en',
                     mirror_asset = 'gze-2000-01_en.pdf', mirror_asset_id = 7, mirror_url = $2,
@@ -1352,7 +1355,7 @@ mod tests {
             .await
             .expect("mirror row");
         let (_, _, body) = get(&app, "/v2/documents/gze-2000-01").await;
-        let f = &json(&body)["payload"]["files"][0];
+        let f = &json(&body)["data"]["files"][0];
         assert_eq!(
             (f["url"].as_str(), f["sha256"].as_str(), f["bytes"].as_i64()),
             (Some(gh_url), Some(sha.as_str()), Some(30))
@@ -1382,7 +1385,7 @@ mod tests {
             StatusCode::NOT_FOUND
         );
         let (_, _, body) = get(&app, "/v2/documents/gze-2000-01").await;
-        assert!(json(&body)["payload"]["files"][0]["url"].is_null());
+        assert!(json(&body)["data"]["files"][0]["url"].is_null());
         sql(
             "UPDATE docs.files SET mirror_sha256 = $1 WHERE doc_id = 'gze-2000-01' AND lang = 'en'",
         )
@@ -1466,7 +1469,7 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert!(h.get(header::ETAG).is_some());
         let v = json(&body);
-        let rows = v["payload"].as_array().expect("rows");
+        let rows = v["data"].as_array().expect("rows");
         assert_eq!(rows.len(), 2);
         // a pre-2010-style seed term: no gazette, not verified, initials only
         assert_eq!(rows[0]["person_key"], "old-president");
@@ -1501,7 +1504,7 @@ mod tests {
         );
         assert_eq!(por["alt"], "Portrait of New President");
         // attribution: the gazettes, the seed (a seed term is in the list), the portrait
-        let ids: Vec<&str> = v["meta"]["source"]
+        let ids: Vec<&str> = v["meta"]["sources"]
             .as_array()
             .expect("sources")
             .iter()
@@ -1526,15 +1529,15 @@ mod tests {
         // eras: the spine, with the structure's number; a window narrows it
         let (status, _, body) = get(&app, "/v2/civic/eras").await;
         assert_eq!(status, StatusCode::OK);
-        let rows = json(&body)["payload"].clone();
+        let rows = json(&body)["data"].clone();
         assert_eq!(rows.as_array().expect("eras").len(), 2);
         assert_eq!(rows[1]["president"]["short_name"], "New");
         assert!(rows[1]["prime_minister"].is_null());
         assert_eq!(rows[1]["structure"]["number"], "1000/01");
         let (_, _, body) = get(&app, "/v2/civic/eras?from=2021-01-01").await;
-        assert_eq!(json(&body)["payload"].as_array().expect("eras").len(), 1);
+        assert_eq!(json(&body)["data"].as_array().expect("eras").len(), 1);
         let (_, _, body) = get(&app, "/v2/civic/eras?to=1990-01-01").await;
-        assert_eq!(json(&body)["payload"][0]["era_id"], "era-1980-01-01");
+        assert_eq!(json(&body)["data"][0]["era_id"], "era-1980-01-01");
         assert_eq!(
             get(&app, "/v2/civic/eras?from=2021-01-01&to=2020-01-01")
                 .await
@@ -1545,14 +1548,14 @@ mod tests {
         // a person
         let (status, _, body) = get(&app, "/v2/civic/persons/new-president").await;
         assert_eq!(status, StatusCode::OK);
-        let p = &json(&body)["payload"];
+        let p = &json(&body)["data"];
         assert_eq!(p["aliases"][0], "O. P.");
         assert_eq!(p["tenures"][0]["office_key"], "president");
         assert_eq!(p["tenures"][0]["title"], "President");
         assert_eq!(p["tenures"][0]["verified"], true);
         assert_eq!(p["portrait"]["licence"], "CC-BY-SA-4.0");
         let (_, _, body) = get(&app, "/v2/civic/persons/old-president").await;
-        let p = &json(&body)["payload"];
+        let p = &json(&body)["data"];
         assert_eq!(p["wikidata_url"], "https://www.wikidata.org/wiki/Q1");
         assert_eq!(p["tenures"][0]["verified"], false);
         assert_eq!(
@@ -1603,13 +1606,13 @@ mod tests {
         ] {
             let (status, _, body) = get(&app, uri).await;
             assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
-            assert_eq!(json(&body)["success"], false, "{uri}");
+            assert!(json(&body)["code"].is_string(), "{uri}");
         }
         // instruments carry the person behind the printed head of state
         sql("UPDATE civic.instruments SET head_of_state_key = 'new-president' WHERE doc_id = 'gze-2000-01'")
             .execute(&app_pool(&url).await).await.expect("link");
         let (_, _, body) = get(&app, "/v2/civic/instruments").await;
-        let rows = json(&body)["payload"].clone();
+        let rows = json(&body)["data"].clone();
         assert_eq!(rows[0]["head_of_state_key"], "new-president");
         assert!(rows[2]["head_of_state_key"].is_null());
 
@@ -1724,7 +1727,7 @@ mod tests {
         let (status, h, body) = get(&app, "/v2/civic/structure?at=2020-06-01").await;
         assert_eq!(status, StatusCode::OK);
         assert!(h.get(header::ETAG).is_some());
-        let p = &json(&body)["payload"];
+        let p = &json(&body)["data"];
         let by = |key: &str| {
             p["portfolios"]
                 .as_array()
@@ -1761,7 +1764,7 @@ mod tests {
         assert_eq!(p["holders_coverage"]["from"], "2020-02-01");
         // after beta's minister resigned: vacant, with the last holder and the gazette that ended it
         let (_, _, body) = get(&app, "/v2/civic/structure?at=2020-10-01").await;
-        let beta = json(&body)["payload"]["portfolios"][1].clone();
+        let beta = json(&body)["data"]["portfolios"][1].clone();
         assert_eq!(beta["holder_state"], "vacant");
         assert_eq!(beta["last_holder"]["person_key"], "bob-two");
         assert_eq!(beta["last_holder"]["ended_by"], "resigned");
@@ -1769,14 +1772,14 @@ mod tests {
         // before appointments were read
         let (_, _, body) = get(&app, "/v2/civic/structure?at=2020-01-15").await;
         assert_eq!(
-            json(&body)["payload"]["portfolios"][0]["holder_state"],
+            json(&body)["data"]["portfolios"][0]["holder_state"],
             "not_covered"
         );
 
         // offices on a date
         let (status, _, body) = get(&app, "/v2/civic/offices?at=2020-06-01").await;
         assert_eq!(status, StatusCode::OK);
-        let o = &json(&body)["payload"];
+        let o = &json(&body)["data"];
         assert_eq!(o["at"], "2020-06-01");
         assert_eq!(o["president"]["person_key"], "the-president");
         assert!(o["prime_minister"].is_null());
@@ -1798,7 +1801,7 @@ mod tests {
         // counts: a step series, changes only
         let (status, _, body) = get(&app, "/v2/civic/offices/counts").await;
         assert_eq!(status, StatusCode::OK);
-        let c = json(&body)["payload"].clone();
+        let c = json(&body)["data"].clone();
         let c = c.as_array().expect("counts");
         assert_eq!(c[0]["date"], "2020-02-01");
         assert_eq!(c[0]["cabinet"], 3);
@@ -1822,7 +1825,7 @@ mod tests {
         // tenures of an office, of a person, of a family
         let (status, _, body) = get(&app, "/v2/civic/tenures?office=minister:beta").await;
         assert_eq!(status, StatusCode::OK);
-        let t = &json(&body)["payload"][0];
+        let t = &json(&body)["data"][0];
         assert_eq!(t["person_key"], "bob-two");
         assert_eq!(t["from"], "2020-02-01");
         assert_eq!(t["to"], "2020-09-01");
@@ -1830,9 +1833,9 @@ mod tests {
         assert_eq!(t["portfolio_key"], "beta");
         assert_eq!(t["family_key"], "beta");
         let (_, _, body) = get(&app, "/v2/civic/tenures?person=alice-one").await;
-        assert_eq!(json(&body)["payload"][0]["office_key"], "minister:alpha");
+        assert_eq!(json(&body)["data"][0]["office_key"], "minister:alpha");
         let (_, _, body) = get(&app, "/v2/civic/tenures?family=alpha").await;
-        let f = &json(&body)["payload"];
+        let f = &json(&body)["data"];
         assert_eq!(f["family_key"], "alpha");
         assert_eq!(f["label"], "Alpha");
         assert_eq!(f["periods"][0]["title_printed"], "Minister of Alpha");
@@ -1862,14 +1865,14 @@ mod tests {
         }
         // the families
         let (_, _, body) = get(&app, "/v2/civic/portfolio-families").await;
-        let fam = json(&body)["payload"].clone();
+        let fam = json(&body)["data"].clone();
         assert_eq!(fam.as_array().expect("families").len(), 4);
         assert_eq!(fam[0]["current"], true);
 
         // a person with offices: every tenure with its kind and ministry; one with none is not a record
         let (status, _, body) = get(&app, "/v2/civic/persons/alice-one").await;
         assert_eq!(status, StatusCode::OK);
-        let pp = &json(&body)["payload"];
+        let pp = &json(&body)["data"];
         assert_eq!(pp["tenures"][0]["office_kind"], "cabinet_minister");
         assert_eq!(pp["tenures"][0]["portfolio_key"], "alpha");
         assert_eq!(pp["tenures"][0]["family_key"], "alpha");

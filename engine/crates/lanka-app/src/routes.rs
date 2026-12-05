@@ -1,7 +1,9 @@
 //! `/app/v1` routes of stage 0 (10 §6.1): snapshots, resolution, packages.
 //!
-//! Every response carries `X-Robots-Tag: noindex`. Errors are the envelope
-//! with a `Problem` payload (ui-contract-explore §2) and `no-store`.
+//! Every response carries `X-Robots-Tag: noindex`. Success is the envelope
+//! `{data, meta, links}` and errors are RFC 9457 problem documents with
+//! `no-store` (ADR 0030); an invalid map document lists its JSON-pointer
+//! problems in `errors[]`.
 
 use std::net::SocketAddr;
 
@@ -9,7 +11,8 @@ use axum::body::{Body, Bytes};
 use axum::extract::{ConnectInfo, Path, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use lanka_core::{Envelope, Meta};
+use lanka_core::http::ApiError;
+use lanka_core::{Envelope, Meta, ProblemCode, ProblemItem};
 use lanka_mapdoc::resolve::{ResolvedMap, load_context, resolve};
 use lanka_mapdoc::{MapDocument, Problem};
 use serde::Serialize;
@@ -83,45 +86,62 @@ impl From<lanka_core::CoreError> for AppError {
     }
 }
 
-#[derive(Serialize)]
-struct ProblemBody<'a> {
-    #[serde(rename = "type")]
-    kind: &'a str,
-    title: &'a str,
-    status: u16,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    detail: Option<&'a str>,
-    #[serde(skip_serializing_if = "<[Problem]>::is_empty")]
-    problems: &'a [Problem],
-    #[serde(skip_serializing_if = "Option::is_none")]
-    hints: Option<Value>,
+/// The problem code of an app-plane error kind (ADR 0030 §4.1).
+fn problem_code(kind: &str, status: StatusCode) -> ProblemCode {
+    match kind {
+        "invalid_document" | "invalid_json" => ProblemCode::InvalidBody,
+        "too_large" => ProblemCode::BodyTooLarge,
+        "invalid_id" => ProblemCode::InvalidParameter,
+        "internal" => ProblemCode::InternalError,
+        k => ProblemCode::parse(k).unwrap_or_else(|| ProblemCode::for_status(status.as_u16())),
+    }
+}
+
+impl AppError {
+    /// The problem document of this error (as the shared [`ApiError`]).
+    fn api_error(self) -> ApiError {
+        let e = *self.0;
+        let code = problem_code(e.kind, e.status);
+        let detail = match &e.detail {
+            Some(d) => format!("{}: {d}", e.title),
+            None => e.title.clone(),
+        };
+        let mut out = if code == ProblemCode::InternalError {
+            ApiError::internal(&e.title)
+        } else {
+            ApiError::code(code, capitalise(&detail))
+        };
+        if e.kind == "invalid_id" {
+            out = out.with_item(ProblemItem::new("id", e.title.clone()));
+        }
+        for p in &e.problems {
+            let mut item = ProblemItem::new(p.path.clone(), p.message.clone());
+            item.extra.insert("reason".into(), json!(p.code));
+            out = out.with_item(item);
+        }
+        if e.data_version.is_some() {
+            out = out.with_version(e.data_version);
+        }
+        if let Some(s) = e.retry_after {
+            out = out.retry_after(s);
+        }
+        out
+    }
+}
+
+fn capitalise(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().chain(c).collect(),
+        None => String::new(),
+    }
 }
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
-        let e = *self.0;
-        let body = Envelope {
-            success: false,
-            message: e.title.clone(),
-            payload: Some(ProblemBody {
-                kind: e.kind,
-                title: &e.title,
-                status: e.status.as_u16(),
-                detail: e.detail.as_deref(),
-                problems: &e.problems,
-                hints: e.retry_after.map(|s| json!({ "retry_after_s": s })),
-            }),
-            meta: Meta::bare(e.data_version.clone()),
-        };
-        let mut res = (e.status, axum::Json(body)).into_response();
-        let h = res.headers_mut();
-        h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-        h.insert("x-robots-tag", HeaderValue::from_static("noindex"));
-        if let Some(s) = e.retry_after
-            && let Ok(v) = HeaderValue::from_str(&s.to_string())
-        {
-            h.insert(header::RETRY_AFTER, v);
-        }
+        let mut res = self.api_error().into_response();
+        res.headers_mut()
+            .insert("x-robots-tag", HeaderValue::from_static("noindex"));
         res
     }
 }
@@ -234,7 +254,7 @@ impl AppPlane {
     async fn readable(&self, id: &str) -> Result<(Value, MapDocument), AppError> {
         if id.starts_with("m_") || id.contains('@') {
             return Err(AppError::not_found(format!(
-                "not_found: {id} — saved maps and versions arrive with accounts (WP-31)"
+                "{id}: saved maps and versions arrive with accounts (WP-31)"
             )));
         }
         if !is_snapshot_id(id) {
@@ -245,7 +265,7 @@ impl AppPlane {
             ));
         }
         let Some(s) = snapshots::get(&self.pool, id).await? else {
-            return Err(AppError::not_found(format!("not_found: snapshot {id}")));
+            return Err(AppError::not_found(format!("no snapshot {id}")));
         };
         if s.withdrawn {
             return Err(AppError::new(

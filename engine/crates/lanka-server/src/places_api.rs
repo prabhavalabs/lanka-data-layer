@@ -54,15 +54,14 @@ fn meta(st: &AppState, next: Vec<Link>) -> Meta {
 }
 
 fn respond<T: Serialize>(headers: &HeaderMap, payload: T, meta: Meta) -> ApiResult {
-    let body = serde_json::to_vec(&Envelope::ok(payload, meta))
-        .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error"))?;
+    let body = crate::stable_envelope(payload, meta)?;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     body.hash(&mut h);
     let etag = format!("\"places-{:016x}\"", h.finish());
     if let Some(r) = crate::not_modified(headers, &etag, CACHE_FLOATING) {
         return Ok(r);
     }
-    let mut res = Response::new(Body::from(body));
+    let mut res = Response::new(Body::from(crate::with_request_id(body)));
     res.headers_mut().insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/json"),
@@ -179,7 +178,7 @@ mod tests {
         let app = crate::router(state(pool));
         let (status, _, body) = get(&app, "/v2/places/Matara/government", &[]).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert_eq!(body["success"], false);
+        assert!(body["code"].is_string());
         let (status, _, body) = get(&app, "/v2/openapi.json", &[]).await;
         assert_eq!(status, StatusCode::OK);
         for p in [
@@ -359,7 +358,7 @@ mod tests {
         let (status, headers, body) = get(&app, "/v2/places/lk32/government", &[]).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(headers.get("etag").is_some() && headers.get("cache-control").is_some());
-        let p = &body["payload"];
+        let p = &body["data"];
         assert_eq!(p["place"]["pcode"], "LK32");
         assert_eq!(p["place"]["name_si"], "මාතර දිස්ත්‍රික්කය");
         assert_eq!(p["ancestors"][0]["pcode"], "LK3");
@@ -456,16 +455,16 @@ mod tests {
 
         // a province holds the offices itself; a division names two offices that are not gazetted
         let (_, _, body) = get(&app, "/v2/places/LK3/government", &[]).await;
-        assert_eq!(body["payload"]["offices"][0]["scope"], "self");
-        assert_eq!(body["payload"]["not_gazetted"], serde_json::json!([]));
-        assert_eq!(body["payload"]["gazettes"]["total"], 5);
+        assert_eq!(body["data"]["offices"][0]["scope"], "self");
+        assert_eq!(body["data"]["not_gazetted"], serde_json::json!([]));
+        assert_eq!(body["data"]["gazettes"]["total"], 5);
         let (_, _, body) = get(&app, "/v2/places/LK3221/government", &[]).await;
-        assert_eq!(body["payload"]["offices"][0]["place"]["pcode"], "LK3");
+        assert_eq!(body["data"]["offices"][0]["place"]["pcode"], "LK3");
         assert_eq!(
-            body["payload"]["not_gazetted"],
+            body["data"]["not_gazetted"],
             serde_json::json!(["divisional_secretary", "district_secretary"])
         );
-        assert_eq!(body["payload"]["gazettes"]["total"], 2);
+        assert_eq!(body["data"]["gazettes"]["total"], 2);
 
         // unknown units and levels without links are 404; a conditional request is a 304
         for (uri, want) in [
@@ -475,16 +474,17 @@ mod tests {
         ] {
             let (status, _, body) = get(&app, uri, &[]).await;
             assert_eq!(status, want, "{uri}");
-            assert_eq!(body["success"], false, "{uri}");
+            assert!(body["code"].is_string(), "{uri}");
         }
         let etag = headers
             .get("etag")
             .and_then(|v| v.to_str().ok())
             .expect("etag")
             .to_owned();
+        // (the same URL: `links.self` is part of the body)
         let (status, _, _) = get(
             &app,
-            "/v2/places/LK32/government",
+            "/v2/places/lk32/government",
             &[("if-none-match", &etag)],
         )
         .await;
@@ -493,7 +493,7 @@ mod tests {
         // the reverse: where a ministry acts
         let (status, _, body) = get(&app, "/v2/civic/portfolio-families/lands/places", &[]).await;
         assert_eq!(status, StatusCode::OK, "{body}");
-        let f = &body["payload"];
+        let f = &body["data"];
         assert_eq!(
             (f["gazettes"].as_i64(), f["placed"].as_i64()),
             (Some(2), Some(2))

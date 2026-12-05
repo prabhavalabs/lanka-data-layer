@@ -461,7 +461,7 @@ impl Catalog {
             std::collections::BTreeMap::new();
         for id in src {
             if let Some(s) = self.sources.get(id) {
-                meta.source.push(SourceRef {
+                meta.sources.push(SourceRef {
                     id: s.id.clone(),
                     publisher: s.publisher.clone(),
                     title: s.title.clone(),

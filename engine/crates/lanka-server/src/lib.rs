@@ -1,12 +1,16 @@
 //! Lanka Data Layer REST v2 (axum). A thin transport over `lanka_core::query`.
 //!
-//! - Envelope `{success, message, payload, meta}`; `meta` cites data_version,
-//!   exact dataset versions, sources and licences for everything touched.
+//! - The response contract of ADR 0030: `{data, meta, links}` on success
+//!   (`meta` cites the request id, data_version, exact dataset versions,
+//!   sources and licences), RFC 9457 problem documents on failure, opaque
+//!   cursors on collections, unknown query parameters rejected
+//!   ([`StrictQuery`]), and `X-Request-Id` / `X-Contract-Version` /
+//!   `X-Data-Version` on every response ([`lanka_core::http::contract_layer`]).
 //! - Every GET carries `ETag: "<data_version>-<hash(route, query, dsvs)>"`
 //!   and `Cache-Control: public, max-age=300, stale-while-revalidate=86400`
 //!   (a day for release- or version-pinned frames); `If-None-Match` is
 //!   answered with 304 — for current-release frames before any query.
-//! - Errors: 400 validation, 404 not_found / not_in_coverage, 500 masked.
+//! - Errors: the codes of ADR 0030 §4.1; 5xx details are masked.
 //! - The catalog snapshot is swapped atomically on `NOTIFY lanka_release`.
 
 use std::hash::{Hash, Hasher};
@@ -15,14 +19,17 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use axum::Router;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use lanka_core::envelope::Link;
+use lanka_core::envelope::{Link, PageMeta};
+pub use lanka_core::http::{ApiError, StrictQuery};
+use lanka_core::http::{page_limit, paging_headers};
 use lanka_core::query::{self, CatalogQuery, MapQuery, SeriesQuery};
 use lanka_core::status;
-use lanka_core::{Catalog, CoreError, Envelope, Meta, Pcode};
+use lanka_core::{Catalog, Envelope, Meta, Pcode};
+use lanka_core::{ProblemCode, ProblemItem, cursor};
 
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -30,7 +37,7 @@ use sqlx::postgres::PgListener;
 use tower_http::compression::CompressionLayer;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
-use utoipa::{IntoParams, OpenApi};
+use utoipa::IntoParams;
 
 pub mod analysis_api;
 pub mod civic_api;
@@ -240,78 +247,30 @@ impl AppState {
 
 // ───────────────────────────── errors ──────────────────────────────────────
 
-pub struct ApiError {
-    status: StatusCode,
-    message: String,
-    data_version: Option<String>,
-    /// `payload.problem` of the error envelope (null otherwise).
-    problem: Option<serde_json::Value>,
-}
-
-impl ApiError {
-    fn new(status: StatusCode, message: impl Into<String>) -> Self {
-        Self {
-            status,
-            message: message.into(),
-            data_version: None,
-            problem: None,
-        }
-    }
-    fn with_version(mut self, dv: Option<String>) -> Self {
-        self.data_version = dv;
-        self
-    }
-}
-
-impl From<CoreError> for ApiError {
-    fn from(e: CoreError) -> Self {
-        match e {
-            CoreError::NotFound(m) => Self::new(StatusCode::NOT_FOUND, format!("not_found: {m}")),
-            CoreError::NotInCoverage => Self::new(StatusCode::NOT_FOUND, "not_in_coverage"),
-            CoreError::BadRequest(m) => Self::new(StatusCode::BAD_REQUEST, m),
-            CoreError::Invalid { message, problem } => Self {
-                problem: Some(problem),
-                ..Self::new(StatusCode::BAD_REQUEST, message)
-            },
-            CoreError::Db(err) => {
-                tracing::error!(error = %err, "database error");
-                Self::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
-            }
-        }
-    }
-}
-
-impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        let mut res = match self.problem {
-            None => {
-                let body = Envelope::error(self.message, Meta::bare(self.data_version));
-                (self.status, axum::Json(body)).into_response()
-            }
-            Some(p) => {
-                let body = serde_json::json!({
-                    "success": false, "message": self.message,
-                    "payload": { "problem": p }, "meta": Meta::bare(self.data_version),
-                });
-                (self.status, axum::Json(body)).into_response()
-            }
-        };
-        res.headers_mut()
-            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-        res
-    }
-}
-
 type ApiResult = Result<Response, ApiError>;
 
-/// Error response shape (documentation only): `success: false`, `payload: null`.
-#[derive(Serialize, utoipa::ToSchema)]
-pub struct ErrorBody {
-    pub success: bool,
-    pub message: String,
-    #[schema(value_type = Option<Object>)]
-    pub payload: Option<serde_json::Value>,
-    pub meta: Meta,
+/// The problem document (documentation name used by the handler annotations).
+pub type ErrorBody = lanka_core::Problem;
+
+/// The public site origin: `LANKA_PUBLIC_BASE_URL` when set and absolute,
+/// else the profile's `site.base_url` (06 §2.0); `""` when neither is known.
+fn site_origin(cat: &Catalog) -> String {
+    let profile = cat
+        .profile
+        .as_deref()
+        .map(|p| p.spec.site.base_url.as_str());
+    match lanka_core::PublicBase::global().configured() {
+        Some(c) if !c.is_empty() => c.to_owned(),
+        _ => profile
+            .map(|b| b.trim_end_matches('/').to_owned())
+            .unwrap_or_default(),
+    }
+}
+
+/// The request path and query (`links.self`).
+fn path_and_query(uri: &Uri) -> String {
+    uri.path_and_query()
+        .map_or_else(|| uri.path().to_owned(), |p| p.as_str().to_owned())
 }
 
 /// `"<data_version>-<hash(path, query, dsvs touched)>"`.
@@ -354,8 +313,7 @@ fn not_modified(headers: &HeaderMap, etag: &str, cache: &'static str) -> Option<
 }
 
 fn with_cache(mut res: Response, etag: &str, cache: &'static str) -> ApiResult {
-    let etag_val = HeaderValue::from_str(etag)
-        .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "etag"))?;
+    let etag_val = HeaderValue::from_str(etag).map_err(|_| ApiError::internal("etag"))?;
     res.headers_mut().insert(header::ETAG, etag_val);
     res.headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
@@ -384,10 +342,79 @@ fn respond_cached<T: Serialize>(
         return Ok(r);
     }
     with_cache(
-        axum::Json(Envelope::ok(payload, meta)).into_response(),
+        axum::Json(Envelope::ok(payload, meta).with_self(&path_and_query(uri))).into_response(),
         &etag,
         cache,
     )
+}
+
+/// A page of a collection (ADR 0030 §5): the envelope with `meta.page`,
+/// `links.first` / `links.next`, plus `Link: <…>; rel="next"` and
+/// `X-Total-Count`. No caching headers (see [`respond_page`]).
+pub(crate) fn page_response<T: Serialize>(
+    uri: &Uri,
+    items: Vec<T>,
+    meta: Meta,
+    page: PageMeta,
+) -> Response {
+    let pq = path_and_query(uri);
+    let mut res =
+        axum::Json(Envelope::page(items, meta, page.clone()).with_self(&pq)).into_response();
+    paging_headers(res.headers_mut(), &pq, &page);
+    res
+}
+
+/// [`page_response`] with ETag/Cache-Control, honouring If-None-Match.
+#[allow(dead_code)] // the shared collection responder; adopted endpoint by endpoint
+pub(crate) fn respond_page<T: Serialize>(
+    headers: &HeaderMap,
+    uri: &Uri,
+    items: Vec<T>,
+    meta: Meta,
+    page: PageMeta,
+    cache: &'static str,
+) -> ApiResult {
+    let etag = etag_of(uri, &meta);
+    if let Some(r) = not_modified(headers, &etag, cache) {
+        return Ok(r);
+    }
+    with_cache(page_response(uri, items, meta, page), &etag, cache)
+}
+
+/// An OK envelope serialized with an empty `meta.request_id`: bytes that
+/// are the same for every request (for body-hash ETags). Pass the final
+/// body through [`with_request_id`].
+pub(crate) fn stable_envelope<T: Serialize>(payload: T, meta: Meta) -> Result<Vec<u8>, ApiError> {
+    let mut env = Envelope::ok(payload, meta);
+    lanka_core::envelope::to_vec_stable(&mut env).map_err(ApiError::internal)
+}
+
+/// Puts the request id into bytes made by [`stable_envelope`] (a no-op
+/// for any other body).
+pub(crate) fn with_request_id(body: Vec<u8>) -> Vec<u8> {
+    match lanka_core::request::current() {
+        Some(c) => lanka_core::envelope::insert_request_id(body, &c.request_id),
+        None => body,
+    }
+}
+
+/// The position encoded in `cursor`, if one was sent; `invalid_cursor` when
+/// it was not issued for this endpoint with these filters.
+pub(crate) fn decode_cursor<P: serde::de::DeserializeOwned>(
+    uri: &Uri,
+    cursor: Option<&str>,
+) -> Result<Option<P>, ApiError> {
+    let fp = cursor::fingerprint(uri.path(), uri.query());
+    cursor
+        .filter(|c| !c.is_empty())
+        .map(|c| cursor::decode(&fp, c))
+        .transpose()
+        .map_err(ApiError::from)
+}
+
+/// A cursor for `position`, bound to the filters of `uri`.
+pub(crate) fn encode_cursor<P: Serialize>(uri: &Uri, position: &P) -> String {
+    cursor::encode(&cursor::fingerprint(uri.path(), uri.query()), position)
 }
 
 fn parse_pcode(cat: &Catalog, s: &str) -> Result<Pcode, ApiError> {
@@ -403,9 +430,15 @@ fn with_boundaries<'a>(cat: &'a Catalog, ids: impl IntoIterator<Item = &'a str>)
 
 // ───────────────────────────── handlers ────────────────────────────────────
 
+use crate::openapi::{
+    BadRequest, InternalError, MethodNotAllowed, NotAcceptable, NotFound, Unavailable,
+};
+
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct HealthParams {
-    /// `1` adds PostGIS version, migration version, replica lag and counts.
+    /// `1` (or `true`) adds the PostGIS version, migration version, replica lag and counts.
+    #[param(example = "1")]
     pub deep: Option<String>,
 }
 
@@ -415,10 +448,15 @@ fn no_store(mut res: Response) -> Response {
     res
 }
 
-/// Liveness + readiness: 200 when Postgres answers and a release is loaded, else 503.
-#[utoipa::path(get, path = "/v2/health", tag = "ops", params(HealthParams),
-    responses((status = 200, body = Envelope<status::Health>), (status = 503, body = Envelope<status::Health>)))]
-async fn health(State(st): State<AppState>, Query(p): Query<HealthParams>) -> Response {
+/// Liveness and readiness
+///
+/// 200 when Postgres answers and a release is loaded; otherwise 503 `unavailable`, with the
+/// same health object in the problem's `health` member. Never cached.
+#[utoipa::path(get, path = "/v2/health", tag = "ops", operation_id = "health", params(HealthParams),
+    responses((status = 200, description = "Ready", body = Envelope<status::Health>),
+              (status = 400, response = BadRequest), (status = 405, response = MethodNotAllowed),
+              (status = 503, response = Unavailable)))]
+async fn health(State(st): State<AppState>, StrictQuery(p): StrictQuery<HealthParams>) -> Response {
     let cat = st.catalog();
     let latency = status::db_latency_ms(&st.pool).await;
     let deep = if latency.is_some() && matches!(p.deep.as_deref(), Some("1" | "true")) {
@@ -463,13 +501,22 @@ async fn health(State(st): State<AppState>, Query(p): Query<HealthParams>) -> Re
         country: cat.profile.as_deref().map(|p| p.spec.id.clone()),
         deep,
     };
-    let code = if ready {
-        StatusCode::OK
-    } else {
-        StatusCode::SERVICE_UNAVAILABLE
-    };
+    if !ready {
+        let why = if latency.is_none() {
+            "The database is unreachable."
+        } else {
+            "No release is loaded yet."
+        };
+        return ApiError::code(ProblemCode::Unavailable, why)
+            .with_version(cat.data_version.clone())
+            .with_extension(
+                "health",
+                serde_json::to_value(&h).unwrap_or(serde_json::Value::Null),
+            )
+            .into_response();
+    }
     let body = Envelope::ok(h, Meta::bare(cat.data_version.clone()));
-    no_store((code, axum::Json(body)).into_response())
+    no_store(axum::Json(body).into_response())
 }
 
 /// Ops reads are never cached.
@@ -479,36 +526,67 @@ fn ops_ok<T: Serialize>(cat: &Catalog, payload: T) -> Response {
     )
 }
 
-/// Health summary: `overall` (ok | degraded | down), per-component state and the version.
-/// Always 200: the body says what is wrong. Cached in-process for 30 s; no secrets.
-#[utoipa::path(get, path = "/v2/status", tag = "ops",
-    responses((status = 200, body = Envelope<lanka_core::health::HealthReport>)))]
-async fn status_summary(State(st): State<AppState>) -> Response {
+/// Health summary
+///
+/// `overall` (ok | degraded | down), the state of every component and the engine version.
+/// Always 200: the body says what is wrong. Cached in-process for 30 s; holds no secrets.
+#[utoipa::path(get, path = "/v2/status", tag = "ops", operation_id = "status_summary",
+    responses((status = 200, description = "Health report", body = Envelope<lanka_core::health::HealthReport>),
+              (status = 400, response = BadRequest), (status = 405, response = MethodNotAllowed),
+              (status = 500, response = InternalError)))]
+async fn status_summary(
+    State(st): State<AppState>,
+    StrictQuery(_none): StrictQuery<NoParams>,
+) -> Response {
     let cat = st.catalog();
     ops_ok(&cat, monitor::status_payload(&st).await)
 }
 
-/// Recent `incident` issues of the GitHub repository (the external probe's alerts; the same object as `public_incidents` in `/v2/status`),
-/// cached for 10 minutes; fails soft with `stale: true`.
-#[utoipa::path(get, path = "/v2/status/outages", tag = "ops",
-    responses((status = 200, body = Envelope<Vec<monitor::Outage>>)))]
-async fn status_outages(State(st): State<AppState>) -> Response {
+/// An endpoint without query parameters (only `lang`).
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct NoParams {}
+
+/// Public incidents
+///
+/// Recent `incident` issues of the GitHub repository (the external probe's alerts; the same
+/// object as `public_incidents` in `/v2/status`), cached for 10 minutes; fails soft with
+/// `stale: true`.
+#[utoipa::path(get, path = "/v2/status/outages", tag = "ops", operation_id = "status_outages",
+    responses((status = 200, description = "Public incidents", body = Envelope<Vec<monitor::Outage>>),
+              (status = 400, response = BadRequest), (status = 405, response = MethodNotAllowed),
+              (status = 500, response = InternalError)))]
+async fn status_outages(
+    State(st): State<AppState>,
+    StrictQuery(_none): StrictQuery<NoParams>,
+) -> Response {
     let cat = st.catalog();
     ops_ok(&cat, monitor::public_incidents(true).await)
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct SourcesParams {
-    /// fresh | due | overdue | failing | in_review | expected_missing | never_run | paused | retired
+    /// Only sources in this state: fresh | due | overdue | failing | in_review |
+    /// expected_missing | never_run | paused | retired.
+    #[param(example = "overdue")]
     pub state: Option<String>,
-    /// `1` = only sources with an implemented connector.
+    /// `1` (or `true`) = only sources with an implemented connector.
+    #[param(example = "1")]
     pub schedulable: Option<String>,
 }
 
-/// Per-source freshness, last run and next check.
-#[utoipa::path(get, path = "/v2/status/sources", tag = "ops", params(SourcesParams),
-    responses((status = 200, body = Envelope<Vec<status::SourceStatus>>), (status = 400, body = ErrorBody)))]
-async fn status_sources(State(st): State<AppState>, Query(p): Query<SourcesParams>) -> ApiResult {
+/// Source freshness
+///
+/// Per-source freshness, last run and next check, for every registered source.
+#[utoipa::path(get, path = "/v2/status/sources", tag = "ops", operation_id = "status_sources", params(SourcesParams),
+    responses((status = 200, description = "Every source", body = Envelope<Vec<status::SourceStatus>>),
+              (status = 400, response = BadRequest), (status = 405, response = MethodNotAllowed),
+              (status = 500, response = InternalError), (status = 503, response = Unavailable)))]
+async fn status_sources(
+    State(st): State<AppState>,
+    StrictQuery(p): StrictQuery<SourcesParams>,
+) -> ApiResult {
     let cat = st.catalog();
     let sched = p.schedulable.as_deref().map(|v| matches!(v, "1" | "true"));
     let rows = status::sources(
@@ -522,17 +600,23 @@ async fn status_sources(State(st): State<AppState>, Query(p): Query<SourcesParam
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct DatasetsStatusParams {
-    /// published | approved | in_review | unpublished
+    /// Only datasets in this state: published | approved | in_review | unpublished.
+    #[param(example = "published")]
     pub state: Option<String>,
 }
 
-/// Per-dataset currency: released version, pending (approved / in review) version.
-#[utoipa::path(get, path = "/v2/status/datasets", tag = "ops", params(DatasetsStatusParams),
-    responses((status = 200, body = Envelope<Vec<status::DatasetStatus>>), (status = 400, body = ErrorBody)))]
+/// Dataset currency
+///
+/// Per-dataset currency: the released version and any pending (approved or in review) version.
+#[utoipa::path(get, path = "/v2/status/datasets", tag = "ops", operation_id = "status_datasets", params(DatasetsStatusParams),
+    responses((status = 200, description = "Every dataset", body = Envelope<Vec<status::DatasetStatus>>),
+              (status = 400, response = BadRequest), (status = 405, response = MethodNotAllowed),
+              (status = 500, response = InternalError), (status = 503, response = Unavailable)))]
 async fn status_datasets(
     State(st): State<AppState>,
-    Query(p): Query<DatasetsStatusParams>,
+    StrictQuery(p): StrictQuery<DatasetsStatusParams>,
 ) -> ApiResult {
     let cat = st.catalog();
     let rows = status::datasets(&st.pool, p.state.as_deref().filter(|s| !s.is_empty()))
@@ -541,78 +625,137 @@ async fn status_datasets(
     Ok(ops_ok(&cat, rows))
 }
 
+const RUNS_DEFAULT: u32 = 50;
+const RUNS_MAX: u32 = 200;
+
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct RunsParams {
-    /// RFC 3339 timestamp: runs started at or after it.
+    /// RFC 3339 timestamp: only runs started at or after it.
+    #[param(example = "2026-12-01T00:00:00Z")]
     pub since: Option<String>,
+    /// Only runs of this source id.
+    #[param(example = "wdi-lka")]
     pub source: Option<String>,
-    /// running | succeeded | no_change | needs_review | failed
+    /// Only runs with this outcome: running | succeeded | no_change | needs_review | failed.
+    #[param(example = "failed")]
     pub status: Option<String>,
-    /// `next_cursor` of the previous page.
-    pub cursor: Option<i64>,
-    /// 1–200 (default 50).
+    /// Opaque cursor from `links.next` of the previous page.
+    #[param(example = "dGhpcy1pcy1vcGFxdWU")]
+    pub cursor: Option<String>,
+    /// Page size, 1–200.
+    #[param(default = 50, minimum = 1, maximum = 200, example = 50)]
     pub limit: Option<i64>,
 }
 
-/// Run history, newest first, cursor-paged.
-#[utoipa::path(get, path = "/v2/status/runs", tag = "ops", params(RunsParams),
-    responses((status = 200, body = Envelope<status::RunPage>), (status = 400, body = ErrorBody)))]
-async fn status_runs(State(st): State<AppState>, Query(p): Query<RunsParams>) -> ApiResult {
+/// Run history
+///
+/// Ingestion runs, newest first, as a cursor-paged collection (`meta.page.total` is null).
+#[utoipa::path(get, path = "/v2/status/runs", tag = "ops", operation_id = "status_runs", params(RunsParams),
+    responses((status = 200, description = "A page of runs", body = Envelope<Vec<status::RunRecord>>),
+              (status = 400, response = BadRequest), (status = 405, response = MethodNotAllowed),
+              (status = 500, response = InternalError), (status = 503, response = Unavailable)))]
+async fn status_runs(
+    State(st): State<AppState>,
+    StrictQuery(p): StrictQuery<RunsParams>,
+    uri: Uri,
+) -> ApiResult {
     let cat = st.catalog();
+    let dv = || cat.data_version.clone();
+    let limit = page_limit(p.limit, RUNS_DEFAULT, RUNS_MAX)?;
     let since = match p.since.as_deref().filter(|s| !s.is_empty()) {
         None => None,
         Some(s) => Some(
             s.parse::<sqlx::types::chrono::DateTime<sqlx::types::chrono::Utc>>()
                 .map_err(|_| {
-                    ApiError::new(
-                        StatusCode::BAD_REQUEST,
-                        "since must be an RFC 3339 timestamp",
-                    )
+                    ApiError::invalid_param("since", "since must be an RFC 3339 timestamp")
+                        .with_version(dv())
                 })?,
         ),
     };
+    let before: Option<i64> = decode_cursor(&uri, p.cursor.as_deref())?;
     let page = status::runs(
         &st.pool,
         since,
         p.source.as_deref().filter(|s| !s.is_empty()),
         p.status.as_deref().filter(|s| !s.is_empty()),
-        p.cursor,
-        p.limit.unwrap_or(50),
+        before,
+        i64::from(limit),
     )
     .await
-    .map_err(|e| ApiError::from(e).with_version(cat.data_version.clone()))?;
-    Ok(ops_ok(&cat, page))
+    .map_err(|e| ApiError::from(e).with_version(dv()))?;
+    let next = page.next_cursor.map(|id| encode_cursor(&uri, &id));
+    let pm = PageMeta::new(limit, page.runs.len(), None, next);
+    Ok(no_store(page_response(
+        &uri,
+        page.runs,
+        Meta::bare(dv()),
+        pm,
+    )))
 }
 
+const EVENTS_DEFAULT: u32 = 100;
+const EVENTS_MAX: u32 = 1000;
+
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct EventsParams {
-    /// Last event id seen (exclusive); 0 or absent = from the beginning.
+    /// Only events with an id greater than this one (to follow the feed from the last id seen).
+    #[param(default = 0, minimum = 0, example = 1200)]
     pub after: Option<i64>,
     /// Minimum level: debug | info | warn | error.
+    #[param(example = "warn")]
     pub level: Option<String>,
+    /// Only events of this source id.
+    #[param(example = "wdi-lka")]
     pub source: Option<String>,
-    /// 1–1000 (default 100).
+    /// Opaque cursor from `links.next` of the previous page.
+    #[param(example = "dGhpcy1pcy1vcGFxdWU")]
+    pub cursor: Option<String>,
+    /// Page size, 1–1000.
+    #[param(default = 100, minimum = 1, maximum = 1000, example = 100)]
     pub limit: Option<i64>,
 }
 
-/// Append-only event feed with strictly increasing ids (`Accept: application/x-ndjson` for NDJSON).
-#[utoipa::path(get, path = "/v2/status/events", tag = "ops", params(EventsParams),
-    responses((status = 200, body = Envelope<Vec<status::EventRecord>>), (status = 400, body = ErrorBody)))]
+/// Event feed
+///
+/// Append-only run events with strictly increasing ids, oldest first, as a cursor-paged
+/// collection. `Accept: application/x-ndjson` returns the page as NDJSON with the paging in the
+/// `Link` header.
+#[utoipa::path(get, path = "/v2/status/events", tag = "ops", operation_id = "status_events", params(EventsParams),
+    responses((status = 200, description = "A page of events",
+               content((Envelope<Vec<status::EventRecord>> = "application/json"), (String = "application/x-ndjson"))),
+              (status = 400, response = BadRequest), (status = 405, response = MethodNotAllowed),
+              (status = 500, response = InternalError), (status = 503, response = Unavailable)))]
 async fn status_events(
     State(st): State<AppState>,
-    Query(p): Query<EventsParams>,
+    StrictQuery(p): StrictQuery<EventsParams>,
     headers: HeaderMap,
+    uri: Uri,
 ) -> ApiResult {
     let cat = st.catalog();
+    let dv = || cat.data_version.clone();
+    let limit = page_limit(p.limit, EVENTS_DEFAULT, EVENTS_MAX)?;
+    if p.after.is_some_and(|a| a < 0) {
+        return Err(ApiError::invalid_param("after", "after must be 0 or more").with_version(dv()));
+    }
+    let from: Option<i64> = decode_cursor(&uri, p.cursor.as_deref())?;
+    let after = p.after.unwrap_or(0).max(from.unwrap_or(0));
     let rows = status::events(
         &st.pool,
-        p.after.unwrap_or(0),
+        after,
         p.level.as_deref().filter(|s| !s.is_empty()),
         p.source.as_deref().filter(|s| !s.is_empty()),
-        p.limit.unwrap_or(100),
+        i64::from(limit),
     )
     .await
-    .map_err(|e| ApiError::from(e).with_version(cat.data_version.clone()))?;
+    .map_err(|e| ApiError::from(e).with_version(dv()))?;
+    let full = rows.len() >= usize::try_from(limit).unwrap_or(usize::MAX);
+    let next = rows
+        .last()
+        .filter(|_| full)
+        .map(|r| encode_cursor(&uri, &r.id));
+    let pm = PageMeta::new(limit, rows.len(), None, next);
     let ndjson = headers
         .get(header::ACCEPT)
         .and_then(|v| v.to_str().ok())
@@ -620,11 +763,7 @@ async fn status_events(
     if ndjson {
         let mut body = String::new();
         for r in &rows {
-            body.push_str(
-                &serde_json::to_string(r).map_err(|_| {
-                    ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
-                })?,
-            );
+            body.push_str(&serde_json::to_string(r).map_err(ApiError::internal)?);
             body.push('\n');
         }
         let mut res = body.into_response();
@@ -632,30 +771,40 @@ async fn status_events(
             header::CONTENT_TYPE,
             HeaderValue::from_static("application/x-ndjson"),
         );
+        paging_headers(res.headers_mut(), &path_and_query(&uri), &pm);
         return Ok(no_store(res));
     }
-    Ok(ops_ok(&cat, rows))
+    Ok(no_store(page_response(&uri, rows, Meta::bare(dv()), pm)))
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct IncidentsParams {
-    /// `1` = open incidents only.
+    /// `1` (or `true`) = open incidents only.
+    #[param(example = "1")]
     pub open: Option<String>,
+    /// At most this many incidents, newest first (1–500).
+    #[param(default = 100, minimum = 1, maximum = 500, example = 20)]
     pub limit: Option<i64>,
 }
 
-/// Persistent conditions, opened and closed automatically.
-#[utoipa::path(get, path = "/v2/status/incidents", tag = "ops", params(IncidentsParams),
-    responses((status = 200, body = Envelope<Vec<status::Incident>>)))]
+/// Incidents
+///
+/// Persistent conditions, opened and closed automatically, newest first.
+#[utoipa::path(get, path = "/v2/status/incidents", tag = "ops", operation_id = "status_incidents", params(IncidentsParams),
+    responses((status = 200, description = "Incidents", body = Envelope<Vec<status::Incident>>),
+              (status = 400, response = BadRequest), (status = 405, response = MethodNotAllowed),
+              (status = 500, response = InternalError), (status = 503, response = Unavailable)))]
 async fn status_incidents(
     State(st): State<AppState>,
-    Query(p): Query<IncidentsParams>,
+    StrictQuery(p): StrictQuery<IncidentsParams>,
 ) -> ApiResult {
     let cat = st.catalog();
+    let limit = page_limit(p.limit, 100, 500)?;
     let rows = status::incidents(
         &st.pool,
         matches!(p.open.as_deref(), Some("1" | "true")),
-        p.limit.unwrap_or(100),
+        i64::from(limit),
     )
     .await
     .map_err(|e| ApiError::from(e).with_version(cat.data_version.clone()))?;
@@ -663,19 +812,26 @@ async fn status_incidents(
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct CatalogParams {
     /// Free-text filter over titles, descriptions and indicator labels.
+    #[param(example = "population")]
     pub q: Option<String>,
     /// EU DCAT theme code (ECON, SOCI, REGI …).
+    #[param(example = "SOCI")]
     pub theme: Option<String>,
 }
 
-/// Search the dataset catalog.
-#[utoipa::path(get, path = "/v2/catalog", tag = "catalog", params(CatalogParams),
-    responses((status = 200, body = Envelope<Vec<query::CatalogEntry>>)))]
+/// Search the catalogue
+///
+/// Every published dataset matching the filters, with its indicators, licence and freshness.
+#[utoipa::path(get, path = "/v2/catalog", tag = "catalog", operation_id = "catalog", params(CatalogParams),
+    responses((status = 200, description = "Matching datasets", body = Envelope<Vec<query::CatalogEntry>>),
+              (status = 400, response = BadRequest), (status = 405, response = MethodNotAllowed),
+              (status = 500, response = InternalError)))]
 async fn catalog(
     State(st): State<AppState>,
-    Query(p): Query<CatalogParams>,
+    StrictQuery(p): StrictQuery<CatalogParams>,
     headers: HeaderMap,
     uri: Uri,
 ) -> ApiResult {
@@ -692,13 +848,19 @@ async fn catalog(
     respond(&headers, &uri, list, meta)
 }
 
-/// Dataset card: description, limits, licences, sources, indicators, current version, freshness.
-#[utoipa::path(get, path = "/v2/datasets/{id}", tag = "catalog",
-    params(("id" = String, Path, description = "Dataset id, e.g. wdi-lka")),
-    responses((status = 200, body = Envelope<query::DatasetCard>), (status = 404, body = ErrorBody)))]
+/// Dataset card
+///
+/// Description, limits, licences, sources, indicators, current version and freshness of one dataset.
+#[utoipa::path(get, path = "/v2/datasets/{id}", tag = "catalog", operation_id = "dataset",
+    params(("id" = String, Path, description = "Dataset id", example = "wdi-lka"), NoParams),
+    responses((status = 200, description = "The dataset card", body = Envelope<query::DatasetCard>),
+              (status = 400, response = BadRequest), (status = 404, response = NotFound),
+              (status = 405, response = MethodNotAllowed), (status = 500, response = InternalError),
+              (status = 503, response = Unavailable)))]
 async fn dataset(
     State(st): State<AppState>,
     Path(id): Path<String>,
+    StrictQuery(_none): StrictQuery<NoParams>,
     headers: HeaderMap,
     uri: Uri,
 ) -> ApiResult {
@@ -720,14 +882,20 @@ async fn dataset(
     respond(&headers, &uri, card, meta)
 }
 
-/// Area profile: hierarchy, children and the latest value of every indicator for a p-code.
-#[utoipa::path(get, path = "/v2/areas/{pcode}", tag = "areas",
-    params(("pcode" = String, Path, description = "COD-AB p-code: LK, LK1, LK11, LK1103, LK1103005")),
-    responses((status = 200, body = Envelope<query::AreaProfile>), (status = 400, body = ErrorBody),
-              (status = 404, body = ErrorBody)))]
+/// Area profile
+///
+/// Hierarchy, children and the latest value of every indicator for one p-code.
+#[utoipa::path(get, path = "/v2/areas/{pcode}", tag = "areas", operation_id = "area",
+    params(("pcode" = String, Path, description = "COD-AB p-code: LK, LK1, LK11, LK1103, LK1103005", example = "LK11"),
+           NoParams),
+    responses((status = 200, description = "The area profile", body = Envelope<query::AreaProfile>),
+              (status = 400, response = BadRequest), (status = 404, response = NotFound),
+              (status = 405, response = MethodNotAllowed), (status = 500, response = InternalError),
+              (status = 503, response = Unavailable)))]
 async fn area(
     State(st): State<AppState>,
     Path(pcode): Path<String>,
+    StrictQuery(_none): StrictQuery<NoParams>,
     headers: HeaderMap,
     uri: Uri,
 ) -> ApiResult {
@@ -761,26 +929,35 @@ async fn area(
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct SeriesParams {
-    /// Comma-separated p-codes (≤ 25), e.g. `LK,LK11`.
+    /// Comma-separated p-codes (at most 25).
+    #[param(example = "LK,LK11")]
     pub geo: Option<String>,
     /// First period (inclusive): YYYY, YYYY-Qn, YYYY-MM or YYYY-MM-DD.
+    #[param(example = "2015")]
     pub from: Option<String>,
     /// Last period (inclusive).
+    #[param(example = "2024")]
     pub to: Option<String>,
-    /// Canonical dims key, e.g. `sex=female`.
+    /// Canonical dims key; default: every combination.
+    #[param(example = "sex=female")]
     pub dims: Option<String>,
 }
 
-/// Time series of one indicator for up to 25 areas.
-#[utoipa::path(get, path = "/v2/indicators/{id}/series", tag = "indicators",
-    params(("id" = String, Path, description = "Indicator id, e.g. wdi.sp_pop_totl"), SeriesParams),
-    responses((status = 200, body = Envelope<query::Series>), (status = 400, body = ErrorBody),
-              (status = 404, body = ErrorBody)))]
+/// Indicator time series
+///
+/// Time series of one indicator for up to 25 areas, with the observation id of every point.
+#[utoipa::path(get, path = "/v2/indicators/{id}/series", tag = "indicators", operation_id = "series",
+    params(("id" = String, Path, description = "Indicator id", example = "wdi.sp_pop_totl"), SeriesParams),
+    responses((status = 200, description = "The series", body = Envelope<query::Series>),
+              (status = 400, response = BadRequest), (status = 404, response = NotFound),
+              (status = 405, response = MethodNotAllowed), (status = 500, response = InternalError),
+              (status = 503, response = Unavailable)))]
 async fn series(
     State(st): State<AppState>,
     Path(id): Path<String>,
-    Query(p): Query<SeriesParams>,
+    StrictQuery(p): StrictQuery<SeriesParams>,
     headers: HeaderMap,
     uri: Uri,
 ) -> ApiResult {
@@ -819,36 +996,52 @@ async fn series(
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct MapParams {
-    /// Admin level 0–4 (default 2, districts).
+    /// Admin level 0–4.
+    #[param(default = 2, minimum = 0, maximum = 4, example = "2")]
     pub level: Option<String>,
-    /// Period; defaults to the latest held at that level.
+    /// Period; default: the latest held at that level.
+    #[param(example = "2024")]
     pub period: Option<String>,
-    /// Restrict to units under this p-code.
+    /// Only units under this p-code.
+    #[param(example = "LK1")]
     pub parent: Option<String>,
-    /// Canonical dims key; defaults to the first available.
+    /// Canonical dims key; default: the first available.
+    #[param(example = "sex=total")]
     pub dims: Option<String>,
 }
 
-/// Choropleth arrays (`pcodes[i]` ↔ `values[i]`) plus quantile breaks; no geometry.
-#[utoipa::path(get, path = "/v2/indicators/{id}/map", tag = "indicators",
-    params(("id" = String, Path, description = "Indicator id"), MapParams),
-    responses((status = 200, body = Envelope<query::MapData>), (status = 400, body = ErrorBody),
-              (status = 404, body = ErrorBody)))]
+fn parse_level(v: Option<&str>, default: Option<i16>) -> Result<i16, ApiError> {
+    match v.map(str::trim) {
+        None | Some("") => {
+            default.ok_or_else(|| ApiError::missing_param("level", "level is required (0..4)"))
+        }
+        Some(l) => l
+            .parse()
+            .map_err(|_| ApiError::invalid_param("level", "level must be an integer 0..4")),
+    }
+}
+
+/// Choropleth data
+///
+/// Values of one indicator on one admin level as parallel arrays (`pcodes[i]` ↔ `values[i]`)
+/// plus quantile breaks; no geometry.
+#[utoipa::path(get, path = "/v2/indicators/{id}/map", tag = "indicators", operation_id = "indicator_map",
+    params(("id" = String, Path, description = "Indicator id", example = "census24.pop_total"), MapParams),
+    responses((status = 200, description = "The map arrays", body = Envelope<query::MapData>),
+              (status = 400, response = BadRequest), (status = 404, response = NotFound),
+              (status = 405, response = MethodNotAllowed), (status = 500, response = InternalError),
+              (status = 503, response = Unavailable)))]
 async fn indicator_map(
     State(st): State<AppState>,
     Path(id): Path<String>,
-    Query(p): Query<MapParams>,
+    StrictQuery(p): StrictQuery<MapParams>,
     headers: HeaderMap,
     uri: Uri,
 ) -> ApiResult {
     let cat = st.catalog();
-    let level: i16 = match p.level.as_deref() {
-        None | Some("") => 2,
-        Some(l) => l
-            .parse()
-            .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "level must be an integer 0..4"))?,
-    };
+    let level = parse_level(p.level.as_deref(), Some(2))?;
     let q = MapQuery {
         level,
         period: p.period,
@@ -864,27 +1057,38 @@ async fn indicator_map(
 }
 
 #[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct FrameParams {
-    /// Comma-separated indicator ids (≤ 8), e.g. `census24.pop_total,census24.sex_ratio`.
+    /// Comma-separated indicator ids (at most 8).
+    #[param(example = "census24.pop_total,census24.sex_ratio")]
     pub indicators: Option<String>,
-    /// Admin level (0 = national … 4).
+    /// Admin level (0 = national … 4). Required.
+    #[param(minimum = 0, maximum = 4, example = "2")]
     pub level: Option<String>,
-    /// Geography scheme (default: the admin scheme; the only one served today).
+    /// Geography scheme; default: the admin scheme (the only one served today).
+    #[param(example = "admin")]
     pub scheme: Option<String>,
-    /// Restrict to units under this p-code.
+    /// Only units under this p-code.
+    #[param(example = "LK1")]
     pub parent: Option<String>,
     /// Comma-separated period codes, or `latest` (default: the latest held at the level, per indicator).
+    #[param(example = "2012,2024")]
     pub periods: Option<String>,
     /// First period (inclusive), instead of `periods`.
+    #[param(example = "2015")]
     pub from: Option<String>,
     /// Last period (inclusive).
+    #[param(example = "2024")]
     pub to: Option<String>,
-    /// `[<indicator>:]<dims>` entries separated by `|`, e.g. `census24.pop_total:sex=total|sex=female`;
-    /// an entry selects the combinations containing its pairs (default: every combination).
+    /// `[<indicator>:]<dims>` entries separated by `|`; an entry selects the combinations
+    /// containing its pairs (default: every combination).
+    #[param(example = "census24.pop_total:sex=total|sex=female")]
     pub dims: Option<String>,
     /// Comma-separated exact dataset versions (`dsv_…`) to read instead of the release's.
+    #[param(example = "dsv_0123456789abcdef")]
     pub dsv: Option<String>,
-    /// `json` (default) | `arrow` (Arrow IPC stream) | `csv`.
+    /// `json` | `arrow` (Arrow IPC stream) | `csv`.
+    #[param(default = "json", example = "json")]
     pub format: Option<String>,
 }
 
@@ -906,23 +1110,16 @@ async fn frame_response(
 ) -> ApiResult {
     let cat = st.catalog();
     let dv = || cat.data_version.clone();
-    let level: i16 = match p.level.as_deref().map(str::trim) {
-        None | Some("") => {
-            return Err(
-                ApiError::new(StatusCode::BAD_REQUEST, "level is required (0..4)")
-                    .with_version(dv()),
-            );
-        }
-        Some(l) => l.parse().map_err(|_| {
-            ApiError::new(StatusCode::BAD_REQUEST, "level must be an integer 0..4")
-                .with_version(dv())
-        })?,
-    };
+    let level = parse_level(p.level.as_deref(), None).map_err(|e| e.with_version(dv()))?;
     let format = p.format.as_deref().unwrap_or("json");
     if !matches!(format, "json" | "arrow" | "csv") {
-        return Err(ApiError::new(
-            StatusCode::BAD_REQUEST,
-            format!("format \"{format}\": valid values: json | arrow | csv (parquet with WP-09)"),
+        return Err(ApiError::code(
+            ProblemCode::NotAcceptable,
+            format!("format \"{format}\" is not offered here; valid values: json | arrow | csv"),
+        )
+        .with_item(
+            ProblemItem::new("format", "not offered by this endpoint")
+                .suggest(format, ["json", "arrow", "csv"]),
         )
         .with_version(dv()));
     }
@@ -981,10 +1178,8 @@ async fn frame_response(
                 return Ok(r);
             }
             let (body, ctype) = if format == "arrow" {
-                let b = frame_codec::arrow(&f, &meta).map_err(|e| {
-                    tracing::error!(error = %e, "arrow encode");
-                    ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
-                })?;
+                let b = frame_codec::arrow(&f, &meta)
+                    .map_err(|e| ApiError::internal(format!("arrow encode: {e}")))?;
                 (b, frame_codec::ARROW_STREAM)
             } else {
                 (frame_codec::csv(&f).into_bytes(), "text/csv; charset=utf-8")
@@ -1007,44 +1202,57 @@ async fn frame_response(
             if let Ok(v) = HeaderValue::from_str(&versions.join(",")) {
                 h.insert("x-dataset-versions", v);
             }
+            if let Some(d) = meta.dataset_versions.first() {
+                lanka_core::http::described_by(h, &format!("/v2/datasets/{}", d.dataset));
+            }
             with_cache(res, &etag, cache)
         }
         _ => respond_cached(headers, uri, f, meta, cache),
     }
 }
 
-/// A frame: values of up to 8 indicators on one admin level, across periods and dims, as one code array
-/// plus one value array per (indicator, dims, period) — for MapLibre `feature-state` joins (10 §3.1).
-/// `codes` are every unit of the reference boundary set at the level (under `parent`); `null` = no value.
-/// `format=arrow` returns the same table as an Arrow IPC stream (Float64 values), `format=csv` a CSV.
-/// Limits: 64 columns, 64 periods per indicator, codes × columns ≤ 500,000.
-#[utoipa::path(get, path = "/v2/frame", tag = "indicators", params(FrameParams),
+/// Indicator frame
+///
+/// Values of up to 8 indicators on one admin level, across periods and dims, as one code array
+/// plus one value array per (indicator, dims, period) — for MapLibre `feature-state` joins
+/// (10 §3.1). `codes` are every unit of the reference boundary set at the level (under
+/// `parent`); `null` = no value. `format=arrow` returns the same table as an Arrow IPC stream
+/// (Float64 values), `format=csv` a CSV. Limits: 64 columns, 64 periods per indicator,
+/// codes × columns ≤ 500,000.
+#[utoipa::path(get, path = "/v2/frame", tag = "indicators", operation_id = "frame", params(FrameParams),
     responses((status = 200, description = "Frame (JSON envelope; Arrow IPC stream with `format=arrow`; CSV with `format=csv`)",
                content((Envelope<lanka_core::frame::Frame> = "application/json"),
                        (Vec<u8> = "application/vnd.apache.arrow.stream"), (String = "text/csv"))),
               (status = 304, description = "Not modified (ETag tied to the release and dataset versions)"),
-              (status = 400, body = ErrorBody), (status = 404, body = ErrorBody)))]
+              (status = 400, response = BadRequest), (status = 404, response = NotFound),
+              (status = 405, response = MethodNotAllowed), (status = 406, response = NotAcceptable),
+              (status = 500, response = InternalError), (status = 503, response = Unavailable)))]
 async fn frame(
     State(st): State<AppState>,
-    Query(p): Query<FrameParams>,
+    StrictQuery(p): StrictQuery<FrameParams>,
     headers: HeaderMap,
     uri: Uri,
 ) -> ApiResult {
     frame_response(&st, None, p, &headers, &uri).await
 }
 
-/// A frame pinned to a release (`data_version`): the values that release served, cacheable for a day.
-#[utoipa::path(get, path = "/v2/r/{data_version}/frame", tag = "indicators",
-    params(("data_version" = String, Path, description = "Release id, e.g. 20261122.1"), FrameParams),
+/// Indicator frame at a release
+///
+/// A frame pinned to a release (`data_version`): the values that release served, cacheable
+/// for a day. Same parameters and formats as `/v2/frame`.
+#[utoipa::path(get, path = "/v2/r/{data_version}/frame", tag = "indicators", operation_id = "frame_release",
+    params(("data_version" = String, Path, description = "Release id (YYYYMMDD.N)", example = "20261122.1"), FrameParams),
     responses((status = 200, description = "Frame at that release",
                content((Envelope<lanka_core::frame::Frame> = "application/json"),
                        (Vec<u8> = "application/vnd.apache.arrow.stream"), (String = "text/csv"))),
               (status = 304, description = "Not modified"),
-              (status = 400, body = ErrorBody), (status = 404, body = ErrorBody)))]
+              (status = 400, response = BadRequest), (status = 404, response = NotFound),
+              (status = 405, response = MethodNotAllowed), (status = 406, response = NotAcceptable),
+              (status = 500, response = InternalError), (status = 503, response = Unavailable)))]
 async fn frame_release(
     State(st): State<AppState>,
     Path(data_version): Path<String>,
-    Query(p): Query<FrameParams>,
+    StrictQuery(p): StrictQuery<FrameParams>,
     headers: HeaderMap,
     uri: Uri,
 ) -> ApiResult {
@@ -1055,8 +1263,8 @@ async fn frame_release(
             && n.bytes().all(|b| b.is_ascii_digit())
     });
     if !valid {
-        return Err(ApiError::new(
-            StatusCode::BAD_REQUEST,
+        return Err(ApiError::invalid_param(
+            "data_version",
             "data_version must be YYYYMMDD.N",
         ));
     }
@@ -1064,37 +1272,45 @@ async fn frame_release(
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct ProvenanceParams {
     /// Derived rows: also explain contributors that are themselves derived, this many levels deep (1–3).
+    #[param(default = 1, minimum = 1, maximum = 3, example = 1)]
     pub depth: Option<u8>,
 }
 
-/// Row-level provenance of one observation. Extracted rows: artifact sha256,
-/// locator, verbatim value, review. Derived rows (no extract, 04 §6): a
-/// `derived` member with the derivation (recipe, method versions,
-/// parameters, pinned input versions, fingerprint, code revision), the
-/// formula and the contributing input rows recomputed by the method's
+/// Observation provenance
+///
+/// Row-level provenance of one observation. Extracted rows: artifact sha256, locator,
+/// verbatim value, review. Derived rows (no extract, 04 §6): a `derived` member with the
+/// derivation (recipe, method versions, parameters, pinned input versions, fingerprint, code
+/// revision), the formula and the contributing input rows recomputed by the method's
 /// `explain` over the exact input versions the derivation pinned.
-#[utoipa::path(get, path = "/v2/observations/{id}/provenance", tag = "provenance",
-    params(("id" = i64, Path, description = "Observation id"), ProvenanceParams),
-    responses((status = 200, body = Envelope<query::Provenance>), (status = 404, body = ErrorBody)))]
+#[utoipa::path(get, path = "/v2/observations/{id}/provenance", tag = "provenance", operation_id = "provenance",
+    params(("id" = i64, Path, description = "Observation id", example = 123_456), ProvenanceParams),
+    responses((status = 200, description = "The provenance", body = Envelope<query::Provenance>),
+              (status = 400, response = BadRequest), (status = 404, response = NotFound),
+              (status = 405, response = MethodNotAllowed), (status = 500, response = InternalError),
+              (status = 503, response = Unavailable)))]
 async fn provenance(
     State(st): State<AppState>,
     Path(id): Path<String>,
-    Query(q): Query<ProvenanceParams>,
+    StrictQuery(q): StrictQuery<ProvenanceParams>,
     headers: HeaderMap,
     uri: Uri,
 ) -> ApiResult {
     let cat = st.catalog();
     let id: i64 = id
         .parse()
-        .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "observation id must be an integer"))?;
+        .map_err(|_| ApiError::invalid_param("id", "observation id must be an integer"))?;
+    if q.depth.is_some_and(|d| !(1..=3).contains(&d)) {
+        return Err(ApiError::invalid_param("depth", "depth must be 1–3"));
+    }
     let p = query::provenance(&st.pool, &cat, id)
         .await
         .map_err(|e| ApiError::from(e).with_version(cat.data_version.clone()))?;
     let mut datasets = vec![p.dataset_id.clone()];
-    let mut payload = serde_json::to_value(&p)
-        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let mut payload = serde_json::to_value(&p).map_err(ApiError::internal)?;
     if p.artifact_sha256.is_none()
         && let Ok(profile) = cat.profile()
     {
@@ -1105,7 +1321,7 @@ async fn provenance(
             store_root: st.store_dir.clone(),
         };
         let methods = lanka_enrich::Methods::builtin();
-        let depth = q.depth.unwrap_or(1).clamp(1, 3);
+        let depth = q.depth.unwrap_or(1);
         match lanka_enrich::provenance::explain_obs(&st.pool, &geo, &methods, id, depth).await {
             Ok(Some(d)) => {
                 if let Some(ins) = d
@@ -1131,31 +1347,44 @@ async fn provenance(
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct ReverseParams {
+    /// Latitude, WGS84 decimal degrees. Required.
+    #[param(example = "6.9271")]
     pub lat: Option<String>,
+    /// Longitude, WGS84 decimal degrees. Required.
+    #[param(example = "79.8612")]
     pub lon: Option<String>,
 }
 
-/// Reverse geocode a WGS84 point to the deepest admin unit and grid cell.
-#[utoipa::path(get, path = "/v2/reverse", tag = "areas", params(ReverseParams),
-    responses((status = 200, body = Envelope<query::ReverseResult>), (status = 400, body = ErrorBody),
-              (status = 404, body = ErrorBody)))]
+/// Reverse geocode
+///
+/// The deepest admin unit and the grid cell containing a WGS84 point. 404 `not_in_coverage`
+/// outside the country.
+#[utoipa::path(get, path = "/v2/reverse", tag = "areas", operation_id = "reverse", params(ReverseParams),
+    responses((status = 200, description = "The unit and cell", body = Envelope<query::ReverseResult>),
+              (status = 400, response = BadRequest), (status = 404, response = NotFound),
+              (status = 405, response = MethodNotAllowed), (status = 500, response = InternalError),
+              (status = 503, response = Unavailable)))]
 async fn reverse(
     State(st): State<AppState>,
-    Query(p): Query<ReverseParams>,
+    StrictQuery(p): StrictQuery<ReverseParams>,
     headers: HeaderMap,
     uri: Uri,
 ) -> ApiResult {
     let cat = st.catalog();
     let f = |v: Option<&String>, n: &str| -> Result<f64, ApiError> {
-        v.and_then(|s| s.trim().parse::<f64>().ok())
-            .filter(|x| x.is_finite())
-            .ok_or_else(|| {
-                ApiError::new(
-                    StatusCode::BAD_REQUEST,
-                    format!("{n} is required (decimal degrees)"),
-                )
-            })
+        match v.map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            None => Err(ApiError::missing_param(
+                n,
+                format!("{n} is required (decimal degrees)"),
+            )),
+            Some(s) => s
+                .parse::<f64>()
+                .ok()
+                .filter(|x| x.is_finite())
+                .ok_or_else(|| ApiError::invalid_param(n, format!("{n} must be decimal degrees"))),
+        }
     };
     let (lat, lon) = (f(p.lat.as_ref(), "lat")?, f(p.lon.as_ref(), "lon")?);
     // Grid path first (O(1), no database) when the cell lies wholly inside one
@@ -1178,48 +1407,61 @@ async fn reverse(
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct OEmbedParams {
-    /// A map URL of this deployment: `/m/{id}`, `/m/{id}@{seq}`, `/embed/m/{id}`, `/id/map/{id}`.
+    /// A map URL of this deployment: `/m/{id}`, `/m/{id}@{seq}`, `/embed/m/{id}`, `/id/map/{id}`. Required.
+    #[param(example = "https://lanka-data-layer.prabhavalabs.com/m/ms_0123456789abcdef")]
     pub url: Option<String>,
-    /// `json` (the only format served).
+    /// `json`, the only format served.
+    #[param(default = "json", example = "json")]
     pub format: Option<String>,
+    /// Maximum iframe width in pixels.
+    #[param(example = 800)]
     pub maxwidth: Option<u32>,
+    /// Maximum iframe height in pixels.
+    #[param(example = 600)]
     pub maxheight: Option<u32>,
 }
 
-/// oEmbed 1.0 (`rich`, an iframe to `/embed/m/{id}`) for map URLs
-/// (10 §6.1). Depends only on the URL and the deployment: it never reads
-/// the app plane, so it is cacheable like every `/v2` response.
-#[utoipa::path(get, path = "/v2/oembed", tag = "embeds", params(OEmbedParams),
-    responses((status = 200, description = "oEmbed 1.0 rich response"),
-              (status = 404, body = ErrorBody, description = "not a map URL of this deployment, or maps are not hosted here"),
-              (status = 501, body = ErrorBody, description = "format other than json")))]
-async fn oembed(State(st): State<AppState>, Query(p): Query<OEmbedParams>) -> ApiResult {
+/// oEmbed of a map URL
+///
+/// oEmbed 1.0 (`rich`, an iframe to `/embed/m/{id}`) for map URLs (10 §6.1). The body is the
+/// oEmbed document itself (a file format, not enveloped). Depends only on the URL and the
+/// deployment: it never reads the app plane, so it is cacheable like every `/v2` response.
+#[utoipa::path(get, path = "/v2/oembed", tag = "embeds", operation_id = "oembed", params(OEmbedParams),
+    responses((status = 200, description = "oEmbed 1.0 rich response", body = lanka_app::embed::OEmbed),
+              (status = 400, response = BadRequest),
+              (status = 404, response = NotFound),
+              (status = 405, response = MethodNotAllowed), (status = 406, response = NotAcceptable)))]
+async fn oembed(
+    State(st): State<AppState>,
+    StrictQuery(p): StrictQuery<OEmbedParams>,
+) -> ApiResult {
     let cat = st.catalog();
     let dv = cat.data_version.clone();
     if p.format.as_deref().is_some_and(|f| f != "json") {
         return Err(
-            ApiError::new(StatusCode::NOT_IMPLEMENTED, "only format=json is served")
+            ApiError::code(ProblemCode::NotAcceptable, "Only format=json is served.")
+                .with_item(ProblemItem::new("format", "not offered").valid(["json"]))
                 .with_version(dv),
         );
     }
     let Some(url) = p.url.as_deref().filter(|u| !u.trim().is_empty()) else {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "url is required").with_version(dv));
+        return Err(ApiError::missing_param("url", "url is required").with_version(dv));
     };
     let Some(plane) = &st.app else {
-        return Err(ApiError::new(
-            StatusCode::NOT_FOUND,
-            "not_found: maps are not hosted on this deployment (app plane off)",
+        return Err(ApiError::code(
+            ProblemCode::NotFound,
+            "Maps are not hosted on this deployment (app plane off).",
         )
         .with_version(dv));
     };
     let base = plane.public_url();
     let Some(m) = lanka_app::embed::parse_map_url(url, &base) else {
-        return Err(ApiError::new(
-            StatusCode::NOT_FOUND,
-            format!("not_found: not a map URL of {base}"),
-        )
-        .with_version(dv));
+        return Err(
+            ApiError::code(ProblemCode::NotFound, format!("Not a map URL of {base}."))
+                .with_version(dv),
+        );
     };
     let o = lanka_app::embed::oembed(&m, &base, "Lanka Data Layer", p.maxwidth, p.maxheight);
     let mut res = axum::Json(o).into_response();
@@ -1259,13 +1501,20 @@ pub struct McpDiscovery {
     pub tools: Vec<McpToolSummary>,
 }
 
-/// How to connect an MCP client: endpoint, transports, protocol revisions,
-/// the stdio command and the registered tools. The server itself is `POST
-/// /mcp` (Streamable HTTP, stateless; clients send `Accept: application/json,
-/// text/event-stream`) and `lanka mcp` (stdio).
-#[utoipa::path(get, path = "/v2/mcp", tag = "mcp",
-    responses((status = 200, body = Envelope<McpDiscovery>)))]
-async fn mcp_discovery(State(st): State<AppState>, headers: HeaderMap, uri: Uri) -> ApiResult {
+/// MCP discovery
+///
+/// How to connect an MCP client: endpoint, transports, protocol revisions, the stdio command
+/// and the registered tools. The server itself is `POST /mcp` (Streamable HTTP, stateless;
+/// clients send `Accept: application/json, text/event-stream`) and `lanka mcp` (stdio).
+#[utoipa::path(get, path = "/v2/mcp", tag = "mcp", operation_id = "mcp_discovery",
+    responses((status = 200, description = "The MCP server", body = Envelope<McpDiscovery>),
+              (status = 400, response = BadRequest), (status = 405, response = MethodNotAllowed)))]
+async fn mcp_discovery(
+    State(st): State<AppState>,
+    StrictQuery(_none): StrictQuery<NoParams>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> ApiResult {
     let cat = st.catalog();
     let payload = lanka_mcp::discovery(&st.mcp_context());
     respond(
@@ -1276,13 +1525,19 @@ async fn mcp_discovery(State(st): State<AppState>, headers: HeaderMap, uri: Uri)
     )
 }
 
-async fn openapi_json() -> Response {
-    let mut doc = openapi::ApiDoc::openapi();
-    doc.merge(features_api::FeaturesDoc::openapi());
-    doc.merge(units_api::UnitsDoc::openapi());
-    doc.merge(civic_api::CivicDoc::openapi());
-    doc.merge(docs_api::GazettesDoc::openapi());
-    doc.merge(places_api::PlacesDoc::openapi());
+/// OpenAPI document
+///
+/// This document: OpenAPI 3.1, generated from the handlers (ADR 0030 §10). The committed copy
+/// is `spec/openapi/v2.json`.
+#[utoipa::path(get, path = "/v2/openapi.json", tag = "meta", operation_id = "openapi",
+    params(NoParams),
+    responses((status = 200, description = "OpenAPI 3.1 document", body = Object),
+              (status = 400, response = BadRequest), (status = 405, response = MethodNotAllowed)))]
+async fn openapi_json(
+    State(st): State<AppState>,
+    StrictQuery(_none): StrictQuery<NoParams>,
+) -> Response {
+    let doc = openapi::document(&site_origin(&st.catalog()));
     let mut res = axum::Json(doc).into_response();
     res.headers_mut().insert(
         header::CACHE_CONTROL,
@@ -1291,15 +1546,22 @@ async fn openapi_json() -> Response {
     res
 }
 
-async fn fallback() -> ApiError {
-    ApiError::new(
-        StatusCode::NOT_FOUND,
-        "not_found: no such route (see /v2/openapi.json)",
-    )
+/// The contract layer's view of the server: the release being served and
+/// the public site origin (for problem `type` URIs).
+fn contract(state: &AppState) -> lanka_core::http::Contract {
+    let st = state.clone();
+    lanka_core::http::Contract::new(move || {
+        let cat = st.catalog();
+        lanka_core::http::ContractInfo {
+            data_version: cat.data_version.clone(),
+            site: site_origin(&cat),
+        }
+    })
 }
 
 pub fn router(state: AppState) -> Router {
     let mcp_state = state.clone();
+    let contract = contract(&state);
     let app_plane = state.app.as_ref().map(lanka_app::AppPlane::router);
     // Analysis takes POST bodies (WP-29): its own CORS, so the rest of /v2
     // stays GET-only.
@@ -1307,7 +1569,12 @@ pub fn router(state: AppState) -> Router {
         CorsLayer::new()
             .allow_origin(tower_http::cors::Any)
             .allow_methods([axum::http::Method::GET, axum::http::Method::POST])
-            .allow_headers([header::CONTENT_TYPE]),
+            .allow_headers([
+                header::CONTENT_TYPE,
+                header::IF_NONE_MATCH,
+                lanka_core::http::X_REQUEST_ID,
+            ])
+            .expose_headers(lanka_core::http::EXPOSE_HEADERS),
     );
     let v2 = Router::new()
         .route("/v2/health", get(health))
@@ -1341,12 +1608,14 @@ pub fn router(state: AppState) -> Router {
         .merge(civic_api::routes())
         .merge(docs_api::routes())
         .merge(places_api::routes())
-        .fallback(fallback)
+        .fallback(lanka_core::http::not_found_fallback)
         .with_state(state)
         .layer(
             CorsLayer::new()
                 .allow_origin(tower_http::cors::Any)
-                .allow_methods([axum::http::Method::GET]),
+                .allow_methods([axum::http::Method::GET])
+                .allow_headers([header::IF_NONE_MATCH, lanka_core::http::X_REQUEST_ID])
+                .expose_headers(lanka_core::http::EXPOSE_HEADERS),
         );
     // The app plane keeps its own CORS and limits; off = its routes do not
     // exist (404 through the /v2 fallback) and /v2 is unchanged.
@@ -1358,8 +1627,14 @@ pub fn router(state: AppState) -> Router {
     // MCP (Streamable HTTP, stateless) shares the process, the pool and the
     // swapped catalogue with REST; it has its own CORS.
     let all = all.merge(lanka_mcp::router(mcp_state.mcp_context()));
-    all.layer(CompressionLayer::new())
-        .layer(TraceLayer::new_for_http())
+    // The contract layer is outermost: every response, 404/405 and
+    // framework rejections included, carries the contract headers and
+    // errors are problem documents (ADR 0030).
+    lanka_core::http::contract_layer(
+        all.layer(CompressionLayer::new())
+            .layer(TraceLayer::new_for_http()),
+        contract,
+    )
 }
 
 /// Binds and serves until SIGINT/SIGTERM. `LANKA_APP_PLANE=on` mounts the
@@ -1442,7 +1717,15 @@ mod tests {
     use super::*;
     use axum::body::Body;
     use http_body_util::BodyExt;
+    use lanka_core::http::{PROBLEM_JSON, X_CONTRACT_VERSION, X_REQUEST_ID};
     use tower::ServiceExt;
+
+    fn registry_profile() -> lanka_core::Profile {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../registry");
+        lanka_core::Profile::discover(&root)
+            .and_then(lanka_core::Profile::load)
+            .expect("repository profile")
+    }
 
     /// A router over a lazy (never-connected) pool: exercises every path
     /// that must not touch the database.
@@ -1455,12 +1738,8 @@ mod tests {
             .acquire_timeout(Duration::from_millis(500))
             .connect_lazy("postgres://nobody@127.0.0.1:1/none")
             .expect("lazy pool");
-        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../registry");
-        let profile = lanka_core::Profile::discover(&root)
-            .and_then(lanka_core::Profile::load)
-            .expect("repository profile");
         let cat = Catalog {
-            profile: Some(Arc::new(profile)),
+            profile: Some(Arc::new(registry_profile())),
             ..Catalog::default()
         };
         let mut state = AppState {
@@ -1510,6 +1789,21 @@ mod tests {
             .expect("request")
     }
 
+    /// A body without the per-request members (request ids).
+    fn without_ids(mut v: serde_json::Value) -> serde_json::Value {
+        if let Some(o) = v.as_object_mut() {
+            o.remove("request_id");
+            if let Some(m) = o.get_mut("meta").and_then(serde_json::Value::as_object_mut) {
+                m.remove("request_id");
+            }
+        }
+        v
+    }
+
+    fn detail(v: &serde_json::Value) -> String {
+        v["detail"].as_str().unwrap_or_default().to_lowercase()
+    }
+
     const MAP_URL: &str =
         "/v2/oembed?url=https%3A%2F%2Fmaps.example.org%2Fm%2Fms_0123456789abcdef%3Ft%3D2024";
 
@@ -1528,7 +1822,7 @@ mod tests {
             let uri = req.uri().to_string();
             let (status, _, v) = send(off.clone(), req).await;
             assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
-            assert_eq!(v["success"], false, "{uri}");
+            assert_eq!(v["code"], "not_found", "{uri}");
         }
         // /v2 answers identically either way
         for uri in [
@@ -1540,7 +1834,7 @@ mod tests {
         ] {
             let a = send(on.clone(), get_req(uri)).await;
             let b = send(off.clone(), get_req(uri)).await;
-            assert_eq!((a.0, &a.2), (b.0, &b.2), "{uri}");
+            assert_eq!((a.0, without_ids(a.2)), (b.0, without_ids(b.2)), "{uri}");
             assert_eq!(
                 a.1.get(header::CACHE_CONTROL),
                 b.1.get(header::CACHE_CONTROL),
@@ -1549,11 +1843,7 @@ mod tests {
         }
         let (status, _, v) = send(off.clone(), get_req(MAP_URL)).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
-        assert!(
-            v["message"]
-                .as_str()
-                .is_some_and(|m| m.contains("app plane off"))
-        );
+        assert!(detail(&v).contains("app plane off"), "{v}");
     }
 
     #[tokio::test]
@@ -1566,12 +1856,10 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert_eq!(v["payload"]["type"], "invalid_document");
-        assert!(
-            v["payload"]["problems"]
-                .as_array()
-                .is_some_and(|p| !p.is_empty())
-        );
+        assert_eq!(v["code"], "invalid_body");
+        assert!(v["errors"].as_array().is_some_and(|p| !p.is_empty()), "{v}");
+        assert!(v["errors"][0]["parameter"].is_string(), "{v}");
+        assert_eq!(h[header::CONTENT_TYPE], PROBLEM_JSON);
         assert_eq!(
             h.get(header::CACHE_CONTROL).map(|v| v.as_bytes()),
             Some(&b"no-store"[..])
@@ -1580,16 +1868,18 @@ mod tests {
             h.get("x-robots-tag").map(|v| v.as_bytes()),
             Some(&b"noindex"[..])
         );
+        assert!(h.get(X_REQUEST_ID).is_some());
         // a body over the read limit is 413 without being parsed
         let huge = format!("{{\"x\":\"{}\"}}", "a".repeat(lanka_app::routes::MAX_BODY));
         let (status, _, v) = send(app.clone(), post_json("/app/v1/maps/snapshots", huge)).await;
         assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
-        assert_eq!(v["payload"]["type"], "too_large");
+        assert_eq!(v["code"], "body_too_large");
         // saved maps are WP-31; bad ids are 400 before any query
         let (status, _, _) = send(app.clone(), get_req("/app/v1/maps/m_abc")).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
-        let (status, _, _) = send(app.clone(), get_req("/app/v1/maps/nope")).await;
+        let (status, _, v) = send(app.clone(), get_req("/app/v1/maps/nope")).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(v["errors"][0]["parameter"], "id");
         // its own OpenAPI document
         let (status, _, v) = send(app.clone(), get_req("/app/v1/openapi.json")).await;
         assert_eq!(status, StatusCode::OK);
@@ -1629,6 +1919,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cors_exposes_the_contract_headers() {
+        for uri in ["/v2/catalog", "/v2/analysis/methods"] {
+            let req = axum::http::Request::get(uri)
+                .header(header::ORIGIN, "https://host.example")
+                .body(Body::empty())
+                .expect("request");
+            let (_, h, _) = send(app(), req).await;
+            let exposed = h
+                .get(header::ACCESS_CONTROL_EXPOSE_HEADERS)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default()
+                .to_lowercase();
+            for name in [
+                "x-request-id",
+                "x-contract-version",
+                "x-data-version",
+                "x-total-count",
+                "link",
+                "etag",
+                "retry-after",
+            ] {
+                assert!(exposed.contains(name), "{uri}: {name} in {exposed}");
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn oembed_answers_for_map_urls() {
         let app = app_with(true);
         let (status, h, v) = send(app.clone(), get_req(MAP_URL)).await;
@@ -1655,62 +1972,201 @@ mod tests {
             ),
             (
                 "/v2/oembed?url=https%3A%2F%2Fmaps.example.org%2Fm%2Fms_0123456789abcdef&format=xml",
-                StatusCode::NOT_IMPLEMENTED,
+                StatusCode::NOT_ACCEPTABLE,
             ),
             ("/v2/oembed", StatusCode::BAD_REQUEST),
         ] {
             let (status, _, v) = send(app.clone(), get_req(uri)).await;
             assert_eq!(status, code, "{uri}");
-            assert_eq!(v["success"], false, "{uri}");
+            assert_eq!(v["status"], code.as_u16(), "{uri}");
         }
     }
 
     async fn get(uri: &str) -> (StatusCode, serde_json::Value) {
-        let res = app()
-            .oneshot(
-                axum::http::Request::get(uri)
-                    .body(Body::empty())
-                    .expect("request"),
-            )
-            .await
-            .expect("response");
-        let status = res.status();
-        let bytes = res.into_body().collect().await.expect("body").to_bytes();
-        (status, serde_json::from_slice(&bytes).expect("json"))
+        let (s, _, v) = send(app(), get_req(uri)).await;
+        (s, v)
     }
 
     #[tokio::test]
-    async fn unknown_route_is_enveloped_404() {
-        let (status, v) = get("/v2/nope").await;
+    async fn unknown_route_is_a_problem_404() {
+        let (status, h, v) = send(app(), get_req("/v2/nope?x=1")).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
-        assert_eq!(v["success"], false);
-        assert!(v["payload"].is_null());
-        assert_eq!(v["meta"]["contract_version"], lanka_core::CONTRACT_VERSION);
+        assert_eq!(h[header::CONTENT_TYPE], PROBLEM_JSON);
+        assert_eq!(v["code"], "not_found");
+        assert_eq!(v["status"], 404);
+        assert_eq!(v["instance"], "/v2/nope?x=1");
+        assert_eq!(h[X_CONTRACT_VERSION], "3");
+    }
+
+    #[tokio::test]
+    async fn wrong_method_is_405_with_allow() {
+        let req = axum::http::Request::post("/v2/catalog")
+            .body(Body::empty())
+            .expect("request");
+        let (status, h, v) = send(app(), req).await;
+        assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(v["code"], "method_not_allowed");
+        assert_eq!(v["title"], "Method not allowed");
+        let allow = h
+            .get(header::ALLOW)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default();
+        assert!(allow.contains("GET"), "{allow}");
+        assert_eq!(h[header::CACHE_CONTROL], "no-store");
+    }
+
+    /// The problem document of ADR 0030 §4, with its headers.
+    #[tokio::test]
+    async fn unknown_parameters_are_rejected() {
+        let req = axum::http::Request::get("/v2/catalog?q=x&theem=SOCI")
+            .header(X_REQUEST_ID, "test-request-0001")
+            .body(Body::empty())
+            .expect("request");
+        let (status, h, v) = send(app(), req).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(h[header::CONTENT_TYPE], PROBLEM_JSON);
+        assert_eq!(h[header::CACHE_CONTROL], "no-store");
+        assert_eq!(h[X_REQUEST_ID], "test-request-0001");
+        assert_eq!(h[X_CONTRACT_VERSION], "3");
+        let site = registry_profile().spec.site.base_url;
+        let want = serde_json::json!({
+            "type": format!("{}/developers/errors#unknown_parameter", site.trim_end_matches('/')),
+            "title": "Unknown query parameter",
+            "status": 400,
+            "detail": "This endpoint does not take `theem`.",
+            "instance": "/v2/catalog?q=x&theem=SOCI",
+            "code": "unknown_parameter",
+            "request_id": "test-request-0001",
+            "data_version": null,
+            "errors": [{
+                "parameter": "theem",
+                "message": "not a parameter of this endpoint",
+                "valid": ["q", "theme", "lang"],
+                "did_you_mean": "theme",
+            }],
+        });
+        assert_eq!(v, want);
+        // every lib.rs operation rejects them, before any query
+        for uri in [
+            "/v2/health?x=1",
+            "/v2/status?x=1",
+            "/v2/status/runs?page=2",
+            "/v2/status/events?offset=10",
+            "/v2/datasets/wdi-lka?x=1",
+            "/v2/areas/LK11?x=1",
+            "/v2/indicators/a.b/series?geos=LK",
+            "/v2/indicators/a.b/map?levels=2",
+            "/v2/frame?indicator=a.b&level=2",
+            "/v2/reverse?lat=7&lng=80",
+            "/v2/mcp?x=1",
+            "/v2/openapi.json?x=1",
+            "/v2/units?level=2&page=2",
+            "/v2/gazettes?x=1",
+        ] {
+            let (status, v) = get(uri).await;
+            assert_eq!(
+                (status, v["code"].as_str()),
+                (StatusCode::BAD_REQUEST, Some("unknown_parameter")),
+                "{uri}: {v}"
+            );
+        }
+        // `lang` is accepted everywhere
+        let (status, _) = get("/v2/catalog?q=x&lang=si").await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn bad_values_name_their_parameter() {
+        for (uri, code, param) in [
+            ("/v2/status/runs?limit=abc", "invalid_parameter", "limit"),
+            ("/v2/status/runs?limit=201", "invalid_parameter", "limit"),
+            ("/v2/status/events?limit=0", "invalid_parameter", "limit"),
+            (
+                "/v2/observations/1/provenance?depth=x",
+                "invalid_parameter",
+                "depth",
+            ),
+            ("/v2/reverse?lon=80", "missing_parameter", "lat"),
+            ("/v2/frame?indicators=a.b", "missing_parameter", "level"),
+            ("/v2/catalog?lang=fr", "invalid_parameter", "lang"),
+        ] {
+            let (status, v) = get(uri).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}: {v}");
+            assert_eq!(v["code"], code, "{uri}: {v}");
+            assert_eq!(v["errors"][0]["parameter"], param, "{uri}: {v}");
+        }
+    }
+
+    #[tokio::test]
+    async fn foreign_or_tampered_cursors_are_invalid_cursor() {
+        let fp = lanka_core::cursor::fingerprint("/v2/status/runs", Some("source=a"));
+        let good = lanka_core::cursor::encode(&fp, &42_i64);
+        for uri in [
+            // issued for other filters
+            format!("/v2/status/runs?source=b&cursor={good}"),
+            // issued for another endpoint
+            format!("/v2/status/events?source=a&cursor={good}"),
+            // edited, or made up
+            format!(
+                "/v2/status/runs?source=a&cursor={}x",
+                &good[..good.len() - 1]
+            ),
+            "/v2/status/runs?cursor=bm90LWEtY3Vyc29y".to_owned(),
+            "/v2/status/events?cursor=42".to_owned(),
+        ] {
+            let (status, v) = get(&uri).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}");
+            assert_eq!(v["code"], "invalid_cursor", "{uri}: {v}");
+            assert_eq!(v["errors"][0]["parameter"], "cursor", "{uri}");
+        }
     }
 
     #[tokio::test]
     async fn invalid_pcode_is_400_before_any_query() {
         let (status, v) = get("/v2/areas/XX1").await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert!(
-            v["message"]
-                .as_str()
-                .is_some_and(|m| m.contains("invalid p-code"))
-        );
+        assert!(detail(&v).contains("invalid p-code"), "{v}");
     }
 
+    /// The success document of ADR 0030 §3.
     #[tokio::test]
     async fn catalog_works_from_snapshot() {
-        let (status, v) = get("/v2/catalog?q=anything").await;
+        let req = axum::http::Request::get("/v2/catalog?q=anything")
+            .header(X_REQUEST_ID, "test-request-0002")
+            .body(Body::empty())
+            .expect("request");
+        let (status, h, v) = send(app(), req).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(v["payload"], serde_json::json!([]));
+        assert_eq!(h[X_REQUEST_ID], "test-request-0002");
+        let want = serde_json::json!({
+            "data": [],
+            "meta": {
+                "request_id": "test-request-0002",
+                "contract_version": 3,
+                "data_version": null,
+                "dataset_versions": [],
+                "sources": [],
+                "licences": [],
+            },
+            "links": { "self": "/v2/catalog?q=anything", "related": [] },
+        });
+        assert_eq!(v, want);
+        // a 304 carries the contract headers too
+        let etag = h[header::ETAG].clone();
+        let req = axum::http::Request::get("/v2/catalog?q=anything")
+            .header(header::IF_NONE_MATCH, etag)
+            .body(Body::empty())
+            .expect("request");
+        let (status, h, _) = send(app(), req).await;
+        assert_eq!(status, StatusCode::NOT_MODIFIED);
+        assert!(h.get(X_REQUEST_ID).is_some() && h.get(X_CONTRACT_VERSION).is_some());
     }
 
     #[tokio::test]
     async fn mcp_discovery_lists_the_registered_tools() {
         let (status, v) = get("/v2/mcp").await;
         assert_eq!(status, StatusCode::OK, "{v}");
-        let p = &v["payload"];
+        let p = &v["data"];
         assert_eq!(p["name"], "lanka-data-layer");
         assert_eq!(p["version"], env!("CARGO_PKG_VERSION"));
         assert_eq!(p["endpoint"], "/mcp");
@@ -1789,85 +2245,62 @@ mod tests {
         // REST is unaffected
         let (status, _, v) = send(app, get_req("/v2/nope")).await;
         assert_eq!(
-            (status, &v["success"]),
-            (StatusCode::NOT_FOUND, &serde_json::json!(false))
+            (status, &v["code"]),
+            (StatusCode::NOT_FOUND, &serde_json::json!("not_found"))
         );
-    }
-
-    #[tokio::test]
-    async fn openapi_lists_all_routes() {
-        let (status, v) = get("/v2/openapi.json").await;
-        assert_eq!(status, StatusCode::OK);
-        for p in [
-            "/v2/health",
-            "/v2/status",
-            "/v2/status/sources",
-            "/v2/status/datasets",
-            "/v2/status/runs",
-            "/v2/status/events",
-            "/v2/status/incidents",
-            "/v2/catalog",
-            "/v2/datasets/{id}",
-            "/v2/areas/{pcode}",
-            "/v2/indicators/{id}/series",
-            "/v2/indicators/{id}/map",
-            "/v2/frame",
-            "/v2/r/{data_version}/frame",
-            "/v2/observations/{id}/provenance",
-            "/v2/reverse",
-            "/v2/oembed",
-            "/v2/mcp",
-            "/v2/units",
-            "/v2/units/{pcode}/geometry",
-            "/v2/gazettes",
-            "/v2/gazettes/meta",
-            "/v2/gazettes/{doc_id}",
-            "/v2/gazettes/feed.atom",
-            "/v2/qr.svg",
-        ] {
-            assert!(v["paths"].get(p).is_some(), "missing {p}");
-        }
     }
 
     #[tokio::test]
     async fn health_is_503_without_database_or_release() {
         let (status, v) = get("/v2/health").await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(v["payload"]["status"], "unavailable");
-        assert_eq!(v["payload"]["db"]["ok"], false);
+        assert_eq!(v["code"], "unavailable");
+        assert_eq!(v["health"]["status"], "unavailable");
+        assert_eq!(v["health"]["db"]["ok"], false);
     }
 
     #[tokio::test]
     async fn status_is_200_even_when_the_database_is_down() {
         let (status, v) = get("/v2/status").await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(v["payload"]["overall"], "failing");
+        assert_eq!(v["data"]["overall"], "failing");
     }
 
     #[tokio::test]
     async fn frame_validates_before_any_query() {
-        for (uri, needle) in [
-            ("/v2/frame?indicators=a.b", "level is required"),
+        for (uri, status, needle) in [
+            (
+                "/v2/frame?indicators=a.b",
+                StatusCode::BAD_REQUEST,
+                "level is required",
+            ),
             (
                 "/v2/frame?indicators=a.b&level=x",
+                StatusCode::BAD_REQUEST,
                 "level must be an integer",
             ),
-            ("/v2/frame?indicators=a.b&level=2&format=xml", "format"),
-            ("/v2/r/latest/frame?indicators=a.b&level=2", "YYYYMMDD.N"),
+            (
+                "/v2/frame?indicators=a.b&level=2&format=xml",
+                StatusCode::NOT_ACCEPTABLE,
+                "format",
+            ),
+            (
+                "/v2/r/latest/frame?indicators=a.b&level=2",
+                StatusCode::BAD_REQUEST,
+                "yyyymmdd.n",
+            ),
         ] {
-            let (status, v) = get(uri).await;
-            assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}");
-            assert!(
-                v["message"].as_str().is_some_and(|m| m.contains(needle)),
-                "{uri}: {v}"
-            );
+            let (s, v) = get(uri).await;
+            assert_eq!(s, status, "{uri}");
+            assert!(detail(&v).contains(needle), "{uri}: {v}");
         }
     }
 
     #[tokio::test]
     async fn reverse_validates_coordinates() {
-        let (status, _) = get("/v2/reverse?lat=abc&lon=80").await;
+        let (status, v) = get("/v2/reverse?lat=abc&lon=80").await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(v["errors"][0]["parameter"], "lat");
     }
 
     #[tokio::test]
@@ -1884,10 +2317,509 @@ mod tests {
         ] {
             let (status, v) = get(uri).await;
             assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}: {v}");
+            assert!(detail(&v).contains(needle), "{uri}: {v}");
+        }
+    }
+
+    // ───────────────────────── OpenAPI (ADR 0030 §10) ─────────────────────
+
+    /// Operations (`METHOD path`) of the router that the document does not
+    /// describe yet, or the reverse. MUST BE EMPTY BEFORE MERGE: each entry
+    /// is an endpoint still to be annotated by its owner.
+    const ROUTE_GAPS: &[&str] = &[
+        "GET /dl/tiles/{tileset}/{file}",
+        "GET /v2/analysis/methods",
+        "GET /v2/analysis/methods/{id}",
+        "POST /v2/analyses",
+        "POST /v2/analyses/plan",
+        "GET /v2/analyses/{id}",
+        "GET /v2/analyses/{id}/outputs/{output}",
+        "GET /v2/analyses/{id}/bundle",
+    ];
+
+    /// Operations below the ADR 0030 §10 bar (operationId, summary,
+    /// description, tags, described parameters with examples, a typed 2xx,
+    /// shared problem responses). MUST BE EMPTY BEFORE MERGE: every entry is
+    /// defined outside lib.rs and waits for its file's migration.
+    const INCOMPLETE: &[&str] = &[
+        "GET /v2/civic/diff",
+        "GET /v2/civic/entities",
+        "GET /v2/civic/entities/{key}",
+        "GET /v2/civic/eras",
+        "GET /v2/civic/instruments",
+        "GET /v2/civic/instruments/{doc_id}/changes",
+        "GET /v2/civic/lineage",
+        "GET /v2/civic/offices",
+        "GET /v2/civic/offices/counts",
+        "GET /v2/civic/persons/{key}",
+        "GET /v2/civic/persons/{key}/portrait/{size}.webp",
+        "GET /v2/civic/portfolio-families",
+        "GET /v2/civic/portfolio-families/{family_key}/places",
+        "GET /v2/civic/presidents",
+        "GET /v2/civic/structure",
+        "GET /v2/civic/tenures",
+        "GET /v2/documents/{doc_id}",
+        "GET /v2/documents/{doc_id}/{lang}.pdf",
+        "GET /v2/features/{dataset}",
+        "GET /v2/features/{dataset}/points",
+        "GET /v2/features/{dataset}/{key}",
+        "GET /v2/gazettes",
+        "GET /v2/gazettes/feed.atom",
+        "GET /v2/gazettes/meta",
+        "GET /v2/gazettes/{doc_id}",
+        "GET /v2/grids",
+        "GET /v2/grids/{id}",
+        "GET /v2/grids/{id}/tiles/{z}/{x}/{y}.png",
+        "GET /v2/grids/{id}/values/{z}/{x}/{y}.png",
+        "GET /v2/nearest",
+        "GET /v2/places/{pcode}/government",
+        "GET /v2/point",
+        "GET /v2/qr.svg",
+        "GET /v2/radius",
+        "GET /v2/tiles",
+        "GET /v2/tiles/{tileset}.json",
+        "GET /v2/tiles/{tileset}/{z}/{x}/{y}.mvt",
+        "GET /v2/units",
+        "GET /v2/units/{pcode}/geometry",
+    ];
+
+    fn doc() -> serde_json::Value {
+        let site = registry_profile().spec.site.base_url;
+        openapi::document(site.trim_end_matches('/'))
+    }
+
+    const METHODS: [&str; 5] = ["get", "post", "put", "patch", "delete"];
+
+    fn doc_operations(d: &serde_json::Value) -> Vec<(String, serde_json::Value)> {
+        let mut out = Vec::new();
+        for (path, item) in d["paths"].as_object().into_iter().flatten() {
+            for m in METHODS {
+                if let Some(op) = item.get(m) {
+                    out.push((format!("{} {path}", m.to_uppercase()), op.clone()));
+                }
+            }
+        }
+        out
+    }
+
+    /// Every `.route("…")` literal of this crate and the app plane.
+    fn source_routes() -> Vec<String> {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut out = Vec::new();
+        for e in std::fs::read_dir(&dir).expect("src").flatten() {
+            let text = std::fs::read_to_string(e.path()).unwrap_or_default();
+            let mut rest = text.as_str();
+            while let Some(i) = rest.find(".route(") {
+                rest = &rest[i + 7..];
+                let t = rest.trim_start();
+                if let Some(lit) = t.strip_prefix('"').and_then(|t| t.split('"').next()) {
+                    out.push(lit.to_owned());
+                }
+            }
+        }
+        out.retain(|p| p.starts_with('/') && !p.starts_with("/app/") && p != "/mcp");
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// The methods the assembled router serves on `path` (from the `Allow`
+    /// header of a 405 to a method no route uses).
+    async fn router_methods(app: Router, path: &str) -> Vec<String> {
+        // every `{param}` (whole segment or not) → `x1`
+        let mut concrete = String::new();
+        let mut rest = path;
+        while let Some(i) = rest.find('{') {
+            concrete.push_str(&rest[..i]);
+            concrete.push_str("x1");
+            rest = rest[i..].split_once('}').map_or("", |(_, r)| r);
+        }
+        concrete.push_str(rest);
+        let req = axum::http::Request::builder()
+            .method("TRACE")
+            .uri(&concrete)
+            .body(Body::empty())
+            .expect("request");
+        let (status, h, _) = send(app, req).await;
+        assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{path}");
+        let allow = h
+            .get(header::ALLOW)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_owned();
+        let methods: Vec<String> = allow
+            .split(',')
+            .map(|m| m.trim().to_uppercase())
+            .filter(|m| !m.is_empty())
+            .collect();
+        methods
+            .iter()
+            .filter(|m| !(*m == "HEAD" && methods.iter().any(|x| x == "GET")))
+            .cloned()
+            .collect()
+    }
+
+    /// Whether the documented path `doc` is served by the route pattern
+    /// `route` (`{p}` matches one segment, `{*p}` the rest).
+    fn route_matches(route: &str, doc: &str) -> bool {
+        let (r, d): (Vec<&str>, Vec<&str>) = (route.split('/').collect(), doc.split('/').collect());
+        for (i, seg) in r.iter().enumerate() {
+            if seg.starts_with("{*") {
+                return d.len() > i;
+            }
+            let Some(ds) = d.get(i) else {
+                return false;
+            };
+            if !(seg.starts_with('{') && seg.ends_with('}')) && seg != ds {
+                return false;
+            }
+        }
+        r.len() == d.len()
+    }
+
+    #[tokio::test]
+    async fn router_and_openapi_list_the_same_operations() {
+        let app = app();
+        let mut routed: Vec<(String, String)> = Vec::new();
+        for p in source_routes() {
+            for m in router_methods(app.clone(), &p).await {
+                routed.push((m, p.clone()));
+            }
+        }
+        let documented: Vec<(String, String)> = doc_operations(&doc())
+            .into_iter()
+            .filter_map(|(k, _)| k.split_once(' ').map(|(m, p)| (m.to_owned(), p.to_owned())))
+            .collect();
+        // the most specific route serving a documented path (literal
+        // segments beat parameters, as in the router)
+        let serving = |m: &str, d: &str| {
+            routed
+                .iter()
+                .filter(|(rm, rp)| rm == m && route_matches(rp, d))
+                .max_by_key(|(_, rp)| rp.split('/').filter(|s| !s.starts_with('{')).count())
+                .map(|(_, rp)| rp.clone())
+        };
+        let served: Vec<(String, String)> = documented
+            .iter()
+            .filter_map(|(m, d)| serving(m, d).map(|r| (m.clone(), r)))
+            .collect();
+        let mut gaps: Vec<String> = routed
+            .iter()
+            .filter(|r| !served.contains(r))
+            .map(|(m, p)| format!("{m} {p}"))
+            .chain(
+                documented
+                    .iter()
+                    .filter(|(m, d)| serving(m, d).is_none())
+                    .map(|(m, d)| format!("{m} {d}")),
+            )
+            .collect();
+        gaps.sort();
+        let mut known: Vec<String> = ROUTE_GAPS.iter().map(|s| (*s).to_owned()).collect();
+        known.sort();
+        assert_eq!(
+            gaps, known,
+            "router ↔ OpenAPI: every routed operation must be documented and every documented one routed \
+             (ROUTE_GAPS lists the known gaps; remove an entry once it is fixed)"
+        );
+    }
+
+    /// What an operation lacks for the ADR 0030 §10 bar.
+    fn op_problems(d: &serde_json::Value, op: &serde_json::Value) -> Vec<String> {
+        let mut p = Vec::new();
+        let nonempty = |v: &serde_json::Value| v.as_str().is_some_and(|s| !s.trim().is_empty());
+        for k in ["operationId", "summary", "description"] {
+            if !nonempty(&op[k]) {
+                p.push(format!("no {k}"));
+            }
+        }
+        if op["tags"].as_array().is_none_or(Vec::is_empty) {
+            p.push("no tags".into());
+        }
+        for param in op["parameters"].as_array().into_iter().flatten() {
+            let param = match param["$ref"].as_str() {
+                Some(r) => d
+                    .pointer(&r.replacen('#', "", 1))
+                    .cloned()
+                    .unwrap_or_default(),
+                None => param.clone(),
+            };
+            let name = param["name"].as_str().unwrap_or("?");
+            if !nonempty(&param["description"]) {
+                p.push(format!("parameter {name} has no description"));
+            }
+            if param.get("example").is_none() && param["schema"].get("example").is_none() {
+                p.push(format!("parameter {name} has no example"));
+            }
+            if name == "limit"
+                && (param["schema"].get("maximum").is_none()
+                    || param["schema"].get("default").is_none())
+            {
+                p.push("limit has no default/maximum".into());
+            }
+        }
+        let responses = op["responses"].as_object().cloned().unwrap_or_default();
+        let typed = responses.iter().any(|(code, r)| {
+            code.starts_with('2')
+                && r["content"]
+                    .as_object()
+                    .is_some_and(|c| c.values().any(|m| m.get("schema").is_some()))
+        });
+        if !typed {
+            p.push("no typed 2xx".into());
+        }
+        let refs_problems = responses.values().any(|r| {
+            r["$ref"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("#/components/responses/"))
+        });
+        if !refs_problems {
+            p.push("no shared problem responses".into());
+        }
+        p
+    }
+
+    #[test]
+    fn every_operation_meets_the_documentation_bar() {
+        let d = doc();
+        let mut failing: Vec<String> = Vec::new();
+        let mut report = String::new();
+        for (key, op) in doc_operations(&d) {
+            let p = op_problems(&d, &op);
+            if !p.is_empty() {
+                report.push_str(&format!("{key}: {}\n", p.join("; ")));
+                failing.push(key);
+            }
+        }
+        failing.sort();
+        let mut known: Vec<String> = INCOMPLETE.iter().map(|s| (*s).to_owned()).collect();
+        known.sort();
+        assert_eq!(
+            failing, known,
+            "operations below the ADR 0030 §10 bar (INCOMPLETE lists the known ones; remove an entry once fixed):\n{report}"
+        );
+    }
+
+    #[test]
+    fn openapi_document_is_complete_and_versioned() {
+        let d = doc();
+        assert_eq!(d["openapi"].as_str().map(|v| &v[..3]), Some("3.1"));
+        assert_eq!(d["info"]["version"], openapi::API_VERSION);
+        assert!(
+            d["servers"][0]["url"]
+                .as_str()
+                .is_some_and(|u| u.starts_with("http"))
+        );
+        let comp = &d["components"];
+        for s in [
+            "Problem",
+            "ProblemCode",
+            "ProblemItem",
+            "PageMeta",
+            "Links",
+            "Meta",
+        ] {
+            assert!(comp["schemas"].get(s).is_some(), "schema {s}");
+        }
+        for r in [
+            "BadRequest",
+            "NotFound",
+            "MethodNotAllowed",
+            "NotAcceptable",
+            "RateLimited",
+            "InternalError",
+            "Unavailable",
+        ] {
             assert!(
-                v["message"].as_str().is_some_and(|m| m.contains(needle)),
-                "{uri}: {v}"
+                comp["responses"][r]["content"][PROBLEM_JSON].is_object(),
+                "response {r}"
             );
         }
+        for p in ["Limit", "Cursor"] {
+            assert!(comp["parameters"].get(p).is_some(), "parameter {p}");
+        }
+        let codes: Vec<&str> = comp["schemas"]["ProblemCode"]["enum"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|c| c.as_str()).collect())
+            .unwrap_or_default();
+        for c in lanka_core::ProblemCode::ALL {
+            assert!(codes.contains(&c.as_str()), "{c}");
+        }
+        // collections reference the shared cursor
+        let runs = &d["paths"]["/v2/status/runs"]["get"]["parameters"];
+        assert!(
+            runs.as_array().is_some_and(|a| a
+                .iter()
+                .any(|p| p["$ref"] == "#/components/parameters/Cursor")),
+            "{runs}"
+        );
+    }
+
+    /// `spec/openapi/v2.json` is the generated document. Regenerate with
+    /// `UPDATE_OPENAPI=1 cargo test -p lanka-server openapi_snapshot`.
+    #[test]
+    fn openapi_snapshot() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../spec/openapi/v2.json");
+        let mut want = serde_json::to_string_pretty(&doc()).expect("json");
+        want.push('\n');
+        if std::env::var_os("UPDATE_OPENAPI").is_some() {
+            std::fs::create_dir_all(path.parent().expect("dir")).expect("mkdir");
+            std::fs::write(&path, &want).expect("write");
+            return;
+        }
+        let got = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(
+            got == want,
+            "spec/openapi/v2.json is out of date; regenerate it with \
+             `UPDATE_OPENAPI=1 cargo test -p lanka-server openapi_snapshot` and commit the result"
+        );
+    }
+
+    // ───────────────────────── paging (database) ─────────────────────────
+
+    /// Paging of a migrated collection over a real database (gated like the
+    /// other database tests).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn status_collections_page_with_opaque_cursors() {
+        use sqlx::{Connection, Executor, PgConnection};
+        let Ok(admin_url) = std::env::var("LANKA_TEST_DATABASE_URL") else {
+            eprintln!("skipping: LANKA_TEST_DATABASE_URL not set");
+            return;
+        };
+        let db = format!("lanka_it_contract_{}", std::process::id());
+        let mut admin = PgConnection::connect(&admin_url).await.expect("admin");
+        let drop = format!("DROP DATABASE IF EXISTS {db} WITH (FORCE)");
+        admin
+            .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(drop.clone())))
+            .await
+            .expect("drop");
+        admin
+            .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+                "CREATE DATABASE {db}"
+            ))))
+            .await
+            .expect("create");
+        let base = admin_url
+            .rsplit_once('/')
+            .map_or(admin_url.as_str(), |(b, _)| b);
+        let result = tokio::spawn(run_paging(format!("{base}/{db}"))).await;
+        admin
+            .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(drop)))
+            .await
+            .expect("drop");
+        if let Err(e) = result {
+            std::panic::resume_unwind(e.into_panic());
+        }
+    }
+
+    async fn run_paging(url: String) {
+        let pool = lanka_core::db::connect(&url, lanka_core::db::PoolRole::Ingest)
+            .await
+            .expect("pool");
+        lanka_core::db::migrate(&pool).await.expect("migrate");
+        sqlx::raw_sql(
+            "INSERT INTO catalog.licences (id, status) VALUES ('cc-by-4.0', 'open');
+             INSERT INTO catalog.sources (id, publisher, title, homepage, access_method, endpoint, auth, licence_id,
+                cadence, geo_levels, geo_join, themes, priority, effort, status, spec, spec_sha256)
+             VALUES ('src-a', 'P', 'A', 'https://example.org', 'csv', 'https://example.org/x', 'none', 'cc-by-4.0',
+                'annual', '{national}', 'none', '{ECON}', 'P1', 'S', 'active', '{}', '\\x00');
+             INSERT INTO ops.ingestion_runs (source_id, trigger, status, engine_version, finished_at)
+             SELECT 'src-a', 'test', 'succeeded', 'test', now() FROM generate_series(1, 5);
+             INSERT INTO ops.run_events (level, stage, kind, source_id, message)
+             SELECT 'info', 'run', 'run', 'src-a', 'event ' || g FROM generate_series(1, 5) g;",
+        )
+        .execute(&pool)
+        .await
+        .expect("seed");
+        let app = router(AppState::new(pool).await.expect("state"));
+
+        // runs: newest first, two per page, followed through links.next
+        let mut uri = "/v2/status/runs?source=src-a&limit=2".to_owned();
+        let mut ids: Vec<i64> = Vec::new();
+        let mut pages = 0;
+        loop {
+            let (status, h, v) = send(app.clone(), get_req(&uri)).await;
+            assert_eq!(status, StatusCode::OK, "{uri}: {v}");
+            pages += 1;
+            let data = v["data"].as_array().expect("array");
+            ids.extend(data.iter().filter_map(|r| r["id"].as_i64()));
+            assert_eq!(v["meta"]["page"]["limit"], 2);
+            assert_eq!(v["meta"]["page"]["returned"], data.len());
+            assert!(v["meta"]["page"]["total"].is_null());
+            assert_eq!(v["links"]["self"], uri.as_str());
+            assert_eq!(v["links"]["first"], "/v2/status/runs?source=src-a&limit=2");
+            match v["links"]["next"].as_str() {
+                Some(next) => {
+                    assert_eq!(
+                        v["meta"]["page"]["next_cursor"]
+                            .as_str()
+                            .map(|c| next.ends_with(c)),
+                        Some(true)
+                    );
+                    let link = h[header::LINK].to_str().expect("link");
+                    assert_eq!(link, format!("<{next}>; rel=\"next\""));
+                    uri = next.to_owned();
+                }
+                None => {
+                    assert!(
+                        v["links"]["next"].is_null() && v["meta"]["page"]["next_cursor"].is_null()
+                    );
+                    assert!(h.get(header::LINK).is_none());
+                    break;
+                }
+            }
+            assert!(pages < 10, "paging does not end");
+        }
+        assert_eq!(ids.len(), 5, "{ids:?}");
+        assert!(ids.windows(2).all(|w| w[0] > w[1]), "newest first: {ids:?}");
+        // the last page's cursor with other filters is refused
+        let (_, _, v) = send(app.clone(), get_req("/v2/status/runs?source=src-a&limit=2")).await;
+        let next = v["links"]["next"]
+            .as_str()
+            .expect("next")
+            .replace("source=src-a", "source=src-b");
+        let (status, _, v) = send(app.clone(), get_req(&next)).await;
+        assert_eq!(
+            (status, v["code"].as_str()),
+            (StatusCode::BAD_REQUEST, Some("invalid_cursor"))
+        );
+
+        // events: oldest first, NDJSON pages carry the Link header
+        let (status, _, v) = send(
+            app.clone(),
+            get_req("/v2/status/events?source=src-a&limit=3"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{v}");
+        let first: Vec<i64> = v["data"]
+            .as_array()
+            .expect("array")
+            .iter()
+            .filter_map(|e| e["id"].as_i64())
+            .collect();
+        assert_eq!(first.len(), 3);
+        let next = v["links"]["next"].as_str().expect("next").to_owned();
+        let (_, _, v) = send(app.clone(), get_req(&next)).await;
+        let rest: Vec<i64> = v["data"]
+            .as_array()
+            .expect("array")
+            .iter()
+            .filter_map(|e| e["id"].as_i64())
+            .collect();
+        assert_eq!(rest.len(), 2);
+        assert!(rest[0] > first[2]);
+        assert!(v["links"]["next"].is_null());
+        let req = axum::http::Request::get("/v2/status/events?source=src-a&limit=3")
+            .header(header::ACCEPT, "application/x-ndjson")
+            .body(Body::empty())
+            .expect("request");
+        let res = app.clone().oneshot(req).await.expect("response");
+        assert!(
+            res.headers()
+                .get(header::LINK)
+                .is_some_and(|l| l.to_str().is_ok_and(|l| l.contains("rel=\"next\"")))
+        );
+        assert!(res.headers().get(X_REQUEST_ID).is_some());
     }
 }

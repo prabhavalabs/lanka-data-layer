@@ -98,7 +98,7 @@ pub fn parse_map_url(url: &str, base: &str) -> Option<MapUrl> {
 }
 
 /// The oEmbed 1.0 `rich` response.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
 pub struct OEmbed {
     pub version: &'static str,
     #[serde(rename = "type")]

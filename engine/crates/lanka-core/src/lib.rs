@@ -12,6 +12,7 @@ pub mod civic_ministers;
 pub mod civic_offices;
 pub mod civic_places;
 pub mod civic_timeline;
+pub mod cursor;
 pub mod db;
 pub mod dims;
 pub mod docs_search;
@@ -25,23 +26,28 @@ pub mod geo_code;
 pub mod geo_units;
 pub mod grid;
 pub mod health;
+#[cfg(feature = "http")]
+pub mod http;
 pub mod legacy_script;
 pub mod period;
 pub mod places;
+pub mod problem;
 pub mod profile;
 pub mod public;
 pub mod query;
+pub mod request;
 pub mod status;
 pub mod units;
 
 pub use basis::{Basis, IndicatorClass, Method, Review, Status};
 pub use catalog::Catalog;
 pub use dims::Dims;
-pub use envelope::{CONTRACT_VERSION, Envelope, Meta};
+pub use envelope::{CONTRACT_VERSION, Envelope, Links, Meta, PageMeta};
 pub use error::{CoreError, CoreResult};
 pub use flags::Flags;
 pub use geo_code::{AdminCodes, GeoCode, Pcode};
 pub use period::{Calendars, Freq, Period};
+pub use problem::{Problem, ProblemCode, ProblemItem};
 pub use profile::Profile;
 pub use public::PublicBase;
 
