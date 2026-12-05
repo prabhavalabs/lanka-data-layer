@@ -42,27 +42,25 @@ Everything with semantics lives above the trait and is written once. The backend
 
 ## 2. REST v2
 
-Base path `/v2`. JSON. Envelope kept: `{success, message, payload, meta}`.
+Base path `/v2`. JSON. Every response follows the response contract of [ADR 0030](adr/0030-api-response-contract.md) (contract 3): `{data, meta, links}` on success, an RFC 9457 problem document on failure, the same in every API version. **Implemented** in the engine (`lanka_core::envelope`, `lanka_core::http`):
 
 ```jsonc
-"meta": {
-  "data_version": "20261204.1",
-  "contract_version": 2,
-  "spec_version": "1.0",
-  "dataset_versions": [{ "dataset": "dcs-census-2024-population", "dsv": "dsv_9c1e…", "vintage": "CPH 2024 final" }],
-  "attribution": [{ "source_id": "dcs-census-2024", "publisher": "Department of Census and Statistics",
-                    "text": "…", "licence": "lk-gov-unstated", "licence_status": "permission_unclear", "redistribution": "api" }],
-  "contains": ["reported", "computed"],
-  "estimate_notice": null,
-  "live": false,
-  "next": [{ "rel": "series", "href": "/v2/indicators/census24.pop_total/series?geo=LK11" }],
-  "page": { "next_cursor": null }
+{
+  "data": { … },
+  "meta": {
+    "request_id": "01JEX3…", "contract_version": 3, "data_version": "20261204.1",
+    "dataset_versions": [{ "dataset": "dcs-census-2024-population", "dsv": "dsv_9c1e…", "vintage": "CPH 2024 final" }],
+    "sources": [{ "id": "dcs-census-2024", "publisher": "Department of Census and Statistics", "title": "…",
+                  "url": "…", "licence": "lk-gov-unstated", "attribution": "…" }],
+    "licences": [{ "id": "lk-gov-unstated", "status": "permission_unclear", "url": null, "attribution": "…" }]
+  },
+  "links": { "self": "/v2/areas/LK11", "related": [{ "rel": "series", "href": "/v2/indicators/census24.pop_total/series?geo=LK11" }] }
 }
 ```
 
-`meta.source` (the v1 field) is emitted as an alias of `attribution[].text` for the life of contract 2.
+Collections add `meta.page` and `links.first` / `links.next` (ADR 0030 §5). The planned `meta` members `attribution[]`, `contains`, `estimate_notice` and `live` are additive and not yet emitted.
 
-Attribution is **per source, never per licence**: a source's text is its registry `licence.attribution`, else its publisher. Until `meta.attribution[]` ships, `meta.source[]` carries `licence` and `attribution` per source and `meta.licences[].attribution` is the `; `-joined texts of the response's sources under that licence. Tileset attribution (TileJSON, PMTiles metadata) is built the same way: `<source text> (<SPDX or licence id>)` for each input dataset's sources. `catalog.licences.attribution` is not used (registry sync writes NULL).
+Attribution is **per source, never per licence**: a source's text is its registry `licence.attribution`, else its publisher. Until `meta.attribution[]` ships, `meta.sources[]` carries `licence` and `attribution` per source and `meta.licences[].attribution` is the `; `-joined texts of the response's sources under that licence. Tileset attribution (TileJSON, PMTiles metadata) is built the same way: `<source text> (<SPDX or licence id>)` for each input dataset's sources. `catalog.licences.attribution` is not used (registry sync writes NULL).
 
 ### 2.0 Public URLs
 
@@ -74,7 +72,7 @@ Every absolute link the engine emits — TileJSON `tiles`/`pmtiles`, analysis ci
 
 TileJSON is the one document that stays absolute in relative mode (MapLibre does not resolve relative `tiles` URLs; its workers have no base URL): its links use the request's own origin — trusted forwarded headers, else `Host` — so they point back where the client fetched the TileJSON. Behind a dev proxy that rewrites `Host` (`changeOrigin`), let it send `X-Forwarded-Host` (`xfwd: true`) and list the proxy in `LANKA_TRUSTED_PROXIES`, or load tiles from the resolver's relative `tiles` template instead of the TileJSON.
 
-Links that stay inside the API are relative whatever the base: `meta.next[].href`, analysis `outputs[].href` (`/v2/analyses/{id}/outputs/{output}`; stored results are re-linked when served), resolver data URLs.
+Links that stay inside the API are relative whatever the base: `links` (`self`, `next`, `related[].href`), analysis `outputs[].href` (`/v2/analyses/{id}/outputs/{output}`; stored results are re-linked when served), resolver data URLs.
 
 ### 2.1 Resources
 
@@ -104,7 +102,7 @@ Links that stay inside the API are relative whatever the base: `meta.next[].href
 | **Grid** | `GET /v2/point?lat=&lon=&layers=` | values of grid layers at a point + units |
 | | `GET /v2/radius?lat=&lon=&km=&layer=` | sums/means within a radius (≤ 50 km) |
 | | `GET /v2/grids` · `/v2/grids/{id}` · `/v2/grids/{id}/tiles/{z}/{x}/{y}.png?period=` | layer index, PNG tiles |
-| **Features** | `GET /v2/features/{dataset}?bbox=&within={code}&kind=&q=&cursor=` · `/v2/features/{dataset}/{key}` | GeoJSON FeatureCollection in `payload`; also via OGC |
+| **Features** | `GET /v2/features/{dataset}?bbox=&within={code}&kind=&q=&cursor=` · `/v2/features/{dataset}/{key}` | GeoJSON FeatureCollection in `data`; also via OGC |
 | | `GET /v2/nearest?lat=&lon=&dataset=&kind=&limit=` | KNN, ≤ 50 |
 | | `GET /v2/tiles` · `/v2/tiles/{tileset}.json` (TileJSON 3) · `/v2/tiles/{tileset}/{z}/{x}/{y}.mvt` | |
 | **Releases** | `GET /v2/releases` · `/v2/releases/{data_version}` · `/v2/releases/{data_version}/changelog` | manifest and changelog |
@@ -118,11 +116,12 @@ Links that stay inside the API are relative whatever the base: `meta.next[].href
 - **Versioned URLs.** Every data endpoint exists under `/v2/r/{data_version}/…` with identical semantics pinned to that release (`immutable` caching). Unversioned paths mean "current release" and include `Link: <…/v2/r/20261204.1/…>; rel="permalink"` so a client or a citation can pin what it saw. `?as_of=YYYY-MM-DD` resolves to the last release on or before that date and redirects (302) to the pinned URL.
 - **Formats.** `?format=` or `Accept`: `json` (default), `csv` (RFC 4180, header row, logical column names of [02 §4](02-standard-model.md#4-the-observation) + `attribution` in a `# ` comment preamble), `sdmx-csv`, `geojson` (features/areas), `parquet` (`/v2/data` only), `ld+json` (dataset, catalogue, provenance).
 - **Language.** `?lang=en|si|ta` (kept).
-- **Pagination.** Opaque cursors only (kept).
-- **Errors.** `{success:false, message, payload:{type, title, status, detail, hints}}`; `hints` carries repair information: `valid_values`, `did_you_mean`, `nearest_available_period`, `available_levels`. 400 validation, 404 `not_found` / `not_in_coverage`, 410 `withdrawn`, 429 rate-limited, 5xx masked.
-- **Limits.** 25 geographies per series, 10,000 rows per page, 50 km radius, 2,000 features per page, 5 s statement timeout; exceeding a limit returns 400 with the bulk-download alternative in `hints`.
+- **Pagination.** Opaque cursors only: `limit` + `cursor` in, `meta.page` + `links.next` (and `Link: <…>; rel="next"`, `X-Total-Count`) out; a cursor reused with other filters is 400 `invalid_cursor`; `limit` above the maximum is 400, never clamped ([ADR 0030 §5](adr/0030-api-response-contract.md#5-paging)).
+- **Parameters.** Unknown query parameters are 400 `unknown_parameter` with the valid names; `lang` is accepted everywhere ([ADR 0030 §6](adr/0030-api-response-contract.md#6-requests)).
+- **Errors.** `application/problem+json` with a stable `code`, `errors[]` for bad inputs (repair hints such as `valid`, `did_you_mean`, `nearest_available_period`, `available_levels`) and `request_id`; the codes and statuses are those of [ADR 0030 §4.1](adr/0030-api-response-contract.md#41-codes), 5xx details are masked. Every response carries `X-Request-Id`, `X-Contract-Version` and `X-Data-Version` ([§7](adr/0030-api-response-contract.md#7-headers)).
+- **Limits.** 25 geographies per series, 10,000 rows per page, 50 km radius, 2,000 features per page, 5 s statement timeout; exceeding a limit returns 400 `limit_exceeded` with the bulk-download alternative in `errors[]`.
 - **CORS.** `Access-Control-Allow-Origin: *`, GET/HEAD/OPTIONS only. There is no authenticated surface under `/v2` (analysis requests on public inputs are the one `POST`, [11 §11.1](11-analysis-engine.md#111-rest)); accounts, saved maps and private data live in the separate app plane `/app/v1` ([12 §2](12-enterprise-and-byod.md#2-two-planes), [ADR 0023](adr/0023-app-plane-optional-accounts.md)).
-- **OpenAPI 3.1** generated by `utoipa` (kept); the generated document is diffed in CI against `spec/openapi/v2.json` so a breaking change cannot land unnoticed.
+- **OpenAPI 3.1** generated by `utoipa` (kept); the generated document is diffed in CI against `spec/openapi/v2.json` (regenerate with `UPDATE_OPENAPI=1 cargo test -p lanka-server openapi_snapshot`), and tests fail when a routed operation is undocumented or the reverse ([ADR 0030 §10](adr/0030-api-response-contract.md#10-openapi-is-the-source-of-truth)).
 
 ## 3. OGC API alignment
 
