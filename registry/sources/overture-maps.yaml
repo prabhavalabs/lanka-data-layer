@@ -29,7 +29,8 @@ datasets:
 priority: P0
 effort: M
 status: active
+paused: true   # manual: needs the DuckDB extract (--from DIR); the scheduler cannot fetch GeoParquet
 verified_at: '2026-11-22'
-notes: GeoParquet on S3/Azure; registry/tools/overture-extract/overture_places.py writes the bbox to GeoJSON with DuckDB, then `lanka ingest run overture-maps --from DIR`. Release 2026-11-18.0 loaded; every place is CDLA-Permissive-2.0 (some also Apache-2.0 or CC0-1.0).
+notes: GeoParquet on S3/Azure; registry/tools/overture-extract/overture_places.py writes the bbox to GeoJSON with DuckDB, then `lanka ingest run overture-maps --from DIR`. Overture keeps only its latest few releases on S3, so bump the release id in registry/connectors/overture-maps.yaml when re-extracting. Release 2026-11-18.0 loaded; every place is CDLA-Permissive-2.0 (some also Apache-2.0 or CC0-1.0).
 dc_refs:
 - workplaces

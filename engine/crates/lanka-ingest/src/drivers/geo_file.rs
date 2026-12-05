@@ -231,6 +231,13 @@ impl Connector for GeoFile {
     async fn discover(&self, ctx: &DiscoverCtx<'_>) -> Result<Discovery> {
         let mut candidates = Vec::new();
         for f in &self.spec.discover.files {
+            if ctx.opts.from_dir.is_none() && f.url.ends_with('/') {
+                anyhow::bail!(
+                    "discover: {} is a prefix of GeoParquet files, not a downloadable file: build the GeoJSON \
+                     extract (registry/tools/overture-extract) and pass --from <dir>",
+                    f.url
+                );
+            }
             let local = match &ctx.opts.from_dir {
                 Some(dir) => {
                     let name = f
