@@ -105,6 +105,7 @@ const status: Namespace<'status'> = {
     nextRun: 'ඊළඟ ධාවනය: {{when}}',
     noRuns: 'දෛනික ධාවනය තවම වාර්තා නොකරන බැවින් පෙන්වීමට ඉතිහාසයක් නැත.',
     files: 'PDF ගොනු {{total}} න් {{mirrored}} ක් GitHub හි ද ඇත.',
+    mirrorOff: 'GitHub පිටපත් කිරීම අක්‍රියයි: සංරක්ෂිතය තබා ඇත්තේ අපගේ සේවාදායකයේ පමණි.',
     link: 'GitHub හි ගැසට් සංරක්ෂණය',
     strip: {
       label: 'පසුගිය දින 30',

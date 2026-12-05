@@ -221,6 +221,11 @@ pub struct ArchiveSection {
     pub files_mirrored: Option<i64>,
     pub files_pending: Option<i64>,
     pub files_failed: Option<i64>,
+    /// `off` when the last run skipped the GitHub mirror (no token on this
+    /// deployment: harvest still runs, so the archive is judged on harvest);
+    /// `on` when it mirrored; null when there is no run to tell from. While
+    /// `off`, `files_mirrored` stays low by design and is not a fault.
+    pub mirror: Option<&'static str>,
     /// The last 30 days, oldest first.
     pub days: Vec<ArchiveDay>,
 }
@@ -311,6 +316,17 @@ fn settle(
         });
     }
     out
+}
+
+/// `off` when the run recorded `mirror.skipped`, `on` when it recorded a
+/// mirror report, null when there is no successful run to tell from.
+fn mirror_state(last: Option<&ArchiveRun>) -> Option<&'static str> {
+    let mirror = last?.result.as_ref()?.get("mirror")?;
+    Some(if mirror.get("skipped").is_some() {
+        "off"
+    } else {
+        "on"
+    })
 }
 
 fn archive_counts(r: &Value) -> Value {
@@ -728,6 +744,7 @@ pub fn evaluate(m: &Measurements, now: DateTime<Utc>, git_rev: &str) -> HealthRe
             files_mirrored: m.archive_totals.map(|t| t.files_mirrored),
             files_pending: m.archive_totals.map(|t| t.files_pending),
             files_failed: m.archive_totals.map(|t| t.files_failed),
+            mirror: mirror_state(m.archive_last.as_ref()),
             days: m.archive_days.clone(),
         },
         freshness: FreshnessSection {
@@ -1134,6 +1151,37 @@ mod tests {
         let r = run(&m);
         assert_eq!(comp(&r, "archive").code, "archive_no_change");
         assert_eq!(r.archive.last_run_status, Some("no_change"));
+
+        // the GitHub mirror is off (no token): judged on harvest, never degraded for it
+        let mut m = healthy();
+        if let Some(l) = m.archive_last.as_mut() {
+            l.result = Some(json!({
+                "harvest": {"new": 2, "changed": 0, "files_failed": 0},
+                "mirror": {"skipped": "no_token"},
+            }));
+        }
+        m.archive_totals = Some(ArchiveTotals {
+            documents: 10,
+            files: 20,
+            files_mirrored: 0,
+            files_pending: 0,
+            files_failed: 0,
+        });
+        let r = run(&m);
+        assert_eq!(r.overall, State::Ok);
+        assert_eq!(comp(&r, "archive").state, State::Ok);
+        assert_eq!(comp(&r, "archive").code, "archive_ok");
+        assert_eq!(r.archive.mirror, Some("off"));
+        assert_eq!(r.archive.added_last_run, Some(2));
+        assert_eq!(r.archive.files_mirrored, Some(0));
+        assert_eq!(run(&healthy()).archive.mirror, Some("on"));
+        // ... and with nothing new it is a quiet day, still not a fault
+        if let Some(l) = m.archive_last.as_mut() {
+            l.result = Some(json!({"harvest": {"new": 0}, "mirror": {"skipped": "no_token"}}));
+        }
+        let r = run(&m);
+        assert_eq!(comp(&r, "archive").code, "archive_no_change");
+        assert_eq!(r.archive.mirror, Some("off"));
 
         // never ran on this deployment: unknown, not a failure
         let mut m = healthy();

@@ -597,9 +597,8 @@ async fn execute(sh: &Shared, job: &Job) -> Result<serde_json::Value> {
         }
         "maintenance" => match job.payload.get("task").and_then(|t| t.as_str()) {
             Some("docs_archive") => {
-                let cfg = crate::docs::archive::ArchiveConfig::from_env(sh.store.root()).context(
-                    "the documents archive is off: LANKA_ARCHIVE_GITHUB_TOKEN is not set",
-                )?;
+                let cfg = crate::docs::archive::ArchiveConfig::from_env(sh.store.root())
+                    .context("the documents archive is off: LANKA_ARCHIVE_ENABLED is 0")?;
                 let (reg, profile) = sh.load().await?;
                 let env = Env {
                     pool: &sh.pool,

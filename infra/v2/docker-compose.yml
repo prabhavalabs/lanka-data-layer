@@ -149,7 +149,8 @@ services:
       LANKA_LIVE_TRAINS: ${LANKA_LIVE_TRAINS:-true}
       # sources that read local exports for now, e.g. hdx-cod-ab-lka=/inputs/layers
       LANKA_LOCAL_INPUTS: ${LANKA_LOCAL_INPUTS:-}
-      # documents archive on GitHub (13 §1.4): off while the token is empty
+      # documents archive (13 §1.4): runs daily; without the token the GitHub mirror and prune are skipped
+      LANKA_ARCHIVE_ENABLED: ${LANKA_ARCHIVE_ENABLED:-1}
       LANKA_ARCHIVE_GITHUB_TOKEN: ${LANKA_ARCHIVE_GITHUB_TOKEN:-}
       LANKA_ARCHIVE_AUTOPRUNE: ${LANKA_ARCHIVE_AUTOPRUNE:-0}
       LANKA_ARCHIVE_AT: ${LANKA_ARCHIVE_AT:-01:30}

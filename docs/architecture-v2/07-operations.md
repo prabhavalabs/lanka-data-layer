@@ -339,11 +339,11 @@ This resets the checkout to that commit, pulls `ghcr.io/prabhavalabs/lanka*:<12-
 
 ### 9.7 The archive token
 
-The daily `maintenance` job (harvest, text, mirror to GitHub, optional prune) runs only while `LANKA_ARCHIVE_GITHUB_TOKEN` is set. The worker image carries `git` and `gh` for it, and commits to the archive clone under `/store/archive-gazettes` as `Lanka Data Layer archive`. The token needs write access to `lanka-data-layer/archive-gazettes` and nothing else, plus one repository for each extra collection named in `LANKA_ARCHIVE_EXTRA` (weekly gazettes, acts, bills; 13 §1.6).
+The daily `maintenance` job (harvest, text, mirror to GitHub, optional prune) runs every day whether or not a token is set. Without `LANKA_ARCHIVE_GITHUB_TOKEN` it does everything except the GitHub steps (mirror of PDFs, text and dataset sources, and the prune): its result records `"mirror": {"skipped": "no_token"}`, the job still succeeds and `/v2/status` shows `archive.mirror: "off"`. `LANKA_ARCHIVE_ENABLED=0` switches the whole job off. The worker image carries `git` and `gh` for it, and commits to the archive clone under `/store/archive-gazettes` as `Lanka Data Layer archive`. The token needs write access to `lanka-data-layer/archive-gazettes` and nothing else, plus one repository for each extra collection named in `LANKA_ARCHIVE_EXTRA` (weekly gazettes, acts, bills; 13 §1.6).
 
 ```bash
 infra/v2/set-archive-token.sh          # prompts, hidden; stores it in /etc/lanka/v2.env; recreates the worker
-infra/v2/set-archive-token.sh --clear  # job off again
+infra/v2/set-archive-token.sh --clear  # GitHub mirror off again (harvest keeps running)
 ```
 
 `LANKA_ARCHIVE_AUTOPRUNE=1` in the env file (then `infra/v2/compose.sh up -d worker`) deletes a PDF's local copy once GitHub has verified it; the server therefore never accumulates the PDFs. `LANKA_ARCHIVE_AT` (UTC, default 01:30) moves the run. The job's result is in `/v2/status` and the worker log.
@@ -483,7 +483,7 @@ The same script runs locally: `BASE_URL=https://lanka-data-layer.prabhavalabs.co
 
 `public_overall` (what a visitor would notice): `failing` only when `database` or `store` is failing; `degraded` when any component, `freshness` included, is not ok; else `ok`. A stopped worker is therefore `failing` in `overall` (an operator must act) but only `degraded` in `public_overall`.
 
-Other sections: `database {ok, latency_ms}`, `store {ok, free_pct}`, `api {uptime_s, engine_version, git_rev}`, `freshness {oldest_overdue_source, oldest_overdue_age_s}`, `version {git_rev, data_version, engine_version}`, and `archive {collection, last_run_at, last_run_status: succeeded|no_change|failed|running, last_success_at, added_last_run, counts, documents, newest_issued_on, latest_gazette, latest_gazette_age_days, newest_document_age_h, last_harvest_age_h, files, files_mirrored, files_pending, files_failed, days[30]}` where each day is `added`, `no_change`, `failed` or `not_run`. `archive.next_run_at` is not reported: the schedule lives in the worker's environment, which the server cannot see.
+Other sections: `database {ok, latency_ms}`, `store {ok, free_pct}`, `api {uptime_s, engine_version, git_rev}`, `freshness {oldest_overdue_source, oldest_overdue_age_s}`, `version {git_rev, data_version, engine_version}`, and `archive {collection, last_run_at, last_run_status: succeeded|no_change|failed|running, mirror: on|off|null (`off` = the last run skipped the GitHub mirror because no token is set; the archive is then judged on harvest alone and `files_mirrored` staying low is not a fault), last_success_at, added_last_run, counts, documents, newest_issued_on, latest_gazette, latest_gazette_age_days, newest_document_age_h, last_harvest_age_h, files, files_mirrored, files_pending, files_failed, days[30]}` where each day is `added`, `no_change`, `failed` or `not_run`. `archive.next_run_at` is not reported: the schedule lives in the worker's environment, which the server cannot see.
 
 Example (abridged, from the local API with the worker stopped; the worker's own queue figures are why it is failing):
 

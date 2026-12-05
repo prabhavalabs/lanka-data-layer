@@ -466,6 +466,23 @@ async fn health_run(url: String) {
         Some("gze-1-01")
     );
 
+    // the same run with the GitHub mirror skipped (no token): still added, still ok
+    sqlx::query(
+        "UPDATE ops.jobs SET result = '{\"harvest\":{\"new\":2},\"mirror\":{\"skipped\":\"no_token\"}}'
+         WHERE dedupe_key = 'maintenance:docs-archive:20261204'",
+    )
+    .execute(&pool)
+    .await
+    .expect("skipped mirror");
+    let (_, r) = measure(pool.clone()).await;
+    assert_eq!(r.overall, State::Ok, "{:?}", r.reasons);
+    assert_eq!(comp(&r, "archive").state, State::Ok);
+    assert_eq!(r.archive.mirror, Some("off"));
+    assert_eq!(
+        r.archive.days.last().map(|d| (d.status, d.added)),
+        Some(("added", 2))
+    );
+
     // a failed archive run after the success: degraded, and the success age is kept
     sqlx::query(
         "INSERT INTO ops.jobs (kind, dedupe_key, payload, state, trigger, finished_at)

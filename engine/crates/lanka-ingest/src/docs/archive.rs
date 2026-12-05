@@ -4,12 +4,18 @@
 //! now holds.
 //!
 //! It is a `maintenance` job (`payload.task = "docs_archive"`) that the
-//! scheduler tick enqueues once a day, only when `LANKA_ARCHIVE_GITHUB_TOKEN`
-//! is set. All settings come from the environment:
+//! scheduler tick enqueues once a day. It runs with or without a GitHub token:
+//! harvest, file download, text extraction, excerpts and the government-to-places
+//! derivation never need one. Without `LANKA_ARCHIVE_GITHUB_TOKEN` only the
+//! GitHub steps (mirror of PDFs, text and dataset sources, and every prune,
+//! which relies on GitHub having verified the copy) are skipped; the job result
+//! records them as `{"skipped": "no_token"}` and the job still succeeds. All
+//! settings come from the environment:
 //!
 //! | variable | meaning |
 //! |---|---|
-//! | `LANKA_ARCHIVE_GITHUB_TOKEN` | token with write access to the archive repository (passed to `gh` as `GH_TOKEN` and used for `git push`); the job is off without it |
+//! | `LANKA_ARCHIVE_ENABLED` | `0`/`false`/`no`/`off` switches the whole job off; anything else, or unset, leaves it on |
+//! | `LANKA_ARCHIVE_GITHUB_TOKEN` | token with write access to the archive repository (passed to `gh` as `GH_TOKEN` and used for `git push`); without it the job runs but skips the GitHub mirror and the prune |
 //! | `LANKA_ARCHIVE_AUTOPRUNE` | `1` = delete the local copy of every PDF, extracted text blob and dataset source file after GitHub verified it, and of every extract proven rebuildable (ADR 0029) |
 //! | `LANKA_ARCHIVE_AT` | UTC time of day, `HH:MM` (default `01:30`) |
 //! | `LANKA_ARCHIVE_REPO` | `owner/name` (default [`super::mirror::DEFAULT_REPO`]) |
@@ -41,7 +47,8 @@ pub const DEFAULT_COLLECTION: &str = "lk-gazette-extraordinary";
 
 #[derive(Debug, Clone)]
 pub struct ArchiveConfig {
-    pub token: String,
+    /// `None` = no GitHub mirror (and no prune): every other step still runs.
+    pub token: Option<String>,
     pub repo: String,
     pub dir: PathBuf,
     pub collection: String,
@@ -57,12 +64,26 @@ fn truthy(v: &str) -> bool {
     matches!(v.trim(), "1" | "true" | "yes" | "on")
 }
 
+/// Whether the daily job is on: it is, unless `LANKA_ARCHIVE_ENABLED` says no.
+fn enabled() -> bool {
+    enabled_value(std::env::var("LANKA_ARCHIVE_ENABLED").ok().as_deref())
+}
+
+fn enabled_value(v: Option<&str>) -> bool {
+    v.is_none_or(|v| {
+        !matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "0" | "false" | "no" | "off"
+        )
+    })
+}
+
 impl ArchiveConfig {
-    /// `None` when `LANKA_ARCHIVE_GITHUB_TOKEN` is unset or empty.
+    /// `None` only when the job is switched off (`LANKA_ARCHIVE_ENABLED=0`). A
+    /// missing `LANKA_ARCHIVE_GITHUB_TOKEN` leaves `token` empty: no mirror.
     #[must_use]
     pub fn from_env(store_root: &Path) -> Option<Self> {
-        let token = std::env::var("LANKA_ARCHIVE_GITHUB_TOKEN").ok()?;
-        if token.trim().is_empty() {
+        if !enabled() {
             return None;
         }
         let var = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
@@ -73,7 +94,7 @@ impl ArchiveConfig {
                 var("LANKA_ARCHIVE_EXTRA").as_deref().unwrap_or_default(),
                 &extra_parent,
             ),
-            token: token.trim().to_owned(),
+            token: var("LANKA_ARCHIVE_GITHUB_TOKEN").map(|t| t.trim().to_owned()),
             repo: var("LANKA_ARCHIVE_REPO").unwrap_or_else(|| DEFAULT_REPO.to_owned()),
             dir: var("LANKA_ARCHIVE_DIR").map_or_else(
                 || store_root.join("..").join("archive-gazettes"),
@@ -131,11 +152,11 @@ pub fn parse_extra(spec: &str, parent: &Path) -> Vec<(String, String, PathBuf)> 
     out
 }
 
-/// The time of day the scheduler enqueues the job; `None` when the job is off.
+/// The time of day the scheduler enqueues the job; `None` when the job is off
+/// (`LANKA_ARCHIVE_ENABLED=0`). The GitHub token does not matter here.
 #[must_use]
 pub fn schedule_from_env() -> Option<NaiveTime> {
-    let on = std::env::var("LANKA_ARCHIVE_GITHUB_TOKEN").is_ok_and(|t| !t.trim().is_empty());
-    on.then(|| {
+    enabled().then(|| {
         std::env::var("LANKA_ARCHIVE_AT")
             .ok()
             .and_then(|v| NaiveTime::parse_from_str(v.trim(), "%H:%M").ok())
@@ -249,14 +270,25 @@ async fn run_collection(
         None
     };
 
-    let mut opts = MirrorOptions::new(dir);
-    opts.github_repo = repo.to_owned();
-    opts.token = Some(cfg.token.clone());
-    let m = mirror::run(pool, store, collection, &opts)
-        .await
-        .context("mirror")?;
+    // the GitHub mirror needs a token; without one it is skipped, not failed
+    let m = match &cfg.token {
+        Some(token) => {
+            let mut opts = MirrorOptions::new(dir);
+            opts.github_repo = repo.to_owned();
+            opts.token = Some(token.clone());
+            Some(
+                mirror::run(pool, store, collection, &opts)
+                    .await
+                    .context("mirror")?,
+            )
+        }
+        None => None,
+    };
 
-    let mut out = json!({ "harvest": h, "text": t, "mirror": m });
+    let mut out = json!({
+        "harvest": h, "text": t,
+        "mirror": m.as_ref().map_or_else(|| json!({ "skipped": "no_token" }), |m| json!(m)),
+    });
     match places {
         None => {}
         Some(Ok(p)) => out["places"] = p,
@@ -278,7 +310,8 @@ async fn run_collection(
         }
         None => {}
     }
-    if cfg.autoprune {
+    // a prune trusts GitHub's verification, so it needs the mirror to have run
+    if let (true, Some(m)) = (cfg.autoprune, m.as_ref()) {
         let months: Vec<String> = m
             .months
             .iter()
@@ -315,13 +348,13 @@ async fn run_collection(
     }
     Ok(CollectionRun {
         out,
-        failed: m.failed,
-        first_error: m.errors.first().cloned(),
+        failed: m.as_ref().map_or(0, |m| m.failed),
+        first_error: m.as_ref().and_then(|m| m.errors.first().cloned()),
     })
 }
 
 /// Incremental harvest, fetch and text of the new files, mirror of the PDFs and
-/// text, mirror of the dataset source files, optional prune of what GitHub now
+/// text (all GitHub steps are skipped without a token), mirror of the dataset source files, optional prune of what GitHub now
 /// holds. `env` is needed only to prove and prune extracts. The configured
 /// extra collections (weekly gazettes, acts, bills) run after the primary one,
 /// each to its own repository; a failure of one is reported and fails the job
@@ -365,9 +398,18 @@ pub async fn run_job(
     }
 
     // dataset source files after the ingests, only where the licence allows it
+    let Some(token) = cfg.token.as_ref() else {
+        out["sources"] = json!({ "skipped": "no_token" });
+        anyhow::ensure!(
+            m_failed == 0 && extra_errors.is_empty(),
+            "extra collections: {}",
+            extra_errors.join("; ")
+        );
+        return Ok(out);
+    };
     let mut sopts = SourcesOptions::new(&cfg.sources_dir);
     sopts.github_repo.clone_from(&cfg.sources_repo);
-    sopts.token = Some(cfg.token.clone());
+    sopts.token = Some(token.clone());
     // a failure here (the repository missing, GitHub down) must not hide the gazette results
     let s = match srcmirror::run(pool, store, &sopts).await {
         Ok(s) => s,
@@ -458,6 +500,13 @@ mod tests {
         assert!(parse_extra("=a/b", parent).is_empty());
         let dup = parse_extra("lk-acts=a/x,lk-bills=a/x,lk-acts=a/y", parent);
         assert_eq!(dup.len(), 1);
+    }
+
+    #[test]
+    fn the_job_is_on_unless_switched_off() {
+        assert!(enabled_value(None) && enabled_value(Some("")) && enabled_value(Some("1")));
+        assert!(!enabled_value(Some("0")) && !enabled_value(Some(" False ")));
+        assert!(!enabled_value(Some("off")) && !enabled_value(Some("no")));
     }
 
     #[test]

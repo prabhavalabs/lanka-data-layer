@@ -104,6 +104,7 @@ const status = {
     nextRun: 'Next run: {{when}}',
     noRuns: 'The daily run is not reported yet, so there is no history to show.',
     files: '{{mirrored}} of {{total}} PDF files are also on GitHub.',
+    mirrorOff: 'GitHub mirror is off: the archive is kept on our own server only.',
     link: 'Gazette archive on GitHub',
     strip: {
       label: 'Last 30 days',
