@@ -6,7 +6,7 @@ import { keepPreviousData, queryOptions } from '@tanstack/react-query'
 import { i18n, type Lang } from '@/i18n'
 import type { Trilingual } from '@/i18n/localized'
 import { mockCivic } from '@/mocks/civic'
-import { apiAvailable, apiUrl, ApiProblem, getJson } from './http'
+import { apiAvailable, apiUrl, ApiProblem, getAll, getJson } from './http'
 import type { PersonPlaceOffice } from './places'
 
 export type EntityKind = 'department' | 'statutory_body' | 'corporation' | 'company' | 'fund' | 'university' | 'force' | 'other'
@@ -307,11 +307,14 @@ export type Lineage = { columns: LineageColumn[]; links: LineageLink[]; interim?
 /** A read and whether it came from the bundled sample rather than the engine. */
 export type Civic<T> = { data: T; sample: boolean }
 
-/** Engine first; sample when the engine is unreachable, answers 404 (the route is not there yet) or fails on its side. */
-export async function read<T>(path: string, params: Record<string, string | number | undefined>, fallback: () => T | Promise<T>): Promise<Civic<T>> {
+/**
+ * Engine first; sample when the engine is unreachable, answers 404 (the route is not there yet) or fails on its side.
+ * `all`: the read is a whole list, so every page of the collection is followed (`links.next`), not just the first.
+ */
+export async function read<T>(path: string, params: Record<string, string | number | undefined>, fallback: () => T | Promise<T>, opts: { all?: boolean } = {}): Promise<Civic<T>> {
   if (await apiAvailable()) {
     try {
-      return { data: await getJson<T>(path, params), sample: false }
+      return { data: opts.all ? ((await getAll<unknown>(path, params)).items as T) : await getJson<T>(path, params), sample: false }
     } catch (e) {
       // a missing route (404 without the engine's problem body) or a broken engine: sample. A real answer, 'not in coverage' included, is the reader's to see.
       const down = !(e instanceof ApiProblem) || (e.status === 404 && e.bare) || e.status >= 500
@@ -324,7 +327,7 @@ export async function read<T>(path: string, params: Record<string, string | numb
 const HOUR = 60 * 60 * 1000
 
 export const instrumentsQuery = () =>
-  queryOptions({ queryKey: ['civic', 'instruments'], queryFn: () => read<Instrument[]>('/v2/civic/instruments', {}, () => mockCivic.instruments()), staleTime: HOUR })
+  queryOptions({ queryKey: ['civic', 'instruments'], queryFn: () => read<Instrument[]>('/v2/civic/instruments', {}, () => mockCivic.instruments(), { all: true }), staleTime: HOUR })
 
 export const structureQuery = (at: string) =>
   queryOptions({ queryKey: ['civic', 'structure', at], queryFn: () => read<Structure>('/v2/civic/structure', { at }, () => mockCivic.structure(at)), staleTime: HOUR, placeholderData: keepPreviousData, retry: (n, e) => !(e instanceof ApiProblem && e.status < 500) && n < 1 })
@@ -370,9 +373,9 @@ export const amendmentChangesQuery = (docId: string | null) =>
   })
 
 export const presidentsQuery = () =>
-  queryOptions({ queryKey: ['civic', 'presidents'], queryFn: () => read<PresidentTerm[]>('/v2/civic/presidents', {}, () => mockCivic.presidents()), staleTime: HOUR })
+  queryOptions({ queryKey: ['civic', 'presidents'], queryFn: () => read<PresidentTerm[]>('/v2/civic/presidents', {}, () => mockCivic.presidents(), { all: true }), staleTime: HOUR })
 
-export const erasQuery = () => queryOptions({ queryKey: ['civic', 'eras'], queryFn: () => read<Era[]>('/v2/civic/eras', {}, () => mockCivic.eras()), staleTime: HOUR })
+export const erasQuery = () => queryOptions({ queryKey: ['civic', 'eras'], queryFn: () => read<Era[]>('/v2/civic/eras', {}, () => mockCivic.eras(), { all: true }), staleTime: HOUR })
 
 export const personQuery = (key: string | null) =>
   queryOptions({
@@ -386,7 +389,7 @@ export const personQuery = (key: string | null) =>
 export const officesQuery = (at: string) =>
   queryOptions({ queryKey: ['civic', 'offices', at], queryFn: () => read<Offices>('/v2/civic/offices', { at }, () => mockCivic.offices(at)), staleTime: HOUR, placeholderData: keepPreviousData, retry: false })
 
-export const familiesQuery = () => queryOptions({ queryKey: ['civic', 'families'], queryFn: () => read<Family[]>('/v2/civic/portfolio-families', {}, () => mockCivic.families()), staleTime: HOUR })
+export const familiesQuery = () => queryOptions({ queryKey: ['civic', 'families'], queryFn: () => read<Family[]>('/v2/civic/portfolio-families', {}, () => mockCivic.families(), { all: true }), staleTime: HOUR })
 
 export const familyTenuresQuery = (family: string | null) =>
   queryOptions({

@@ -67,7 +67,7 @@ export async function stats(): Promise<Stats> {
   const [st, ds, tiles] = await Promise.all([
     getJson<{ release: { data_version: string; cut_at: string } | null; sources: { schedulable: number } }>('/v2/status'),
     getJson<{ state: string }[]>('/v2/status/datasets'),
-    orNull(getJson<{ id: string; layers: { id: string; features: number }[] }[]>('/v2/tiles')),
+    orNull(getAll<{ id: string; layers: { id: string; features: number }[] }>('/v2/tiles').then((r) => r.items)),
   ])
   const adm = tiles?.find((t) => t.id === 'admin')?.layers.filter((l) => /^adm\d$/.test(l.id))
   return {
@@ -637,7 +637,7 @@ export async function themes(): Promise<ThemeInfo[]> {
 type UnitItem = { pcode: string; level: number; parent: string | null; name_en: string; name_si?: string | null; name_ta?: string | null; centroid?: [number, number] | null; area_km2?: number | null }
 /** Admin units of the given levels: `GET /v2/areas?level=`, every page. */
 export async function areas(levels: number[]): Promise<Area[]> {
-  const pages = await Promise.all(levels.map((level) => getAll<UnitItem>('/v2/areas', { level }, { key: 'units' })))
+  const pages = await Promise.all(levels.map((level) => getAll<UnitItem>('/v2/areas', { level, limit: 20000 })))
   return pages.flatMap((p) =>
     p.items.map((u): Area => ({
       pcode: u.pcode,

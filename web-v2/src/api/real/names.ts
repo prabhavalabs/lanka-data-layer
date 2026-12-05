@@ -14,7 +14,7 @@ export function units(level: number, parent?: string): Promise<Unit[]> {
   const key = `${level}|${parent ?? ''}`
   let p = byLevel.get(key)
   if (!p) {
-    p = getAll<Unit>('/v2/units', { level, parent, limit: PAGE }, { key: 'units' }).then((r) => r.items)
+    p = getAll<Unit>('/v2/units', { level, parent, limit: PAGE }).then((r) => r.items)
     p.catch(() => byLevel.delete(key))
     byLevel.set(key, p)
   }

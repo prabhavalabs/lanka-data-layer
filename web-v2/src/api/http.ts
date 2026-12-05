@@ -26,6 +26,8 @@ export type Meta = {
   licences: LicenceRef[]
   /** collections only */
   page?: PageMeta | null
+  /** additive, endpoint-specific members (`meta.facets` and `meta.search` of `/v2/gazettes`, …) */
+  [member: string]: unknown
 }
 /** A suggested follow-up call (was `meta.next`). */
 export type RelatedLink = { rel: string; href: string; title?: string | null }
@@ -204,18 +206,31 @@ export async function getAll<T>(path: string, params: Params = {}, opts: { init?
   }
   return { items, meta }
 }
-/** A collection's items: `data` itself, or (a resource that wraps them) its first array member. */
+/** A collection's items: `data` itself, or (a resource that holds them, like `/v2/lookup`) its `key` member. */
 export function asItems<T>(data: unknown, key?: string): T[] {
   if (Array.isArray(data)) return data as T[]
-  if (data && typeof data === 'object') {
-    const o = data as Record<string, unknown>
-    if (key && Array.isArray(o[key])) return o[key] as T[]
-    for (const v of Object.values(o)) if (Array.isArray(v)) return v as T[]
-  }
+  if (key && data && typeof data === 'object' && Array.isArray((data as Record<string, unknown>)[key])) return (data as Record<string, unknown>)[key] as T[]
   return []
 }
 
-/** POST JSON; fetch follows a 303 to the GET it names, so `POST /v2/analyses` resolves to the result. */
+/**
+ * Every feature of a bare GeoJSON collection (`format=geojson`): the first page, then each page the `Link: rel="next"`
+ * header names, up to `max` features.
+ */
+export async function getAllFeatures<F>(pathOrUrl: string, opts: { max?: number; onPage?: (n: number) => void } = {}): Promise<F[]> {
+  const { max = 200_000, onPage } = opts
+  const out: F[] = []
+  let next: string | null = pathOrUrl
+  while (next && out.length < max) {
+    const res = await getBytes(next)
+    out.push(...(((await res.json()) as { features?: F[] }).features ?? []))
+    next = nextLink(res)
+    onPage?.(out.length)
+  }
+  return out
+}
+
+/** POST JSON. `POST /v2/analyses` answers 201 (computed now) or 200 (already stored) with the result in `data` and its `Location`. */
 export async function postJson<T>(path: string, body: unknown, init: RequestInit = {}): Promise<Doc<T> & { status: number }> {
   const app = path.startsWith('/app/')
   const res = await fetch(apiUrl(path), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), credentials: app ? 'include' : 'omit', ...init })

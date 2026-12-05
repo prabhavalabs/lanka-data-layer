@@ -3,7 +3,7 @@
 // only admin join keys): a unit layer keeps the units inside the area, or the one unit that contains it;
 // features keep what the engine places in the area (`within`).
 import type { Feature, FeatureCollection, Geometry, MultiPolygon, Polygon } from 'geojson'
-import { apiUrl, getAll, getBytes, getEnvelope, nextLink } from '@/api/http'
+import { apiUrl, getAll, getAllFeatures, getBytes, getEnvelope } from '@/api/http'
 import type { ResolvedSource } from '@/api/workspace'
 import { i18n } from '@/i18n'
 import type { Trilingual } from '@/i18n/localized'
@@ -18,7 +18,7 @@ type UnitRow = { pcode: string; level: number; parent: string | null; name_en: s
 
 /** Every unit of a level (optionally under a parent), following `links.next`. */
 async function units(level: number, parent?: string): Promise<UnitRow[]> {
-  return (await getAll<UnitRow>('/v2/units', { level, parent, limit: 20000 }, { key: 'units' })).items
+  return (await getAll<UnitRow>('/v2/units', { level, parent, limit: 20000 })).items
 }
 
 /** Provinces, districts and DS divisions: what an export can be clipped to (GN divisions are too many to pick from a list). */
@@ -123,13 +123,7 @@ export async function layerData(ex: Exportable, source: Source, r: ResolvedSourc
     if (area) qs.set('within', area.pcode)
     if (source.featureKind) qs.set('kind', source.featureKind)
     // a bare FeatureCollection names its next page in the `Link` header
-    let next: string | null = `/v2/features/${encodeURIComponent(source.dataset)}?${qs}`
-    while (next && features.length < 200_000) {
-      const res = await getBytes(next)
-      features.push(...((await res.json()) as FeatureCollection).features)
-      next = nextLink(res)
-      onProgress?.(features.length, r.count ?? features.length)
-    }
+    features.push(...(await getAllFeatures<Feature>(`/v2/features/${encodeURIComponent(source.dataset)}?${qs}`, { onPage: (n) => onProgress?.(n, r.count ?? n) })))
     return { name: `${base}.geojson`, type: 'application/geo+json', body: JSON.stringify({ type: 'FeatureCollection', features } satisfies FeatureCollection) }
   }
   throw new Error(i18n.t('workspace:export.cannotExport', { name: ex.layer.name }))

@@ -71,7 +71,7 @@ export type Plan = { id: string; support: { kind: string; level: number; n_expec
 export async function planAnalysis(req: EngineRequest): Promise<Plan> {
   return (await postJson<Plan>('/v2/analyses/plan', req)).data
 }
-/** `POST /v2/analyses` → 303 → the stored result (fetch follows the redirect as a GET). */
+/** `POST /v2/analyses` → 201 (computed now) or 200 (already stored), the result in `data`. */
 export async function runEngine(req: EngineRequest): Promise<Result> {
   return (await postJson<Result>('/v2/analyses', req)).data
 }
