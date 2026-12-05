@@ -53,8 +53,10 @@ mod archive_cmd;
 mod civic_cmd;
 mod doc_cmd;
 mod docs_cmd;
+mod export_cmd;
 mod grid_cmd;
 mod propose;
+mod pull_cmd;
 mod review_cmd;
 mod sources_cmd;
 mod tiles_cmd;
@@ -159,6 +161,11 @@ enum Cmd {
     /// Vector tilesets (PMTiles) from the current release.
     #[command(subcommand)]
     Tiles(tiles_cmd::TilesCmd),
+    /// Bulk downloads (operator): per-dataset files and the release manifest in the store.
+    #[command(subcommand)]
+    Export(export_cmd::ExportCmd),
+    /// Download a release's bulk files and verify their sha256 against its manifest (no database).
+    Pull(pull_cmd::PullArgs),
     /// PDF table templates: test one against a document, propose a new one.
     #[command(subcommand)]
     Template(doc_cmd::TemplateCmd),
@@ -917,16 +924,13 @@ async fn run(cli: Cli) -> Result<()> {
                             methods: &methods,
                             store_root: sroot.as_deref(),
                         });
-                    print_json(
-                        &train::run_train_with(
-                            &pool,
-                            "manual",
-                            None,
-                            note.as_deref(),
-                            env.as_ref(),
-                        )
-                        .await?,
-                    )?;
+                    let report =
+                        train::run_train_with(&pool, "manual", None, note.as_deref(), env.as_ref())
+                            .await?;
+                    print_json(&report)?;
+                    if report.outcome == "released" {
+                        export_cmd::after_cut(g, &pool).await;
+                    }
                 }
                 ReleaseCmd::List { limit } => release_list(&pool, limit).await?,
             }
@@ -935,6 +939,11 @@ async fn run(cli: Cli) -> Result<()> {
         Cmd::Worker(w) => {
             let dir = find_registry(g.registry.as_deref())?;
             let pool = pool(g, PoolRole::Worker).await?;
+            let exports = if w.lane == "batch" && !w.once {
+                export_cmd::spawn_watch(&pool, store(g, &dir).root().to_path_buf())
+            } else {
+                None
+            };
             let cfg = worker::WorkerConfig {
                 lane: w.lane,
                 slots: w.slots.max(1),
@@ -946,7 +955,11 @@ async fn run(cli: Cli) -> Result<()> {
                 once: w.once,
                 tick_cfg: scheduler::TickConfig::from_env(),
             };
-            worker::run(pool, cfg, shutdown_signal()).await?;
+            let res = worker::run(pool, cfg, shutdown_signal()).await;
+            if let Some(h) = exports {
+                h.abort();
+            }
+            res?;
         }
         Cmd::Jobs(cmd) => {
             let pool = pool(g, PoolRole::Ingest).await?;
@@ -1076,6 +1089,8 @@ async fn run(cli: Cli) -> Result<()> {
         }
         Cmd::Probe { url } => probe(&url).await?,
         Cmd::Tiles(cmd) => tiles_cmd::run(g, cmd).await?,
+        Cmd::Export(cmd) => export_cmd::run(g, cmd).await?,
+        Cmd::Pull(a) => pull_cmd::run(a).await?,
         Cmd::Docs(cmd) => docs_cmd::run(g, cmd).await?,
         Cmd::Archive(cmd) => archive_cmd::run(g, cmd).await?,
         Cmd::Sources(cmd) => sources_cmd::run(g, cmd).await?,

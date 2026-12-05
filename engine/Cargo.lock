@@ -1892,6 +1892,8 @@ name = "lanka-export"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "arrow-array",
+ "arrow-schema",
  "chrono",
  "flate2",
  "futures",
@@ -1900,6 +1902,7 @@ dependencies = [
  "lanka-grid",
  "lanka-ingest",
  "lanka-store",
+ "parquet",
  "serde",
  "serde_json",
  "sha2",
