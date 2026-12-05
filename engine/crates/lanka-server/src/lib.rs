@@ -41,6 +41,7 @@ use utoipa::IntoParams;
 
 pub mod analysis_api;
 pub mod civic_api;
+mod collection;
 pub mod docs_api;
 pub mod features_api;
 pub mod frame_codec;
@@ -2306,18 +2307,31 @@ mod tests {
     #[tokio::test]
     async fn units_validate_before_the_database() {
         for (uri, needle) in [
-            ("/v2/units", "level is required"),
             ("/v2/units?level=9", "expected 0"),
+            ("/v2/areas?level=9", "expected 0"),
             ("/v2/units?level=2&limit=0", "limit"),
+            ("/v2/areas?limit=20001", "limit"),
             ("/v2/units?level=2&parent=LK11", "must be above"),
             ("/v2/units?level=2&parent=nope", ""),
             ("/v2/units/LK11/geometry?simplify=0.5", "simplify"),
-            ("/v2/units/LK11/geometry?format=kml", "format"),
+            ("/v2/areas/LK11/geometry?simplify=0.5", "simplify"),
             ("/v2/units/not-a-code/geometry", ""),
         ] {
             let (status, v) = get(uri).await;
             assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}: {v}");
             assert!(detail(&v).contains(needle), "{uri}: {v}");
+        }
+        // the parameter is named; an unsupported format is 406
+        let (_, v) = get("/v2/areas?level=9").await;
+        assert_eq!(v["errors"][0]["parameter"], "level");
+        for uri in [
+            "/v2/units/LK11/geometry?format=kml",
+            "/v2/areas/LK11/geometry?format=kml",
+        ] {
+            let (status, v) = get(uri).await;
+            assert_eq!(status, StatusCode::NOT_ACCEPTABLE, "{uri}: {v}");
+            assert_eq!(v["code"], "not_acceptable");
+            assert_eq!(v["errors"][0]["parameter"], "format");
         }
     }
 
@@ -2326,62 +2340,13 @@ mod tests {
     /// Operations (`METHOD path`) of the router that the document does not
     /// describe yet, or the reverse. MUST BE EMPTY BEFORE MERGE: each entry
     /// is an endpoint still to be annotated by its owner.
-    const ROUTE_GAPS: &[&str] = &[
-        "GET /dl/tiles/{tileset}/{file}",
-        "GET /v2/analysis/methods",
-        "GET /v2/analysis/methods/{id}",
-        "POST /v2/analyses",
-        "POST /v2/analyses/plan",
-        "GET /v2/analyses/{id}",
-        "GET /v2/analyses/{id}/outputs/{output}",
-        "GET /v2/analyses/{id}/bundle",
-    ];
+    const ROUTE_GAPS: &[&str] = &[];
 
     /// Operations below the ADR 0030 §10 bar (operationId, summary,
     /// description, tags, described parameters with examples, a typed 2xx,
     /// shared problem responses). MUST BE EMPTY BEFORE MERGE: every entry is
     /// defined outside lib.rs and waits for its file's migration.
-    const INCOMPLETE: &[&str] = &[
-        "GET /v2/civic/diff",
-        "GET /v2/civic/entities",
-        "GET /v2/civic/entities/{key}",
-        "GET /v2/civic/eras",
-        "GET /v2/civic/instruments",
-        "GET /v2/civic/instruments/{doc_id}/changes",
-        "GET /v2/civic/lineage",
-        "GET /v2/civic/offices",
-        "GET /v2/civic/offices/counts",
-        "GET /v2/civic/persons/{key}",
-        "GET /v2/civic/persons/{key}/portrait/{size}.webp",
-        "GET /v2/civic/portfolio-families",
-        "GET /v2/civic/portfolio-families/{family_key}/places",
-        "GET /v2/civic/presidents",
-        "GET /v2/civic/structure",
-        "GET /v2/civic/tenures",
-        "GET /v2/documents/{doc_id}",
-        "GET /v2/documents/{doc_id}/{lang}.pdf",
-        "GET /v2/features/{dataset}",
-        "GET /v2/features/{dataset}/points",
-        "GET /v2/features/{dataset}/{key}",
-        "GET /v2/gazettes",
-        "GET /v2/gazettes/feed.atom",
-        "GET /v2/gazettes/meta",
-        "GET /v2/gazettes/{doc_id}",
-        "GET /v2/grids",
-        "GET /v2/grids/{id}",
-        "GET /v2/grids/{id}/tiles/{z}/{x}/{y}.png",
-        "GET /v2/grids/{id}/values/{z}/{x}/{y}.png",
-        "GET /v2/nearest",
-        "GET /v2/places/{pcode}/government",
-        "GET /v2/point",
-        "GET /v2/qr.svg",
-        "GET /v2/radius",
-        "GET /v2/tiles",
-        "GET /v2/tiles/{tileset}.json",
-        "GET /v2/tiles/{tileset}/{z}/{x}/{y}.mvt",
-        "GET /v2/units",
-        "GET /v2/units/{pcode}/geometry",
-    ];
+    const INCOMPLETE: &[&str] = &[];
 
     fn doc() -> serde_json::Value {
         let site = registry_profile().spec.site.base_url;

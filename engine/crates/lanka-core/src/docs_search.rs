@@ -199,38 +199,46 @@ pub struct SearchParams {
     /// Words to find (`websearch` syntax: quotes for a phrase, `-` to exclude).
     /// In the title, or in the body of a gazette that is not title-only. At
     /// most 200 characters and 12 words. A bare `2412/08` is a number search.
+    #[param(example = "electricity tariff")]
     pub q: Option<String>,
     /// A gazette number: `2412/08`, `gze-2412-08`, `2412`, or a part (`241`).
     #[serde(alias = "number")]
+    #[param(example = "2412/08")]
     pub no: Option<String>,
     /// Issued on or after this date (YYYY-MM-DD).
+    #[param(example = "2024-01-01")]
     pub from: Option<String>,
     /// Issued on or before this date (YYYY-MM-DD).
+    #[param(example = "2024-12-31")]
     pub to: Option<String>,
     /// Comma list of kinds: `land_acquisition`, `land_title_settlement`,
     /// `designation_lists`, `elections`, `appointments`, `regulations`, `act`,
     /// `bill`, the `weekly_*` sections, `other`.
+    #[param(example = "appointments,regulations")]
     pub kind: Option<String>,
     /// Comma list of document types: `extraordinary` (the default), `weekly`,
     /// `act`, `bill`; or `all`. Without it, a search that names kinds covers
     /// the types of those kinds, and any other search the extraordinary
     /// gazettes only.
     #[serde(rename = "type", alias = "types")]
+    #[param(example = "extraordinary")]
     pub doc_type: Option<String>,
     /// A p-code (`LK21`) or a place name in English, Sinhala or Tamil.
+    #[param(example = "LK21")]
     pub place: Option<String>,
     /// Language of the text to search: `en`, `si` or `ta`.
     #[serde(rename = "in", alias = "lang")]
+    #[param(example = "en")]
     pub lang: Option<String>,
     /// `new`, `old` or `best` (default `best` with `q`, else `new`).
+    #[param(example = "new")]
     pub sort: Option<String>,
-    /// Page number, from 1 (default 1), of pages of `limit` results. Not with
-    /// `cursor`. A page past the last one (`pages` of the response) is a 400.
-    pub page: Option<i64>,
-    /// From `next_cursor` of the previous page: the older way to page, kept
-    /// for clients that use it. Not with `page`.
+    /// Opaque cursor from `links.next`. Only the first 5,000 results can be
+    /// paged (deep paging is a scrape, not a search): narrow the search.
+    #[param(example = "AAAAAAAAAAAiNDIi")]
     pub cursor: Option<String>,
-    /// 1 to 50 (default 20).
+    /// Page size, 1 to 50 (default 20).
+    #[param(default = 20, minimum = 1, maximum = 50, example = 20)]
     pub limit: Option<i64>,
 }
 
@@ -260,8 +268,6 @@ pub struct Search {
     pub sort: Sort,
     pub offset: i64,
     pub limit: i64,
-    /// The page that was asked for by number (`page=`), which must exist.
-    pub page: Option<i64>,
 }
 
 #[derive(Debug, Clone)]
@@ -443,22 +449,8 @@ pub fn validate(p: &SearchParams) -> CoreResult<Search> {
         return bad(format!("limit {limit}: expected 1–{MAX_LIMIT}"));
     }
     let cursor = clean_opt(p.cursor.as_deref());
-    if p.page.is_some() && cursor.is_some() {
-        return bad("page and cursor: give one of them, not both");
-    }
-    if let Some(n) = p.page {
-        let last = MAX_WINDOW / limit;
-        if n < 1 {
-            return bad(format!("page {n}: pages are numbered from 1"));
-        }
-        if n > last {
-            return bad(format!(
-                "page {n}: only the first {MAX_WINDOW} results can be paged ({last} pages of {limit}); narrow the search"
-            ));
-        }
-    }
     let offset = match cursor {
-        None => p.page.map_or(0, |n| (n - 1) * limit),
+        None => 0,
         Some(c) => c
             .strip_prefix('c')
             .and_then(|n| n.parse::<i64>().ok())
@@ -486,7 +478,6 @@ pub fn validate(p: &SearchParams) -> CoreResult<Search> {
         sort,
         offset,
         limit,
-        page: p.page,
     })
 }
 
@@ -1338,12 +1329,6 @@ pub async fn search(pool: &PgPool, scheme: &str, s: &Search, feed: bool) -> Core
     } else {
         page_count(row.total, limit)
     };
-    if let Some(n) = s.page.filter(|n| !feed && *n > pages) {
-        return bad(format!(
-            "page {n}: this search has {pages} page{} of {limit}",
-            if pages == 1 { "" } else { "s" }
-        ));
-    }
     Ok(SearchPage {
         total: row.total,
         total_is_estimate: false,
@@ -1546,7 +1531,6 @@ pub async fn get_gazette(pool: &PgPool, raw: &str) -> CoreResult<Option<GazetteD
         sort: Sort::New,
         offset: 0,
         limit: 1,
-        page: None,
     };
     let g = gazette(row.hit.0, &s, false);
     let restricted = g.restricted;
@@ -1951,17 +1935,6 @@ mod tests {
                 x.limit = Some(50);
                 x.cursor = Some("c4960".into());
             }),
-            p(|x| x.page = Some(0)),
-            p(|x| x.page = Some(-1)),
-            p(|x| x.page = Some(251)),
-            p(|x| {
-                x.limit = Some(50);
-                x.page = Some(101);
-            }),
-            p(|x| {
-                x.page = Some(2);
-                x.cursor = Some("c20".into());
-            }),
         ] {
             assert!(matches!(bad, Err(CoreError::BadRequest(_))));
         }
@@ -1986,26 +1959,10 @@ mod tests {
     }
 
     #[test]
-    fn a_page_number_is_an_offset_inside_the_window() {
-        let s = p(|x| x.page = Some(1)).expect("valid");
-        assert_eq!((s.offset, s.limit, s.page), (0, 20, Some(1)));
-        let s = p(|x| x.page = Some(6)).expect("valid");
-        assert_eq!(s.offset, 100);
-        // the last page the window holds: 250 pages of 20, 100 pages of 50
-        assert_eq!(p(|x| x.page = Some(250)).expect("valid").offset, 4980);
-        let s = p(|x| {
-            x.limit = Some(50);
-            x.page = Some(100);
-        })
-        .expect("valid");
-        assert_eq!(s.offset, 4950);
-        // a cursor alone still pages, and asks for no page by number
+    fn a_cursor_is_an_offset_inside_the_window() {
         let s = p(|x| x.cursor = Some("c40".into())).expect("valid");
-        assert_eq!((s.offset, s.page), (40, None));
-        let Err(CoreError::BadRequest(m)) = p(|x| x.page = Some(251)) else {
-            panic!("page 251 is past the window");
-        };
-        assert!(m.contains("250 pages of 20"), "{m}");
+        assert_eq!((s.offset, s.limit), (40, 20));
+        assert_eq!(p(|_| {}).expect("valid").offset, 0);
     }
 
     #[test]
