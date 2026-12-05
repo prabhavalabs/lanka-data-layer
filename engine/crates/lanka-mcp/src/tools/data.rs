@@ -9,7 +9,7 @@ use lanka_core::query::{self, MapData, MapQuery, SeriesQuery};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Caller, Level, StringList, check_level, parse, schema, search_hint};
+use super::{Caller, Level, StringList, check_level, parse, query_string, schema, search_hint};
 use crate::McpContext;
 use crate::out::{
     MAX_ROWS, Next, Out, ToolError, cap_rows, is_estimate_basis, is_estimate_indicator, num,
@@ -165,7 +165,7 @@ pub async fn query_indicator(
         let total = rows.len();
         let capped = cap_rows(&mut rows);
         if capped.is_some() {
-            text.push_str(&format!("\n{total} rows matched; the first {MAX_ROWS} are returned. Narrow from/to or geo, or download the series.\n"));
+            text.push_str(&format!("\n{total} rows matched; the first {MAX_ROWS} are returned. Narrow from/to or geo, or page through all of them at the /v2/data link (links.related).\n"));
         }
         let first_geo = s.series.first().map(|l| l.geo.clone());
         let mut out = Out::new(
@@ -179,18 +179,26 @@ pub async fn query_indicator(
         .datasets(cat.boundary_dataset().map(str::to_owned))
         .estimate(estimate);
         if capped.is_some() {
-            out = out.next(
-                Next::new(
+            let geo = geos.join(",");
+            out = out
+                .capped(
+                    total,
+                    query_string(
+                        "/v2/data",
+                        &[
+                            ("indicators", Some(ind.id.as_str())),
+                            ("geo", Some(geo.as_str())),
+                            ("from", a.from.as_deref()),
+                            ("to", a.to.as_deref()),
+                            ("dims", dims.as_deref()),
+                        ],
+                    ),
+                )
+                .next(Next::new(
                     "query_indicator",
                     json!({ "indicator_id": ind.id, "geo": geos, "from": a.from, "to": a.to }),
                     "narrow the period or the units",
-                )
-                .with_href(format!(
-                    "/v2/indicators/{}/series?geo={}",
-                    ind.id,
-                    geos.join(",")
-                )),
-            );
+                ));
         }
         if let Some(g) = first_geo {
             out = out.next(Next::new(
@@ -305,16 +313,19 @@ pub async fn query_indicator(
         ));
     }
     if capped.is_some() {
-        text.push_str(&format!("\n{total} units: the first {MAX_ROWS} are returned; narrow with `parent`, or download the whole frame.\n"));
+        text.push_str(&format!("\n{total} units: the first {MAX_ROWS} are returned; narrow with `parent`, or page through all of them at the /v2/data link (links.related).\n"));
     }
-    let download = format!(
-        "/v2/frame?indicators={}&level={}{}&format=csv",
-        m.indicator_id,
-        m.level,
-        a.parent
-            .as_deref()
-            .map(|p| format!("&parent={p}"))
-            .unwrap_or_default()
+    let level_text = m.level.to_string();
+    let download = query_string(
+        "/v2/data",
+        &[
+            ("indicators", Some(m.indicator_id.as_str())),
+            ("level", Some(level_text.as_str())),
+            ("parent", a.parent.as_deref()),
+            ("from", Some(m.period.as_str())),
+            ("to", Some(m.period.as_str())),
+            ("dims", dims.as_deref()),
+        ],
     );
     let mut out = Out::new(
         json!({
@@ -328,14 +339,7 @@ pub async fn query_indicator(
     .datasets(cat.boundary_dataset().map(str::to_owned))
     .estimate(estimate);
     if capped.is_some() {
-        out = out.next(
-            Next::new(
-                "rank_areas",
-                json!({ "indicator_id": m.indicator_id, "level": m.level, "parent": a.parent }),
-                "the top and bottom units",
-            )
-            .with_href(download),
-        );
+        out = out.capped(total, download);
     }
     out = out.next(Next::new(
         "rank_areas",

@@ -35,13 +35,15 @@ struct MethodsArgs {
 const RELATIONSHIP_METHODS: [&str; 2] = ["relate", "regress"];
 
 pub async fn list_analysis_methods(
-    _ctx: &McpContext,
+    ctx: &McpContext,
     _cat: &Catalog,
     args: Value,
     _caller: &Caller,
 ) -> Result<Out, ToolError> {
     let a: MethodsArgs = parse("list_analysis_methods", args)?;
     let reg = lanka_analysis::methods::Registry::builtin();
+    // what this server can run: only with the analysis engine mounted
+    let engine = ctx.analysis.is_some();
     let mut methods: Vec<Value> = Vec::new();
     let mut text = String::from("ANALYSIS METHODS\n");
     for m in reg.iter() {
@@ -50,7 +52,7 @@ pub async fn list_analysis_methods(
             continue;
         }
         let mut j = info.to_json();
-        j["runnable_by_mcp"] = json!(RELATIONSHIP_METHODS.contains(&info.id));
+        j["runnable_by_mcp"] = json!(engine && RELATIONSHIP_METHODS.contains(&info.id));
         let roles: Vec<String> = info
             .roles
             .iter()
@@ -83,15 +85,25 @@ pub async fn list_analysis_methods(
         ));
         methods.push(j);
     }
-    text.push_str("\nRoles marked * are required. analyze_relationship runs `relate` and `regress`; the other methods run through POST /v2/analyses (ldl-analysis/1).\n");
+    text.push_str("\nRoles marked * are required.");
+    if engine {
+        text.push_str(" analyze_relationship runs `relate` and `regress`; the other methods run through POST /v2/analyses (ldl-analysis/1).\n");
+    } else {
+        text.push_str(" This server has no analysis engine: the methods are listed for reference and none can be run here.\n");
+    }
     let guards = lanka_analysis::guards::registry_json();
-    Ok(
-        Out::new(json!({ "methods": methods, "guards": guards }), text).next(Next::new(
+    let mut out = Out::new(
+        json!({ "methods": methods, "guards": guards, "runnable": engine }),
+        text,
+    );
+    if engine {
+        out = out.next(Next::new(
             "analyze_relationship",
             json!({ "x": "census24.pop_total", "y": "census24.sex_ratio", "level": 2 }),
             "relate two indicators across districts (example)",
-        )),
-    )
+        ));
+    }
+    Ok(out)
 }
 
 // ───────────────────────────── analyze_relationship ────────────────────────

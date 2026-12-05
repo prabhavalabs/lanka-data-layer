@@ -17,6 +17,12 @@ import { mountElectionsRoute } from "./routes/elections.ts";
 import { mountPostalRoute } from "./routes/postal.ts";
 import { mountTilesRoute } from "./routes/tiles.ts";
 
+/** RFC 9745 `Deprecation` (2026-12-05), RFC 8594 `Sunset`, and where to go instead (ADR 0030 §9). */
+export const V1_DEPRECATION = "@1796428800";
+export const V1_SUNSET = "Fri, 31 Dec 2027 23:59:59 GMT";
+export const V1_LINKS =
+  '</v2>; rel="successor-version", <https://lanka-data-layer.prabhavalabs.com/developers>; rel="deprecation"';
+
 /** Paths that never get the caching layer applied — just the health check for now (contract §4, task spec). */
 const UNCACHED_PATHS = new Set(["/v1/health"]);
 
@@ -36,6 +42,16 @@ function computeEtag(dataVersion: string, path: string, searchParams: URLSearchP
  */
 export function buildApp(db: Database.Database): Hono {
   const app = new Hono();
+
+  // /v1 is frozen and deprecated (ADR 0030 §9): its envelope never changes,
+  // and every response — 304s and errors included — announces the successor.
+  // Registered first so it wraps every other middleware and handler.
+  app.use("/v1/*", async (c, next) => {
+    await next();
+    c.res.headers.set("Deprecation", V1_DEPRECATION);
+    c.res.headers.set("Sunset", V1_SUNSET);
+    c.res.headers.append("Link", V1_LINKS);
+  });
 
   // ETag / Cache-Control per contract §4, applied to every /v1 GET except /health.
   // Computed up front — the tag only depends on data_version + path/query, never

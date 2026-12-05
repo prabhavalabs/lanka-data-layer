@@ -48,7 +48,7 @@ http {
     location / {
       default_type application/json;
       add_header Cache-Control "public, max-age=3600" always;
-      return 200 '{"uri":"\$request_uri","method":"\$request_method","t":"\$msec\$request_id","xff":"\$http_x_forwarded_for"}';
+      return 200 '{"uri":"\$request_uri","method":"\$request_method","t":"\$msec\$request_id","xff":"\$http_x_forwarded_for","rid":"\$http_x_request_id"}';
     }
   }
 }
@@ -115,6 +115,21 @@ if [ "$upstream" = "127.0.0.1:9000" ]; then
   check "the burst itself passes" 'printf "%s" "$codes" | grep -q 200'
   code="$(curl -sS -o /dev/null -w '%{http_code}' "$base/app/v1/maps/ms_0123456789abcdef")"
   check "other /app/ routes keep their own zone (200)" '[ "$code" = 200 ]'
+  limited="$(curl -sS -D - -X POST -H 'content-type: application/json' -d '{}' "$base/app/v1/maps/snapshots")"
+  check "a 429 is an RFC 9457 problem (ADR 0030)" 'printf "%s" "$limited" | grep -qi "^content-type: application/problem+json"'
+  check "the 429 problem carries code and request_id" 'printf "%s" "$limited" | grep -q "\"code\":\"rate_limited\",\"request_id\":\"[0-9a-f]\{32\}\""'
+  check "the 429 sends X-Request-Id and Retry-After" 'printf "%s" "$limited" | grep -qi "^x-request-id: [0-9a-f]\{32\}" && printf "%s" "$limited" | grep -qi "^retry-after: 1"'
+  echo "== request id reaches the engine"
+  check "X-Request-Id is sent upstream" 'body "$base/v2/rid-check" | grep -q "\"rid\":\"[0-9a-f]\{32\}\""'
+  echo "== site-root files are never the SPA shell"
+  code="$(curl -sS -o /dev/null -w '%{http_code}' "$base/install.sh")"
+  check "a missing /install.sh is 404" '[ "$code" = 404 ]'
+  code="$(curl -sS -o /dev/null -w '%{http_code}' "$base/nothing-here.parquet")"
+  check "a missing root file is 404" '[ "$code" = 404 ]'
+  code="$(curl -sS -o /dev/null -w '%{http_code}' "$base/downloads/census.parquet")"
+  check "/downloads/ is 404" '[ "$code" = 404 ]'
+  llms="$(body "$base/llms.txt")"
+  check "/llms.txt is proxied to /v2/llms.txt" 'printf "%s" "$llms" | grep -q "\"uri\":\"/v2/llms.txt\""'
 else
   echo "== real upstream $upstream"
   for path in /app/v1/openapi.json /app/v1/maps/ms_0123456789abcdef; do

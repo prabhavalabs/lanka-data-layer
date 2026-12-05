@@ -8,6 +8,7 @@
 pub mod basis;
 pub mod catalog;
 pub mod catalogue;
+pub mod changelog;
 pub mod civic;
 pub mod civic_ministers;
 pub mod civic_offices;
