@@ -12411,7 +12411,7 @@
             ]
           },
           "geo": {
-            "description": "Geography codes (at most 1,000). Give this or `level`.",
+            "description": "Geography codes (at most 1,000), or `level`; neither = every geography.",
             "example": [
               "LK11",
               "LK12",
@@ -16400,7 +16400,7 @@
     },
     "/v2/data": {
       "get": {
-        "description": "The general tabular slice: observations of up to 8 indicators (or every indicator of one\n`dataset`) for up to 25 geographies (`geo`) or every unit of one admin `level` (optionally\nunder `parent`), in long form — one row per observation with `indicator, geo, geo_name,\ngeo_level, period, dims, value, unit, unit_mult, lo, hi, basis, status, obs_id`. Values are\nrounded (no float noise); missing values are null. Filters: `from`/`to` (inclusive),\n`dims=key:code,…` (an indicator with those dimensions keeps those codes and the total of its\nother dimensions; omitted = every combination). `fields=` selects columns, `sort=` orders\n(`indicator`, `geo`, `period`, `value`, `-` descending). Cursor-paged: `limit` 1–10,000\n(default 1,000), follow `links.next`; `meta.page.total` is the full count up to 1,000,000.\nFormats: `json` (default), `csv` (RFC 4180, header row; paging in `Link`/`X-Total-Count`,\nprovenance in `Link: rel=\"describedby\"`), `parquet` (zstd; `ldl:meta` in the schema\nmetadata). For whole datasets use the bulk files in `links.related`. Unpinned responses carry\n`Link: rel=\"permalink\"`; `as_of=YYYY-MM-DD` redirects to the pinned URL. 400\n`limit_exceeded` above 8 indicators or 25 geographies; 404 `unknown_indicator`,\n`unknown_dataset`, `unknown_area`.",
+        "description": "The general tabular slice: observations of up to 8 indicators (or every indicator of one\n`dataset`) for up to 25 geographies (`geo`), every unit of one admin `level` (optionally\nunder `parent`) or, with neither, every geography, in long form — one row per observation with `indicator, geo, geo_name,\ngeo_level, period, dims, value, unit, unit_mult, lo, hi, basis, status, obs_id`. Values are\nrounded (no float noise); missing values are null. Filters: `from`/`to` (inclusive),\n`dims=key:code,…` (an indicator with those dimensions keeps those codes and the total of its\nother dimensions; omitted = every combination). `fields=` selects columns, `sort=` orders\n(`indicator`, `geo`, `period`, `value`, `-` descending). Cursor-paged: `limit` 1–10,000\n(default 1,000), follow `links.next`; `meta.page.total` is the full count up to 1,000,000.\nFormats: `json` (default), `csv` (RFC 4180, header row; paging in `Link`/`X-Total-Count`,\nprovenance in `Link: rel=\"describedby\"`), `parquet` (zstd; `ldl:meta` in the schema\nmetadata). For whole datasets use the bulk files in `links.related`. Unpinned responses carry\n`Link: rel=\"permalink\"`; `as_of=YYYY-MM-DD` redirects to the pinned URL. 400\n`limit_exceeded` above 8 indicators or 25 geographies; 404 `unknown_indicator`,\n`unknown_dataset`, `unknown_area`.",
         "operationId": "data",
         "parameters": [
           {
@@ -16424,7 +16424,7 @@
             }
           },
           {
-            "description": "Comma-separated geography codes (at most 25; p-codes or `scheme:code`). Give this or `level`.",
+            "description": "Comma-separated geography codes (at most 25; p-codes or `scheme:code`), or `level`; neither =\nevery geography.",
             "example": "LK11,LK12",
             "in": "query",
             "name": "geo",
@@ -19548,7 +19548,7 @@
             }
           },
           {
-            "description": "Comma-separated geography codes (at most 25; p-codes or `scheme:code`). Give this or `level`.",
+            "description": "Comma-separated geography codes (at most 25; p-codes or `scheme:code`), or `level`; neither =\nevery geography.",
             "example": "LK11,LK12",
             "in": "query",
             "name": "geo",

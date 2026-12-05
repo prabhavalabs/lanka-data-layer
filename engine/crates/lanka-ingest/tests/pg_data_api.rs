@@ -661,6 +661,9 @@ async fn run(url: String) {
         .collect();
     assert_eq!(inds, ["da.count", "da.rate"]);
     assert_eq!(v["data"][1]["value"], 10.3, "rounded: no float noise");
+    // no geography: every geography (the dataset link of the catalogue)
+    let v = get(&app, "/v2/data?dataset=da-a").await.json();
+    assert_eq!(v["meta"]["page"]["total"], 63, "36 counts + 27 rates: {v}");
     // ── /v2/data: paging to the end ──
     let mut uri = "/v2/data?indicators=da.count&level=2&limit=4".to_owned();
     let mut ids: Vec<i64> = Vec::new();
@@ -802,7 +805,12 @@ async fn run(url: String) {
             "invalid_query",
         ),
         (
-            "/v2/data?indicators=da.count",
+            "/v2/data?indicators=da.count&parent=ZZ1",
+            StatusCode::BAD_REQUEST,
+            "invalid_query",
+        ),
+        (
+            "/v2/data?geo=ZZ11",
             StatusCode::BAD_REQUEST,
             "missing_parameter",
         ),

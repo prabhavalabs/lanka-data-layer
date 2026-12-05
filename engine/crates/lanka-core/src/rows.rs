@@ -294,7 +294,7 @@ pub struct DataQuery {
     /// Every indicator of this dataset (instead of `indicators`).
     pub dataset: Option<String>,
     pub indicators: Vec<String>,
-    /// Geography codes (instead of `level`).
+    /// Geography codes (instead of `level`); neither = every geography.
     pub geos: Vec<String>,
     pub level: Option<i16>,
     /// With `level`: only units below this p-code.
@@ -579,14 +579,21 @@ async fn geo_filter(pool: &PgPool, cat: &Catalog, q: &DataQuery) -> CoreResult<G
             ProblemCode::InvalidQuery,
             "Give `geo` or `level`, not both.",
         )),
-        (true, None) => Err(CoreError::coded(
-            ProblemCode::MissingParameter,
-            format!(
-                "`geo` (comma-separated codes, e.g. geo={0},{0}1) or `level` is required.",
-                profile.admin.root()
-            ),
-        )
-        .with_item(ProblemItem::new("geo", "give geo or level"))),
+        // neither: every geography (the whole indicator, paged)
+        (true, None) => {
+            if q.parent.as_deref().is_some_and(|p| !p.trim().is_empty()) {
+                return Err(CoreError::coded(
+                    ProblemCode::InvalidQuery,
+                    "`parent` needs `level` (the level of the units below it).",
+                )
+                .with_item(ProblemItem::new("parent", "give level too")));
+            }
+            Ok(GeoFilter {
+                keys: None,
+                level: None,
+                parent: None,
+            })
+        }
         (false, None) => {
             let mut codes: Vec<String> = Vec::new();
             for g in &q.geos {

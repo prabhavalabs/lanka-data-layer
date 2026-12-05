@@ -269,7 +269,8 @@ pub struct DataParams {
     /// Every indicator of this dataset (instead of `indicators`).
     #[param(example = "dcs-census-2024-population")]
     pub dataset: Option<String>,
-    /// Comma-separated geography codes (at most 25; p-codes or `scheme:code`). Give this or `level`.
+    /// Comma-separated geography codes (at most 25; p-codes or `scheme:code`), or `level`; neither =
+    /// every geography.
     #[param(example = "LK11,LK12")]
     pub geo: Option<String>,
     /// Admin level 0 (national) … 4 (GN division): every unit of the level (instead of `geo`).
@@ -419,8 +420,8 @@ async fn data_response(
 /// Observations as a table
 ///
 /// The general tabular slice: observations of up to 8 indicators (or every indicator of one
-/// `dataset`) for up to 25 geographies (`geo`) or every unit of one admin `level` (optionally
-/// under `parent`), in long form — one row per observation with `indicator, geo, geo_name,
+/// `dataset`) for up to 25 geographies (`geo`), every unit of one admin `level` (optionally
+/// under `parent`) or, with neither, every geography, in long form — one row per observation with `indicator, geo, geo_name,
 /// geo_level, period, dims, value, unit, unit_mult, lo, hi, basis, status, obs_id`. Values are
 /// rounded (no float noise); missing values are null. Filters: `from`/`to` (inclusive),
 /// `dims=key:code,…` (an indicator with those dimensions keeps those codes and the total of its
@@ -487,7 +488,7 @@ pub struct QueryBody {
     pub indicators: Option<Vec<String>>,
     /// Every indicator of this dataset.
     pub dataset: Option<String>,
-    /// Geography codes (at most 1,000). Give this or `level`.
+    /// Geography codes (at most 1,000), or `level`; neither = every geography.
     #[schema(example = json!(["LK11", "LK12", "LK13"]))]
     pub geo: Option<Vec<String>>,
     /// Admin level 0–4 (instead of `geo`).
