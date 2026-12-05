@@ -174,7 +174,7 @@ One binary, `lanka`. Operator commands need `DATABASE_URL`; user commands work o
 
 ```
 # user (online or offline)
-lanka pull [core|geocoder|dataset <id>…] [--release <v>]      # download + verify sha256 against the manifest
+lanka pull [--dataset <id>…] [--release <v>] [--dir <path>] [--base <url>]   # download + verify sha256 against the manifest
 lanka search <text>                                           lanka dataset <id> [--versions]
 lanka area <code>                                             lanka reverse <lat> <lon>
 lanka series <indicator> --geo LK11,LK12 [--from --to --dims] lanka map <indicator> --level 3 [--parent]
@@ -186,48 +186,75 @@ lanka mcp [--pack …]                                          lanka conformanc
 # operator
 lanka db migrate | registry validate|sync | connector test <source> | ingest run|backfill|restandardise|status
 lanka extract propose | template propose | review list|open|approve|reject
-lanka recipe check|run|explain | release cut|list|diff | export build | tiles build
+lanka recipe check|run|explain | release cut|list|diff | export build [--release <v>] [--dataset <id>…] [--verify] [--force] | tiles build
 lanka worker | serve | serve rebuild | rebuild --release <v> --dataset <id> --verify | maintenance [--apply] | takedown <dataset>
 ```
+
+Bulk-download commands, as built (WP-09, 2026-12-05):
+
+| Command | Status | What it does |
+|---|---|---|
+| `lanka export build` | implemented (operator; `DATABASE_URL`, `LANKA_STORE_DIR`) | builds the §6 files of the current release (or `--release`), keeps dataset versions already exported, writes the manifest, changelog and pointers; exits 1 when a dataset failed (the others are still written) |
+| `lanka release cut` | hook implemented | after a cut that released something, runs `export build` for the current release; a failure is a warning, never a failed cut |
+| `lanka worker` (batch lane) | hook implemented | builds the current release's downloads at start, on every `NOTIFY lanka_release` carrying a `data_version`, and hourly (retries failed datasets); `LANKA_EXPORT_ON_RELEASE=0` turns both hooks off |
+| `lanka pull` | implemented (user; no database) | fetches `/dl/releases/latest.json` (or `--release`), the manifest, then the files into `<dir>/<release>/datasets/<id>/<dsv>/` (default `~/.local/share/lanka`, `$XDG_DATA_HOME/lanka`, `LANKA_DATA_HOME`), sha256-verified; keeps verified files (re-runs resume). Without `--dataset` only `bulk` datasets; `api` datasets only when named. `--base` defaults to the public site; `file:///…` reads a store directory |
+| `lanka pull core\|geocoder`, `--into-db` | planned | need the packs (WP-13/WP-15) |
+| `lanka export <dataset> --format …` (user) | planned | |
 
 `geocode-csv` is fully offline with the `geocoder` pack: streaming CSV in/out, `cell_id` from the canonical formula → `gnd_idx` array → unit chain; appends `adm1_pcode … adm4_pcode`, names in the chosen language, `match` (`contains|nearest|outside`), and optional scheme columns. Throughput target ≥ 1 M rows/s on a laptop core (it is two array lookups per row) **[A]**. Rows whose cell straddles a boundary are resolved with the polygon set shipped in the pack (the ~4 % of land cells crossed by a GN boundary **[A]** are flagged in a bitmap; only those take the slow path), so offline results equal `/v2/reverse` exactly — this equality is a corpus test.
 
 ## 6. Bulk downloads
 
-Served by nginx from the store under `/dl/`. Everything has a sha256 in the release manifest.
+Served by nginx from the store under `/dl/` (`location ~ ^/dl/((datasets|releases|tiles)/.+)$` → `/srv/lanka/store/$1`). Everything has a sha256 in the release manifest. **Implemented** (WP-09, 2026-12-05, `lanka-export::datasets`) is marked ✔; the rest is planned.
 
 ```
+/dl/releases/latest.json                          ✔ pointer: {release, created_at, manifest, manifest_sha256, manifest_bytes, changelog}
+/dl/releases/current/…                            ✔ symlink to the current release directory (served as files, not a 302)
 /dl/releases/<data_version>/
-    manifest.json            machine index: datasets, dsvs, files, bytes, sha256, licence, redistribution tier
-    CHANGELOG.md             human changelog
-    catalog.jsonld           DCAT-AP 3
-    datapackage.json         Frictionless package of packages (resources point at /dl/datasets/…)
-    stac/catalog.json …      STAC for grid datasets
+    manifest.json            ✔ machine index: datasets, dsvs, files, bytes, sha256, media types, licences, attribution, redistribution tier
+    CHANGELOG.md             ✔ datasets added / changed (old dsv → new dsv, row counts) / removed vs the previous release
+    catalog.jsonld           DCAT-AP 3                                                   (planned)
+    datapackage.json         Frictionless package of packages                            (planned; each dataset has its own, below)
+    stac/catalog.json …      STAC for grid datasets                                      (planned)
     packs/lanka-core.pack.zst         offline pack: SQLite (catalogue, units, geoms simplified, bulk-tier observations at ADM0–ADM3,
-                                      serve.* equivalents) — target ≤ 400 MB compressed [A]
-    packs/lanka-geocoder.pack.zst     gnd_idx + postal_idx + land mask + units + boundary-cell polygons — target ≤ 40 MB [A]
-    packs/lanka-full.pack.zst         core + ADM4 observations + feature tables (bulk tier only)
-/dl/releases/current -> 302 to the latest
+                                      serve.* equivalents) — target ≤ 400 MB compressed [A]    (planned)
+    packs/lanka-geocoder.pack.zst     gnd_idx + postal_idx + land mask + units + boundary-cell polygons — target ≤ 40 MB [A]   (planned)
+    packs/lanka-full.pack.zst         core + ADM4 observations + feature tables (bulk tier only)   (planned)
 /dl/datasets/<dataset_id>/<dsv>/
-    data.parquet             observations, logical columns, zstd, row groups sorted by (indicator, geo, period)
-    data.csv.gz              same content
-    data.sdmx.csv.gz         SDMX-CSV 2.0
-    features.parquet         GeoParquet 1.1 (feature/boundary datasets)   features.geojson.gz   features.fgb (FlatGeobuf)
-    <layer>_<period>.tif     COG (grid datasets)
-    codelists/*.csv          the codelists the data references
-    provenance.parquet       obs_id → artifact sha256, URL, locator, verbatim, method, review (extracted datasets)
-    prov.jsonld              PROV-O for the version (derivation tree for derived datasets)
-    datapackage.json  README.md (title, description, method, limits, licence, attribution, how to cite)  CITATION.cff  LICENSE.txt
-/dl/datasets/<dataset_id>/latest -> 302 to the current dsv
-/dl/tiles/<tileset>/<sha16>.pmtiles
+    data.parquet             ✔ observations, long form (columns below), zstd, row groups of 131,072 sorted by (indicator, geo, period, dims)
+    data.csv.gz              ✔ same rows: RFC 4180 (CRLF, header row), UTF-8, gzip
+    features.geojson.gz      ✔ `features` datasets (geo.features of the version) and `boundaries` datasets (the units of the dataset's `boundary_set`,
+                               else of the reference set for the profile's boundary dataset):
+                               one FeatureCollection, WGS 84, 6 decimals; properties flattened (attrs, key, kind, names, pcode, flags)
+    README.md                ✔ title, description, method, limits, licence + status + credit table, how to cite, files, columns
+    LICENSE.txt              ✔ licence notice (ids, statuses, URLs, credits; the registry holds no licence texts)
+    datapackage.json         ✔ Frictionless Data Package v1 (resources with bytes, sha256, CSV dialect and table schema)
+    files.json               ✔ sizes + sha256 of the files above; written last, so its presence marks a complete directory
+    data.sdmx.csv.gz         SDMX-CSV 2.0                                               (planned)
+    features.parquet         GeoParquet 1.1   features.fgb (FlatGeobuf)                 (planned)
+    <layer>_<period>.tif     COG (grid datasets)                                        (planned)
+    codelists/*.csv          the codelists the data references                          (planned)
+    provenance.parquet       obs_id → artifact sha256, URL, locator, verbatim, method, review (planned)
+    prov.jsonld              PROV-O for the version                                     (planned)
+    CITATION.cff                                                                        (planned; the citation is in README.md and datapackage.json)
+/dl/datasets/<dataset_id>/latest/…                ✔ symlink to the dsv in the current release (not a 302)
+/dl/tiles/<tileset>/<sha16>.pmtiles               ✔ (WP-04)
 ```
+
+Observation columns (`data.parquet` and `data.csv.gz`, same order): `dataset`, `indicator`, `geo` (p-code or `scheme:code`), `geo_level` (int16), `period` (the model's period code), `time_start` (date), one `dim_<id>` string column per dimension the version uses (sorted; empty when a row does not carry it), `value` (float64, in `unit` × 10^`unit_mult`), `unit` (UCUM), `unit_mult` (int16), `lo`, `hi`, `basis`, `status`, `flags` (`;`-joined names), `obs_id` (int64). Dimensions are columns rather than a map because pandas, DuckDB, R and spreadsheets read them as they are. Values are rounded as in ADR 0030: to the indicator's declared `decimals`, else 6 decimal places (6 significant digits below 1). The Parquet footer carries `ldl:dataset`, `ldl:dsv`, `ldl:first_release`, `ldl:redistribution`, `ldl:attribution` and `ldl:citation`. Grid, crosswalk and codelist datasets without observations get no directory yet (manifest note "no bulk files for a … dataset yet").
 
 Rules:
 
-- **Redistribution tier decides presence** ([02 §8](02-standard-model.md#8-licences-attribution-redistribution)): `bulk` datasets are in packs and have every file; `api` datasets have per-dataset files only, with the licence notice at the top of `README.md` and no raw artifact copies; `link` and `internal` have no files.
+- **Redistribution tier decides presence** ([02 §8](02-standard-model.md#8-licences-attribution-redistribution)); the tier of a dataset version is the strictest of its sources' licences, walking `data.version_inputs` for derived versions; a source with no licence row counts as `link`. As built:
+  - `bulk`: every file above; `in_aggregate: true` in the manifest.
+  - `api`: the same per-dataset files, with the licence notice as the first block of `README.md` and `LICENSE.txt`; `in_aggregate: false`, so packs and an unfiltered `lanka pull` skip it (it is fetched only when named). No raw artifacts are ever copied (no tier gets them yet). Reading of §8 "per-dataset download only": per-dataset files are allowed, aggregation is not.
+  - `link`: listed in the manifest with sources, licences and a note; no directory.
+  - `internal`: not listed at all.
+  - When a tier changes, the directory follows (its `files.json` records the tier): `bulk` → `api` rebuilds it with the notice, → `link`/`internal` deletes it.
 - The legacy v1 artifact `lanka.sqlite` keeps being produced (by `lanka-export`, from v2 data) until `/v1` is retired, so v1 consumers and the npm packages do not break.
-- Parquet is written with the Rust `parquet`/`arrow` crates; GeoParquet metadata by hand (small); FlatGeobuf and COG through GDAL in the sandbox.
-- Exports are built per dsv, once. A release that changes three datasets writes three directories and one manifest.
+- Parquet is written with the Rust `parquet`/`arrow` crates; GeoParquet metadata by hand (small, planned); FlatGeobuf and COG through GDAL in the sandbox (planned).
+- Exports are built per dsv, once. A release that changes three datasets writes three directories and one manifest; a directory whose `files.json` matches its files (sizes; sha256 with `--verify`) is kept. Builds hold the advisory lock `lanka-export`, write into `<store>/tmp/.export-*` and rename into place. The manifest is deterministic (no build timestamp) and rewritten only when it changes; `latest.json`, `releases/current` and `datasets/<id>/latest` move only when the built release is the current one.
+- When it runs: at the end of `lanka release cut`, and in the batch-lane worker (start, every release notification, hourly). A failed export never fails or rolls back a release: it is logged, the dataset is listed with "export pending", and the next run retries it.
 
 ## 7. Embeds and discoverability
 
