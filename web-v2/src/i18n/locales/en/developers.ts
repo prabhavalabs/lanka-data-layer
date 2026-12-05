@@ -7,7 +7,7 @@ const developers = {
     baseUrl: 'Base URL',
     mcpEndpoint: 'MCP endpoint',
     rateLimit: 'Rate limits, per IP',
-    rateLimitValue: 'REST: 20 requests a second, burst of 60 · MCP: 60 calls a minute, burst of 20',
+    rateLimitValue: 'REST: 20 requests a second, burst of 60 (/v2/data: 5, burst of 20) · MCP: 60 calls a minute, burst of 20',
     hosting: 'Hosting',
     hostingValue: 'Self-hosted, Rust + Postgres',
   },

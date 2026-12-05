@@ -8,7 +8,7 @@ const developers: Namespace<'developers'> = {
     baseUrl: 'මූලික URL',
     mcpEndpoint: 'MCP අන්ත ලක්ෂ්‍යය',
     rateLimit: 'ඉල්ලීම් සීමා, IP එකකට',
-    rateLimitValue: 'REST: තත්පරයකට ඉල්ලීම් 20, උපරිම 60 · MCP: මිනිත්තුවකට ඇමතුම් 60, උපරිම 20',
+    rateLimitValue: 'REST: තත්පරයකට ඉල්ලීම් 20, උපරිම 60 (/v2/data: 5, උපරිම 20) · MCP: මිනිත්තුවකට ඇමතුම් 60, උපරිම 20',
     hosting: 'සත්කාරකත්වය',
     hostingValue: 'ස්වයං-සත්කාර, Rust + Postgres',
   },

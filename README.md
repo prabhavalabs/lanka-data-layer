@@ -30,7 +30,7 @@ Lanka Data Layer fixes this with one principle: **Sri Lanka's data is small enou
 | Error codes | [`/developers/errors`](https://lanka-data-layer.prabhavalabs.com/developers/errors) |
 | MCP server | `https://lanka-data-layer.prabhavalabs.com/mcp` (Streamable HTTP, anonymous, read-only); `lanka mcp` runs it over stdio against your own database |
 | Bulk files | `https://lanka-data-layer.prabhavalabs.com/dl/` — per dataset version `data.parquet`, `data.csv.gz` (`features.geojson.gz` for features), `README.md`, `LICENSE.txt`, `datapackage.json`; per release `manifest.json` (SHA-256 of every file) and `CHANGELOG.md` |
-| Rate limits (per IP) | REST: 20 requests a second, burst of 60. MCP: 60 calls a minute, burst of 20 |
+| Rate limits (per IP) | REST: 20 requests a second, burst of 60 (`/v2/data`: 5 a second, burst of 20). MCP: 60 calls a minute, burst of 20 |
 
 ```bash
 curl https://lanka-data-layer.prabhavalabs.com/v2/areas/LK11
