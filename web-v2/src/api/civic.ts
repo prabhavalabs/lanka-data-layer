@@ -6,7 +6,7 @@ import { keepPreviousData, queryOptions } from '@tanstack/react-query'
 import { i18n, type Lang } from '@/i18n'
 import type { Trilingual } from '@/i18n/localized'
 import { mockCivic } from '@/mocks/civic'
-import { apiAvailable, apiUrl, ApiError, getJson } from './http'
+import { apiAvailable, apiUrl, ApiProblem, getJson } from './http'
 import type { PersonPlaceOffice } from './places'
 
 export type EntityKind = 'department' | 'statutory_body' | 'corporation' | 'company' | 'fund' | 'university' | 'force' | 'other'
@@ -314,7 +314,7 @@ export async function read<T>(path: string, params: Record<string, string | numb
       return { data: await getJson<T>(path, params), sample: false }
     } catch (e) {
       // a missing route (404 without the engine's problem body) or a broken engine: sample. A real answer, 'not in coverage' included, is the reader's to see.
-      const down = !(e instanceof ApiError) || (e.status === 404 && !e.problem) || e.status >= 500
+      const down = !(e instanceof ApiProblem) || (e.status === 404 && e.bare) || e.status >= 500
       if (!down) throw e
     }
   }
@@ -327,7 +327,7 @@ export const instrumentsQuery = () =>
   queryOptions({ queryKey: ['civic', 'instruments'], queryFn: () => read<Instrument[]>('/v2/civic/instruments', {}, () => mockCivic.instruments()), staleTime: HOUR })
 
 export const structureQuery = (at: string) =>
-  queryOptions({ queryKey: ['civic', 'structure', at], queryFn: () => read<Structure>('/v2/civic/structure', { at }, () => mockCivic.structure(at)), staleTime: HOUR, placeholderData: keepPreviousData, retry: (n, e) => !(e instanceof ApiError && e.status < 500) && n < 1 })
+  queryOptions({ queryKey: ['civic', 'structure', at], queryFn: () => read<Structure>('/v2/civic/structure', { at }, () => mockCivic.structure(at)), staleTime: HOUR, placeholderData: keepPreviousData, retry: (n, e) => !(e instanceof ApiProblem && e.status < 500) && n < 1 })
 
 /** The name to show for a ministry: the engine's `short_title`, else the printed title without its prefix. */
 export const plain = (t: string) => t.replace(/^Minister (of|for) /, '')
@@ -349,7 +349,7 @@ function cleanDiff(c: Civic<Diff>): Civic<Diff> {
 }
 
 /** The earliest date with a schedule, from the 404 a date before the first one gets. */
-export const earliestOf = (e: unknown): string | null => (e instanceof ApiError && e.status === 404 ? ((e.problem?.problem as { earliest?: string } | undefined)?.earliest ?? null) : null)
+export const earliestOf = (e: unknown): string | null => (e instanceof ApiProblem && e.status === 404 ? (e.member<string>('earliest') ?? null) : null)
 
 export const diffQuery = (from: string, to: string) =>
   queryOptions({ queryKey: ['civic', 'diff', from, to], queryFn: async () => cleanDiff(await read<Diff>('/v2/civic/diff', { from, to }, () => mockCivic.diff(from, to))), staleTime: HOUR, enabled: !!from && !!to, placeholderData: keepPreviousData, retry: false })

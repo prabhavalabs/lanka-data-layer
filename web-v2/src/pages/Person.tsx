@@ -6,7 +6,7 @@ import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useParams } from 'react-router'
 import { personQuery } from '@/api/civic'
-import { ApiError } from '@/api/http'
+import { ApiProblem } from '@/api/http'
 import { SampleMark } from '@/components/common/bits'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -17,6 +17,7 @@ import { OfficeLedger } from '@/features/people/OfficeLedger'
 import { PersonHeader } from '@/features/people/PersonHeader'
 import { PlaceOffices } from '@/features/people/PlaceOffices'
 import { useLang } from '@/i18n'
+import { RequestId } from '@/components/common/RequestId'
 
 function PersonSkeleton() {
   const { t } = useTranslation('people')
@@ -64,7 +65,7 @@ export default function PersonPage() {
     // the language switch rewrites the title itself: set ours again after it
   }, [person, t, lang])
 
-  const notFound = q.error instanceof ApiError && q.error.status === 404
+  const notFound = q.error instanceof ApiProblem && q.error.status === 404
 
   return (
     <article className="mx-auto max-w-[1240px] px-5 pt-28 pb-24 sm:px-8 sm:pt-32">
@@ -96,6 +97,7 @@ export default function PersonPage() {
         <div className="mt-8">
           <StateBox title={t('person.failure.title')} tone="bad">
             <p>{q.error instanceof Error ? q.error.message : t('person.failure.fallback')}</p>
+            <RequestId error={q.error} className="mt-2" />
             <Button variant="outline" size="sm" className="mt-3" onClick={() => void q.refetch()}>
               {t('tryAgain')}
             </Button>

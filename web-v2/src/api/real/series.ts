@@ -7,7 +7,7 @@
 //   GET /v2/frame?indicators&level&dims&periods
 //   GET /v2/indicators/{id}/series?geo&dims&from&to
 import { keepPreviousData, queryOptions } from '@tanstack/react-query'
-import { ApiError, getEnvelope, getJson } from '@/api/http'
+import { ApiProblem, getEnvelope, getJson } from '@/api/http'
 import { units, type Unit } from './names'
 
 const HOUR = 60 * 60 * 1000
@@ -44,7 +44,7 @@ export const datasetMetaQuery = (id: string) =>
   queryOptions({
     queryKey: ['chart', 'dataset', id],
     queryFn: async (): Promise<DatasetMeta> => {
-      const { payload, meta } = await getEnvelope<Omit<DatasetMeta, 'dataVersion'>>(`/v2/datasets/${id}`)
+      const { data: payload, meta } = await getEnvelope<Omit<DatasetMeta, 'dataVersion'>>(`/v2/datasets/${id}`)
       return { ...payload, indicators: payload.indicators ?? [], sources: payload.sources ?? [], licences: payload.licences ?? [], dataVersion: meta?.data_version ?? null }
     },
     staleTime: HOUR,
@@ -87,9 +87,9 @@ export const dimCombosQuery = (ind: RawIndicator, levels: number[]) =>
         try {
           await getJson('/v2/frame', { indicators: ind.id, level, dims: `${ind.dims[0]}=__probe__` })
         } catch (e) {
-          const p = e instanceof ApiError ? e.problem?.problem : undefined
-          const combos = p?.combinations as string[] | undefined
-          const values = p?.valid as Record<string, string[]> | undefined
+          const combos = e instanceof ApiProblem ? e.member<string[]>('combinations') : undefined
+          // an object of valid codes per dimension arrives as `valid_values` (a list would be `valid`)
+          const values = e instanceof ApiProblem ? (e.member<Record<string, string[]>>('valid_values') ?? e.member<Record<string, string[]>>('valid_dims')) : undefined
           if (values && combos?.length) return { values, combos: combos.map(parseDims) }
         }
       }
@@ -108,7 +108,7 @@ export const seriesQuery = (indicator: string, geos: string[], dims: string, ena
   queryOptions({
     queryKey: ['chart', 'series', indicator, geos.join(','), dims],
     queryFn: async () => {
-      const { payload } = await getEnvelope<{ series: RawSeries[] }>(`/v2/indicators/${indicator}/series`, { geo: geos.join(','), dims })
+      const { data: payload } = await getEnvelope<{ series: RawSeries[] }>(`/v2/indicators/${indicator}/series`, { geo: geos.join(','), dims })
       return payload.series
     },
     staleTime: HOUR,
@@ -125,8 +125,8 @@ export const frameQuery = (indicator: string, level: number, dims: string, perio
   queryOptions({
     queryKey: ['chart', 'frame', indicator, level, dims, period],
     queryFn: async (): Promise<Frame> => {
-      const { payload, meta } = await getEnvelope<{ codes: string[]; columns: FrameColumn[] }>('/v2/frame', { indicators: indicator, level, dims, periods: period })
-      return { codes: payload.codes, columns: payload.columns, sources: meta?.source ?? [], dsvs: meta?.dataset_versions ?? [], dataVersion: meta?.data_version ?? null }
+      const { data: payload, meta } = await getEnvelope<{ codes: string[]; columns: FrameColumn[] }>('/v2/frame', { indicators: indicator, level, dims, periods: period })
+      return { codes: payload.codes, columns: payload.columns, sources: meta?.sources ?? [], dsvs: meta?.dataset_versions ?? [], dataVersion: meta?.data_version ?? null }
     },
     staleTime: HOUR,
     enabled: enabled && !!period,

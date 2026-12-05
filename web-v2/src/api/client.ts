@@ -4,7 +4,7 @@
 // below, with realistic latency, when the API is unreachable, errors, or lacks the data. Mock payloads carry
 // `sample: ['*']` so the pages can mark them; live payloads list only the parts still filled from the mocks.
 import * as db from '@/mocks/db'
-import { apiAvailable, ApiError } from './http'
+import { apiAvailable, ApiProblem } from './http'
 import * as real from './real/pages'
 
 type Params = Record<string, string | number | undefined>
@@ -55,7 +55,7 @@ export async function get<T>(path: string, params: Params = {}): Promise<T> {
       if (out !== undefined) return out as T
     } catch (e) {
       // an area the engine does not know is not an area the mocks should invent
-      if (e instanceof ApiError && e.status === 404 && /^\/v2\/areas\//.test(path)) throw e
+      if (e instanceof ApiProblem && (e.code === 'unknown_area' || e.code === 'not_found') && /^\/v2\/areas\//.test(path)) throw e
     }
   }
   for (const [re, handler] of routes) {

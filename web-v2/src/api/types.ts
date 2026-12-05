@@ -43,7 +43,7 @@ export type IndicatorMap = {
 
 export type Meta = {
   data_version: string
-  source: { publisher: string; title: string; url: string }[]
+  sources: { publisher: string; title: string; url: string }[]
   licences: { id: string; status: LicenceStatus; attribution: string }[]
   completeness: { status: 'complete' | 'partial'; note?: string }
 }

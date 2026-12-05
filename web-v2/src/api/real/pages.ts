@@ -161,7 +161,7 @@ export async function datasets(): Promise<Dataset[]> {
   const cat = await getJson<CatalogEntry[]>('/v2/catalog')
   const published = cat.filter((e) => e.published)
   if (!published.length) throw new Error('empty catalogue')
-  return Promise.all(published.map(async (e) => toDataset(e, (await orNull(detail(e.id)))?.payload ?? null)))
+  return Promise.all(published.map(async (e) => toDataset(e, (await orNull(detail(e.id)))?.data ?? null)))
 }
 
 /* ------------------------------ dataset page ------------------------------ */
@@ -210,7 +210,7 @@ async function preview(raw: RawDataset, d: Dataset): Promise<Pick<DatasetDetail,
 const fmtN = (n: number) => n.toLocaleString('en')
 
 export async function dataset(id: string): Promise<DatasetDetail> {
-  const { payload: raw, meta } = await detail(id)
+  const { data: raw, meta } = await detail(id)
   const base = toDataset({ id: raw.id, title: raw.title, description: raw.description, kind: raw.kind, themes: [], published: true }, raw)
   const pv = await orNull(preview(raw, base))
   const fallback = pv ? null : db.datasetDetail('admin-boundaries')
@@ -416,14 +416,14 @@ function calibratePyramid(rows: PyramidRow[], groups: { g0: number; g15: number;
 function metaFor(env: ApiMeta | undefined): Meta {
   return {
     data_version: env?.data_version ?? db.DATA_VERSION,
-    source: (env?.source ?? []).map((s) => ({ publisher: s.publisher, title: s.title, url: s.url || SITE })),
+    sources: (env?.sources ?? []).map((s) => ({ publisher: s.publisher, title: s.title, url: s.url || SITE })),
     licences: (env?.licences ?? []).map((l) => ({ id: l.id, status: licStatus(l.status), attribution: l.attribution })),
     completeness: { status: 'complete' },
   }
 }
 
 export async function areaProfile(pcodeRaw: string): Promise<AreaProfile> {
-  const { payload: a, meta: env } = await getEnvelope<RawArea>(`/v2/areas/${pcodeRaw.toUpperCase()}`)
+  const { data: a, meta: env } = await getEnvelope<RawArea>(`/v2/areas/${pcodeRaw.toUpperCase()}`)
   const mock = await db.loadAreas()
   const names = (code: string) => mock.byCode.get(code)?.name.en ?? code
   const chain = [...a.ancestors].reverse().map((r) => r.pcode)
@@ -552,8 +552,8 @@ type RawProvenance = {
 }
 
 export async function provenance(id: string): Promise<Provenance> {
-  const { payload: p, meta } = await getEnvelope<RawProvenance>(`/v2/observations/${id}/provenance`)
-  const src = meta?.source?.[0]
+  const { data: p, meta } = await getEnvelope<RawProvenance>(`/v2/observations/${id}/provenance`)
+  const src = meta?.sources?.[0]
   const lic = meta?.licences?.find((l) => l.id === src?.licence) ?? meta?.licences?.[0]
   const loc = p.locator ?? {}
   const value = p.value === null ? '—' : p.value.toLocaleString('en', { maximumFractionDigits: 2 })
