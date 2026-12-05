@@ -259,7 +259,7 @@ export function Interfaces() {
                   ]}
                 />
               </div>
-              <CodeBlock title="200 application/json · 14 ms" code={REST_RESPONSE} lang="json" />
+              <CodeBlock title="200 application/json" code={REST_RESPONSE} lang="json" />
             </div>
           </TabsContent>
           <TabsContent value="mcp" className="w-full">
@@ -284,7 +284,7 @@ export function Interfaces() {
                 <Facts
                   items={[
                     ['geocode-csv', t('interfaces.cliGeocode')],
-                    [t('interfaces.cliOffline.title'), t('interfaces.cliOffline.body')],
+                    [t('interfaces.cliSources.title'), t('interfaces.cliSources.body')],
                     ['lanka mcp', t('interfaces.cliMcp')],
                   ]}
                 />
