@@ -169,19 +169,27 @@ Limits: 60 calls/min per IP (nginx zone), 500 rows per result, 256 KB per result
 
 ## 5. CLI
 
-One binary, `lanka`. Operator commands need `DATABASE_URL`; user commands work online against any deployment (`--api https://…`, default the public one) or **offline** against a pack (`--pack <dir>` or `LANKA_PACK`, auto-detected at `~/.local/share/lanka/pack`).
+One binary, `lanka`. Operator commands need `DATABASE_URL`. User commands read the REST API (`--api https://…`; default `LANKA_API`, else the public deployment) and need no database; when `DATABASE_URL` is set and `--api` is not given they read Postgres through the same query core as the server. The offline pack (`--pack <dir>` / `LANKA_PACK`, auto-detected at `~/.local/share/lanka/pack`) is **planned**: until the PackBackend exists there is no offline mode.
+
+The API client follows the response contract of [ADR 0030](adr/0030-api-response-contract.md): `data` is the resource, collections are read by following `links.next` until it is `null`, an error prints its problem as `code: detail` (one line per `errors[]` entry) and exits non-zero, a `429` waits for `Retry-After`. It still reads the contract-2 envelope while deployments move over. Text output is rendered from `data`, so both modes print the same; `--json` prints the document (`{data, meta, links}`; `{data, meta}` from the database).
+
+| Command | Status | Reads (API · database) |
+|---|---|---|
+| `lanka lookup <text\|postal code\|p-code\|"lat,lon"> [--limit n] [--json]` | **implemented** | `/v2/lookup?q=` · classifier (coordinates → reverse, 5 digits → postal points of `geonames-postal-codes`, `LK…` → unit, else name search over `geo.units`) |
+| `lanka reverse <lat> <lon> [--json]` | **implemented** | `/v2/reverse` · `query::reverse` |
+| `lanka area <code> [--json\|--md]` | **implemented** | `/v2/areas/{code}` · `query::area_profile`; JSON by default, `--md` a Markdown profile |
+| `lanka series <indicator> --geo LK11,LK12 [--from --to --dims]` | **implemented** | `/v2/indicators/{id}/series` · `query::series` |
+| `lanka search <text> [--theme T]` | **implemented** | `/v2/catalog?q=` (all pages) · `query::catalog_list` |
+| `lanka dataset <id>` | **implemented** (`--versions` planned) | `/v2/datasets/{id}` · `query::dataset_card` |
+| `lanka prov <obs_id>` (alias `provenance`) | **implemented** (`--depth` planned) | `/v2/observations/{id}/provenance` · `query::provenance` |
+| `lanka geocode-csv <in.csv> --lat <col> --lon <col> [--levels 1,2,3,4] [--lang en\|si\|ta] [-o out.csv]` | **implemented** (`--schemes` planned) | database + grid files (below); API fallback `/v2/reverse` at ≤ 10 req/s |
+| `lanka mcp` | **implemented** (database only; `--pack` planned) | MCP over stdio, [§4](#4-mcp-server) |
+| `lanka pull [--dataset <id>…] [--release <v>] [--dir <path>] [--base <url>]` | **implemented** (no database; packs `core\|geocoder` planned) | `/dl/releases/latest.json` → manifest → files, sha256-verified ([§6](#6-bulk-downloads)) |
+| `lanka map <indicator> --level 3 [--parent]` · `lanka export <dataset> --format …` (user) | planned (operator `lanka export build` is implemented, below) | |
+| `lanka join-csv <in.csv> --pcode <col> --indicators a,b [--period latest]` | planned | append indicator columns by p-code |
+| `lanka zonal` · `lanka sql` · `lanka diff` · `lanka conformance <base-url>` | planned | |
 
 ```
-# user (online or offline)
-lanka pull [--dataset <id>…] [--release <v>] [--dir <path>] [--base <url>]   # download + verify sha256 against the manifest
-lanka search <text>                                           lanka dataset <id> [--versions]
-lanka area <code>                                             lanka reverse <lat> <lon>
-lanka series <indicator> --geo LK11,LK12 [--from --to --dims] lanka map <indicator> --level 3 [--parent]
-lanka provenance <obs_id> [--depth n]                         lanka export <dataset> --format parquet|csv|geojson
-lanka geocode-csv <in.csv> --lat <col> --lon <col> [--schemes admin,ed,la,moh] [--levels 1,2,3,4] [-o out.csv]
-lanka join-csv <in.csv> --pcode <col> --indicators a,b [--period latest]     # append indicator columns by p-code
-lanka mcp [--pack …]                                          lanka conformance <base-url>
-
 # operator
 lanka db migrate | registry validate|sync | connector test <source> | ingest run|backfill|restandardise|status
 lanka extract propose | template propose | review list|open|approve|reject
@@ -200,7 +208,10 @@ Bulk-download commands, as built (WP-09, 2026-12-05):
 | `lanka pull core\|geocoder`, `--into-db` | planned | need the packs (WP-13/WP-15) |
 | `lanka export <dataset> --format …` (user) | planned | |
 
-`geocode-csv` is fully offline with the `geocoder` pack: streaming CSV in/out, `cell_id` from the canonical formula → `gnd_idx` array → unit chain; appends `adm1_pcode … adm4_pcode`, names in the chosen language, `match` (`contains|nearest|outside`), and optional scheme columns. Throughput target ≥ 1 M rows/s on a laptop core (it is two array lookups per row) **[A]**. Rows whose cell straddles a boundary are resolved with the polygon set shipped in the pack (the ~4 % of land cells crossed by a GN boundary **[A]** are flagged in a bitmap; only those take the slow path), so offline results equal `/v2/reverse` exactly — this equality is a corpus test.
+
+`geocode-csv` streams the CSV in and out (any field count per row, quoting preserved, UTF-8 BOM tolerated) and appends `adm<L>_pcode` and `adm<L>_name_<lang>` for the requested levels, `postal_code` and `match` (`contains | nearest | outside | invalid`). In the database mode it answers exactly like `/v2/reverse` because it runs the server's code: the grid path (`cell_id` from the canonical formula → `grid.gnd_idx` where `grid.land_mask` says the cell lies wholly inside one unit; memoised per cell) and the PostGIS polygon path for the remaining boundary and near-shore cells (`--concurrency` queries in flight; cells more than 2 km offshore run only its containment test). It needs `DATABASE_URL` and the grid files of the store (`LANKA_STORE_DIR`, mapped as `lanka serve` maps them); without the grid files every row takes the polygon path. `postal_code` is the nearest GeoNames postal point inside the row's district (v1's rule), approximate. Measured on 200,000 random land points: ≈ 11 k rows/s (82 % grid, 18 % PostGIS; [engine/README.md](../../engine/README.md#user-commands-of-the-lanka-cli)), far from the offline target. The **planned** offline form reads the `geocoder` pack: the same two array reads (throughput target ≥ 1 M rows/s on a laptop core **[A]**), with the boundary cells resolved from the polygon set shipped in the pack, so offline results equal `/v2/reverse` exactly — this equality is a corpus test.
+
+Install: `curl -fsSL https://lanka-data-layer.prabhavalabs.com/install.sh | sh` (`web-v2/public/install.sh`) installs the newest `cli-v*` GitHub release built by `.github/workflows/cli-release.yml` (macOS arm64/x86_64, Linux x86_64/arm64 glibc 2.35+, OpenSSL linked statically) after checking its SHA-256.
 
 ## 6. Bulk downloads
 

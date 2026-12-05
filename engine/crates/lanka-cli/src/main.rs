@@ -18,8 +18,14 @@
 //! lanka ops tick | record-backup --kind pg|store|drill (--ok|--failed)
 //! lanka serve [--bind 127.0.0.1:8601] | serve rebuild
 //! lanka mcp [--pack DIR]      (MCP over stdio; DATABASE_URL like serve)
-//! lanka reverse <lat> <lon>
-//! lanka area <pcode>
+//!
+//! user commands (REST API by default; the database when DATABASE_URL is set and no --api):
+//! lanka lookup <text|postal code|p-code|"lat,lon"> [--json] [--api URL]
+//! lanka reverse <lat> <lon> [--json] | area <pcode> [--json|--md]
+//! lanka series <indicator> --geo LK11,LK12 [--from P] [--to P] [--dims key:code]
+//! lanka search <text> [--theme T] | dataset <id> | prov <obs_id>   (alias: provenance)
+//! lanka geocode-csv <in.csv> --lat <col> --lon <col> [--levels 1,2,3,4] [--lang en|si|ta] [-o out.csv]
+//!
 //! lanka map validate <file>… | hash <file> | refs <file> | resolve <file> [--freeze] | types
 //! lanka tiles build [--tileset ID]… [--force] | list
 //! lanka docs harvest <collection> [--mode incremental|sweep|files|text|gaps] [--limit N] [--since YYYY-MM-DD] [--max-pages N] [--skip-files]
@@ -49,17 +55,21 @@ use lanka_store::FsStore;
 use sqlx::PgPool;
 use tracing_subscriber::EnvFilter;
 
+mod api_client;
 mod archive_cmd;
 mod civic_cmd;
 mod doc_cmd;
 mod docs_cmd;
 mod export_cmd;
+mod geocode_cmd;
 mod grid_cmd;
 mod propose;
 mod pull_cmd;
+mod render;
 mod review_cmd;
 mod sources_cmd;
 mod tiles_cmd;
+mod user_cmd;
 
 #[derive(Parser)]
 #[command(
@@ -146,15 +156,22 @@ enum Cmd {
         pack: Option<PathBuf>,
     },
     /// Reverse geocode a point to admin units and the canonical grid cell.
-    #[command(allow_negative_numbers = true)]
-    Reverse {
-        lat: f64,
-        lon: f64,
-        #[arg(long)]
-        json: bool,
-    },
-    /// Print the area profile of a p-code as JSON.
-    Area { pcode: String },
+    Reverse(user_cmd::ReverseArgs),
+    /// The area profile of a p-code (JSON, or Markdown with --md).
+    Area(user_cmd::AreaArgs),
+    /// Resolve a place name, a postal code, a p-code or "lat,lon".
+    Lookup(user_cmd::LookupArgs),
+    /// Time series of one indicator for up to 25 areas.
+    Series(user_cmd::SeriesArgs),
+    /// Search the dataset catalogue.
+    Search(user_cmd::SearchArgs),
+    /// A dataset card: description, limits, sources, licences, indicators.
+    Dataset(user_cmd::DatasetArgs),
+    /// Where one value came from: document, locator, verbatim value, hash.
+    #[command(alias = "provenance")]
+    Prov(user_cmd::ProvArgs),
+    /// Append p-codes, names, postal code and match to a CSV of coordinates.
+    GeocodeCsv(geocode_cmd::GeocodeArgs),
     /// Map documents (`ldl-map/1`): validate, hash, references, resolve.
     #[command(subcommand)]
     Map(MapCmd),
@@ -1067,26 +1084,14 @@ async fn run(cli: Cli) -> Result<()> {
                 if ok { "ok" } else { "failed" }
             );
         }
-        Cmd::Reverse { lat, lon, json } => {
-            let pool = pool(g, PoolRole::Api).await?;
-            let cat = Catalog::load(&pool).await?;
-            let r = query::reverse(&pool, &cat, lat, lon).await?;
-            if json {
-                print_json(&r)?;
-            } else {
-                println!(
-                    "cell {}  ({lat}, {lon})  match={}{}",
-                    r.cell_id,
-                    r.match_kind,
-                    r.distance_m
-                        .map(|d| format!(" ({d} m)"))
-                        .unwrap_or_default()
-                );
-                for a in r.ancestors.iter().chain(std::iter::once(&r.unit)) {
-                    println!("  ADM{} {:<10} {}", a.level, a.pcode, a.name_en);
-                }
-            }
-        }
+        Cmd::Reverse(a) => user_cmd::reverse(g, a).await?,
+        Cmd::Area(a) => user_cmd::area(g, a).await?,
+        Cmd::Lookup(a) => user_cmd::lookup(g, a).await?,
+        Cmd::Series(a) => user_cmd::series(g, a).await?,
+        Cmd::Search(a) => user_cmd::search(g, a).await?,
+        Cmd::Dataset(a) => user_cmd::dataset(g, a).await?,
+        Cmd::Prov(a) => user_cmd::prov(g, a).await?,
+        Cmd::GeocodeCsv(a) => geocode_cmd::run(g, a).await?,
         Cmd::Probe { url } => probe(&url).await?,
         Cmd::Tiles(cmd) => tiles_cmd::run(g, cmd).await?,
         Cmd::Export(cmd) => export_cmd::run(g, cmd).await?,
@@ -1144,18 +1149,6 @@ async fn run(cli: Cli) -> Result<()> {
                 store: &store,
             };
             grid_cmd::run(cmd, &env, &profile).await?;
-        }
-        Cmd::Area { pcode } => {
-            let pool = pool(g, PoolRole::Api).await?;
-            let cat = Catalog::load(&pool).await?;
-            let p = query::parse_pcode(&cat, &pcode)?;
-            let (profile, touched) = query::area_profile(&pool, &cat, &p).await?;
-            let mut ds: Vec<&str> = touched.iter().map(String::as_str).collect();
-            ds.extend(cat.boundary_dataset());
-            print_json(&lanka_core::Envelope::ok(
-                profile,
-                cat.meta_for(ds, Vec::new()),
-            ))?;
         }
     }
     Ok(())
