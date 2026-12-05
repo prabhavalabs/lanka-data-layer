@@ -70,6 +70,10 @@ export const API_REFERENCE: ApiReference = {
     {
       "name": "analysis",
       "description": "Relate indicators and areas: the method catalogue, analyses (`ldl-analysis/1`) and their stored, immutable results"
+    },
+    {
+      "name": "data",
+      "description": "Observations as tables: slices, queries, comparisons, aggregates"
     }
   ],
   "operations": [
@@ -103,6 +107,82 @@ export const API_REFERENCE: ApiReference = {
       "summary": "API index",
       "collection": false,
       "params": []
+    },
+    {
+      "id": "aggregate",
+      "method": "GET",
+      "path": "/v2/aggregate",
+      "tag": "data",
+      "summary": "Aggregate an indicator",
+      "collection": true,
+      "params": [
+        {
+          "name": "indicator",
+          "in": "query",
+          "required": false,
+          "description": "Indicator id"
+        },
+        {
+          "name": "level",
+          "in": "query",
+          "required": false,
+          "description": "Admin level of the observations aggregated, 0–4"
+        },
+        {
+          "name": "parent",
+          "in": "query",
+          "required": false,
+          "description": "Only units below this p-code"
+        },
+        {
+          "name": "group_by",
+          "in": "query",
+          "required": false,
+          "description": "Comma list of groupings: `adm<N>` (one admin level at or above `level`: roll units up to their ancestors), `period`, and dimension ids"
+        },
+        {
+          "name": "fn",
+          "in": "query",
+          "required": false,
+          "description": "`sum` | `mean` | `min` | `max` | `count`"
+        },
+        {
+          "name": "from",
+          "in": "query",
+          "required": false,
+          "description": "First period (inclusive)"
+        },
+        {
+          "name": "to",
+          "in": "query",
+          "required": false,
+          "description": "Last period (inclusive)"
+        },
+        {
+          "name": "dims",
+          "in": "query",
+          "required": false,
+          "description": "Dimension codes `key:code,…` to keep (the canonical `key=code;…` is accepted too); other ungrouped dimensions use their total code"
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "required": false,
+          "description": "Page size, 1–10,000"
+        },
+        {
+          "name": "cursor",
+          "in": "query",
+          "required": false,
+          "description": "Opaque cursor from `links.next` of the previous page; only valid with the same filters (else 400 `invalid_cursor`)"
+        },
+        {
+          "name": "lang",
+          "in": "query",
+          "required": false,
+          "description": "`en` | `si` | `ta`: the language of `geo_name`"
+        }
+      ]
     },
     {
       "id": "analysis_create",
@@ -782,6 +862,140 @@ export const API_REFERENCE: ApiReference = {
       ]
     },
     {
+      "id": "compare",
+      "method": "GET",
+      "path": "/v2/compare",
+      "tag": "data",
+      "summary": "Compare areas",
+      "collection": false,
+      "params": [
+        {
+          "name": "geo",
+          "in": "query",
+          "required": false,
+          "description": "Comma-separated p-codes, 2–25 (ranks are given when they share a level)"
+        },
+        {
+          "name": "indicators",
+          "in": "query",
+          "required": false,
+          "description": "Comma-separated indicator ids, 1–8"
+        },
+        {
+          "name": "period",
+          "in": "query",
+          "required": false,
+          "description": "One period for every area; default: each area's latest"
+        },
+        {
+          "name": "dims",
+          "in": "query",
+          "required": false,
+          "description": "Dimension codes `key:code,…` (the canonical `key=code;…` is accepted too); default: every combination (at most 6 per indicator)"
+        }
+      ]
+    },
+    {
+      "id": "data",
+      "method": "GET",
+      "path": "/v2/data",
+      "tag": "data",
+      "summary": "Observations as a table",
+      "collection": true,
+      "params": [
+        {
+          "name": "indicators",
+          "in": "query",
+          "required": false,
+          "description": "Comma-separated indicator ids (at most 8)"
+        },
+        {
+          "name": "dataset",
+          "in": "query",
+          "required": false,
+          "description": "Every indicator of this dataset (instead of `indicators`)"
+        },
+        {
+          "name": "geo",
+          "in": "query",
+          "required": false,
+          "description": "Comma-separated geography codes (at most 25; p-codes or `scheme:code`), or `level`; neither = every geography"
+        },
+        {
+          "name": "level",
+          "in": "query",
+          "required": false,
+          "description": "Admin level 0 (national) … 4 (GN division): every unit of the level (instead of `geo`)"
+        },
+        {
+          "name": "parent",
+          "in": "query",
+          "required": false,
+          "description": "With `level`: only units below this p-code"
+        },
+        {
+          "name": "from",
+          "in": "query",
+          "required": false,
+          "description": "First period (inclusive): YYYY, YYYY-Qn, YYYY-MM or YYYY-MM-DD"
+        },
+        {
+          "name": "to",
+          "in": "query",
+          "required": false,
+          "description": "Last period (inclusive, compared by period start)"
+        },
+        {
+          "name": "dims",
+          "in": "query",
+          "required": false,
+          "description": "Dimension codes `key:code,…` (the canonical `key=code;…` is accepted too)"
+        },
+        {
+          "name": "fields",
+          "in": "query",
+          "required": false,
+          "description": "Comma-separated columns (default all): indicator, geo, geo_name, geo_level, period, dims, value, unit, unit_mult, lo, hi, basis, status, obs_id"
+        },
+        {
+          "name": "sort",
+          "in": "query",
+          "required": false,
+          "description": "Comma-separated sort keys of indicator, geo, period, value; `-` descending (default `indicator,geo,period`; ties by dims and observation id; nulls last)"
+        },
+        {
+          "name": "format",
+          "in": "query",
+          "required": false,
+          "description": "`json` (default) | `csv` (RFC 4180) | `parquet`; or `Accept`"
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "required": false,
+          "description": "Page size, 1–10,000"
+        },
+        {
+          "name": "cursor",
+          "in": "query",
+          "required": false,
+          "description": "Opaque cursor from `links.next` of the previous page; only valid with the same filters (else 400 `invalid_cursor`)"
+        },
+        {
+          "name": "as_of",
+          "in": "query",
+          "required": false,
+          "description": "`YYYY-MM-DD`: redirect (302) to this URL pinned to the last release on or before that date"
+        },
+        {
+          "name": "lang",
+          "in": "query",
+          "required": false,
+          "description": "`en` | `si` | `ta`: the language of `geo_name` (English fallback)"
+        }
+      ]
+    },
+    {
       "id": "list_datasets",
       "method": "GET",
       "path": "/v2/datasets",
@@ -1156,7 +1370,7 @@ export const API_REFERENCE: ApiReference = {
           "name": "dims",
           "in": "query",
           "required": false,
-          "description": "`[<indicator>:]<dims>` entries separated by `|`; an entry selects the combinations containing its pairs (default: every combination)"
+          "description": "`[<indicator>:]<pairs>` entries separated by `|`, pairs `key:code,…` (or the canonical `key=code;…`); an entry selects the combinations containing its pairs (default: every combination)"
         },
         {
           "name": "dsv",
@@ -1168,7 +1382,13 @@ export const API_REFERENCE: ApiReference = {
           "name": "format",
           "in": "query",
           "required": false,
-          "description": "`json` | `arrow` (Arrow IPC stream) | `csv`"
+          "description": "`json` | `arrow` (Arrow IPC stream) | `parquet` | `csv`; or `Accept`"
+        },
+        {
+          "name": "as_of",
+          "in": "query",
+          "required": false,
+          "description": "`YYYY-MM-DD`: redirect (302) to this URL pinned to the last release on or before that date"
         }
       ]
     },
@@ -1606,7 +1826,19 @@ export const API_REFERENCE: ApiReference = {
           "name": "dims",
           "in": "query",
           "required": false,
-          "description": "Canonical dims key; default: the first available"
+          "description": "Dimension codes `key:code,…` (the canonical `key=code;…` is accepted too): the exact combination; default: the first available"
+        },
+        {
+          "name": "format",
+          "in": "query",
+          "required": false,
+          "description": "`json` (default) | `csv` (RFC 4180, the long-form columns of `/v2/data`); or `Accept`"
+        },
+        {
+          "name": "as_of",
+          "in": "query",
+          "required": false,
+          "description": "`YYYY-MM-DD`: redirect (302) to this URL pinned to the last release on or before that date"
         }
       ]
     },
@@ -1646,7 +1878,19 @@ export const API_REFERENCE: ApiReference = {
           "name": "dims",
           "in": "query",
           "required": false,
-          "description": "Canonical dims key; default: every combination"
+          "description": "Dimension codes `key:code,…` (the canonical `key=code;…` is accepted too): the exact combination; default: every combination"
+        },
+        {
+          "name": "format",
+          "in": "query",
+          "required": false,
+          "description": "`json` (default) | `csv` (RFC 4180, the long-form columns of `/v2/data`); or `Accept`"
+        },
+        {
+          "name": "as_of",
+          "in": "query",
+          "required": false,
+          "description": "`YYYY-MM-DD`: redirect (302) to this URL pinned to the last release on or before that date"
         }
       ]
     },
@@ -1658,6 +1902,40 @@ export const API_REFERENCE: ApiReference = {
       "summary": "Guide for AI agents",
       "collection": false,
       "params": []
+    },
+    {
+      "id": "lookup",
+      "method": "GET",
+      "path": "/v2/lookup",
+      "tag": "areas",
+      "summary": "Universal lookup",
+      "collection": false,
+      "params": [
+        {
+          "name": "q",
+          "in": "query",
+          "required": false,
+          "description": "A place name (English, Sinhala or Tamil), a 5-digit postal code, a p-code, or `lat,lon`"
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "required": false,
+          "description": "Most candidates: 1–25 (default 8); with `suggest`, 1–10 (default 10)"
+        },
+        {
+          "name": "suggest",
+          "in": "query",
+          "required": false,
+          "description": "`1` | `true`: type-ahead mode (at most 10 items, no ancestors)"
+        },
+        {
+          "name": "lang",
+          "in": "query",
+          "required": false,
+          "description": "`en` | `si` | `ta`: the language of `label` and `sublabel`"
+        }
+      ]
     },
     {
       "id": "mcp_discovery",
@@ -1852,6 +2130,121 @@ export const API_REFERENCE: ApiReference = {
       ]
     },
     {
+      "id": "query",
+      "method": "POST",
+      "path": "/v2/query",
+      "tag": "data",
+      "summary": "Query observations (JSON body)",
+      "collection": false,
+      "params": []
+    },
+    {
+      "id": "data_release",
+      "method": "GET",
+      "path": "/v2/r/{data_version}/data",
+      "tag": "data",
+      "summary": "Observations as a table, at a release",
+      "collection": true,
+      "params": [
+        {
+          "name": "data_version",
+          "in": "path",
+          "required": true,
+          "description": "Release id (YYYYMMDD.N)"
+        },
+        {
+          "name": "indicators",
+          "in": "query",
+          "required": false,
+          "description": "Comma-separated indicator ids (at most 8)"
+        },
+        {
+          "name": "dataset",
+          "in": "query",
+          "required": false,
+          "description": "Every indicator of this dataset (instead of `indicators`)"
+        },
+        {
+          "name": "geo",
+          "in": "query",
+          "required": false,
+          "description": "Comma-separated geography codes (at most 25; p-codes or `scheme:code`), or `level`; neither = every geography"
+        },
+        {
+          "name": "level",
+          "in": "query",
+          "required": false,
+          "description": "Admin level 0 (national) … 4 (GN division): every unit of the level (instead of `geo`)"
+        },
+        {
+          "name": "parent",
+          "in": "query",
+          "required": false,
+          "description": "With `level`: only units below this p-code"
+        },
+        {
+          "name": "from",
+          "in": "query",
+          "required": false,
+          "description": "First period (inclusive): YYYY, YYYY-Qn, YYYY-MM or YYYY-MM-DD"
+        },
+        {
+          "name": "to",
+          "in": "query",
+          "required": false,
+          "description": "Last period (inclusive, compared by period start)"
+        },
+        {
+          "name": "dims",
+          "in": "query",
+          "required": false,
+          "description": "Dimension codes `key:code,…` (the canonical `key=code;…` is accepted too)"
+        },
+        {
+          "name": "fields",
+          "in": "query",
+          "required": false,
+          "description": "Comma-separated columns (default all): indicator, geo, geo_name, geo_level, period, dims, value, unit, unit_mult, lo, hi, basis, status, obs_id"
+        },
+        {
+          "name": "sort",
+          "in": "query",
+          "required": false,
+          "description": "Comma-separated sort keys of indicator, geo, period, value; `-` descending (default `indicator,geo,period`; ties by dims and observation id; nulls last)"
+        },
+        {
+          "name": "format",
+          "in": "query",
+          "required": false,
+          "description": "`json` (default) | `csv` (RFC 4180) | `parquet`; or `Accept`"
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "required": false,
+          "description": "Page size, 1–10,000"
+        },
+        {
+          "name": "cursor",
+          "in": "query",
+          "required": false,
+          "description": "Opaque cursor from `links.next` of the previous page; only valid with the same filters (else 400 `invalid_cursor`)"
+        },
+        {
+          "name": "as_of",
+          "in": "query",
+          "required": false,
+          "description": "`YYYY-MM-DD`: redirect (302) to this URL pinned to the last release on or before that date"
+        },
+        {
+          "name": "lang",
+          "in": "query",
+          "required": false,
+          "description": "`en` | `si` | `ta`: the language of `geo_name` (English fallback)"
+        }
+      ]
+    },
+    {
       "id": "frame_release",
       "method": "GET",
       "path": "/v2/r/{data_version}/frame",
@@ -1911,7 +2304,7 @@ export const API_REFERENCE: ApiReference = {
           "name": "dims",
           "in": "query",
           "required": false,
-          "description": "`[<indicator>:]<dims>` entries separated by `|`; an entry selects the combinations containing its pairs (default: every combination)"
+          "description": "`[<indicator>:]<pairs>` entries separated by `|`, pairs `key:code,…` (or the canonical `key=code;…`); an entry selects the combinations containing its pairs (default: every combination)"
         },
         {
           "name": "dsv",
@@ -1923,7 +2316,129 @@ export const API_REFERENCE: ApiReference = {
           "name": "format",
           "in": "query",
           "required": false,
-          "description": "`json` | `arrow` (Arrow IPC stream) | `csv`"
+          "description": "`json` | `arrow` (Arrow IPC stream) | `parquet` | `csv`; or `Accept`"
+        },
+        {
+          "name": "as_of",
+          "in": "query",
+          "required": false,
+          "description": "`YYYY-MM-DD`: redirect (302) to this URL pinned to the last release on or before that date"
+        }
+      ]
+    },
+    {
+      "id": "indicator_map_release",
+      "method": "GET",
+      "path": "/v2/r/{data_version}/indicators/{id}/map",
+      "tag": "indicators",
+      "summary": "Choropleth data at a release",
+      "collection": false,
+      "params": [
+        {
+          "name": "data_version",
+          "in": "path",
+          "required": true,
+          "description": "Release id (YYYYMMDD.N)"
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Indicator id"
+        },
+        {
+          "name": "level",
+          "in": "query",
+          "required": false,
+          "description": "Admin level 0–4"
+        },
+        {
+          "name": "period",
+          "in": "query",
+          "required": false,
+          "description": "Period; default: the latest held at that level"
+        },
+        {
+          "name": "parent",
+          "in": "query",
+          "required": false,
+          "description": "Only units under this p-code"
+        },
+        {
+          "name": "dims",
+          "in": "query",
+          "required": false,
+          "description": "Dimension codes `key:code,…` (the canonical `key=code;…` is accepted too): the exact combination; default: the first available"
+        },
+        {
+          "name": "format",
+          "in": "query",
+          "required": false,
+          "description": "`json` (default) | `csv` (RFC 4180, the long-form columns of `/v2/data`); or `Accept`"
+        },
+        {
+          "name": "as_of",
+          "in": "query",
+          "required": false,
+          "description": "`YYYY-MM-DD`: redirect (302) to this URL pinned to the last release on or before that date"
+        }
+      ]
+    },
+    {
+      "id": "series_release",
+      "method": "GET",
+      "path": "/v2/r/{data_version}/indicators/{id}/series",
+      "tag": "indicators",
+      "summary": "Indicator time series at a release",
+      "collection": false,
+      "params": [
+        {
+          "name": "data_version",
+          "in": "path",
+          "required": true,
+          "description": "Release id (YYYYMMDD.N)"
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Indicator id"
+        },
+        {
+          "name": "geo",
+          "in": "query",
+          "required": false,
+          "description": "Comma-separated p-codes (at most 25)"
+        },
+        {
+          "name": "from",
+          "in": "query",
+          "required": false,
+          "description": "First period (inclusive): YYYY, YYYY-Qn, YYYY-MM or YYYY-MM-DD"
+        },
+        {
+          "name": "to",
+          "in": "query",
+          "required": false,
+          "description": "Last period (inclusive)"
+        },
+        {
+          "name": "dims",
+          "in": "query",
+          "required": false,
+          "description": "Dimension codes `key:code,…` (the canonical `key=code;…` is accepted too): the exact combination; default: every combination"
+        },
+        {
+          "name": "format",
+          "in": "query",
+          "required": false,
+          "description": "`json` (default) | `csv` (RFC 4180, the long-form columns of `/v2/data`); or `Accept`"
+        },
+        {
+          "name": "as_of",
+          "in": "query",
+          "required": false,
+          "description": "`YYYY-MM-DD`: redirect (302) to this URL pinned to the last release on or before that date"
         }
       ]
     },
