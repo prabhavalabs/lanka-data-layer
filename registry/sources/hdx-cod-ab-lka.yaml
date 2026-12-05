@@ -32,6 +32,7 @@ datasets:
 priority: P0
 effort: S
 status: active
+paused: true   # manual: reads local layer exports (--from DIR); never scheduled, not counted as failing
 verified_at: '2026-11-21'
 notes: Authoritative p-codes (LK, LK1, LK11, LK1103, LK1103xxx). Watch package metadata_modified for re-releases; ADM3 has
   339 units vs 331 official DS divisions (sub-divisions split).

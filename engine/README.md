@@ -243,6 +243,8 @@ registry (cadence, schedule, calendars) ─► ops.source_freshness ─► sched
   in_review | expected_missing | never_run | paused | retired`) and `next_check_at`; a reached calendar
   date makes a source due (`upstream_change`). One-off sources run until their first success.
   Sources that read local exports get them from `LANKA_LOCAL_INPUTS=hdx-cod-ab-lka=/dir`.
+  Sources that can only run by an operator with `--from DIR` (`hdx-cod-ab-lka`, `overture-maps`) carry
+  `paused: true`: never enqueued, state `paused` (not `failing`/`overdue`), manual `lanka ingest run` still works.
 - **After a rejection** the source's earlier change keys are void, so the next run fetches and
   stages again without `--force`; identical content re-opens the review (the rejected row keeps its
   decision under a renamed dsv).
