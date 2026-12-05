@@ -33,3 +33,4 @@ Status of all records: **proposed** (0001–0017: 2026-11-21; 0018–0026: 2026-
 | [0027](0027-data-organisation-on-github.md) | A separate GitHub organisation for data: captures, archives and release mirrors |
 | [0028](0028-github-sole-home-of-public-pdfs.md) | GitHub is the only home of the public gazette PDFs: one asset per PDF, verified by digest, pruned locally, read through |
 | [0029](0029-github-text-and-source-files.md) | GitHub also holds the gazette text (verified month tarballs) and the open-licence dataset source files; extracts are rebuilt on demand and proven by sha256 |
+| [0030](0030-api-response-contract.md) | One response contract for every API version: `{data, meta, links}`, RFC 9457 problems with stable codes, opaque-cursor paging, strict parameters, OpenAPI as the source of truth; `/v1` frozen with Deprecation/Sunset |
