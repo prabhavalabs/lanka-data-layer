@@ -21,7 +21,7 @@ A tar per month is the wrong shape for that: a reader who wants one PDF must dow
 4. **Rate handling assumes the worst case.** Content-creating requests are paced below 80 a minute and 500 an hour (about 9 days for the 108,000-file backfill if uploads count); a `403` or `429` that reads as a rate limit pauses every worker for `Retry-After`, or 1, 2, 4, 8 and 15 minutes, and retries. The pacing is configurable; the measured throughput decides whether the default is relaxed.
 5. **Read-through.** Engine code that needs a PDF that has been pruned fetches it from the stable URL, verifies its SHA-256 and size, and caches it in the store. The API serves the local blob when it has one and otherwise answers `302` to the GitHub URL (`404` when neither exists). Only the stable URL is stored or linked, never the signed redirect target.
 6. **Integrity is checked by GitHub, for free.** The archive repository carries a weekly Actions workflow (no secrets) that compares every asset's size and digest with the metadata and fails on a mismatch or a missing asset.
-7. **Autonomy.** With `LANKA_ARCHIVE_GITHUB_TOKEN` set, a daily `maintenance` job runs incremental harvest, text extraction, mirror and, with `LANKA_ARCHIVE_AUTOPRUNE=1`, prune. Without the token it does nothing.
+7. **Autonomy.** A daily `maintenance` job runs incremental harvest, text extraction, mirror and, with `LANKA_ARCHIVE_AUTOPRUNE=1`, prune. Without `LANKA_ARCHIVE_GITHUB_TOKEN` it skips the mirror and the prune (nothing is deleted that GitHub has not verified) but still harvests.
 
 ## Consequences
 

@@ -5,7 +5,7 @@
 # never from an argument, and never printed:
 #
 #   infra/v2/set-archive-token.sh            # prompts (input hidden)
-#   infra/v2/set-archive-token.sh --clear    # job off again
+#   infra/v2/set-archive-token.sh --clear    # GitHub mirror off again (harvest keeps running)
 #
 # It rewrites LANKA_ARCHIVE_GITHUB_TOKEN in /etc/lanka/v2.env (0600 kept) and
 # recreates the worker so the daily maintenance job picks it up.

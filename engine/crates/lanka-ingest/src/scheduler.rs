@@ -37,7 +37,8 @@ pub struct TickConfig {
     /// Blob store disk usage (percent) measured by the worker this tick.
     pub store_pct: Option<f32>,
     /// Daily time (UTC) of the documents archive job (`LANKA_ARCHIVE_AT`);
-    /// `None` = off, i.e. no `LANKA_ARCHIVE_GITHUB_TOKEN` (13 §1.4).
+    /// `None` = off, i.e. `LANKA_ARCHIVE_ENABLED=0` (13 §1.4). The GitHub token
+    /// only decides whether the job mirrors; the job runs without it.
     pub archive_at: Option<NaiveTime>,
 }
 

@@ -88,7 +88,7 @@ export function ArchiveBlock({ data }: { data?: StatusPayload }) {
             <p className="text-sm text-ink2">{t('archive.noRuns')}</p>
           )}
           <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-sm text-ink2">
-            {a.files != null && a.files_mirrored != null ? <span className="t-num">{t('archive.files', { mirrored: fmtInt(a.files_mirrored), total: fmtInt(a.files) })}</span> : <span />}
+            {a.mirror === 'off' ? <span>{t('archive.mirrorOff')}</span> : a.files != null && a.files_mirrored != null ? <span className="t-num">{t('archive.files', { mirrored: fmtInt(a.files_mirrored), total: fmtInt(a.files) })}</span> : <span />}
             <a href={ARCHIVE_URL} target="_blank" rel="noreferrer noopener" className="link-draw inline-flex items-center gap-1.5 text-ink hover:text-ink">
               {t('archive.link')}
               <ExternalLink className="size-3.5" aria-hidden />

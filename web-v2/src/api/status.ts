@@ -30,6 +30,8 @@ export type StatusArchive = {
   files_mirrored?: number | null
   files_pending?: number | null
   files_failed?: number | null
+  /** 'off' when the last run skipped the GitHub mirror (no token on this deployment). */
+  mirror?: 'on' | 'off' | null
   days?: ArchiveDay[]
   latest_gazette?: { number?: string; issued_on?: string } | null
 }
