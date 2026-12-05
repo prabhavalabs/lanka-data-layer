@@ -32,6 +32,13 @@
 //! `unmapped: error | drop | keep`), `case`. A source that yields nothing
 //! drops the row (an empty cell is no observation).
 //!
+//! `map` is an exact lookup unless `fold: true`, which ignores case, spacing
+//! and punctuation on both sides (printed names that differ only in how they
+//! are written: `Viet Nam` / `VIETNAM`). Table specs also take `above`
+//! (a title above the header, such as the year, becomes a column), `rows.join`
+//! (a name wrapped over two rows is one row) and outputs take
+//! `sum_duplicates` (rows sharing a key are summed, not a duplicate error).
+//!
 //! Every value keeps its provenance: the extract row of the cell it was
 //! read from, the printed token as `verbatim`, and a locator (`sheet` +
 //! `a1`, HTML `table`/`row`/`col`, CSV `row` + `column`, JSON `path`).
@@ -148,6 +155,13 @@ pub struct RowsSpec {
     /// Rows whose first text matches one of these are skipped.
     #[serde(default)]
     pub skip: Vec<String>,
+    /// Continuation rows: a name wrapped over two rows ("CENTRAL AFRICAN" /
+    /// "REPUBLIC"), the numbers split between them. A row whose first text
+    /// matches one of these, and that has values where the row above is
+    /// empty, is merged into the row above (texts joined, empty cells
+    /// filled).
+    #[serde(default)]
+    pub join: Vec<String>,
 }
 
 impl Default for RowsSpec {
@@ -156,6 +170,7 @@ impl Default for RowsSpec {
             until_blank: 2,
             stop: Vec::new(),
             skip: Vec::new(),
+            join: Vec::new(),
         }
     }
 }
@@ -187,6 +202,19 @@ pub struct TableSpec {
     /// new column for the rows below.
     #[serde(default)]
     pub section: Option<SectionSpec>,
+    /// A title above the header (a year printed in the sheet title).
+    #[serde(default)]
+    pub above: Option<AboveSpec>,
+}
+
+/// The first cell above the header whose text matches `pattern` (row-major)
+/// fills column `into` of every row of that sheet; its text is the first
+/// capture group (else the whole match), its provenance the title cell's.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AboveSpec {
+    pub pattern: String,
+    pub into: String,
 }
 
 /// A row whose only text is a `column` cell matching `pattern` starts a
@@ -289,6 +317,8 @@ pub struct SrcFull {
     pub replace: Option<String>,
     pub date: Option<DateConv>,
     pub map: BTreeMap<String, String>,
+    /// Look `map` up ignoring case, spacing and punctuation ([`norm`]).
+    pub fold: bool,
     pub unmapped: Unmapped,
     pub case: Option<Case>,
 }
@@ -526,6 +556,10 @@ pub struct OutputSpec {
     pub dataset: Option<String>,
     #[serde(default)]
     pub filter: Vec<Filter>,
+    /// Observations sharing a key are summed instead of being a duplicate
+    /// error (a row printed twice under two spellings of one name).
+    #[serde(default)]
+    pub sum_duplicates: bool,
     #[serde(default)]
     pub melt: Option<MeltSpec>,
     // observations
@@ -584,6 +618,8 @@ fn re(s: &str) -> Result<Regex> {
 struct CSrc {
     f: SrcFull,
     regex: Option<Regex>,
+    /// `map` keyed by [`norm`] (when `fold`).
+    folded: HashMap<String, String>,
 }
 
 impl CSrc {
@@ -606,7 +642,19 @@ impl CSrc {
             "`replace` needs `regex`"
         );
         let regex = f.regex.as_deref().map(re).transpose()?;
-        Ok(Self { f, regex })
+        let mut folded: HashMap<String, String> = HashMap::new();
+        if f.fold {
+            for (k, v) in &f.map {
+                let n = norm(k);
+                if let Some(old) = folded.insert(n.clone(), v.clone()) {
+                    ensure!(
+                        old == *v,
+                        "map keys fold to {n:?} but map to {old:?} and {v:?}"
+                    );
+                }
+            }
+        }
+        Ok(Self { f, regex, folded })
     }
 
     fn has_base(&self) -> bool {
@@ -776,7 +824,12 @@ impl<'a> RowCtx<'a> {
             v = date.format(&d.format).to_string();
         }
         if !s.f.map.is_empty() {
-            match s.f.map.get(&v) {
+            let hit = if s.f.fold {
+                s.folded.get(&norm(&v))
+            } else {
+                s.f.map.get(&v)
+            };
+            match hit {
                 Some(m) => v.clone_from(m),
                 None => match s.f.unmapped {
                     Unmapped::Drop => return Ok(None),
@@ -1036,6 +1089,52 @@ fn from_cells(
             }
         }
     }
+    let title = spec
+        .above
+        .as_ref()
+        .map(|a| -> Result<(String, TCell)> {
+            let rx = re(&a.pattern)?;
+            grid.range(..hr)
+                .flat_map(|(_, cols)| cols.values())
+                .find_map(|&i| {
+                    let c = &cells[i as usize];
+                    let text = clean(&c.text);
+                    let caps = rx.captures(&text)?;
+                    let got = caps.get(1).or_else(|| caps.get(0))?.as_str().to_owned();
+                    Some((i, c, got))
+                })
+                .map(|(i, c, got)| {
+                    let loc = match (&c.sheet, &c.a1) {
+                        (Some(s), Some(a1)) => Loc::Sheet {
+                            sheet: s.clone(),
+                            a1: a1.clone(),
+                        },
+                        _ => Loc::Html {
+                            table: 0,
+                            row: c.r,
+                            col: c.c,
+                        },
+                    };
+                    (
+                        a.into.clone(),
+                        TCell {
+                            text: got,
+                            vtype: c.vtype,
+                            extract: ei,
+                            row: i,
+                            artifact: c.artifact_idx,
+                            loc,
+                        },
+                    )
+                })
+                .with_context(|| {
+                    format!(
+                        "no cell above the header matches `above.pattern` {:?}",
+                        a.pattern
+                    )
+                })
+        })
+        .transpose()?;
     let mut columns = Vec::with_capacity(ncols);
     let mut seen: HashMap<String, usize> = HashMap::new();
     for (j, p) in parts.iter().enumerate() {
@@ -1069,9 +1168,15 @@ fn from_cells(
         .iter()
         .map(|s| re(s))
         .collect::<Result<_>>()?;
+    let join: Vec<Regex> = spec
+        .rows
+        .join
+        .iter()
+        .map(|s| re(s))
+        .collect::<Result<_>>()?;
     let last_header = hr + depth - 1;
     let max_row = grid.keys().next_back().copied().unwrap_or(last_header);
-    let mut rows = Vec::new();
+    let mut rows: Vec<Vec<Option<TCell>>> = Vec::new();
     let mut blanks = 0u32;
     let mut started = false;
     for r in last_header + 1..=max_row {
@@ -1129,7 +1234,32 @@ fn from_cells(
                 loc,
             });
         }
+        if join.iter().any(|j| j.is_match(&first))
+            && let Some(prev) = rows.last_mut()
+            && (1..ncols).any(|j| prev[j].is_none() && row[j].is_some())
+        {
+            for j in 1..ncols {
+                if prev[j].is_none() {
+                    prev[j] = row[j].take();
+                }
+            }
+            if let (Some(p), Some(n)) = (prev[0].as_mut(), row[0].as_ref()) {
+                p.text = format!("{} {}", clean(&p.text), clean(&n.text));
+            }
+            continue;
+        }
         rows.push(row);
+    }
+    if let Some((into, cell)) = title {
+        ensure!(
+            !columns.contains(&into),
+            "table {}: `above.into` column {into:?} already exists",
+            spec.id
+        );
+        columns.push(into);
+        for row in &mut rows {
+            row.push(Some(cell.clone()));
+        }
     }
     Ok(Table {
         id: spec.id.clone(),
@@ -1591,6 +1721,7 @@ fn with_record_tables(
             rename: BTreeMap::new(),
             fill_down: Vec::new(),
             section: None,
+            above: None,
         };
         let t = assemble(std::slice::from_ref(&auto), extracts)?;
         tables.extend(t);
@@ -1623,6 +1754,13 @@ fn map_obs(
     } else {
         c.melt.iter().copied().map(Some).collect()
     };
+    ensure!(
+        !o.sum_duplicates || (o.lo.is_none() && o.hi.is_none()),
+        "table {}: `sum_duplicates` cannot carry `lo`/`hi`",
+        t.id
+    );
+    let mut summed: Vec<ObsRow> = Vec::new();
+    let mut summed_at: HashMap<(String, String, String, String), usize> = HashMap::new();
     for r in 0..t.rows.len() {
         if !c.keep(t, r) {
             continue;
@@ -1761,14 +1899,24 @@ fn map_obs(
                 period.clone(),
                 dims.clone(),
             );
-            if let Some(prev) = counts.keys.insert(key, at()) {
+            if let Some(&i) = summed_at.get(&key) {
+                let prev = &mut summed[i];
+                prev.value = Some(prev.value.unwrap_or(0.0) + value);
+                let more = vcell.map_or(vtext, |c| c.text.trim().to_owned());
+                prev.verbatim = Some(format!(
+                    "{} + {more}",
+                    prev.verbatim.as_deref().unwrap_or("")
+                ));
+                continue;
+            }
+            if let Some(prev) = counts.keys.insert(key.clone(), at()) {
                 bail!(
                     "duplicate key {indicator} {geo_code} {period} {dims:?}: {} and {prev} (header typo? use `rename`)",
                     at()
                 );
             }
             counts.rows += 1;
-            sink.obs(ObsRow {
+            let row = ObsRow {
                 indicator_id: indicator,
                 geo_code,
                 period,
@@ -1788,8 +1936,17 @@ fn map_obs(
                 verbatim: Some(vcell.map_or(vtext, |c| c.text.trim().to_owned())),
                 method,
                 confidence: Some(1.0),
-            })?;
+            };
+            if o.sum_duplicates {
+                summed_at.insert(key, summed.len());
+                summed.push(row);
+            } else {
+                sink.obs(row)?;
+            }
         }
+    }
+    for row in summed {
+        sink.obs(row)?;
     }
     if !counts.unmatched.is_empty() {
         bail!(
@@ -2289,6 +2446,33 @@ mod tests {
         );
         assert_eq!(norm("Nuwara-Eliya"), norm("NUWARA ELIYA"));
         assert_eq!(strip_suffix("Colombo District"), "Colombo");
+    }
+
+    #[test]
+    fn folded_maps_ignore_case_spacing_and_punctuation() {
+        let f = |pairs: &[(&str, &str)]| SrcFull {
+            column: Some("c".into()),
+            fold: true,
+            map: pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect(),
+            ..SrcFull::default()
+        };
+        let s = CSrc::new(f(&[("Viet Nam", "VN"), ("Lao, People's Dem. Rep.", "LA")])).expect("ok");
+        assert_eq!(
+            s.folded.get(&norm("VIETNAM")).map(String::as_str),
+            Some("VN")
+        );
+        assert_eq!(
+            s.folded
+                .get(&norm("lao peoples dem rep"))
+                .map(String::as_str),
+            Some("LA")
+        );
+        // two spellings of one name may agree, not disagree
+        assert!(CSrc::new(f(&[("Viet Nam", "VN"), ("VIETNAM", "VN")])).is_ok());
+        assert!(CSrc::new(f(&[("Viet Nam", "VN"), ("VIETNAM", "XX")])).is_err());
     }
 
     #[test]

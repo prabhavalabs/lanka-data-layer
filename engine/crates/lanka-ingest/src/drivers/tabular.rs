@@ -25,7 +25,9 @@
 //! - `keys`: `url` with `{key}` (and `{alpha2}`, `{alpha3}`) over `keys`.
 //! - `listing_page`: `page` is fetched and its links matching `links[].pattern`
 //!   (a regex on the absolute URL) become candidates; `pick: latest` keeps the
-//!   one with the greatest first capture group (a dated file name).
+//!   one with the greatest first capture group (a dated file name); `pick: all`
+//!   keeps every match as keys `<key>_<n>` (with `--from DIR`, the files
+//!   `DIR/<key>_<n>[.ext]` stand for them).
 //! - `url_pattern`: `url` with `{yyyymmdd}`/`{yyyy}`/`{mm}`/`{dd}`; `probe`
 //!   walks back `days` from today in `step_days` and takes the first URL that
 //!   answers a HEAD with 2xx.
@@ -535,6 +537,33 @@ impl Tabular {
                     found.sort();
                     found.dedup();
                     if offline {
+                        // `pick: all` offline: the files `<key>_<n>[.ext]` of the directory
+                        // stand for the page's links (keys as online).
+                        let mut numbered: Vec<(u32, String)> = Vec::new();
+                        if l.pick.as_deref() == Some("all")
+                            && let Some(dir) = &ctx.opts.from_dir
+                        {
+                            for e in std::fs::read_dir(dir)?.flatten() {
+                                let name = e.file_name().to_string_lossy().into_owned();
+                                let n = name
+                                    .strip_prefix(&format!("{}_", l.key))
+                                    .map(|r| r.split('.').next().unwrap_or(r))
+                                    .and_then(|r| r.parse::<u32>().ok());
+                                if let Some(n) = n {
+                                    numbered.push((n, name));
+                                }
+                            }
+                        }
+                        if !numbered.is_empty() {
+                            numbered.sort();
+                            for (n, name) in numbered {
+                                let mut c = mk(&format!("{}_{n}", l.key), page.clone(), None);
+                                c.local_path = None;
+                                self.local(ctx, &mut c, Some(&name))?;
+                                out.push(c);
+                            }
+                            continue;
+                        }
                         let mut c = mk(&l.key, page.clone(), None);
                         c.local_path = None;
                         self.local(ctx, &mut c, Some(&l.key))?;

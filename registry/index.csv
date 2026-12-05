@@ -220,7 +220,7 @@ slr-timetable,Railway timetable (derived GTFS),slr osm-geofabrik,TRAN,point,irre
 slsea-energy-balance,National energy balance,slsea,ENER,national,annual,permission_unclear,P2,M,B
 sltda-accommodation,Tourist accommodation capacity and occupancy by region,sltda,ECON,national adm2,monthly,permission_unclear,P2,M,B
 sltda-registered-establishments,Registered tourist establishments (geocoded),sltda osm-geofabrik overture-maps,ECON,point adm1 adm2 adm3 adm4,monthly,permission_unclear,P2,M,C
-sltda-tourist-arrivals,Tourist arrivals by source country,sltda nuuuwan-lk-tourism,ECON INTR,national,monthly,permission_unclear,P1,M,A
+sltda-tourist-arrivals,Tourist arrivals by country of residence,sltda,ECON INTR,national,monthly,permission_unclear,P1,M,A
 soilgrids-properties,Soil properties 250 m,soilgrids,AGRI,raster adm1 adm2 adm3,one_off,attribution,P3,S,A
 solar-pv-potential,Solar irradiation and PV potential,global-solar-atlas,ENER,raster adm1 adm2 adm3 adm4,one_off,attribution,P2,S,A
 survey-topographic-layers,Official topographic layers (blocked),survey-dept-lk,REGI,line polygon raster,irregular,permission_unclear,P3,L,B

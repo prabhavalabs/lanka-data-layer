@@ -413,3 +413,81 @@ fn every_connector_spec_builds_its_driver() {
         lanka_ingest::drivers::driver_for(spec).unwrap_or_else(|e| panic!("{id}: {e:#}"));
     }
 }
+
+/// SLTDA's nine yearly workbooks (2018-2026), trimmed to ~35 countries each with
+/// the Total row recomputed over the kept rows: every layout drift of the real files
+/// (header anchor, month spellings, title year, wrapped names, duplicate rows).
+#[tokio::test]
+async fn sltda_tourist_arrivals_xlsx_across_nine_layouts() {
+    let (mut reg, p) = registry();
+    // the trimmed fixtures hold a fraction of the real row count
+    let spec = reg.connectors.get_mut("sltda").expect("spec");
+    spec.json["expect"]
+        .as_array_mut()
+        .expect("expect")
+        .retain(|e| e["check"] != "row_count");
+    let r = test("sltda", &reg, &p).await.expect("runs");
+    assert_eq!(r.artifacts.len(), 9);
+    let o = &r.outputs[0];
+    assert_eq!(o.dataset, "sltda-tourist-arrivals");
+    assert_eq!(o.rows, 3477);
+    let at = |dim: &str, period: &str| {
+        find(
+            &o.first,
+            &[
+                ("indicator", "tour.arrivals"),
+                ("dims", dim),
+                ("period", period),
+            ],
+        )
+    };
+    // 2026 ("March", "Aug"): the year comes from the sheet title, countries by ISO code
+    let af = at("source_country=AF", "2026-11");
+    assert_eq!(af["value"], 12.0);
+    assert_eq!(af["locator"]["sheet"], "All Country");
+    assert_eq!(af["locator"]["cell"], "O4");
+    assert_eq!(at("source_country=VN", "2026-02")["value"], 1627.0);
+    // the "Total" row (labelled in the Rank / No column) is source_country=total
+    assert_eq!(at("source_country=total", "2026-01")["value"], 116263.0);
+    // 2019 and 2018: upper-case months and ISO formal names
+    assert_eq!(at("source_country=AF", "2019-01")["value"], 49.0);
+    assert_eq!(at("source_country=AF", "2018-01")["value"], 83.0);
+    assert_eq!(at("source_country=DZ", "2018-01")["value"], 38.0);
+    // 2018 labels its total outside the table: no total series for that year
+    assert!(!o.first.iter().any(|r| r["dims"] == "source_country=total"
+        && r["period"].as_str().is_some_and(|p| p.starts_with("2018"))));
+    // 2021 and 2020 label the total in the Country column
+    assert_eq!(at("source_country=total", "2021-12")["value"], 38579.0);
+    assert_eq!(at("source_country=total", "2020-01")["value"], 98944.0);
+    // historic or non-ISO printed names keep their own codes
+    assert_eq!(at("source_country=EU", "2021-10")["value"], 1.0);
+    assert_eq!(at("source_country=AN", "2024-09")["value"], 1.0);
+    assert_eq!(at("source_country=AN", "2018-03")["value"], 1.0);
+    // "Congo, The Democratic Republic" and "Democratic Republic of Congo" are CD
+    assert_eq!(at("source_country=CD", "2023-02")["value"], 3.0);
+    // 2020 wraps "CENTRAL AFRICAN" / "REPUBLIC" over two rows: the halves are one country
+    assert_eq!(at("source_country=CF", "2020-01")["value"], 0.0);
+    assert_eq!(at("source_country=CF", "2020-03")["value"], 1.0);
+    assert_eq!(at("source_country=DO", "2020-03")["value"], 1.0);
+    // 2022 prints Zimbabwe twice ("Republic Of Zimbabwe" and "Zimbabwe"): summed
+    let zw = at("source_country=ZW", "2022-01");
+    assert_eq!(zw["value"], 25.0);
+    assert_eq!(zw["verbatim"], "6 + 19");
+    assert_eq!(at("source_country=SC", "2019-04")["value"], 0.0);
+    assert!(!r.failed(), "no error-severity expectation fails");
+    let names: Vec<&str> = o.expectations.iter().map(|e| e.check).collect();
+    assert!(names.contains(&"sum_dims"));
+}
+
+#[tokio::test]
+async fn sltda_unseen_country_name_fails_the_run() {
+    let (mut reg, p) = registry();
+    let spec = reg.connectors.get_mut("sltda").expect("spec");
+    let map = spec.json["standardise"]["outputs"][0]["dims"]["source_country"]["map"]
+        .as_object_mut()
+        .expect("map");
+    map.remove("Afghanistan");
+    map.remove("AFGHANISTAN, ISLAMIC REPUBLIC OF");
+    let err = test("sltda", &reg, &p).await.expect_err("unmapped");
+    assert!(format!("{err:#}").contains("is not in the map"), "{err:#}");
+}

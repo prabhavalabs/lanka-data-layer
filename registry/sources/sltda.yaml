@@ -3,8 +3,8 @@ publisher: Sri Lanka Tourism Development Authority
 title: SLTDA tourism statistics
 homepage: https://www.sltda.gov.lk/
 access:
-  method: pdf
-  endpoint: https://www.sltda.gov.lk/en/statistics
+  method: xlsx
+  endpoint: https://www.sltda.gov.lk/en/tourist-arrivals-from-all-countries
   auth: none
 licence:
   id: lk-gov-unstated
@@ -12,6 +12,7 @@ licence:
   attribution: Sri Lanka Tourism Development Authority
 cadence:
   frequency: monthly
+  expected_lag_days: 10
 geo:
   levels:
   - national
@@ -27,6 +28,10 @@ datasets:
 - sltda-registered-establishments
 priority: P1
 effort: M
-status: planned
-verified_at: '2026-11-21'
-notes: Monthly arrivals by country; annual statistical report with accommodation by region; registered establishment lists.
+status: active
+verified_at: '2026-12-05'
+notes: >-
+  Monthly arrivals by country of residence (one xlsx per year, 2018 onwards, linked from the
+  "Tourist Arrivals from All Countries" page; the current year is cumulative, 2026 Jan-Nov at
+  verification). The page states no reuse licence. Still planned from this source: the annual
+  statistical report with accommodation by region and the registered establishment lists.
