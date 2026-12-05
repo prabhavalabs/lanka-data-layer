@@ -51,8 +51,8 @@ lanka ingest status
 # 4. serve (and, unattended, the worker)
 lanka serve --bind 127.0.0.1:8601
 lanka worker                                   # scheduler tick + job executor (see "Operations")
-curl -s localhost:8601/v2/status | jq .payload
-curl -s localhost:8601/v2/areas/LK11 | jq '.payload.indicators[0], .meta.dataset_versions'
+curl -s localhost:8601/v2/status | jq .data
+curl -s localhost:8601/v2/areas/LK11 | jq '.data.indicators[0], .meta.dataset_versions'
 curl -s 'localhost:8601/v2/indicators/wdi.ny_gdp_mktp_cd/series?geo=LK&from=2020'
 curl -s 'localhost:8601/v2/indicators/wdi.series/series?geo=LK&dims=series_code=SP.POP.TOTL'
 curl -s 'localhost:8601/v2/indicators/census24.pop_total/map?level=3&parent=LK1&dims=sex:total'
@@ -62,7 +62,7 @@ curl -s 'localhost:8601/v2/r/20261122.1/frame?indicators=wdi.ny_gdp_mktp_cd&leve
 lanka map validate my-map.json && lanka map resolve my-map.json
 curl -s localhost:8601/v2/observations/<obs_id>/provenance
 curl -s 'localhost:8601/v2/reverse?lat=6.9344&lon=79.8428'
-curl -s 'localhost:8601/v2/units?level=3&parent=LK1' | jq '.payload.total, .payload.units[0]'
+curl -s 'localhost:8601/v2/units?level=3&parent=LK1' | jq '.meta.page.total, .data[0]'
 curl -s 'localhost:8601/v2/units/LK11/geometry?simplify=display&format=geojson'
 curl -s localhost:8601/v2/openapi.json
 
@@ -596,7 +596,7 @@ migration `0009_app_snapshots.sql`.
 | `GET /app/v1/maps/{id}/package` | Frictionless `datapackage.json` (raw, not enveloped): one CSV resource per frame (+ `ldl:alternates` json/arrow) with licences and publishers; private, `link`/`internal`/restricted, boundary, inline, external and unserved sources go to `ldl:metadata_only` with the reason | as resolved |
 | `GET /v2/oembed?url=&maxwidth=&maxheight=` | oEmbed 1.0 `rich` iframe to `/embed/m/{id}[@seq]` for `/m/…`, `/embed/m/…`, `/id/map/…` URLs of this origin; view-state params `v,t,sel,controls,interactive,lang,theme` carried; `format≠json` → 501 | public, 300 s |
 
-  Errors: the envelope with a `Problem` payload `{type, title, status, detail, problems?, hints?}` (ui-contract §2),
+  Errors: RFC 9457 problem documents (`application/problem+json`, ADR 0030 §4; `code`, `request_id`, `errors[]`) (ui-contract §2),
   `no-store`. Every `/app/` response carries `X-Robots-Tag: noindex`. CORS: GET/POST from any origin, no credentials.
 - **Rate identity** (`lanka_app::rate`): sha256(secret ‖ `YYYY-MM` ‖ address) — `LANKA_IP_HASH_SALT` (random per
   process if unset), rotated monthly, stored as `created_ip_hash`, never the address. The address is the right-most
@@ -617,8 +617,8 @@ migration `0009_app_snapshots.sql`.
 
 ```bash
 LANKA_APP_PLANE=on lanka serve --bind 127.0.0.1:8601
-curl -s -X POST -H 'content-type: application/json' --data-binary @map.json localhost:8601/app/v1/maps/snapshots | jq .payload
-curl -s localhost:8601/app/v1/maps/ms_c49007f840a3cf19/resolved | jq .payload.resolved
+curl -s -X POST -H 'content-type: application/json' --data-binary @map.json localhost:8601/app/v1/maps/snapshots | jq .data
+curl -s localhost:8601/app/v1/maps/ms_c49007f840a3cf19/resolved | jq .data.resolved
 curl -s localhost:8601/app/v1/maps/ms_c49007f840a3cf19/package | jq '.resources[0].path'
 curl -s 'localhost:8601/v2/oembed?url=https%3A%2F%2Flanka-data-layer.prabhavalabs.com%2Fm%2Fms_c49007f840a3cf19'
 infra/v2/nginx/test/run.sh
@@ -794,7 +794,7 @@ curl -s 'localhost:8601/v2/features/osm-pois-amenities?kind=hospital&within=LK11
 curl -s 'localhost:8601/v2/features/osm-road-network?kind=motorway&format=geojson'    # bare FeatureCollection
 curl -s 'localhost:8601/v2/features/osm-rail-network/node/1234567'
 curl -s 'localhost:8601/v2/nearest?lat=6.9344&lon=79.8428&dataset=osm-pois-amenities,osm-rail-network&limit=5'
-curl -s localhost:8601/v2/tiles | jq '.payload[] | {id, bytes, pmtiles}'
+curl -s localhost:8601/v2/tiles | jq '.data[] | {id, bytes, pmtiles}'
 curl -s localhost:8601/v2/tiles/admin.json                                            # TileJSON 3.0.0
 curl -s localhost:8601/v2/tiles/admin/10/739/492.mvt -o t.mvt                          # gzip MVT (204 = empty)
 curl -s -H 'Range: bytes=0-126' localhost:8601/dl/tiles/admin/<sha16>.pmtiles          # the file, range requests
@@ -994,8 +994,8 @@ lanka ingest run worldclim | copernicus-dem | esa-worldcover
 lanka grid lookups | list
 lanka grid parity --v1-dir DIR [--v1-geojson foundry/data/raw/cod-ab/lka_admin4.geojson]
 lanka grid reverse-check --n 100000
-curl -s 'localhost:8601/v2/point?lat=7.2906&lon=80.6337' | jq '.payload.values'
-curl -s 'localhost:8601/v2/radius?lat=6.9271&lon=79.8528&km=5&layer=worldpop.population' | jq .payload.value
+curl -s 'localhost:8601/v2/point?lat=7.2906&lon=80.6337' | jq '.data.values'
+curl -s 'localhost:8601/v2/radius?lat=6.9271&lon=79.8528&km=5&layer=worldpop.population' | jq .data.value
 curl -s localhost:8601/v2/grids/worldpop.population/tiles/10/739/492.png -o t.png
 ```
 
@@ -1126,7 +1126,7 @@ Design: [10 §3](../docs/architecture-v2/10-map-composition.md#3-serving-layer-d
 ```bash
 lanka ingest run jrc-flood-hazard --from data/v2/inputs/jrc-flood-hazard   # or without --from: 12 downloads
 lanka tiles build --tileset dem
-curl -s localhost:8601/v2/grids/haz.flood_depth.rp100 | jq '.payload[0].values'
+curl -s localhost:8601/v2/grids/haz.flood_depth.rp100 | jq '.data[0].values'
 curl -s 'localhost:8601/v2/grids/haz.flood_depth.rp100/values/11/1478/984.png?period=2024&v=e3bd9c4226b91bc4' -o v.png
 curl -s 'localhost:8601/v2/features/osm-pois-amenities/points?kind=school&fields=kind,name' -o schools.arrow
 curl -s 'localhost:8601/v2/frame?indicators=haz.flood_area_share&level=3&dims=return_period=rp100'
@@ -1232,7 +1232,7 @@ lanka db migrate
 lanka serve --bind 127.0.0.1:8601            # "analysis engine on (/v2/analyses, role lanka_analysis)"
 curl -s -X POST -H 'content-type: application/json' --data-binary @crates/lanka-analysis/tests/golden/builtup-share-vs-density-adm3/request.json \
      -o /dev/null -w '%{redirect_url}\n' localhost:8601/v2/analyses
-curl -s localhost:8601/v2/analyses/an_868a0208aaadccac | jq '.payload | {guards: [.guards[].code], r: .estimates.pearson}'
+curl -s localhost:8601/v2/analyses/an_868a0208aaadccac | jq '.data | {guards: [.guards[].code], r: .estimates.pearson}'
 curl -s 'localhost:8601/v2/analyses/an_868a0208aaadccac/outputs/bivariate?format=arrow' -o biv.arrow
 crates/lanka-stats-wasm/build.sh             # WASM + size + parity fixture
 ```

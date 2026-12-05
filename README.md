@@ -55,7 +55,7 @@ lanka pull --dataset wdi-lka
 
 ### v1 (frozen, deprecated)
 
-`/v1` is frozen: no new endpoints, and its behaviour does not change for existing clients. It is deprecated, with a sunset date of 31 December 2027; [ADR 0030 §9](docs/architecture-v2/adr/0030-api-response-contract.md) defines the `Deprecation`, `Sunset` and successor `Link` headers it sends. New work should use v2.
+`/v1` is frozen: no new endpoints, and its behaviour does not change for existing clients. It is deprecated, with a sunset date of 31 December 2027; Every `/v1` response carries `Deprecation`, `Sunset` and a `Link` to its successor (`/v2`), as [ADR 0030 §9](docs/architecture-v2/adr/0030-api-response-contract.md) defines. New work should use v2.
 
 ```
 GET /v1/lookup?q=nugegoda&suggest=1      # universal search: names, postal codes,

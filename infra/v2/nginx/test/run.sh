@@ -128,6 +128,7 @@ if [ "$upstream" = "127.0.0.1:9000" ]; then
   check "a missing root file is 404" '[ "$code" = 404 ]'
   code="$(curl -sS -o /dev/null -w '%{http_code}' "$base/downloads/census.parquet")"
   check "/downloads/ is 404" '[ "$code" = 404 ]'
+  check "bare /v2 reaches the engine" 'body "$base/v2" | grep -q "\"uri\":\"/v2\""'
   llms="$(body "$base/llms.txt")"
   check "/llms.txt is proxied to /v2/llms.txt" 'printf "%s" "$llms" | grep -q "\"uri\":\"/v2/llms.txt\""'
 else
