@@ -141,7 +141,7 @@ Selectors are intentionally small (column by header text or index, anchor text, 
 
 ### 2.3 Code connectors
 
-Rust modules in `engine/crates/lanka-ingest/src/connectors/` for irregular sources: multi-table census workbooks with footnote logic (`dcs_census.rs`, kept), COD-AB hierarchy assembly (`cod_ab.rs`, kept), CBSL weekly indicators, Election Commission results, DMC situation reports. They implement the same trait and may call driver helpers (`xlsx::read_table`, `pdf::cells`).
+Rust modules in `engine/crates/lanka-ingest/src/connectors/` for irregular sources: multi-table census workbooks with footnote logic (`dcs_census.rs`, kept), COD-AB hierarchy assembly (`cod_ab.rs`, kept), CBSL weekly indicators, Election Commission results, DMC situation reports, and the DMC / NBRO landslide early warnings (`dmc_landslide.rs`, source `dmc`: a table whose level is the *column* of a list of DS divisions, read from word boxes; one value per DS division and day, from the day's last message). They implement the same trait and may call driver helpers (`xlsx::read_table`, `pdf::cells`).
 
 The registry line `connector: driver | code` on each source replaces the hard-coded `connector_for` match; code connectors register through a `inventory`-style static table **[A: or a plain `match` in `connectors/mod.rs` if the `inventory` crate is unwanted — equivalent]**.
 
@@ -183,6 +183,10 @@ editions:
 ```
 
 Algorithm: locate page(s) by anchor text → cluster words into lines by y, into columns by the header words' x-extents → bind each numeric token to (row label, column key) → emit one `cells` row per token with `page`, `bbox`, `row_header`, `col_header`, `text` (verbatim). Template `checks` run on the extract itself, before any mapping, and fail the extract.
+
+Templates for a table beside running text (a right-hand column of a page whose left column repeats "Week", "Total" and has its own "Source:" lines) add `locate.right_of_anchor: true` (headers and `stop_at` are matched only right of the anchor text's left edge), `under_lines` (how far above a header its `under` group label may be) and `superscript_ratio: 0` (the page median height is not a safe reference for small header words); `number.zero` lists tokens that print a zero (`Nil`).
+
+A publication that issues a new file every period is found from its listing page instead of a fixed URL: `discover: { kind: listing_page, page, links: [{ key, pattern, edition: "{1}-W{2:02}", latest: N }] }` (the NDCU Weekly Dengue Update, `registry/connectors/ndcu-dengue.yaml`). The newest `latest` editions are read each run, each table instance is `<table id>@<edition>`, and the edition is the period (`period: { from_edition: true }`). Only the newest file must read; an older one the template does not read is skipped with a warning.
 
 A template whose anchors are not found raises `template_miss` (run fails, incident opened) — the most common upstream change, and the one dc's pipeline could not see.
 

@@ -1,0 +1,16 @@
+# Regional Director of Health Services (RDHS) area, where it is not the district
+# Source/authority: National Dengue Control Unit, Ministry of Health, Weekly Dengue Update table 1: the districts are the 25
+#   administrative districts except that Ampara district is reported as two Regional Directorates of Health Services,
+#   Ampara and Kalmunai (the Kalmunai RDHS is part of Ampara district).
+# Note: only Ampara district carries this dimension; every other district's figure is the whole district. The Ampara
+#   district total is the sum of the two RDHS rows.
+# Status: complete.
+# Labels: English only; si/ta pending native-speaker review (not machine-translated).
+# Order: codes are listed in display order.
+# Used by: dengue-weekly-cases
+id: rdhs
+title: Regional Director of Health Services area within Ampara district
+codes:
+  - { code: total, label: Whole district, total: true, sdmx: _T }
+  - { code: ampara, label: Ampara RDHS, parent: total }
+  - { code: kalmunai, label: Kalmunai RDHS, parent: total }

@@ -1,10 +1,10 @@
 id: ndcu-dengue
 publisher: National Dengue Control Unit, Ministry of Health
 title: Dengue cases (NDCU)
-homepage: https://www.dengue.health.gov.lk/
+homepage: https://dengue.health.gov.lk/
 access:
-  method: html
-  endpoint: https://www.dengue.health.gov.lk/web/index.php/en/statistical-data/district-wise
+  method: pdf
+  endpoint: https://www.dengue.health.gov.lk/weekly-report/
   auth: none
 licence:
   id: lk-gov-unstated
@@ -15,7 +15,6 @@ cadence:
 geo:
   levels:
   - adm2
-  - polygon
   join: name_match
 themes:
 - HEAL
@@ -23,8 +22,11 @@ datasets:
 - dengue-weekly-cases
 priority: P1
 effort: S
-status: planned
-notes: 'District weekly + MOH-level case counts; nuuuwan/lk_dengue scrapes it. Verification 2026-11-21: https://www.dengue.health.gov.lk/
-  -> connection timed out (no response; .gov.lk hosts often drop non-Sri-Lankan traffic - re-verify from an LK vantage point);
-  https://www.dengue.health.gov.lk/web/index.php/en/statistical-data/district-wise -> connection timed out (no response; .gov.lk
-  hosts often drop non-Sri-Lankan traffic - re-verify from an LK vantage point).'
+status: active
+verified_at: '2026-12-05'
+notes: 'The old statistical-data/district-wise page is gone (404). The site is WordPress: the weekly-report page lists
+  Weekly-Dengue-Update-YYYY-Week-WW.pdf (under wp-content/uploads/YYYY/MM/, newest first, file names sometimes carry a
+  -1/-2 suffix when reissued) and table 1 gives cases by district / RDHS for the week and the week before, 2025 and 2026.
+  Table 2 lists only the high-risk MOH areas. A daily Current Status infographic (Daily-Update-YYYY.-MM.-DD.pdf, linked from the home page; its
+  daily-reports listing is not kept in date order) gives cumulative cases by district; it is not read. Reachable from
+  outside Sri Lanka over IPv4.'

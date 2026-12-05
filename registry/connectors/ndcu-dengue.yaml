@@ -1,0 +1,51 @@
+# National Dengue Control Unit (Ministry of Health), Weekly Dengue Update: table 1, suspected dengue cases reported
+# in the week by district / RDHS (26 units: Ampara district is reported as the Ampara and Kalmunai RDHS).
+# The newest issues are found on the weekly-report page (WordPress; links are
+# wp-content/uploads/YYYY/MM/Weekly-Dengue-Update-YYYY-Week-WW[-n].pdf, so the date folder cannot be guessed).
+# Each issue's table prints the previous week as well; only the current week's column is read, and the issue's
+# edition (YYYY-Www) is the period. Four editions are read per run, so a missed week is caught up.
+# Ampara district is split with an rdhs dimension: Ampara RDHS and Kalmunai RDHS (alias in
+# crosswalks/ds-name-aliases.csv maps the Kalmunai label to Ampara district). Licence permission_unclear:
+# published with attribution and the takedown contact; it does not block ingestion. Class B: reviewed against
+# the evidence sheet.
+source: ndcu-dengue
+driver: pdf_table
+version: 1.0.0
+description: Dengue cases by district / RDHS, weekly (Weekly Dengue Update table 1).
+discover:
+  kind: listing_page
+  page: "https://www.dengue.health.gov.lk/weekly-report/"
+  links:
+    - key: weekly
+      pattern: 'Weekly-Dengue-Update-(\d{4})-Week-(\d{1,2})[^/]*\.pdf$'
+      edition: "{1}-W{2:02}"
+      latest: 4
+extract:
+  tables:
+    - { id: t1, file: weekly, template: ndcu-dengue/weekly-update-table-1-district-cases }
+standardise:
+  dataset: dengue-weekly-cases
+  vintage: "NDCU Weekly Dengue Update {edition}"
+  outputs:
+    # Every district except Ampara (two RDHS) and the national total.
+    - table: t1
+      indicator: heal.dengue_cases
+      geo: { from_label: { level: 2, skip: [Total, Ampara, Kalmunai] } }
+      period: { from_edition: true }
+      columns: { w26_cur: {} }
+    - table: t1
+      indicator: heal.dengue_cases
+      geo: { from_label: { level: 2 } }
+      period: { from_edition: true }
+      rows: { "Ampara": { rdhs: ampara } }
+      columns: { w26_cur: {} }
+    - table: t1
+      indicator: heal.dengue_cases
+      geo: { from_label: { level: 2 } }
+      period: { from_edition: true }
+      rows: { "Kalmunai": { rdhs: kalmunai } }
+      columns: { w26_cur: {} }
+expect:
+  - { check: row_count, min: 26, max: 104 }
+  - { check: range, min: 0, max: 5000 }
+  - { check: no_future }

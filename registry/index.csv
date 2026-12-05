@@ -79,7 +79,7 @@ dcs-ppi,Producer Price Index (PPI),dcs-prices,ECON,national,monthly,permission_u
 dcs-provincial-gdp,Provincial GDP,dcs-national-accounts cbsl-ess,ECON REGI,adm1,quarterly,permission_unclear,P1,M,B
 dcs-survey-catalogue,Official survey metadata catalogue,dcs-nada,GOVE,national,irregular,permission_unclear,P2,S,A
 dcs-vital-statistics,"Births, deaths, marriages (vital registration)",dcs-population-vital dcs-pocketbook,HEAL SOCI,national adm2,annual,permission_unclear,P1,M,B
-dengue-weekly-cases,"Dengue cases by district and MOH area, weekly",ndcu-dengue nuuuwan-lk-dengue,HEAL,adm2 polygon,weekly,permission_unclear,P1,S,A
+dengue-weekly-cases,"Dengue cases by district, weekly",ndcu-dengue,HEAL,adm2,weekly,permission_unclear,P1,S,B
 derived-agri-season-monitor,Crop-season monitor by district,lanka-data-layer-derived,AGRI,adm2,monthly,permission_unclear,P2,L,A
 derived-attractions-register,Conflated visitor attractions register,lanka-data-layer-derived,SOCI ECON,adm1 adm2 adm3 adm4 point,monthly,permission_unclear,P1,M,A
 derived-building-density,Building density and growth,lanka-data-layer-derived,REGI,adm1 adm2 adm3 adm4,monthly,attribution,P1,L,A
@@ -110,7 +110,7 @@ derived-travel-time-facilities,Travel time to nearest facility (walk/drive),lank
 derived-urban-growth,Urban expansion 1975-2030,lanka-data-layer-derived,REGI,adm1 adm2 adm3 adm4,monthly,attribution,P1,L,A
 derived-zonal-population,Harmonised population by admin unit (all grids),lanka-data-layer-derived,SOCI,adm1 adm2 adm3 adm4,monthly,permission_unclear,P0,L,A
 desinventar-losses,Historical disaster losses by DS division (DesInventar),desinventar,ENVI SOCI,national adm2 adm3,irregular,attribution,P0,S,A
-dmc-landslide-warnings,Landslide early warnings by DS division,nuuuwan-lk-dmc dmc,ENVI,adm3,daily,permission_unclear,P1,M,A
+dmc-landslide-warnings,Landslide early warnings by DS division,dmc,ENVI,adm3,realtime,permission_unclear,P1,M,A
 dmc-situation-report-impacts,Disaster impacts from DMC situation reports,nuuuwan-lk-dmc dmc dcs-pocketbook,ENVI SOCI,national adm2 adm3,daily,permission_unclear,P1,M,C
 dmt-vehicle-registrations,Vehicle registrations and fleet,dmt dcs-pocketbook,TRAN,national,monthly,permission_unclear,P1,S,A
 dynamic-world-annual,Annual land cover composites (Dynamic World),dynamic-world,ENVI,raster adm1 adm2 adm3 adm4,daily,attribution,P2,M,A

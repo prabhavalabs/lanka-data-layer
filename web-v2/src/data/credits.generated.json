@@ -715,7 +715,7 @@
    "publisher": "Disaster Management Centre, Sri Lanka",
    "title": "DMC situation reports and early warnings",
    "homepage": "https://www.dmc.gov.lk/",
-   "status": "planned",
+   "status": "active",
    "licence": {
     "id": "lk-gov-unstated",
     "status": "permission_unclear",
@@ -1760,8 +1760,8 @@
    "id": "ndcu-dengue",
    "publisher": "National Dengue Control Unit, Ministry of Health",
    "title": "Dengue cases (NDCU)",
-   "homepage": "https://www.dengue.health.gov.lk/",
-   "status": "planned",
+   "homepage": "https://dengue.health.gov.lk/",
+   "status": "active",
    "licence": {
     "id": "lk-gov-unstated",
     "status": "permission_unclear",
@@ -1988,22 +1988,6 @@
    ]
   },
   {
-   "id": "nuuuwan-lk-dengue",
-   "publisher": "Nuwan Senaratna (nuuuwan) - data from NDCU",
-   "title": "lk_dengue: scraped dengue cases",
-   "homepage": "https://github.com/nuuuwan/lk_dengue",
-   "status": "planned",
-   "licence": {
-    "id": "mit-code+lk-gov-unstated",
-    "status": "permission_unclear",
-    "url": null,
-    "attribution": "Data: National Dengue Control Unit. Parsed/scraped by Nuwan Senaratna (nuuuwan), code MIT."
-   },
-   "datasets": [
-    "dengue-weekly-cases"
-   ]
-  },
-  {
    "id": "nuuuwan-lk-dmc",
    "publisher": "Nuwan Senaratna (nuuuwan) - data from DMC",
    "title": "lk_dmc / lk_dmc_landslides",
@@ -2016,8 +2000,7 @@
     "attribution": "Data: Disaster Management Centre. Parsed/scraped by Nuwan Senaratna (nuuuwan), code MIT."
    },
    "datasets": [
-    "dmc-situation-report-impacts",
-    "dmc-landslide-warnings"
+    "dmc-situation-report-impacts"
    ]
   },
   {

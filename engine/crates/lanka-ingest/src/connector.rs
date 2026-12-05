@@ -480,16 +480,19 @@ pub trait Connector: Send + Sync {
 /// precedence: a source with a driver spec uses the driver).
 #[must_use]
 fn code_connector(source_id: &str) -> Option<Arc<dyn Connector>> {
-    use crate::connectors::{cod_ab::CodAb, dcs_census::DcsCensus2024};
+    use crate::connectors::{
+        cod_ab::CodAb, dcs_census::DcsCensus2024, dmc_landslide::DmcLandslide,
+    };
     match source_id {
         "dcs-census-2024" => Some(Arc::new(DcsCensus2024)),
         "hdx-cod-ab-lka" => Some(Arc::new(CodAb)),
+        "dmc" => Some(Arc::new(DmcLandslide)),
         _ => None,
     }
 }
 
 /// Source ids with a code connector.
-pub const CODE_CONNECTORS: &[&str] = &["dcs-census-2024", "hdx-cod-ab-lka"];
+pub const CODE_CONNECTORS: &[&str] = &["dcs-census-2024", "hdx-cod-ab-lka", "dmc"];
 
 /// The connector for a source: the declarative driver named by
 /// `registry/connectors/<source>.yaml`, else a code connector.

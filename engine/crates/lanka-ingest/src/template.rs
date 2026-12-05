@@ -80,6 +80,11 @@ pub struct Edition {
     /// table); absent = the last column extends to the page edge.
     #[serde(default)]
     pub right_bound: Option<f32>,
+    /// How far above a column header its `under` group label may sit, in
+    /// line heights (default 8). A small value keeps a same-year label in
+    /// the table title from claiming a header printed above the table.
+    #[serde(default = "default_under_lines")]
+    pub under_lines: f32,
     #[serde(default)]
     pub checks: Vec<Check>,
 }
@@ -88,12 +93,22 @@ const fn default_superscript() -> f32 {
     0.75
 }
 
+const fn default_under_lines() -> f32 {
+    8.0
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Locate {
     pub page: PageFind,
     #[serde(default = "one")]
     pub span_pages: u32,
+    /// Column headers and the `stop_at` phrases are matched only on words at
+    /// or right of the left edge of the anchor text: a table printed in the
+    /// right-hand column of a page whose left column repeats the header words
+    /// ("Week", "Total") and has its own "Source:" lines.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub right_of_anchor: bool,
 }
 
 const fn one() -> u32 {
@@ -193,6 +208,9 @@ pub struct NumberSpec {
     /// Tokens meaning "no value" (`..`, `-`, `n.a.`).
     #[serde(default = "missing_tokens")]
     pub missing: Vec<String>,
+    /// Tokens meaning a printed zero (`Nil`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub zero: Vec<String>,
     /// Trailing markers stripped before parsing (`*`, `(p)`).
     #[serde(default)]
     pub strip: Vec<String>,
@@ -233,6 +251,7 @@ impl Default for NumberSpec {
             thousands: comma(),
             decimal: dot(),
             missing: missing_tokens(),
+            zero: Vec::new(),
             strip: Vec::new(),
             align: Align::Right,
             squeeze_spaces: false,
@@ -510,6 +529,9 @@ impl NumberSpec {
         }
         if self.missing.iter().any(|m| m == t) {
             return Value::Missing;
+        }
+        if self.zero.iter().any(|z| z == t) {
+            return Value::Number(0.0);
         }
         let (neg, body) = match t.strip_prefix('-').or_else(|| t.strip_prefix('−')) {
             Some(b) => (true, b.trim()),
@@ -796,15 +818,28 @@ fn read_at(
     }
 
     // Column headers.
+    let columns_min_x = if e.locate.right_of_anchor {
+        hits(&ls, &e.locate.page.find_text, f32::MIN)
+            .iter()
+            .find(|h| (ls[h.line].y1 - anchor_y).abs() < 0.5)
+            .map(|h| h.bbox()[0] - e.label.slack)
+    } else {
+        None
+    };
     let mut headers = Vec::with_capacity(e.columns.len());
     for c in &e.columns {
         let mut cands: Vec<Hit> = hits(&ls, &c.header, anchor_y);
+        if let Some(x) = columns_min_x {
+            cands.retain(|h| h.bbox()[0] >= x);
+        }
         if let Some(u) = &c.under {
             cands.retain(|h| {
                 let cy = (h.bbox()[1] + h.bbox()[3]) / 2.0;
                 let near = groups
                     .iter()
-                    .filter(|(_, b, gl)| *gl != h.line && b[3] <= cy && cy - b[3] < 8.0 * line_h)
+                    .filter(|(_, b, gl)| {
+                        *gl != h.line && b[3] <= cy && cy - b[3] < e.under_lines * line_h
+                    })
                     .min_by(|a, b| {
                         h_dist(h.cx(), a.1)
                             .total_cmp(&h_dist(h.cx(), b.1))
@@ -836,7 +871,7 @@ fn read_at(
             groups
                 .iter()
                 .filter(|(g, b, gl)| {
-                    g == u && *gl != h.line && b[3] <= cy && cy - b[3] < 8.0 * line_h
+                    g == u && *gl != h.line && b[3] <= cy && cy - b[3] < e.under_lines * line_h
                 })
                 .min_by(|a, b| {
                     h_dist(h.cx(), a.1)
@@ -951,7 +986,20 @@ fn read_at(
             if p == page && l.y0 < start_y - 0.5 {
                 continue;
             }
-            if stops.iter().any(|s| !l.find(s).is_empty()) {
+            let stopped_here = match columns_min_x {
+                // Only the table's own column: running text beside it may share the line.
+                Some(x) => {
+                    let own = Line {
+                        page: l.page,
+                        words: l.words.iter().copied().filter(|w| w.bbox[0] >= x).collect(),
+                        y0: l.y0,
+                        y1: l.y1,
+                    };
+                    stops.iter().any(|s| !own.find(s).is_empty())
+                }
+                None => stops.iter().any(|s| !l.find(s).is_empty()),
+            };
+            if stopped_here {
                 stopped = true;
                 break;
             }
@@ -1624,6 +1672,14 @@ editions:
         };
         assert_eq!(sq.parse("7 . 0"), Value::Number(7.0));
         assert_eq!(sq.parse("35.0 50.7"), Value::Text);
+        let nil = NumberSpec {
+            zero: vec!["Nil".to_owned()],
+            strip: vec!["*".to_owned()],
+            ..NumberSpec::default()
+        };
+        assert_eq!(nil.parse("Nil"), Value::Number(0.0));
+        assert_eq!(nil.parse("345*"), Value::Number(345.0));
+        assert_eq!(n.parse("Nil"), Value::Text);
         assert!(word_matches("2020(1)", "2020"));
         assert!(word_matches("Total;", "total"));
         assert!(!word_matches("Note", "no"));

@@ -4,14 +4,14 @@ title: DMC situation reports and early warnings
 homepage: https://www.dmc.gov.lk/
 access:
   method: pdf
-  endpoint: https://www.dmc.gov.lk/index.php?option=com_dmcreports&view=reports&Itemid=273&report_type_id=1&lang=en
+  endpoint: https://www.dmc.gov.lk/index.php?option=com_dmcreports&view=reports&Itemid=276&report_type_id=5&lang=en
   auth: none
 licence:
   id: lk-gov-unstated
   status: permission_unclear
   attribution: Disaster Management Centre
 cadence:
-  frequency: daily
+  frequency: realtime
 geo:
   levels:
   - national
@@ -26,5 +26,6 @@ datasets:
 - dmc-landslide-warnings
 priority: P1
 effort: L
-status: planned
-verified_at: '2026-11-21'
+status: active
+verified_at: '2026-12-05'
+notes: 'Landslide early warnings are read (code connector dmc, dataset dmc-landslide-warnings): the "Landslide Warning" report list (report_type_id=5) links one PDF per message, issued by the NBRO / NBRI Landslide Research and Risk Management Division, normally once or twice a day while a warning is in force and not at all otherwise (the last message was 2026-11-28 16:00, 5th update). The PDF is a text-layer table: a district row, and in the columns Level 1 (Yellow, watch), Level 2 (Amber, alert), Level 3 (Red, evacuate; rainfall thresholds on the first page, which the messages have changed over time) the DS divisions at that level, with the validity period (24 h) and a message id (LEWM-DD-MM-YYYY-HHMM-NN). The situation reports (report_type_id=1) are not read yet.'

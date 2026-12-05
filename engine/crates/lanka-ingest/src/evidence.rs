@@ -222,10 +222,11 @@ fn template_checks(registry: &Registry, e: &Loaded) -> Vec<(String, String, Vec<
     ids.dedup();
     let mut out = Vec::new();
     for id in ids {
-        let Some((t, tpl)) = driver.template_of(id) else {
+        let Some((_, tpl)) = driver.template_of(id) else {
             continue;
         };
-        let Ok((_, ed)) = tpl.edition(driver.file_edition(&t.file)) else {
+        let edition = driver.table_edition(id);
+        let Ok((_, ed)) = tpl.edition(edition.as_deref()) else {
             continue;
         };
         let table = table_from_cells(&e.cells, id, ed);
@@ -235,6 +236,8 @@ fn template_checks(registry: &Registry, e: &Loaded) -> Vec<(String, String, Vec<
 }
 
 fn template_for<'a>(registry: &'a Registry, source: &str, table: &str) -> Option<&'a Template> {
+    // A listing table is `id@edition`.
+    let table = table.split_once('@').map_or(table, |(id, _)| id);
     let spec = registry.connectors.get(source)?;
     let t: &str = spec
         .json

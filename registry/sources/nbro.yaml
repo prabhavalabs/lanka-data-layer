@@ -24,5 +24,5 @@ priority: P2
 effort: L
 status: blocked
 verified_at: '2026-11-21'
-notes: '1:10,000/1:50,000 landslide hazard zonation for 13 districts exists but is not openly downloadable; request data-sharing
+notes: 'nbro.gov.lk now redirects to nbri.gov.lk (National Building Research Institute). Its landslide warning page is not kept up (it shows "No Landslide Early Warnings" with a 2024 image); the current warning messages are the PDFs listed by the DMC (source dmc). 1:10,000/1:50,000 landslide hazard zonation for 13 districts exists but is not openly downloadable; request data-sharing
   agreement. Interim: susceptibility model from DEM + rainfall + DMC warnings.'

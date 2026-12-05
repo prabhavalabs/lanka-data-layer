@@ -1,9 +1,9 @@
 id: dengue-weekly-cases
-title: Dengue cases by district and MOH area, weekly
-description: Weekly reported dengue cases by district (and MOH area where available), with incidence per 100k.
+title: Dengue cases by district, weekly
+description: Suspected dengue cases reported in the week by district (Ampara district as its two Regional Directorates,
+  Ampara and Kalmunai), from the National Dengue Control Unit's Weekly Dengue Update.
 source_ids:
 - ndcu-dengue
-- nuuuwan-lk-dengue
 indicators:
 - id: heal.dengue_cases
   label: Dengue cases
@@ -11,10 +11,11 @@ indicators:
   measure_type: count
   aggregation: sum
   class: official
+  dims:
+  - rdhs
   geo_levels:
   - adm2
-  - polygon
-  period_type: day
+  period_type: week
 - id: heal.dengue_incidence
   label: Dengue incidence per 100,000
   unit: '/10*5'
@@ -26,20 +27,26 @@ indicators:
   - polygon
   period_type: day
 time_coverage:
-  from: 2010-01
-  to: 2026-11
-method: Scrape + repo history; MOH names to moh-area-boundaries.
+  from: 2026-W36
+  to: 2026-W48
+method: NDCU Weekly Dengue Update (PDF), table 1 read through a registry template; the current week's column of each issue
+  is the week's figure. The newest issues found on the NDCU weekly-report page are read on every run.
 limits:
-- Reported cases; testing intensity varies.
+- Reported (suspected) cases; testing intensity varies.
+- District level only. The weekly update prints MOH-area counts only for the high-risk MOH areas (table 2), which are not
+  loaded.
+- Ampara district is two rows (rdhs = ampara and kalmunai); the district total is their sum. No other district carries the
+  rdhs dimension.
+- Each week is taken from the issue that reports it; the later revision of the previous week printed in the next issue is
+  not loaded.
+- Issues before week 36 of 2026 print the header differently and are not read.
+- Incidence per 100,000 is not published; derive it from the matching-year population (dcs-midyear-population-district).
 enrichment:
   joins:
-  - 'name->p-code crosswalk at district (ADM2) level: registry/crosswalks/ (ds-name-aliases.csv and siblings) (English/Sinhala/Tamil
-    spellings, renamed units)'
-  - RDHS/MOH area names -> MOH-area polygons (nuuuwan/lk_moh_regions) -> spatial overlay to ADM3; RDHS ~ district except Kalmunai
-    RDHS (part of Ampara)
+  - 'name->p-code crosswalk at district (ADM2) level: registry/crosswalks/ (ds-name-aliases.csv and siblings), including the Kalmunai RDHS -> Ampara district alias'
   aggregations:
   - per-capita and per-100k rates using the matching-year population denominator (dcs-midyear-population-district; cod-ps-lka-population
     below district)
   - 'time series derivations: year-on-year change, 3-period moving average, index to base year'
   - 'cross-source: lagged rainfall (chirps) and urban density -> outbreak risk'
-publication_class: A
+publication_class: B
