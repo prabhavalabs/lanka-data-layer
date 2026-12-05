@@ -1,12 +1,14 @@
 # Lanka Data Layer
 
-**Sri Lanka's open geo-data API** — reverse geocoding, universal search, postal codes, population, and election results for every GN division, DS division, district, and province on the island, plus a map platform built on top of it. Free, open source, no API keys.
+**Sri Lanka's open geo-data API** — reverse geocoding, universal search, postal codes, population, election results and statistical indicators keyed to the island's GN divisions, DS divisions, districts and provinces, with the source of every number, plus a map platform built on top of it. Free, open source, no API keys.
+
+The current API is **v2** (the Rust engine in [`engine/`](engine/) and the site in [`web-v2/`](web-v2/)). **v1** (the Node API in [`api/`](api/), the foundry and the first web app) is frozen and deprecated, with a sunset date of **31 December 2027**. See [API](#api) below.
 
 <p align="center">
   <img src="docs/screenshots/explore-population.png" alt="Sri Lanka rendered as a population density heatmap — Colombo, Kandy, Jaffna and Galle glow warm against a dark island, with district boundaries and a legend" width="820">
 </p>
 
-All spatial computation happens offline, ahead of time, so the API itself is just a fast, cacheable read — reverse geocoding is one indexed SQLite lookup, not a live point-in-polygon query.
+In v1, all spatial computation happens offline, ahead of time, so the API itself is just a fast, cacheable read — reverse geocoding is one indexed SQLite lookup, not a live point-in-polygon query.
 
 ## Why
 
@@ -14,7 +16,69 @@ Sri Lankan geographic and statistical data is scattered across census PDFs, gove
 
 Lanka Data Layer fixes this with one principle: **Sri Lanka's data is small enough to precompute everything.** The entire country is on the order of ~70K populated 1 km grid cells, ~30K named places, 330 DS divisions, and ~14K GN divisions — small enough to fit in a single SQLite file. So instead of running expensive spatial queries per request, a data pipeline (`foundry`) does all the spatial work offline, once, and the API serves precomputed lookups.
 
-## Feature tour
+## API
+
+### v2 (current)
+
+| | |
+|---|---|
+| Base URL | `https://lanka-data-layer.prabhavalabs.com/v2` |
+| Developer guide | [`/developers`](https://lanka-data-layer.prabhavalabs.com/developers) (the endpoint table is generated from the OpenAPI document) |
+| Interactive reference | [`/v2/docs`](https://lanka-data-layer.prabhavalabs.com/v2/docs) |
+| OpenAPI 3.1 | [`/v2/openapi.json`](https://lanka-data-layer.prabhavalabs.com/v2/openapi.json), committed as [`spec/openapi/v2.json`](spec/openapi/v2.json) |
+| For language models | [`/v2/llms.txt`](https://lanka-data-layer.prabhavalabs.com/v2/llms.txt) |
+| Error codes | [`/developers/errors`](https://lanka-data-layer.prabhavalabs.com/developers/errors) |
+| MCP server | `https://lanka-data-layer.prabhavalabs.com/mcp` (Streamable HTTP, anonymous, read-only); `lanka mcp` runs it over stdio against your own database |
+| Bulk files | `https://lanka-data-layer.prabhavalabs.com/dl/` — per dataset version `data.parquet`, `data.csv.gz` (`features.geojson.gz` for features), `README.md`, `LICENSE.txt`, `datapackage.json`; per release `manifest.json` (SHA-256 of every file) and `CHANGELOG.md` |
+| Rate limits (per IP) | REST: 20 requests a second, burst of 60. MCP: 60 calls a minute, burst of 20 |
+
+```bash
+curl https://lanka-data-layer.prabhavalabs.com/v2/areas/LK11
+```
+
+The response contract ([ADR 0030](docs/architecture-v2/adr/0030-api-response-contract.md)) is the same for every endpoint and every future major version:
+
+- **Success** is `{data, meta, links}`. `data` is the resource, or the items of a collection. `meta` carries the request id, `contract_version`, the release (`data_version`), the exact dataset versions, and the `sources` and `licences` behind the answer. `links.related` suggests follow-up calls.
+- **Collections** page by opaque cursor: follow `links.next` until it is `null`. There is no `page=` or `offset=`; `limit` has a documented maximum and a larger value is an error, not silently clamped.
+- **Errors** are RFC 9457 problem documents (`application/problem+json`) with a stable `code` to branch on (`unknown_parameter`, `unknown_area`, `rate_limited`, …), a `request_id` and, for bad input, an `errors[]` list. Unknown query parameters are rejected.
+- **Headers**: every response carries `X-Request-Id`, `X-Contract-Version` and `X-Data-Version`; cacheable reads have an `ETag`.
+
+The `lanka` command line reads the same API (or your own Postgres when `DATABASE_URL` is set):
+
+```bash
+curl -fsSL https://lanka-data-layer.prabhavalabs.com/install.sh | sh
+lanka lookup nugegoda
+lanka area LK11 --md
+lanka geocode-csv clinics.csv --lat lat --lon lon -o clinics.pcoded.csv
+lanka pull --dataset wdi-lka
+```
+
+### v1 (frozen, deprecated)
+
+`/v1` is frozen: no new endpoints, and its behaviour does not change for existing clients. It is deprecated, with a sunset date of 31 December 2027; [ADR 0030 §9](docs/architecture-v2/adr/0030-api-response-contract.md) defines the `Deprecation`, `Sunset` and successor `Link` headers it sends. New work should use v2.
+
+```
+GET /v1/lookup?q=nugegoda&suggest=1      # universal search: names, postal codes,
+GET /v1/lookup?q=6.9344,79.8428          # coordinates, and p-codes in one box
+GET /v1/reverse?lat=6.9271&lon=79.8612   # point → GN/DS/district/province + postal
+GET /v1/search?q=nugegoda&lang=si
+GET /v1/postal/10250
+GET /v1/postal?lat=6.9271&lon=79.8612
+GET /v1/admin/LK1103?include=population,stats   # postal_codes serving the unit come free
+GET /v1/admin/LK1103/geometry            # boundary GeoJSON for map highlights
+GET /v1/demographics/LK11                # 2024 census: age/sex/ethnicity/religion + 2012 deltas
+GET /v1/population?lat=6.9271&lon=79.8612&radius=5
+GET /v1/population/grid?res=0.02         # density buckets for the map heatmap
+GET /v1/elections/pres-2024/results/EC-01
+GET /v1/datasets
+GET /v1/tiles/admin.pmtiles              # vector tiles, range requests
+```
+
+v1 endpoints return `{ success, message, payload, meta }`, where `meta` carries the data version and source attribution. The v1 web app (`web/`) has interactive documentation with a live playground for every v1 endpoint.
+
+## v1 feature tour
+
+The screenshots and pages below are the v1 web app in [`web/`](web/). The v2 site in [`web-v2/`](web-v2/) has the map workspace (`/explore`), area profiles (`/area/LK11`), the data catalogue (`/data`), the government record (`/government`, `/gazettes`), the developer guide (`/developers`) and the service status (`/status`).
 
 ### Interactive API docs
 
@@ -45,6 +109,8 @@ Toggle **Population density** in the layer panel for a flat heatmap of WorldPop'
 One omnibox, four query shapes: a place or division name, a 5-digit postal code, a coordinate pair (`6.9344, 79.8428`, with or without a `° N/E` decoration), or an OCHA p-code (`LK1103`). `GET /v1/lookup` classifies the query and dispatches to the right lookup internally — `?suggest=1` returns lightweight typeahead rows (grouped by type, sublabel resolved from the containing admin unit) for exactly the dropdown you see in the map explorer's search bar.
 
 ## Run it yourself
+
+The v2 engine (Rust, Postgres) has its own guide in [`engine/README.md`](engine/README.md); the v2 site runs with `pnpm --filter @lanka-data-layer/web-v2 run dev` (Vite on :5183, proxying `/v2`, `/app`, `/dl` and `/mcp` to the engine on `127.0.0.1:8601`). The steps below run the frozen v1 stack.
 
 **Prerequisites**
 
@@ -93,34 +159,13 @@ Reads `foundry/data/artifacts/lanka.sqlite` by default (override with `LANKA_DB`
 pnpm web run dev      # Vite — http://localhost:5173
 ```
 
-The dev server proxies `/v1` to `http://localhost:8600`, so it only needs the API running alongside it — no separate config. Interactive API docs live at `/`, the endpoint reference at `/docs/:slug` (e.g. `/docs/reverse`), and the map explorer at `/map`.
+The dev server proxies `/v1` to `http://localhost:8600`, so it only needs the API running alongside it — no separate config. In the v1 app, interactive API docs live at `/`, the endpoint reference at `/docs/:slug` (e.g. `/docs/reverse`), and the map explorer at `/map`.
 
 The explorer and postal-code demo use [OpenFreeMap](https://openfreemap.org/)'s public OpenStreetMap vector tiles, with light/dark styles defined in the app. No map API key, registration, or paid plan is required. The basemap needs internet access; the public service has no uptime SLA and can also be self-hosted. OpenMapTiles and OpenStreetMap attribution stays visible in the map control.
 
-## API at a glance
-
-```
-GET /v1/lookup?q=nugegoda&suggest=1      # universal search: names, postal codes,
-GET /v1/lookup?q=6.9344,79.8428          # coordinates, and p-codes in one box
-GET /v1/reverse?lat=6.9271&lon=79.8612   # point → GN/DS/district/province + postal
-GET /v1/search?q=nugegoda&lang=si
-GET /v1/postal/10250
-GET /v1/postal?lat=6.9271&lon=79.8612
-GET /v1/admin/LK1103?include=population,stats   # postal_codes serving the unit come free
-GET /v1/admin/LK1103/geometry            # boundary GeoJSON for map highlights
-GET /v1/demographics/LK11                # 2024 census: age/sex/ethnicity/religion + 2012 deltas
-GET /v1/population?lat=6.9271&lon=79.8612&radius=5
-GET /v1/population/grid?res=0.02         # density buckets for the map heatmap
-GET /v1/elections/pres-2024/results/EC-01
-GET /v1/datasets
-GET /v1/tiles/admin.pmtiles              # vector tiles, range requests
-```
-
-All endpoints return `{ success, message, payload, meta }`, where `meta` carries the data version and source attribution. Interactive documentation with a live playground for every endpoint ships in the web app under `/`, including a postal-code demo that answers and maps a query in one view.
-
 ## npm packages
 
-Don't want to call (or host) an API? The core datasets also ship as standalone npm libraries, published to the public registry with provenance attestation — zero runtime dependencies, data bundled in, working offline in Node 18+, browsers, and edge runtimes:
+Don't want to call (or host) an API? The core v1 datasets also ship as standalone npm libraries, published to the public registry with provenance attestation — zero runtime dependencies, data bundled in, working offline in Node 18+, browsers, and edge runtimes:
 
 | Package | What you get | Packed |
 | --- | --- | --- |
@@ -137,17 +182,20 @@ getUnit("LK11");                        // Colombo District, names in en/si/ta
 nearestPostalCode(6.9271, 79.8612);     // → 00200 Slave Island, 1.21 km away
 ```
 
-Each package exports `DATA_VERSION` and `SOURCES` so you always know which data build you're running and where it came from. The data files are generated by the same foundry pipeline that builds the API artifact, so packages and API never drift. GN-level reverse geocoding stays API-only (its 5.4M-cell lookup grid doesn't belong in a tarball).
+Each package exports `DATA_VERSION` and `SOURCES` so you always know which data build you're running and where it came from. The data files are generated by the same foundry pipeline that builds the v1 API artifact, so the packages and v1 never drift; they are not built from the v2 engine. GN-level reverse geocoding stays API-only (its 5.4M-cell lookup grid doesn't belong in a tarball).
 
 ## What's in the box
 
 | Package | Name | Purpose |
 |---|---|---|
-| [`foundry/`](foundry/) | `@lanka-data-layer/foundry` | Offline ETL pipeline: fetches every source, normalizes into a canonical p-code-keyed schema, emits build artifacts (SQLite database, lookup tables, vector tiles, downloads) |
-| [`api/`](api/) | `@lanka-data-layer/api` | The Lanka Data Layer API: HTTP service serving the foundry's artifacts |
-| [`web/`](web/) | `@lanka-data-layer/web` | Visualization platform: maps, charts, dashboards — the API's first consumer |
+| [`foundry/`](foundry/) | `@lanka-data-layer/foundry` | v1: offline ETL pipeline: fetches every source, normalizes into a canonical p-code-keyed schema, emits build artifacts (SQLite database, lookup tables, vector tiles, downloads) |
+| [`engine/`](engine/) | (Rust workspace) | v2: ingestion, the Postgres store, the REST v2 server, the MCP server and the `lanka` CLI |
+| [`web-v2/`](web-v2/) | `@lanka-data-layer/web-v2` | v2: the website (map workspace, area profiles, catalogue, government record, developer guide) |
+| [`spec/`](spec/) | — | The committed v2 OpenAPI document and the map and analysis schemas |
+| [`api/`](api/) | `@lanka-data-layer/api` | v1 (frozen): HTTP service serving the foundry's artifacts |
+| [`web/`](web/) | `@lanka-data-layer/web` | v1 (frozen): visualization platform and interactive v1 API docs |
 | [`shared/`](shared/) | `@lanka-data-layer/shared` | Shared TypeScript types: API contracts, p-code and grid conventions |
-| `infra/` | — | Docker Compose, reverse-proxy config, deployment scripts (planned — see Roadmap) |
+| [`infra/`](infra/) | — | Docker Compose, reverse-proxy config, deployment scripts |
 | [`docs/`](docs/) | — | Architecture, data contract, source catalog |
 
 Package-level documentation: [`foundry/README.md`](foundry/README.md) covers the ETL pipeline and how to add a new source; [`api/README.md`](api/README.md) covers endpoints, environment variables, and Docker.
@@ -174,7 +222,7 @@ Everything this project serves originates from open data. This table is the hone
 
 ## Transparency & data lineage
 
-Every foundry build emits a `manifest.json` alongside the SQLite artifact, recording `data_version`, the fetch date of each upstream source, and a SHA-256 checksum for every artifact produced. Every API response also carries attribution: `meta.source` and `meta.data_version` travel with every payload that touches a dataset, and the full catalog — source, license, feature count — is queryable at `GET /v1/datasets`.
+Every foundry build emits a `manifest.json` alongside the SQLite artifact, recording `data_version`, the fetch date of each upstream source, and a SHA-256 checksum for every artifact produced. Every API response also carries attribution. In v2, `meta.sources`, `meta.licences`, `meta.dataset_versions` and `meta.data_version` travel with every response, and the catalogue is at `GET /v2/datasets`. In v1, `meta.source` and `meta.data_version` travel with every payload that touches a dataset, and the catalog — source, license, feature count — is at `GET /v1/datasets`.
 
 ### Known limitations
 
@@ -198,7 +246,7 @@ The full binding contract — canonical grid formula, SQLite schema, artifact ma
 
 ## Development
 
-- **Branches**: work happens on `feat/*` / `fix/*` branches off `develop`; `main` is production.
+- **Branches**: work happens on `feat/*` / `fix/*` / `refactor/*` branches off `main`, merged through a pull request.
 - **Commits**: `type: brief description` — `feat`, `fix`, `refactor`, `test`, `docs`, `chore`.
 - **Monorepo**: pnpm workspaces; run any package's scripts via `pnpm --filter @lanka-data-layer/<pkg> run <script>`.
 
@@ -216,7 +264,7 @@ The full binding contract — canonical grid formula, SQLite schema, artifact ma
 
 ## Contributing
 
-Issues and pull requests are welcome. Please open PRs against `develop`, not `main`, and follow the branch and commit conventions above (`feat/*` / `fix/*`, commit messages as `type: brief description`).
+Issues and pull requests are welcome. Please open PRs against `main` and follow the branch and commit conventions above (`feat/*` / `fix/*`, commit messages as `type: brief description`).
 
 Data corrections are especially welcome — Sri Lankan open data is scattered and occasionally wrong. If you spot an error (a misplaced boundary, a stale figure, an incorrect Sinhala or Tamil name), please open an issue with a citation to the correct source so it can be verified and fixed at the foundry level.
 
