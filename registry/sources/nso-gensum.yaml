@@ -13,6 +13,9 @@ licence:
 cadence:
   frequency: realtime
   expected_lag_days: 1
+schedule:
+  check_every: PT6H
+  stale_after: P1D
 geo:
   levels:
   - national
@@ -26,7 +29,7 @@ priority: P1
 effort: S
 status: active
 verified_at: '2026-11-22'
-notes: 'Single-page app on edlcare.edl.lk; JSON endpoints /api/gensum/{energy-data,load-curve,peak-data}?date=YYYY-MM-DD (no auth; rate-limited: HTTP 429 seen even at 40 requests/min; the engine retries with Retry-After). Daily energy back to 2023-01; the load curve keeps about six months.'
+notes: 'Single-page app on edlcare.edl.lk; JSON endpoints /api/gensum/{energy-data,load-curve,peak-data}?date=YYYY-MM-DD (no auth); rate-limited at about 60 requests a minute (HTTP 429; the engine retries with Retry-After). One new day is published a day, between about 00:50 and 01:40 UTC, so the source is checked every 6 hours, not at the realtime default. Daily energy back to 2023-01; the load curve keeps about six months.'
 dc_refs:
 - electricity-generation-daily
 - electricity-generation-quarter-hourly
