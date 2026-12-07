@@ -554,7 +554,9 @@ pub async fn run_with(
         if opts.dry_run { " (dry run)" } else { "" }
     );
     if !opts.dry_run && !todo.is_empty() {
-        prepare_clone(
+        // Discarded paths are ignored: a source's metadata is rebuilt the next
+        // time the source is mirrored.
+        let _ = prepare_clone(
             &opts.repo_dir,
             &opts.github_repo,
             opts.clone_url.as_deref(),

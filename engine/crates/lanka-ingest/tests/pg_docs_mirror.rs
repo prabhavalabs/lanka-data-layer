@@ -15,12 +15,17 @@
 //! verified.
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
+use async_trait::async_trait;
 use bytes::Bytes;
 use lanka_core::db::{self, PoolRole};
+use lanka_ingest::docs::gh::{Asset, Gh, GhError, Release};
 use lanka_ingest::docs::mirror::{self, MirrorOptions};
 use lanka_ingest::docs::prune::{self, PruneOptions};
 use lanka_ingest::docs::readthrough;
+use lanka_ingest::jobs::{self, NewJob};
 use lanka_store::{BlobStore, FsStore, Ns};
 use sqlx::PgPool;
 
@@ -670,4 +675,274 @@ async fn archive_doc(
 ) -> lanka_store::BlobRef {
     seed_doc(pool, doc, doc.trim_start_matches("gze-"), issued).await;
     archive(pool, store, doc, lang, data, None).await
+}
+
+// ── clone recovery and refused token ────────────────────────────────────────
+
+#[tokio::test(flavor = "multi_thread")]
+async fn diverged_clone_resets_to_origin_and_rebuilds_discarded_months() {
+    with_database("diverge", run_diverged_clone).await;
+}
+
+async fn run_diverged_clone(url: String) {
+    let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+    db::migrate(&pool).await.expect("migrate");
+    let root: PathBuf =
+        std::env::temp_dir().join(format!("lanka-diverge-it-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("work")).expect("work");
+    let store = FsStore::new(root.join("store"));
+
+    archive_doc(
+        &pool,
+        &store,
+        "gze-5000-01",
+        "en",
+        b"%PDF-1.4 diverged test",
+        "2026-09-10",
+    )
+    .await;
+
+    let (bare, work) = make_repo(&root);
+    let opts = options(&work, &root);
+    let gh = FakeGh::default();
+
+    // first run commits and pushes months/2026-09.json
+    let rep = mirror::run_with(&pool, &store, COLLECTION, &opts, &gh)
+        .await
+        .expect("initial mirror");
+    assert_eq!((rep.uploaded, rep.failed), (1, 0), "{rep:?}");
+
+    // push an unrelated commit to origin from a second clone
+    let other = root.join("other");
+    let clone = Command::new("git")
+        .arg("clone")
+        .arg(&bare)
+        .arg(&other)
+        .output()
+        .expect("git clone");
+    assert!(
+        clone.status.success(),
+        "{}",
+        String::from_utf8_lossy(&clone.stderr)
+    );
+    git(&other, &["config", "user.email", "other@example.org"]);
+    git(&other, &["config", "user.name", "Other Clone"]);
+    git(&other, &["config", "commit.gpgsign", "false"]);
+    std::fs::write(other.join("REMOTE.md"), "pushed from elsewhere\n").expect("remote file");
+    git(&other, &["add", "REMOTE.md"]);
+    git(&other, &["commit", "-m", "docs: remote update"]);
+    git(&other, &["push", "origin", "main"]);
+
+    // make an unpushed local commit changing months/2026-09.json
+    std::fs::write(work.join("months/2026-09.json"), "{\"stale\": true}\n").expect("local edit");
+    git(&work, &["add", "months/2026-09.json"]);
+    git(&work, &["commit", "-m", "data: unpushed local commit"]);
+
+    // the next mirror resets the clone to origin and checkpoints 2026-09 again
+    let rep = mirror::run_with(&pool, &store, COLLECTION, &opts, &gh)
+        .await
+        .expect("recover from divergence");
+    assert_eq!(rep.failed, 0, "{rep:?}");
+    assert_eq!(
+        git(&work, &["rev-parse", "HEAD"]).trim(),
+        git(&work, &["rev-parse", "@{u}"]).trim(),
+    );
+    assert!(work.join("REMOTE.md").exists());
+    assert!(
+        rep.months.iter().any(|m| m.month == "2026-09"),
+        "discarded month should be checkpointed again: {rep:?}"
+    );
+    let month: serde_json::Value =
+        serde_json::from_str(&read(&work.join("months/2026-09.json"))).expect("month json");
+    assert_eq!(month["month"], "2026-09");
+    assert_eq!(month["files"]["mirrored"], 1);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn staged_changes_in_clone_are_reset_and_do_not_fail_run() {
+    with_database("staged", run_staged_changes).await;
+}
+
+async fn run_staged_changes(url: String) {
+    let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+    db::migrate(&pool).await.expect("migrate");
+    let root: PathBuf =
+        std::env::temp_dir().join(format!("lanka-staged-it-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("work")).expect("work");
+    let store = FsStore::new(root.join("store"));
+
+    archive_doc(
+        &pool,
+        &store,
+        "gze-5100-01",
+        "en",
+        b"%PDF-1.4 staged test",
+        "2026-09-12",
+    )
+    .await;
+
+    let (_bare, work) = make_repo(&root);
+    let opts = options(&work, &root);
+    let gh = FakeGh::default();
+
+    // stage an uncommitted edit before running
+    std::fs::write(work.join("NOTICE.md"), "halfway edit\n").expect("write");
+    git(&work, &["add", "NOTICE.md"]);
+    assert_eq!(
+        git(&work, &["diff", "--cached", "--name-only"]).trim(),
+        "NOTICE.md"
+    );
+
+    let rep = mirror::run_with(&pool, &store, COLLECTION, &opts, &gh)
+        .await
+        .expect("run with staged change");
+    assert_eq!((rep.uploaded, rep.failed), (1, 0), "{rep:?}");
+    assert!(
+        git(&work, &["diff", "--cached", "--name-only"])
+            .trim()
+            .is_empty()
+    );
+    assert_eq!(read(&work.join("NOTICE.md")), "licence\n");
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[derive(Default)]
+struct RefusingGh {
+    write_attempts: AtomicUsize,
+}
+
+impl RefusingGh {
+    fn refuse(&self) -> GhError {
+        self.write_attempts.fetch_add(1, Ordering::Relaxed);
+        GhError::Http {
+            status: 403,
+            message: "Resource not accessible by personal access token".into(),
+        }
+    }
+}
+
+#[async_trait]
+impl Gh for RefusingGh {
+    async fn release_by_tag(&self, _tag: &str) -> Result<Option<Release>, GhError> {
+        Ok(None)
+    }
+
+    async fn create_release(
+        &self,
+        _tag: &str,
+        _title: &str,
+        _notes: &str,
+    ) -> Result<Release, GhError> {
+        Err(self.refuse())
+    }
+
+    async fn list_assets(&self, _release_id: u64) -> Result<Vec<Asset>, GhError> {
+        Ok(Vec::new())
+    }
+
+    async fn get_asset(&self, _asset_id: u64) -> Result<Asset, GhError> {
+        Err(GhError::NotFound)
+    }
+
+    async fn upload_asset(
+        &self,
+        _release_id: u64,
+        _name: &str,
+        _path: &Path,
+    ) -> Result<Asset, GhError> {
+        Err(self.refuse())
+    }
+
+    async fn delete_asset(&self, _asset_id: u64) -> Result<(), GhError> {
+        Err(self.refuse())
+    }
+
+    async fn delete_release(&self, _release_id: u64, _tag: &str) -> Result<(), GhError> {
+        Err(self.refuse())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn refused_token_stops_run_immediately() {
+    with_database("refused", run_refused_token).await;
+}
+
+async fn run_refused_token(url: String) {
+    let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+    db::migrate(&pool).await.expect("migrate");
+    let root: PathBuf =
+        std::env::temp_dir().join(format!("lanka-refused-it-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("work")).expect("work");
+    let store = FsStore::new(root.join("store"));
+
+    for (i, (lang, issued)) in [
+        ("en", "2026-09-01"),
+        ("si", "2026-09-02"),
+        ("ta", "2026-09-03"),
+        ("en", "2026-10-01"),
+        ("si", "2026-10-02"),
+        ("ta", "2026-10-03"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let doc_id = format!("gze-520{i}-01");
+        seed_doc(&pool, &doc_id, &format!("520{i}"), issued).await;
+        let data: &'static [u8] = match i {
+            0 => b"%PDF 0",
+            1 => b"%PDF 1",
+            2 => b"%PDF 2",
+            3 => b"%PDF 3",
+            4 => b"%PDF 4",
+            _ => b"%PDF 5",
+        };
+        archive(&pool, &store, &doc_id, lang, data, None).await;
+    }
+
+    let (bare, work) = make_repo(&root);
+    let opts = options(&work, &root); // concurrency = 2
+    let gh = RefusingGh::default();
+
+    let err = mirror::run_with(&pool, &store, COLLECTION, &opts, &gh)
+        .await
+        .expect_err("403 must abort the run");
+    let msg = format!("{err:#}");
+    assert!(msg.contains("LANKA_ARCHIVE_GITHUB_TOKEN"), "{msg}");
+    assert!(msg.contains(REPO), "{msg}");
+    assert!(
+        msg.contains("Resource not accessible by personal access token"),
+        "{msg}"
+    );
+    let attempts = gh.write_attempts.load(Ordering::Relaxed);
+    assert!(
+        (1..=opts.concurrency).contains(&attempts),
+        "expected 1..={} write attempts, got {attempts}",
+        opts.concurrency
+    );
+    assert_eq!(git(&bare, &["rev-list", "--count", "main"]).trim(), "1");
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn enqueue_archive_job_dedupes_while_queued() {
+    with_database("enqueue_archive", run_enqueue_archive).await;
+}
+
+async fn run_enqueue_archive(url: String) {
+    let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+    db::migrate(&pool).await.expect("migrate");
+
+    let job = NewJob::docs_archive("20261207", "manual");
+    let (id1, created1) = jobs::enqueue(&pool, &job).await.expect("first enqueue");
+    let (id2, created2) = jobs::enqueue(&pool, &job).await.expect("second enqueue");
+    assert!(created1);
+    assert!(!created2);
+    assert_eq!(id1, id2);
 }

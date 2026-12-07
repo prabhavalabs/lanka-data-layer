@@ -838,8 +838,9 @@ pub(crate) fn git(dir: &Path, token: Option<&str>, args: &[&str]) -> Result<Stri
     Ok(String::from_utf8_lossy(&o.stdout).into_owned())
 }
 
-/// The repository clone: present, up to date and without staged changes.
-fn prepare_repo(opts: &MirrorOptions) -> Result<()> {
+/// The repository clone: a cache of `github_repo`, reset to origin before each
+/// run. Returns any paths modified by discarded local commits.
+fn prepare_repo(opts: &MirrorOptions) -> Result<Vec<String>> {
     prepare_clone(
         &opts.repo_dir,
         &opts.github_repo,
@@ -848,14 +849,16 @@ fn prepare_repo(opts: &MirrorOptions) -> Result<()> {
     )
 }
 
-/// [`prepare_repo`] for any repository: clone `github_repo` into `dir` when
-/// missing, then fast-forward it; refuses staged changes.
+/// [`prepare_repo`] for any repository: the local clone is a cache that is
+/// cloned when missing and reset (`git reset --hard`) to origin before every
+/// run. Returns the paths that differed from upstream when local commits were
+/// ahead (empty when the clone was not ahead).
 pub(crate) fn prepare_clone(
     dir: &Path,
     github_repo: &str,
     clone_url: Option<&str>,
     token: Option<&str>,
-) -> Result<()> {
+) -> Result<Vec<String>> {
     if !dir.join(".git").exists() {
         let url = clone_url.map_or_else(
             || format!("https://github.com/{github_repo}.git"),
@@ -886,16 +889,46 @@ pub(crate) fn prepare_clone(
             String::from_utf8_lossy(&o.stderr).trim()
         );
     }
-    let t = token;
     ensure!(
-        git(dir, None, &["diff", "--cached", "--name-only"])?
-            .trim()
-            .is_empty(),
-        "the index of {} has staged changes; commit or reset them first",
+        dir.join(".git").exists(),
+        "{} is not a git clone; refusing to reset",
         dir.display()
     );
-    git(dir, t, &["pull", "--ff-only"])?;
-    Ok(())
+    git(dir, token, &["fetch", "--prune", "origin"])?;
+    let upstream = git(
+        dir,
+        None,
+        &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
+    )?;
+    let upstream = upstream.trim();
+    let ahead: usize = git(dir, None, &["rev-list", "--count", "@{u}..HEAD"])?
+        .trim()
+        .parse()
+        .context("parsing ahead commit count")?;
+    let discarded = if ahead > 0 {
+        let behind: usize = git(dir, None, &["rev-list", "--count", "HEAD..@{u}"])?
+            .trim()
+            .parse()
+            .context("parsing behind commit count")?;
+        let paths: Vec<String> = git(dir, None, &["diff", "--name-only", "@{u}", "HEAD"])?
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned)
+            .collect();
+        tracing::warn!(
+            path = %dir.display(),
+            upstream,
+            ahead,
+            behind,
+            "archive clone is ahead of origin; resetting to upstream"
+        );
+        paths
+    } else {
+        Vec::new()
+    };
+    git(dir, None, &["reset", "--hard", upstream])?;
+    Ok(discarded)
 }
 
 // ── the run ────────────────────────────────────────────────────────────────
@@ -1081,7 +1114,32 @@ impl Ctx<'_> {
 }
 
 pub(crate) fn gh_err(e: GhError) -> anyhow::Error {
-    anyhow!("{e}")
+    anyhow::Error::new(e)
+}
+
+/// Whether `e` indicates GitHub refused the token's credentials or write
+/// permissions (not a rate limit).
+fn refused(e: &anyhow::Error) -> bool {
+    e.chain().any(|cause| {
+        if matches!(
+            cause.downcast_ref::<GhError>(),
+            Some(GhError::Http {
+                status: 401 | 403,
+                ..
+            })
+        ) {
+            return true;
+        }
+        let msg = cause.to_string();
+        msg.contains("git push failed")
+            && (msg.contains("error: 403") || msg.contains("Permission to"))
+    })
+}
+
+fn refused_err(repo: &str, e: &anyhow::Error) -> anyhow::Error {
+    anyhow!(
+        "GitHub refused the archive token for {repo} ({e:#}): LANKA_ARCHIVE_GITHUB_TOKEN needs Contents read and write on this repository"
+    )
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1292,7 +1350,7 @@ pub async fn run_with(
     for m in &opts.months {
         month_range(m)?;
     }
-    prepare_repo(opts)?;
+    let discarded = prepare_repo(opts)?;
 
     // ── plan ──
     let mut todo = load_todo(pool, &col, &opts.months, opts.limit).await?;
@@ -1315,6 +1373,16 @@ pub async fn run_with(
     for m in &opts.months {
         if !months.contains(m) {
             months.push(m.clone());
+        }
+    }
+    for path in &discarded {
+        if let Some(stem) = path
+            .strip_prefix("months/")
+            .and_then(|s| s.strip_suffix(".json"))
+            && month_range(stem).is_ok()
+            && !months.iter().any(|m| m == stem)
+        {
+            months.push(stem.to_owned());
         }
     }
     months.sort();
@@ -1376,6 +1444,13 @@ pub async fn run_with(
                 Ok(Outcome::Adopted | Outcome::WouldAdopt) => mr.adopted += 1,
                 Ok(Outcome::WouldUpload) => mr.would_upload += 1,
                 Err(e) => {
+                    if refused(&e) {
+                        drop(inflight);
+                        if !opts.dry_run {
+                            let _ = std::fs::remove_dir_all(&work);
+                        }
+                        return Err(refused_err(&opts.github_repo, &e));
+                    }
                     mr.failed += 1;
                     let msg = format!("{} {}: {e:#}", t.doc_id, t.lang);
                     eprintln!("mirror: FAILED {msg}");
@@ -1401,6 +1476,10 @@ pub async fn run_with(
                     mr.legacy_retired = cp.legacy_retired;
                 }
                 Err(e) => {
+                    if refused(&e) {
+                        let _ = std::fs::remove_dir_all(&work);
+                        return Err(refused_err(&opts.github_repo, &e));
+                    }
                     let msg = format!("{month}: checkpoint failed: {e:#}");
                     eprintln!("mirror: {msg}");
                     report.failed += 1;
@@ -1975,5 +2054,46 @@ mod tests {
         let docs = vec![doc("a", vec![a, file("si", "ok", Some("bb"))])];
         let s = month_stats(&docs);
         assert_eq!((s.files_ok, s.files_mirrored), (2, 1));
+    }
+
+    #[test]
+    fn refused_distinguishes_auth_failures_from_other_errors() {
+        let e403 = gh_err(GhError::Http {
+            status: 403,
+            message: "Resource not accessible by personal access token".into(),
+        });
+        assert_eq!(
+            e403.to_string(),
+            "GitHub answered 403: Resource not accessible by personal access token"
+        );
+        assert!(refused(&e403));
+        assert!(refused(&e403.context("creating release")));
+
+        let e401 = gh_err(GhError::Http {
+            status: 401,
+            message: "Bad credentials".into(),
+        });
+        assert!(refused(&e401));
+
+        assert!(refused(&anyhow!(
+            "git push failed: remote: Permission to org/repo.git denied to user."
+        )));
+        assert!(refused(&anyhow!(
+            "git push failed: fatal: unable to access 'https://github.com/org/repo.git/': The requested URL returned error: 403"
+        )));
+
+        assert!(!refused(&gh_err(GhError::RateLimited(
+            "secondary rate limit".into(),
+            None
+        ))));
+        assert!(!refused(&gh_err(GhError::NotFound)));
+        assert!(!refused(&gh_err(GhError::Http {
+            status: 500,
+            message: "Internal Server Error".into(),
+        })));
+        assert!(!refused(&anyhow!("something else")));
+        assert!(!refused(&anyhow!(
+            "git push failed: ! [rejected] main -> main (non-fast-forward)"
+        )));
     }
 }
