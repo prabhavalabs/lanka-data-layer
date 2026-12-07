@@ -139,6 +139,7 @@ mod tests {
             started: std::time::Instant::now(),
             store_dir: None,
             backups_enabled: true,
+            archived_collections: vec![lanka_core::health::DEFAULT_ARCHIVE_COLLECTION.to_owned()],
             app: None,
             grids: Arc::new(RwLock::new(Arc::new(crate::grids::GridSet::default()))),
             analysis: None,

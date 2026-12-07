@@ -46,7 +46,7 @@ use crate::srcarchive::extracts::{self, ProveOptions};
 use crate::srcarchive::mirror::{self as srcmirror, SourcesOptions};
 use crate::srcarchive::prune as srcprune;
 
-pub const DEFAULT_COLLECTION: &str = "lk-gazette-extraordinary";
+pub const DEFAULT_COLLECTION: &str = lanka_core::health::DEFAULT_ARCHIVE_COLLECTION;
 /// Default age before a verified local blob is evicted from the store cache.
 pub const DEFAULT_CACHE_DAYS: u64 = 2;
 /// Default ceiling (in GiB) on the verified local store cache.
@@ -178,37 +178,10 @@ impl ArchiveConfig {
 /// collection into another collection's repository.
 #[must_use]
 pub fn parse_extra(spec: &str, parent: &Path) -> Vec<(String, String, PathBuf)> {
-    let mut out: Vec<(String, String, PathBuf)> = Vec::new();
-    for part in spec.split(',').map(str::trim).filter(|p| !p.is_empty()) {
-        let Some((collection, repo)) = part.split_once('=') else {
-            tracing::warn!(
-                entry = part,
-                "LANKA_ARCHIVE_EXTRA: expected collection=owner/name"
-            );
-            continue;
-        };
-        let (collection, repo) = (collection.trim(), repo.trim());
-        let name = repo
-            .split_once('/')
-            .map(|(_, n)| n)
-            .filter(|n| !n.is_empty() && !n.contains('/'));
-        let (Some(name), false) = (name, collection.is_empty()) else {
-            tracing::warn!(
-                entry = part,
-                "LANKA_ARCHIVE_EXTRA: expected collection=owner/name"
-            );
-            continue;
-        };
-        if out.iter().any(|(c, r, _)| c == collection || r == repo) {
-            tracing::warn!(
-                entry = part,
-                "LANKA_ARCHIVE_EXTRA: a collection or repository listed twice"
-            );
-            continue;
-        }
-        out.push((collection.to_owned(), repo.to_owned(), parent.join(name)));
-    }
-    out
+    lanka_core::health::parse_archive_extra(spec)
+        .into_iter()
+        .map(|(collection, repo, name)| (collection, repo, parent.join(name)))
+        .collect()
 }
 
 /// The time of day the scheduler enqueues the job; `None` when the job is off

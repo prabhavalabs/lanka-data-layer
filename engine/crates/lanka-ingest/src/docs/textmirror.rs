@@ -611,7 +611,7 @@ pub(crate) async fn load_text_candidates(
     sql_limit: Option<usize>,
 ) -> Result<Vec<TextCandidate>> {
     let rows: Vec<(String, Option<DateTime<Utc>>)> = sqlx::query_as(
-        "SELECT f.text_sha256, min(f.text_mirror_verified_at)
+        "SELECT f.text_sha256, max(f.text_mirror_verified_at)
            FROM docs.files f JOIN docs.documents d USING (doc_id)
            JOIN docs.text_archives a ON a.month = f.text_mirror_month
           WHERE ($1::text IS NULL OR d.collection = $1)
@@ -639,6 +639,32 @@ pub(crate) async fn load_text_candidates(
             verified_at: verified_at.unwrap_or_else(Utc::now),
         })
         .collect())
+}
+
+/// Re-checks the text deletion guard for a single `text_sha256` immediately
+/// before deleting the blob, protecting against a concurrent ingest adding an
+/// unverified sibling row between load and delete.
+pub(crate) async fn text_blob_safe_to_delete(pool: &PgPool, sha: &str) -> Result<bool> {
+    let ok: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM docs.files f
+               JOIN docs.text_archives a ON a.month = f.text_mirror_month
+              WHERE f.text_sha256 = $1
+                AND f.text_local
+                AND f.text_mirror_verified_at IS NOT NULL
+                AND f.text_mirror_sha256 = f.text_sha256
+         )
+         AND NOT EXISTS (
+             SELECT 1 FROM docs.files o
+              WHERE o.text_sha256 = $1
+                AND NOT (o.text_mirror_verified_at IS NOT NULL
+                         AND o.text_mirror_sha256 = o.text_sha256)
+         )",
+    )
+    .bind(sha)
+    .fetch_one(pool)
+    .await?;
+    Ok(ok)
 }
 
 pub(crate) async fn clear_text_local(pool: &PgPool, sha: &str) -> Result<()> {
@@ -706,6 +732,10 @@ pub async fn prune_with(
         candidates: candidates.len(),
         ..TextPruneReport::default()
     };
+    if !candidates.is_empty() && !super::prune::store_root_ready_for_repair(store) {
+        rep.freed = human_bytes(0);
+        return Ok(rep);
+    }
     let mut absent: Vec<String> = Vec::new();
     let mut present: Vec<(String, String, u64, std::time::SystemTime)> = Vec::new();
     for c in candidates {
@@ -734,6 +764,14 @@ pub async fn prune_with(
             break;
         }
         if !dry_run {
+            if !text_blob_safe_to_delete(pool, &sha).await? {
+                tracing::info!(
+                    sha,
+                    "skipping text delete: guard no longer holds before delete"
+                );
+                remaining_bytes = remaining_bytes.saturating_sub(size);
+                continue;
+            }
             if let Err(e) = store.delete(Ns::Text, &key).await {
                 rep.errors.push(format!("{sha}: {e:#}"));
                 continue;

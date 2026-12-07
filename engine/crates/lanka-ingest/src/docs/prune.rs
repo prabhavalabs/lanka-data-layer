@@ -95,24 +95,65 @@ pub struct SweepReport {
     pub sources: srcprune::PruneReport,
 }
 
-/// File length and modification time of a store blob, falling back to DB
-/// metadata when the backend has no local path or stat fails.
+/// File length and cache timestamp (`max(verified_at, mtime)`) of a store blob,
+/// falling back to `verified_at` when the backend has no local path or stat
+/// fails. Using `max(verified_at, mtime)` keeps freshly-verified old files
+/// (e.g. after an archive restore) and freshly-restored read-through blobs for
+/// the full cache window.
 pub(crate) fn file_meta(
     store: &dyn BlobStore,
     ns: Ns,
     key: &str,
     fallback_bytes: u64,
-    fallback_time: DateTime<Utc>,
+    verified_at: DateTime<Utc>,
 ) -> (u64, SystemTime) {
     let meta = store
         .local_path(ns, key)
         .and_then(|p| std::fs::metadata(p).ok());
     let size = meta.as_ref().map_or(fallback_bytes, std::fs::Metadata::len);
-    let mtime = meta
+    let verified = SystemTime::from(verified_at);
+    let cache_time = meta
         .as_ref()
         .and_then(|m| m.modified().ok())
-        .unwrap_or_else(|| SystemTime::from(fallback_time));
-    (size, mtime)
+        .map_or(verified, |mtime| mtime.max(verified));
+    (size, cache_time)
+}
+
+/// Checks that a local store root exists, is readable, and is non-empty before
+/// pruning or repairing `local` / `text_local` flags. Prevents a missing or
+/// unmounted volume from marking every verified row non-local.
+pub(crate) fn store_root_ready_for_repair(store: &dyn BlobStore) -> bool {
+    let Some(root) = store.local_root() else {
+        return true;
+    };
+    if !root.is_dir() {
+        tracing::warn!(
+            root = %root.display(),
+            "store root does not exist; skipping prune and local-flag repair"
+        );
+        return false;
+    }
+    match std::fs::read_dir(root) {
+        Ok(mut entries) => {
+            if entries.next().is_none() {
+                tracing::warn!(
+                    root = %root.display(),
+                    "store root is empty; skipping prune and local-flag repair"
+                );
+                false
+            } else {
+                true
+            }
+        }
+        Err(e) => {
+            tracing::warn!(
+                root = %root.display(),
+                error = %e,
+                "cannot read store root; skipping prune and local-flag repair"
+            );
+            false
+        }
+    }
 }
 
 /// Whether the oldest remaining blob should be evicted under the configured
@@ -146,7 +187,7 @@ pub(crate) async fn load_pdf_candidates(
     sql_limit: Option<usize>,
 ) -> Result<Vec<PdfCandidate>> {
     let rows: Vec<(String, i64, Option<DateTime<Utc>>)> = sqlx::query_as(
-        "SELECT f.sha256, coalesce(max(f.bytes), 0), min(f.mirror_verified_at)
+        "SELECT f.sha256, coalesce(max(f.bytes), 0), max(f.mirror_verified_at)
            FROM docs.files f JOIN docs.documents d USING (doc_id)
           WHERE ($1::text IS NULL OR d.collection = $1)
             AND f.status = 'ok' AND f.sha256 IS NOT NULL AND f.local
@@ -178,6 +219,39 @@ pub(crate) async fn load_pdf_candidates(
             verified_at: verified_at.unwrap_or_else(Utc::now),
         })
         .collect())
+}
+
+/// Re-checks the full PDF deletion guard for a single `sha256` immediately
+/// before deleting the blob, protecting against a concurrent ingest adding an
+/// unverified sibling row, artifact, or portrait between load and delete.
+pub(crate) async fn pdf_blob_safe_to_delete(pool: &PgPool, sha: &str) -> Result<bool> {
+    let ok: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM docs.files f
+              WHERE f.sha256 = $1
+                AND f.status = 'ok' AND f.local
+                AND f.mirror_verified_at IS NOT NULL
+                AND f.mirror_sha256 = f.sha256
+         )
+         AND NOT EXISTS (
+             SELECT 1 FROM docs.files o
+              WHERE o.sha256 = $1
+                AND NOT (o.status = 'ok' AND o.mirror_verified_at IS NOT NULL
+                         AND o.mirror_sha256 = o.sha256)
+         )
+         AND NOT EXISTS (
+             SELECT 1 FROM ops.artifacts a WHERE a.sha256 = decode($1, 'hex')
+         )
+         AND NOT EXISTS (
+             SELECT 1 FROM civic.person_media m
+              WHERE m.sha256 = $1
+                 OR EXISTS (SELECT 1 FROM jsonb_each_text(m.derivatives) d WHERE d.value = $1)
+         )",
+    )
+    .bind(sha)
+    .fetch_one(pool)
+    .await?;
+    Ok(ok)
 }
 
 async fn clear_pdf_local(pool: &PgPool, sha: &str) -> Result<()> {
@@ -262,6 +336,10 @@ async fn prune_pdfs(
         candidates: candidates.len(),
         ..PruneReport::default()
     };
+    if !candidates.is_empty() && !store_root_ready_for_repair(store) {
+        rep.freed = human_bytes(0);
+        return Ok(rep);
+    }
     let mut absent: Vec<String> = Vec::new();
     let mut present: Vec<(String, String, u64, SystemTime)> = Vec::new();
     for c in candidates {
@@ -297,6 +375,14 @@ async fn prune_pdfs(
             break;
         }
         if !opts.dry_run {
+            if !pdf_blob_safe_to_delete(pool, &sha).await? {
+                tracing::info!(
+                    sha,
+                    "skipping PDF delete: guard no longer holds before delete"
+                );
+                remaining_bytes = remaining_bytes.saturating_sub(size);
+                continue;
+            }
             if let Err(e) = store.delete(Ns::Raw, &key).await {
                 rep.errors.push(format!("{sha}: {e:#}"));
                 continue;
@@ -358,6 +444,12 @@ async fn prune_pdfs_and_text_bounded(
         candidates: text_cands.len(),
         ..TextPruneReport::default()
     };
+    if (!pdf_cands.is_empty() || !text_cands.is_empty()) && !store_root_ready_for_repair(store) {
+        rep.freed = human_bytes(0);
+        trep.freed = human_bytes(0);
+        rep.text = Some(trep);
+        return Ok(rep);
+    }
     let mut absent_pdfs: Vec<String> = Vec::new();
     let mut absent_text: Vec<String> = Vec::new();
     let mut present: Vec<(SystemTime, u64, BoundedItem)> = Vec::new();
@@ -427,6 +519,23 @@ async fn prune_pdfs_and_text_bounded(
             break;
         }
         if !opts.dry_run {
+            let safe = match &item {
+                BoundedItem::Pdf { sha, .. } => pdf_blob_safe_to_delete(pool, sha).await?,
+                BoundedItem::Text { sha, .. } => {
+                    textmirror::text_blob_safe_to_delete(pool, sha).await?
+                }
+                BoundedItem::Source { id, sha, .. } => {
+                    srcprune::source_blob_safe_to_delete(pool, *id, sha).await?
+                }
+            };
+            if !safe {
+                tracing::info!(
+                    key = item.key(),
+                    "skipping blob delete: guard no longer holds before delete"
+                );
+                remaining_bytes = remaining_bytes.saturating_sub(size);
+                continue;
+            }
             if let Err(e) = store.delete(item.ns(), item.key()).await {
                 match &item {
                     BoundedItem::Pdf { sha, .. } => rep.errors.push(format!("{sha}: {e:#}")),
@@ -465,11 +574,14 @@ async fn prune_pdfs_and_text_bounded(
 /// text) and all dataset source artifacts, using each class's existing
 /// verification and reference guards.
 ///
-/// 1. Any verified row marked `local` / `text_local` whose blob is already gone
+/// 1. If a local store root is missing or empty, logs a warning and does
+///    nothing (prevents an unmounted volume from clearing every local flag).
+/// 2. Any verified row marked `local` / `text_local` whose blob is already gone
 ///    from the store is repaired to `false` and counted in `already_absent`.
-/// 2. Present verified blobs are sorted oldest-first by file modification time;
-///    blobs at least `older_than` old are deleted, and eviction continues while
-///    the combined verified local bytes exceed `keep_bytes`.
+/// 3. Present verified blobs are sorted oldest-first by `max(verified_at, mtime)`;
+///    blobs at least `older_than` old are deleted after re-checking their guard,
+///    and eviction continues while the combined verified local bytes exceed
+///    `keep_bytes`.
 pub async fn sweep(
     pool: &PgPool,
     store: &dyn BlobStore,
@@ -493,6 +605,24 @@ pub async fn sweep(
         candidates: src_cands.len(),
         ..srcprune::PruneReport::default()
     };
+
+    if (!pdf_cands.is_empty() || !text_cands.is_empty() || !src_cands.is_empty())
+        && !store_root_ready_for_repair(store)
+    {
+        pdfs.freed = human_bytes(0);
+        text.freed = human_bytes(0);
+        sources.freed = human_bytes(0);
+        return Ok(SweepReport {
+            dry_run: opts.dry_run,
+            candidates: pdfs.candidates + text.candidates + sources.candidates,
+            freed: human_bytes(0),
+            remaining: human_bytes(0),
+            pdfs,
+            text,
+            sources,
+            ..SweepReport::default()
+        });
+    }
 
     let mut absent_pdfs: Vec<String> = Vec::new();
     let mut absent_text: Vec<String> = Vec::new();
@@ -585,6 +715,23 @@ pub async fn sweep(
             break;
         }
         if !opts.dry_run {
+            let safe = match &item {
+                BoundedItem::Pdf { sha, .. } => pdf_blob_safe_to_delete(pool, sha).await?,
+                BoundedItem::Text { sha, .. } => {
+                    textmirror::text_blob_safe_to_delete(pool, sha).await?
+                }
+                BoundedItem::Source { id, sha, .. } => {
+                    srcprune::source_blob_safe_to_delete(pool, *id, sha).await?
+                }
+            };
+            if !safe {
+                tracing::info!(
+                    key = item.key(),
+                    "skipping blob delete: guard no longer holds before delete"
+                );
+                remaining_bytes = remaining_bytes.saturating_sub(size);
+                continue;
+            }
             if let Err(e) = store.delete(item.ns(), item.key()).await {
                 let msg = match &item {
                     BoundedItem::Pdf { sha, .. } => {
@@ -675,5 +822,62 @@ mod tests {
         ));
         // neither bound set: unbounded prune
         assert!(should_evict(now, fresh, 100, None, None));
+    }
+
+    #[tokio::test]
+    async fn file_meta_uses_max_of_verified_at_and_mtime() {
+        let root = std::env::temp_dir().join(format!("lanka-file-meta-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = lanka_store::FsStore::new(&root);
+        let (blob, _) = store
+            .put_cas(Ns::Raw, bytes::Bytes::from_static(b"payload"))
+            .await
+            .expect("put");
+        let path = store.local_path(Ns::Raw, &blob.key).expect("path");
+
+        let day = Duration::from_secs(86_400);
+        let hour = Duration::from_secs(3_600);
+        let now = SystemTime::now();
+
+        // File mtime 90 days ago, verified 1 hour ago -> cache time is verified_at (~1 h ago)
+        let old_mtime = now - 90 * day;
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .expect("open")
+            .set_modified(old_mtime)
+            .expect("set_modified");
+        let recent_verified = Utc::now() - chrono::Duration::hours(1);
+        let (sz, ts) = file_meta(&store, Ns::Raw, &blob.key, 0, recent_verified);
+        assert_eq!(sz, 7);
+        assert!(
+            !should_evict(now, ts, sz, Some(2 * day), None),
+            "recently verified file with 90-day-old mtime must not be evicted"
+        );
+
+        // File mtime 90 days ago, verified 3 days ago -> cache time is 3 days ago -> evicted
+        let old_verified = Utc::now() - chrono::Duration::days(3);
+        let (_, ts_old) = file_meta(&store, Ns::Raw, &blob.key, 0, old_verified);
+        assert!(
+            should_evict(now, ts_old, sz, Some(2 * day), None),
+            "file verified 3 days ago must be evicted"
+        );
+
+        // File verified 10 days ago, restored by read-through 1 hour ago -> mtime wins -> kept
+        let fresh_mtime = now - hour;
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .expect("open")
+            .set_modified(fresh_mtime)
+            .expect("set_modified");
+        let older_verified = Utc::now() - chrono::Duration::days(10);
+        let (_, ts_restored) = file_meta(&store, Ns::Raw, &blob.key, 0, older_verified);
+        assert!(
+            !should_evict(now, ts_restored, sz, Some(2 * day), None),
+            "recently restored read-through file must not be evicted"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

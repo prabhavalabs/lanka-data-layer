@@ -19,7 +19,7 @@ use sqlx::PgPool;
 
 use crate::docs::files::blob_ref;
 use crate::docs::mirror::human_bytes;
-use crate::docs::prune::{ABSENT_BATCH, file_meta, should_evict};
+use crate::docs::prune::{ABSENT_BATCH, file_meta, should_evict, store_root_ready_for_repair};
 
 #[derive(Debug, Clone, Default)]
 pub struct PruneOptions {
@@ -87,6 +87,35 @@ pub(crate) async fn load_source_candidates(
         .collect())
 }
 
+/// Re-checks the source artifact deletion guard for a single `(id, sha256)`
+/// immediately before deleting the blob, protecting against a concurrent ingest
+/// adding a matching `docs.files` row or portrait between load and delete.
+pub(crate) async fn source_blob_safe_to_delete(pool: &PgPool, id: i64, sha: &str) -> Result<bool> {
+    let ok: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM ops.artifacts a
+              WHERE a.id = $1
+                AND a.local
+                AND a.mirror_verified_at IS NOT NULL
+                AND a.mirror_sha256 = encode(a.sha256, 'hex')
+                AND encode(a.sha256, 'hex') = $2
+         )
+         AND NOT EXISTS (
+             SELECT 1 FROM docs.files f WHERE f.sha256 = $2
+         )
+         AND NOT EXISTS (
+             SELECT 1 FROM civic.person_media m
+              WHERE m.sha256 = $2
+                 OR EXISTS (SELECT 1 FROM jsonb_each_text(m.derivatives) d WHERE d.value = $2)
+         )",
+    )
+    .bind(id)
+    .bind(sha)
+    .fetch_one(pool)
+    .await?;
+    Ok(ok)
+}
+
 pub(crate) async fn clear_source_local(pool: &PgPool, id: i64) -> Result<()> {
     sqlx::query(
         "UPDATE ops.artifacts SET local = false
@@ -123,6 +152,10 @@ pub async fn run(pool: &PgPool, store: &dyn BlobStore, opts: &PruneOptions) -> R
         candidates: candidates.len(),
         ..PruneReport::default()
     };
+    if !candidates.is_empty() && !store_root_ready_for_repair(store) {
+        rep.freed = human_bytes(0);
+        return Ok(rep);
+    }
     let mut absent: Vec<i64> = Vec::new();
     let mut present: Vec<(i64, String, String, u64, SystemTime)> = Vec::new();
     for c in candidates {
@@ -158,6 +191,15 @@ pub async fn run(pool: &PgPool, store: &dyn BlobStore, opts: &PruneOptions) -> R
             break;
         }
         if !opts.dry_run {
+            if !source_blob_safe_to_delete(pool, id, &sha).await? {
+                tracing::info!(
+                    id,
+                    sha,
+                    "skipping source delete: guard no longer holds before delete"
+                );
+                remaining_bytes = remaining_bytes.saturating_sub(size);
+                continue;
+            }
             if let Err(e) = store.delete(Ns::Raw, &key).await {
                 rep.errors.push(format!("{sha}: {e:#}"));
                 continue;

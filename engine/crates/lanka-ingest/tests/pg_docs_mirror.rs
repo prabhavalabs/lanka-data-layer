@@ -1479,24 +1479,26 @@ async fn run_cache_sweep(url: String) {
         .await
         .expect("remove absent blob");
 
-    // Mark all except gze-8004-01 as verified on GitHub.
-    for (doc, blob) in [
-        ("gze-8001-01", &b_old),
-        ("gze-8002-01", &b_fresh1),
-        ("gze-8003-01", &b_fresh2),
-        ("gze-8005-01", &b_shared_art),
-        ("gze-8006-01", &b_portrait),
-        ("gze-8007-01", &b_portrait_deriv),
-        ("gze-8008-01", &b_absent),
+    // Mark all except gze-8004-01 as verified on GitHub, matching each file's intended age
+    // (the sweep measures cache age from max(verified_at, mtime)).
+    for (doc, blob, verified_age) in [
+        ("gze-8001-01", &b_old, "3 days"),
+        ("gze-8002-01", &b_fresh1, "2 hours"),
+        ("gze-8003-01", &b_fresh2, "1 hour"),
+        ("gze-8005-01", &b_shared_art, "10 days"),
+        ("gze-8006-01", &b_portrait, "10 days"),
+        ("gze-8007-01", &b_portrait_deriv, "10 days"),
+        ("gze-8008-01", &b_absent, "10 days"),
     ] {
         sqlx::query(
             "UPDATE docs.files SET mirror_repo = 'o/r', mirror_tag = 't', mirror_asset = 'x.pdf',
                     mirror_asset_id = 1, mirror_url = 'https://example.invalid/x.pdf',
-                    mirror_sha256 = $2, mirror_verified_at = now()
+                    mirror_sha256 = $2, mirror_verified_at = now() - $3::interval
               WHERE doc_id = $1",
         )
         .bind(doc)
         .bind(blob.hex())
+        .bind(verified_age)
         .execute(&pool)
         .await
         .expect("verify pdf");
@@ -1542,21 +1544,22 @@ async fn run_cache_sweep(url: String) {
         .delete(Ns::Raw, &b_src_absent.key)
         .await
         .expect("remove absent src");
-    for (u, blob) in [
-        ("https://example.org/old.csv", &b_src_old),
-        ("https://example.org/absent.csv", &b_src_absent),
+    for (u, blob, verified_age) in [
+        ("https://example.org/old.csv", &b_src_old, "4 days"),
+        ("https://example.org/absent.csv", &b_src_absent, "4 days"),
     ] {
         sqlx::query(
             "INSERT INTO ops.artifacts (sha256, source_id, url, fetched_at, bytes, media_type, archive_path,
                 mirror_repo, mirror_tag, mirror_asset, mirror_asset_id, mirror_url, mirror_sha256, mirror_verified_at, local)
              VALUES ($1, 'sweep-src', $2, now(), $3, 'text/csv', $4,
-                'o/s', 'sweep-src', 'a.csv', 1, 'https://example.invalid/a.csv', $5, now(), true)",
+                'o/s', 'sweep-src', 'a.csv', 1, 'https://example.invalid/a.csv', $5, now() - $6::interval, true)",
         )
         .bind(blob.sha256.as_slice())
         .bind(u)
         .bind(i64::try_from(blob.bytes).expect("bytes"))
         .bind(blob.rel_path())
         .bind(blob.hex())
+        .bind(verified_age)
         .execute(&pool)
         .await
         .expect("verified artifact");
@@ -1704,6 +1707,468 @@ async fn run_cache_sweep(url: String) {
     for blob in [&b_unverified, &b_shared_art, &b_portrait, &b_portrait_deriv] {
         assert!(store.exists(Ns::Raw, &blob.key).await.expect("exists"));
     }
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cache_sweep_uses_max_of_verified_at_and_mtime_for_pdfs_text_and_sources() {
+    with_database("sweep_ver_age", run_cache_sweep_verified_age).await;
+}
+
+#[allow(clippy::too_many_lines)]
+async fn run_cache_sweep_verified_age(url: String) {
+    use lanka_ingest::docs::prune::SweepOptions;
+    use std::time::{Duration, SystemTime};
+
+    let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+    db::migrate(&pool).await.expect("migrate");
+    let root: PathBuf =
+        std::env::temp_dir().join(format!("lanka-sweep-age-it-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("root");
+    let store = FsStore::new(root.join("store"));
+
+    let day = Duration::from_secs(86_400);
+    let set_mtime_90d = |ns: Ns, key: &str| {
+        let path = store.local_path(ns, key).expect("local path");
+        let f = std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .expect("open blob");
+        f.set_modified(SystemTime::now() - 90 * day)
+            .expect("set_modified");
+    };
+
+    // PDFs: both have 90-day-old mtimes; one verified 1 h ago (keep), one verified 3 d ago (delete).
+    let pdf_recent = archive_doc(
+        &pool,
+        &store,
+        "gze-8101-01",
+        "en",
+        &[b'R'; 100],
+        "2026-09-01",
+    )
+    .await;
+    let pdf_old = archive_doc(
+        &pool,
+        &store,
+        "gze-8102-01",
+        "en",
+        &[b'O'; 100],
+        "2026-09-02",
+    )
+    .await;
+    for (doc, blob, age) in [
+        ("gze-8101-01", &pdf_recent, "1 hour"),
+        ("gze-8102-01", &pdf_old, "3 days"),
+    ] {
+        sqlx::query(
+            "UPDATE docs.files SET mirror_repo = 'o/r', mirror_tag = 't', mirror_asset = 'x.pdf',
+                    mirror_asset_id = 1, mirror_url = 'https://example.invalid/x.pdf',
+                    mirror_sha256 = $2, mirror_verified_at = now() - $3::interval
+              WHERE doc_id = $1",
+        )
+        .bind(doc)
+        .bind(blob.hex())
+        .bind(age)
+        .execute(&pool)
+        .await
+        .expect("verify pdf");
+        set_mtime_90d(Ns::Raw, &blob.key);
+    }
+
+    // Text: both have 90-day-old mtimes; one verified 1 h ago (keep), one verified 3 d ago (delete).
+    let (txt_recent, _) = store
+        .put_cas(Ns::Text, Bytes::from_static(b"recent text"))
+        .await
+        .expect("txt recent");
+    let (txt_old, _) = store
+        .put_cas(Ns::Text, Bytes::from_static(b"old text"))
+        .await
+        .expect("txt old");
+    sqlx::query(
+        "INSERT INTO docs.text_archives
+            (month, repo, tag, asset, asset_id, url, sha256, bytes, files,
+             manifest_asset, manifest_sha256, manifest_bytes, verified_at)
+         VALUES ('2026-09', 'o/r', 'text-2026-09', 'text-2026-09.tar.gz', 1,
+                 'https://example.invalid/t.tar.gz', repeat('a', 64), 10, 2,
+                 'manifest-2026-09.jsonl', repeat('b', 64), 10, now())",
+    )
+    .execute(&pool)
+    .await
+    .expect("text archive");
+    for (doc, blob, age) in [
+        ("gze-8101-01", &txt_recent, "1 hour"),
+        ("gze-8102-01", &txt_old, "3 days"),
+    ] {
+        sqlx::query(
+            "UPDATE docs.files SET text_status = 'text', text_sha256 = $2, text_mirror_month = '2026-09',
+                    text_mirror_sha256 = $2, text_mirror_verified_at = now() - $3::interval, text_local = true
+              WHERE doc_id = $1",
+        )
+        .bind(doc)
+        .bind(blob.hex())
+        .bind(age)
+        .execute(&pool)
+        .await
+        .expect("verify text");
+        set_mtime_90d(Ns::Text, &blob.key);
+    }
+
+    // Sources: both have 90-day-old mtimes; one verified 1 h ago (keep), one verified 3 d ago (delete).
+    sqlx::query(
+        "INSERT INTO catalog.licences (id, status, redistribution, non_commercial)
+         VALUES ('cc-by-4.0', 'attribution', 'bulk', false) ON CONFLICT (id) DO NOTHING",
+    )
+    .execute(&pool)
+    .await
+    .expect("licence");
+    sqlx::query(
+        "INSERT INTO catalog.sources (id, publisher, title, homepage, access_method, endpoint, auth, licence_id,
+            cadence, geo_levels, geo_join, themes, priority, effort, status, spec, spec_sha256)
+         VALUES ('age-src', 'Pub', 'Age Source', 'https://example.org', 'csv', 'https://example.org/x',
+                 'none', 'cc-by-4.0', 'annual', '{national}', 'none', '{ECON}', 'P1', 'S', 'active', '{}', '\\x00')",
+    )
+    .execute(&pool)
+    .await
+    .expect("source");
+    let (src_recent, _) = store
+        .put_cas(Ns::Raw, Bytes::from_static(b"recent source bytes"))
+        .await
+        .expect("src recent");
+    let (src_old, _) = store
+        .put_cas(Ns::Raw, Bytes::from_static(b"old source bytes"))
+        .await
+        .expect("src old");
+    for (u, blob, age) in [
+        ("https://example.org/recent.csv", &src_recent, "1 hour"),
+        ("https://example.org/old.csv", &src_old, "3 days"),
+    ] {
+        sqlx::query(
+            "INSERT INTO ops.artifacts (sha256, source_id, url, fetched_at, bytes, media_type, archive_path,
+                mirror_repo, mirror_tag, mirror_asset, mirror_asset_id, mirror_url, mirror_sha256, mirror_verified_at, local)
+             VALUES ($1, 'age-src', $2, now() - interval '90 days', $3, 'text/csv', $4,
+                'o/s', 'age-src', 'a.csv', 1, 'https://example.invalid/a.csv', $5, now() - $6::interval, true)",
+        )
+        .bind(blob.sha256.as_slice())
+        .bind(u)
+        .bind(i64::try_from(blob.bytes).expect("bytes"))
+        .bind(blob.rel_path())
+        .bind(blob.hex())
+        .bind(age)
+        .execute(&pool)
+        .await
+        .expect("verified artifact");
+        set_mtime_90d(Ns::Raw, &blob.key);
+    }
+
+    let rep = prune::sweep(
+        &pool,
+        &store,
+        &SweepOptions {
+            dry_run: false,
+            older_than: Some(2 * day),
+            keep_bytes: Some(2 * 1024 * 1024 * 1024),
+        },
+    )
+    .await
+    .expect("sweep");
+    assert_eq!(rep.pdfs.pruned, 1, "{rep:?}");
+    assert_eq!(rep.text.pruned, 1, "{rep:?}");
+    assert_eq!(rep.sources.pruned, 1, "{rep:?}");
+
+    // Verified 1 h ago (despite 90-day-old mtime) must NOT be deleted.
+    assert!(store.exists(Ns::Raw, &pdf_recent.key).await.expect("pdf"));
+    assert!(store.exists(Ns::Text, &txt_recent.key).await.expect("txt"));
+    assert!(store.exists(Ns::Raw, &src_recent.key).await.expect("src"));
+
+    // Verified 3 days ago MUST be deleted.
+    assert!(!store.exists(Ns::Raw, &pdf_old.key).await.expect("pdf old"));
+    assert!(!store.exists(Ns::Text, &txt_old.key).await.expect("txt old"));
+    assert!(!store.exists(Ns::Raw, &src_old.key).await.expect("src old"));
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cache_sweep_rechecks_guard_before_delete_and_skips_missing_or_empty_root() {
+    with_database("sweep_guards", run_cache_sweep_guards).await;
+}
+
+/// Test-only `BlobStore` wrapper that injects a concurrent DB write on the first
+/// `exists` check, simulating an ingest adding an unverified row between
+/// candidate loading and `store.delete`.
+struct RaceStore {
+    inner: FsStore,
+    pool: PgPool,
+    pdf_sha: String,
+    txt_sha: String,
+    src_sha: String,
+    fired: std::sync::atomic::AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl BlobStore for RaceStore {
+    async fn put_cas(&self, ns: Ns, bytes: Bytes) -> anyhow::Result<(lanka_store::BlobRef, bool)> {
+        self.inner.put_cas(ns, bytes).await
+    }
+    async fn put_cas_file(
+        &self,
+        ns: Ns,
+        src: &std::path::Path,
+    ) -> anyhow::Result<(lanka_store::BlobRef, bool)> {
+        self.inner.put_cas_file(ns, src).await
+    }
+    async fn adopt_tmp(
+        &self,
+        ns: Ns,
+        tmp: &std::path::Path,
+        sha256: [u8; 32],
+        bytes: u64,
+    ) -> anyhow::Result<(lanka_store::BlobRef, bool)> {
+        self.inner.adopt_tmp(ns, tmp, sha256, bytes).await
+    }
+    async fn put_named(
+        &self,
+        ns: Ns,
+        key: &str,
+        src: &std::path::Path,
+    ) -> anyhow::Result<lanka_store::BlobRef> {
+        self.inner.put_named(ns, key, src).await
+    }
+    async fn get(&self, r: &lanka_store::BlobRef) -> anyhow::Result<Bytes> {
+        self.inner.get(r).await
+    }
+    async fn reader(&self, ns: Ns, key: &str) -> anyhow::Result<lanka_store::BoxAsyncRead> {
+        self.inner.reader(ns, key).await
+    }
+    async fn exists(&self, ns: Ns, key: &str) -> anyhow::Result<bool> {
+        if !self.fired.swap(true, Ordering::SeqCst) {
+            // Simulate concurrent ingests adding unverified references after load_*_candidates:
+            // 1. unverified docs.files sibling sharing pdf_sha and txt_sha
+            // 2. unverified docs.files row sharing src_sha
+            sqlx::query(
+                "INSERT INTO docs.documents (doc_id, collection, number, issued_on, title, upstream_id, meta_hash)
+                 VALUES ('gze-race-sib', 'lk-gazette-extraordinary', '9999', '2026-09-10', '{\"en\":\"sib\"}', 'ur', 'hr')",
+            )
+            .execute(&self.pool)
+            .await?;
+            sqlx::query(
+                "INSERT INTO docs.files (doc_id, lang, upstream_path, status, sha256, bytes, fetched_at, text_sha256, local, text_local)
+                 VALUES ('gze-race-sib', 'en', 'sib.pdf', 'ok', $1, 100, now(), $2, true, true),
+                        ('gze-race-sib', 'si', 'sib2.pdf', 'ok', $3, 100, now(), NULL, true, false)",
+            )
+            .bind(&self.pdf_sha)
+            .bind(&self.txt_sha)
+            .bind(&self.src_sha)
+            .execute(&self.pool)
+            .await?;
+        }
+        self.inner.exists(ns, key).await
+    }
+    async fn delete(&self, ns: Ns, key: &str) -> anyhow::Result<()> {
+        self.inner.delete(ns, key).await
+    }
+    fn local_path(&self, ns: Ns, key: &str) -> Option<PathBuf> {
+        self.inner.local_path(ns, key)
+    }
+    fn local_root(&self) -> Option<&std::path::Path> {
+        self.inner.local_root()
+    }
+    fn tmp_file(&self, hint: &str) -> anyhow::Result<PathBuf> {
+        self.inner.tmp_file(hint)
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+async fn run_cache_sweep_guards(url: String) {
+    use lanka_ingest::docs::prune::SweepOptions;
+    use std::time::{Duration, SystemTime};
+
+    let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+    db::migrate(&pool).await.expect("migrate");
+    let root: PathBuf =
+        std::env::temp_dir().join(format!("lanka-sweep-guards-it-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("root");
+    let store = FsStore::new(root.join("store"));
+    let day = Duration::from_secs(86_400);
+
+    // Seed an eligible verified old PDF, text, and source artifact.
+    let b_pdf = archive_doc(
+        &pool,
+        &store,
+        "gze-8201-01",
+        "en",
+        &[b'G'; 100],
+        "2026-09-01",
+    )
+    .await;
+    let (b_txt, _) = store
+        .put_cas(Ns::Text, Bytes::from_static(b"guarded text"))
+        .await
+        .expect("txt");
+    sqlx::query(
+        "INSERT INTO docs.text_archives
+            (month, repo, tag, asset, asset_id, url, sha256, bytes, files,
+             manifest_asset, manifest_sha256, manifest_bytes, verified_at)
+         VALUES ('2026-09', 'o/r', 'text-2026-09', 'text-2026-09.tar.gz', 1,
+                 'https://example.invalid/t.tar.gz', repeat('a', 64), 10, 1,
+                 'manifest-2026-09.jsonl', repeat('b', 64), 10, now())",
+    )
+    .execute(&pool)
+    .await
+    .expect("text archive");
+    sqlx::query(
+        "UPDATE docs.files SET mirror_repo = 'o/r', mirror_tag = 't', mirror_asset = 'g.pdf',
+                mirror_asset_id = 1, mirror_url = 'https://example.invalid/g.pdf',
+                mirror_sha256 = $1, mirror_verified_at = now() - interval '5 days',
+                text_status = 'text', text_sha256 = $2, text_mirror_month = '2026-09',
+                text_mirror_sha256 = $2, text_mirror_verified_at = now() - interval '5 days',
+                local = true, text_local = true
+          WHERE doc_id = 'gze-8201-01'",
+    )
+    .bind(b_pdf.hex())
+    .bind(b_txt.hex())
+    .execute(&pool)
+    .await
+    .expect("verify pdf+text");
+
+    sqlx::query(
+        "INSERT INTO catalog.licences (id, status, redistribution, non_commercial)
+         VALUES ('cc-by-4.0', 'attribution', 'bulk', false) ON CONFLICT (id) DO NOTHING",
+    )
+    .execute(&pool)
+    .await
+    .expect("licence");
+    sqlx::query(
+        "INSERT INTO catalog.sources (id, publisher, title, homepage, access_method, endpoint, auth, licence_id,
+            cadence, geo_levels, geo_join, themes, priority, effort, status, spec, spec_sha256)
+         VALUES ('guard-src', 'Pub', 'Guard Source', 'https://example.org', 'csv', 'https://example.org/x',
+                 'none', 'cc-by-4.0', 'annual', '{national}', 'none', '{ECON}', 'P1', 'S', 'active', '{}', '\\x00')",
+    )
+    .execute(&pool)
+    .await
+    .expect("source");
+    let (b_src, _) = store
+        .put_cas(Ns::Raw, Bytes::from_static(b"guarded source bytes"))
+        .await
+        .expect("src");
+    sqlx::query(
+        "INSERT INTO ops.artifacts (sha256, source_id, url, fetched_at, bytes, media_type, archive_path,
+            mirror_repo, mirror_tag, mirror_asset, mirror_asset_id, mirror_url, mirror_sha256, mirror_verified_at, local)
+         VALUES ($1, 'guard-src', 'https://example.org/g.csv', now() - interval '5 days', $2, 'text/csv', $3,
+            'o/s', 'guard-src', 'g.csv', 1, 'https://example.invalid/g.csv', $4, now() - interval '5 days', true)",
+    )
+    .bind(b_src.sha256.as_slice())
+    .bind(i64::try_from(b_src.bytes).expect("bytes"))
+    .bind(b_src.rel_path())
+    .bind(b_src.hex())
+    .execute(&pool)
+    .await
+    .expect("verified artifact");
+
+    for (ns, key) in [
+        (Ns::Raw, b_pdf.key.as_str()),
+        (Ns::Text, b_txt.key.as_str()),
+        (Ns::Raw, b_src.key.as_str()),
+    ] {
+        let p = store.local_path(ns, key).expect("path");
+        std::fs::File::options()
+            .write(true)
+            .open(&p)
+            .expect("open")
+            .set_modified(SystemTime::now() - 5 * day)
+            .expect("set_modified");
+    }
+
+    // 1. Missing store root: flag repair must do nothing and keep all local flags true.
+    let missing_store = FsStore::new(root.join("does-not-exist"));
+    let rep_missing = prune::sweep(
+        &pool,
+        &missing_store,
+        &SweepOptions {
+            dry_run: false,
+            older_than: Some(2 * day),
+            keep_bytes: None,
+        },
+    )
+    .await
+    .expect("missing root sweep");
+    assert_eq!(rep_missing.already_absent, 0, "{rep_missing:?}");
+    assert_eq!(rep_missing.pruned, 0, "{rep_missing:?}");
+
+    // 2. Empty store root directory: flag repair must still do nothing.
+    let empty_root = root.join("empty-mount");
+    std::fs::create_dir_all(&empty_root).expect("mkdir empty");
+    let empty_store = FsStore::new(&empty_root);
+    let rep_empty = prune::sweep(
+        &pool,
+        &empty_store,
+        &SweepOptions {
+            dry_run: false,
+            older_than: Some(2 * day),
+            keep_bytes: None,
+        },
+    )
+    .await
+    .expect("empty root sweep");
+    assert_eq!(rep_empty.already_absent, 0, "{rep_empty:?}");
+    assert_eq!(rep_empty.pruned, 0, "{rep_empty:?}");
+
+    let (pdf_local, txt_local): (bool, bool) =
+        sqlx::query_as("SELECT local, text_local FROM docs.files WHERE doc_id = 'gze-8201-01'")
+            .fetch_one(&pool)
+            .await
+            .expect("flags");
+    let src_local: bool =
+        sqlx::query_scalar("SELECT local FROM ops.artifacts WHERE source_id = 'guard-src'")
+            .fetch_one(&pool)
+            .await
+            .expect("src flag");
+    assert!(
+        pdf_local && txt_local && src_local,
+        "missing or empty store root must never clear local flags"
+    );
+
+    // 3. Re-check guard before delete: concurrent ingest adds unverified references after
+    //    candidate load -> sweep must refuse to delete any of the three blobs.
+    let race_store = RaceStore {
+        inner: store.clone(),
+        pool: pool.clone(),
+        pdf_sha: b_pdf.hex(),
+        txt_sha: b_txt.hex(),
+        src_sha: b_src.hex(),
+        fired: std::sync::atomic::AtomicBool::new(false),
+    };
+    let rep_race = prune::sweep(
+        &pool,
+        &race_store,
+        &SweepOptions {
+            dry_run: false,
+            older_than: Some(2 * day),
+            keep_bytes: None,
+        },
+    )
+    .await
+    .expect("race sweep");
+    assert_eq!(rep_race.pruned, 0, "all 3 must be skipped: {rep_race:?}");
+    assert!(store.exists(Ns::Raw, &b_pdf.key).await.expect("pdf kept"));
+    assert!(store.exists(Ns::Text, &b_txt.key).await.expect("txt kept"));
+    assert!(store.exists(Ns::Raw, &b_src.key).await.expect("src kept"));
+
+    let (pdf_local2, txt_local2): (bool, bool) =
+        sqlx::query_as("SELECT local, text_local FROM docs.files WHERE doc_id = 'gze-8201-01'")
+            .fetch_one(&pool)
+            .await
+            .expect("flags after race");
+    let src_local2: bool =
+        sqlx::query_scalar("SELECT local FROM ops.artifacts WHERE source_id = 'guard-src'")
+            .fetch_one(&pool)
+            .await
+            .expect("src flag after race");
+    assert!(pdf_local2 && txt_local2 && src_local2);
 
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -45,6 +45,8 @@ x-serve: &serve
     DATABASE_URL: postgres://lanka_api:${LANKA_API_PASSWORD:?set LANKA_API_PASSWORD}@db:5432/${POSTGRES_DB:-lanka}
     LANKA_STORE_DIR: /store
     LANKA_GIT_REV: ${LANKA_GIT_REV:-unknown}
+    LANKA_ARCHIVE_COLLECTION: ${LANKA_ARCHIVE_COLLECTION:-lk-gazette-extraordinary}
+    LANKA_ARCHIVE_EXTRA: ${LANKA_ARCHIVE_EXTRA:-}
   volumes:
     - ${LANKA_STORE_HOST:-/srv/lanka/store}:/store:ro
   depends_on:
