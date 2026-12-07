@@ -1013,3 +1013,357 @@ async fn run_clone_hardening(url: String) {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+// ── database outage retry and recovery ──────────────────────────────────────
+
+fn closed_port_pool() -> PgPool {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
+    let port = listener.local_addr().expect("local addr").port();
+    drop(listener);
+    sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(std::time::Duration::from_millis(20))
+        .connect_lazy(&format!(
+            "postgres://lanka:unused@127.0.0.1:{port}/postgres"
+        ))
+        .expect("lazy closed-port pool")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn record_outage_stops_run_after_retries_and_recovery_adopts() {
+    with_database("db_outage", run_record_outage).await;
+}
+
+async fn run_record_outage(url: String) {
+    let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+    db::migrate(&pool).await.expect("migrate");
+    let root: PathBuf =
+        std::env::temp_dir().join(format!("lanka-outage-it-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("work")).expect("work");
+    let store = FsStore::new(root.join("store"));
+
+    archive_doc(
+        &pool,
+        &store,
+        "gze-7001-01",
+        "en",
+        b"%PDF-1.4 outage one",
+        "2026-09-01",
+    )
+    .await;
+    archive_doc(
+        &pool,
+        &store,
+        "gze-7002-01",
+        "en",
+        b"%PDF-1.4 outage two",
+        "2026-09-02",
+    )
+    .await;
+
+    let (bare, work) = make_repo(&root);
+    let mut opts = options(&work, &root);
+    opts.concurrency = 1;
+    opts.db_retry_waits = vec![std::time::Duration::from_millis(5); 5];
+    let gh = FakeGh::default();
+    let dead_pool = closed_port_pool();
+
+    let started = std::time::Instant::now();
+    let err = mirror::run_with_record_pool(&pool, &dead_pool, &store, COLLECTION, &opts, &gh)
+        .await
+        .expect_err("closed-port record pool must stop the run");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(1),
+        "injected waits must finish under a second, took {:?}",
+        started.elapsed()
+    );
+    let msg = format!("{err:#}");
+    assert!(
+        msg.contains("database unavailable for 8 minutes:"),
+        "missing unavailable prefix: {msg}"
+    );
+    assert!(
+        msg.contains("1 files uploaded but not recorded will be adopted on the next run"),
+        "missing unrecorded count: {msg}"
+    );
+    assert_eq!(
+        gh.state().uploads.len(),
+        1,
+        "run must stop after the first file rather than uploading the rest"
+    );
+    assert_eq!(git(&bare, &["rev-list", "--count", "main"]).trim(), "1");
+    let verified: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM docs.files WHERE mirror_verified_at IS NOT NULL")
+            .fetch_one(&pool)
+            .await
+            .expect("count");
+    assert_eq!(verified, 0);
+
+    // recovery run with the real pool adopts the first file without re-uploading
+    let rep = mirror::run_with(&pool, &store, COLLECTION, &opts, &gh)
+        .await
+        .expect("recovery run");
+    assert_eq!(
+        (rep.uploaded, rep.adopted, rep.failed),
+        (1, 1, 0),
+        "{rep:?}"
+    );
+    assert!(
+        rep.message.contains("1 adopted"),
+        "final message should include adopted count: {}",
+        rep.message
+    );
+    let pdf_uploads: Vec<_> = gh
+        .state()
+        .uploads
+        .iter()
+        .filter(|(_, n)| n.ends_with(".pdf"))
+        .cloned()
+        .collect();
+    assert_eq!(
+        pdf_uploads.len(),
+        2,
+        "first file must be adopted, not uploaded again: {pdf_uploads:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn transient_record_failures_retry_without_reuploading() {
+    with_database("db_retry", run_transient_record_failures).await;
+}
+
+async fn run_transient_record_failures(url: String) {
+    let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+    db::migrate(&pool).await.expect("migrate");
+    let root: PathBuf =
+        std::env::temp_dir().join(format!("lanka-dbretry-it-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("work")).expect("work");
+    let store = FsStore::new(root.join("store"));
+
+    archive_doc(
+        &pool,
+        &store,
+        "gze-7101-01",
+        "en",
+        b"%PDF-1.4 transient retry",
+        "2026-09-05",
+    )
+    .await;
+
+    sqlx::query("CREATE SEQUENCE test_transient_attempts")
+        .execute(&pool)
+        .await
+        .expect("seq");
+    sqlx::query(
+        "CREATE FUNCTION test_fail_twice() RETURNS trigger AS $$
+         DECLARE
+             n bigint := nextval('test_transient_attempts');
+         BEGIN
+             IF n = 1 THEN
+                 RAISE EXCEPTION 'sorry, too many clients already' USING ERRCODE = '53300';
+             ELSIF n = 2 THEN
+                 RAISE EXCEPTION 'the database system is starting up' USING ERRCODE = '57P03';
+             END IF;
+             RETURN NEW;
+         END;
+         $$ LANGUAGE plpgsql",
+    )
+    .execute(&pool)
+    .await
+    .expect("fn");
+    sqlx::query(
+        "CREATE TRIGGER trg_test_fail_twice
+         BEFORE UPDATE ON docs.files
+         FOR EACH ROW EXECUTE FUNCTION test_fail_twice()",
+    )
+    .execute(&pool)
+    .await
+    .expect("trigger");
+
+    let (_bare, work) = make_repo(&root);
+    let mut opts = options(&work, &root);
+    opts.concurrency = 1;
+    opts.db_retry_waits = vec![std::time::Duration::from_millis(5); 5];
+    let gh = FakeGh::default();
+
+    let rep = mirror::run_with(&pool, &store, COLLECTION, &opts, &gh)
+        .await
+        .expect("third record attempt should succeed");
+    assert_eq!(
+        (rep.uploaded, rep.adopted, rep.failed),
+        (1, 0, 0),
+        "{rep:?}"
+    );
+    let pdf_uploads: Vec<_> = gh
+        .state()
+        .uploads
+        .iter()
+        .filter(|(_, n)| n.ends_with(".pdf"))
+        .cloned()
+        .collect();
+    assert_eq!(
+        pdf_uploads.len(),
+        1,
+        "file must not be uploaded more than once: {pdf_uploads:?}"
+    );
+    let attempts: i64 = sqlx::query_scalar("SELECT last_value FROM test_transient_attempts")
+        .fetch_one(&pool)
+        .await
+        .expect("attempts");
+    assert_eq!(attempts, 3, "expected 2 failed attempts + 1 success");
+    let verified: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM docs.files WHERE doc_id = 'gze-7101-01' AND mirror_verified_at IS NOT NULL",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("verified count");
+    assert_eq!(verified, 1);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unique_violation_on_record_is_not_retried_and_fails_only_that_file() {
+    with_database("db_unique", run_unique_violation).await;
+}
+
+async fn run_unique_violation(url: String) {
+    let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+    db::migrate(&pool).await.expect("migrate");
+    let root: PathBuf =
+        std::env::temp_dir().join(format!("lanka-unique-it-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("work")).expect("work");
+    let store = FsStore::new(root.join("store"));
+
+    archive_doc(
+        &pool,
+        &store,
+        "gze-7201-01",
+        "en",
+        b"%PDF-1.4 unique fail",
+        "2026-09-06",
+    )
+    .await;
+    archive_doc(
+        &pool,
+        &store,
+        "gze-7202-01",
+        "en",
+        b"%PDF-1.4 unique ok",
+        "2026-09-07",
+    )
+    .await;
+
+    sqlx::query("CREATE SEQUENCE test_unique_attempts")
+        .execute(&pool)
+        .await
+        .expect("seq");
+    sqlx::query(
+        "CREATE FUNCTION test_fail_unique() RETURNS trigger AS $$
+         BEGIN
+             IF NEW.doc_id = 'gze-7201-01' THEN
+                 PERFORM nextval('test_unique_attempts');
+                 RAISE EXCEPTION 'duplicate key value violates unique constraint'
+                     USING ERRCODE = '23505';
+             END IF;
+             RETURN NEW;
+         END;
+         $$ LANGUAGE plpgsql",
+    )
+    .execute(&pool)
+    .await
+    .expect("fn");
+    sqlx::query(
+        "CREATE TRIGGER trg_test_fail_unique
+         BEFORE UPDATE ON docs.files
+         FOR EACH ROW EXECUTE FUNCTION test_fail_unique()",
+    )
+    .execute(&pool)
+    .await
+    .expect("trigger");
+
+    let (_bare, work) = make_repo(&root);
+    let mut opts = options(&work, &root);
+    opts.concurrency = 1;
+    // long waits guarantee the test would time out if 23505 were retried
+    opts.db_retry_waits = vec![std::time::Duration::from_secs(60); 5];
+    let gh = FakeGh::default();
+
+    let started = std::time::Instant::now();
+    let rep = mirror::run_with(&pool, &store, COLLECTION, &opts, &gh)
+        .await
+        .expect("unique violation must keep per-file failure behaviour");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "unique violation must not sleep/retry"
+    );
+    assert_eq!((rep.uploaded, rep.failed), (1, 1), "{rep:?}");
+    assert!(
+        rep.errors[0].contains("gze-7201-01"),
+        "expected per-file error: {:?}",
+        rep.errors
+    );
+    let attempts: i64 = sqlx::query_scalar("SELECT last_value FROM test_unique_attempts")
+        .fetch_one(&pool)
+        .await
+        .expect("attempts");
+    assert_eq!(attempts, 1, "unique violation must not be retried");
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn checkpoint_db_outage_retries_and_stops_run() {
+    with_database("cp_outage", run_checkpoint_outage).await;
+}
+
+async fn run_checkpoint_outage(url: String) {
+    let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+    db::migrate(&pool).await.expect("migrate");
+    let root: PathBuf =
+        std::env::temp_dir().join(format!("lanka-cpoutage-it-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("work")).expect("work");
+    let store = FsStore::new(root.join("store"));
+
+    archive_doc(
+        &pool,
+        &store,
+        "gze-7301-01",
+        "en",
+        b"%PDF-1.4 checkpoint outage",
+        "2026-09-08",
+    )
+    .await;
+
+    let (_bare, work) = make_repo(&root);
+    let mut opts = options(&work, &root);
+    opts.db_retry_waits = vec![std::time::Duration::from_millis(5); 5];
+    let gh = FakeGh::default();
+
+    // first run verifies the file and commits months/2026-09.json
+    let rep = mirror::run_with(&pool, &store, COLLECTION, &opts, &gh)
+        .await
+        .expect("initial run");
+    assert_eq!((rep.uploaded, rep.failed), (1, 0), "{rep:?}");
+
+    // dirty months/2026-09.json so the next run selects 0 files and goes straight to checkpoint
+    std::fs::write(work.join("months/2026-09.json"), "{\"dirty\": true}\n").expect("dirty");
+    let dead_pool = closed_port_pool();
+    let err = mirror::run_with_record_pool(&pool, &dead_pool, &store, COLLECTION, &opts, &gh)
+        .await
+        .expect_err("checkpoint DB outage must stop the run");
+    let msg = format!("{err:#}");
+    assert!(msg.contains("database unavailable for 8 minutes:"), "{msg}");
+    assert!(
+        msg.contains("0 files uploaded but not recorded will be adopted on the next run"),
+        "{msg}"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}

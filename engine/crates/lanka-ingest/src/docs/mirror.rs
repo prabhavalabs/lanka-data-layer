@@ -58,6 +58,15 @@ use super::percent_encode;
 /// The public repository the archive is mirrored to.
 pub const DEFAULT_REPO: &str = "lanka-data-layer/archive-gazettes";
 
+/// Default waits between database retries on connection-class errors (total ~8 minutes).
+pub const DEFAULT_DB_RETRY_WAITS: &[Duration] = &[
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+    Duration::from_secs(60),
+    Duration::from_secs(120),
+    Duration::from_secs(300),
+];
+
 /// GitHub allows under 2 GiB per asset.
 const ASSET_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
 
@@ -98,6 +107,8 @@ pub struct MirrorOptions {
     pub max_assets: usize,
     /// Where the temporary text and manifest files are built.
     pub work_dir: Option<PathBuf>,
+    /// Waits between database retries when the database is unavailable.
+    pub db_retry_waits: Vec<Duration>,
 }
 
 impl MirrorOptions {
@@ -118,6 +129,7 @@ impl MirrorOptions {
             retire_legacy: true,
             max_assets: MAX_ASSETS_PER_RELEASE,
             work_dir: None,
+            db_retry_waits: DEFAULT_DB_RETRY_WAITS.to_vec(),
         }
     }
 }
@@ -596,6 +608,15 @@ pub async fn load_docs(
     from: NaiveDate,
     to: NaiveDate,
 ) -> Result<Vec<DocRec>> {
+    Ok(load_docs_sqlx(pool, col, from, to).await?)
+}
+
+async fn load_docs_sqlx(
+    pool: &PgPool,
+    col: &Collection,
+    from: NaiveDate,
+    to: NaiveDate,
+) -> std::result::Result<Vec<DocRec>, sqlx::Error> {
     let docs: Vec<DocRow> = sqlx::query_as(
         "SELECT doc_id, number, sub_number, issued_on, title, keywords, upstream_id,
                 upstream_updated_at, first_seen_at, last_seen_at, withdrawn_at
@@ -1080,6 +1101,8 @@ pub(crate) struct Ctx<'a> {
     pub(crate) gh: &'a dyn Gh,
     pub(crate) repo: &'a str,
     pub(crate) dry_run: bool,
+    pub(crate) db_retry_waits: &'a [Duration],
+    unrecorded: AtomicUsize,
     releases: Mutex<HashMap<String, Arc<Mutex<RelState>>>>,
     /// Dry run: tags known not to exist yet.
     absent: Mutex<std::collections::HashSet<String>>,
@@ -1099,9 +1122,28 @@ impl<'a> Ctx<'a> {
             gh,
             repo,
             dry_run,
+            db_retry_waits: DEFAULT_DB_RETRY_WAITS,
+            unrecorded: AtomicUsize::new(0),
             releases: Mutex::new(HashMap::new()),
             absent: Mutex::new(std::collections::HashSet::new()),
         }
+    }
+
+    pub(crate) fn with_db_retry_waits(mut self, waits: &'a [Duration]) -> Self {
+        self.db_retry_waits = waits;
+        self
+    }
+
+    pub(crate) fn note_uploaded(&self) {
+        self.unrecorded.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn note_recorded(&self) {
+        self.unrecorded.fetch_sub(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn unrecorded(&self) -> usize {
+        self.unrecorded.load(Ordering::Relaxed)
     }
 }
 
@@ -1186,6 +1228,71 @@ fn refused_err(repo: &str, e: &anyhow::Error) -> anyhow::Error {
     anyhow!(
         "GitHub refused the archive token for {repo} ({e:#}): LANKA_ARCHIVE_GITHUB_TOKEN needs Contents read and write on this repository"
     )
+}
+
+/// Returned when a connection-class database error persists past the retry schedule.
+#[derive(Debug, thiserror::Error)]
+#[error("database unavailable: {source}")]
+pub(crate) struct DbUnavailable {
+    #[source]
+    pub(crate) source: sqlx::Error,
+}
+
+/// Connection-class errors that warrant waiting for the database to recover.
+pub(crate) fn is_db_connection_error(err: &sqlx::Error) -> bool {
+    match err {
+        sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed | sqlx::Error::Io(_) => true,
+        sqlx::Error::Database(db) => matches!(db.code().as_deref(), Some("53300" | "57P03")),
+        _ => false,
+    }
+}
+
+pub(crate) fn db_unavailable(e: &anyhow::Error) -> Option<&DbUnavailable> {
+    e.chain()
+        .find_map(|cause| cause.downcast_ref::<DbUnavailable>())
+}
+
+pub(crate) fn db_unavailable_err(e: &sqlx::Error, unrecorded: usize) -> anyhow::Error {
+    anyhow!(
+        "database unavailable for 8 minutes: {e}; {unrecorded} files uploaded but not recorded will be adopted on the next run"
+    )
+}
+
+/// Retries a database operation on connection-class errors according to `waits`.
+/// Non-connection errors return immediately without retrying.
+pub(crate) async fn retry_db<T, F, Fut>(waits: &[Duration], op_name: &str, mut op: F) -> Result<T>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = std::result::Result<T, sqlx::Error>>,
+{
+    let mut attempt = 0usize;
+    loop {
+        match op().await {
+            Ok(v) => return Ok(v),
+            Err(e) if is_db_connection_error(&e) => {
+                if let Some(&wait) = waits.get(attempt) {
+                    attempt += 1;
+                    tracing::warn!(
+                        op = op_name,
+                        attempt,
+                        total = waits.len(),
+                        wait_secs = wait.as_secs(),
+                        error = %e,
+                        "database connection error; waiting before retry"
+                    );
+                    eprintln!(
+                        "mirror: database error during {op_name} ({e}); retrying in {}s ({attempt}/{})",
+                        wait.as_secs(),
+                        waits.len()
+                    );
+                    tokio::time::sleep(wait).await;
+                } else {
+                    return Err(anyhow::Error::new(DbUnavailable { source: e }));
+                }
+            }
+            Err(e) => return Err(anyhow::Error::new(e)),
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1320,25 +1427,31 @@ async fn mirror_one(ctx: &Ctx<'_>, t: &Todo, tag: &str) -> Result<Outcome> {
         path
     };
     let (asset, existed) = put_verified(ctx.gh, &rel, &name, &path, &t.sha256, bytes).await?;
+    ctx.note_uploaded();
 
     let url = asset_url(ctx.repo, tag, &name);
-    let n = sqlx::query(
-        "UPDATE docs.files SET mirror_repo = $3, mirror_tag = $4, mirror_asset = $5,
-                mirror_asset_id = $6, mirror_url = $7, mirror_sha256 = $8,
-                mirror_verified_at = now()
-          WHERE doc_id = $1 AND lang = $2 AND sha256 = $8",
-    )
-    .bind(&t.doc_id)
-    .bind(&t.lang)
-    .bind(ctx.repo)
-    .bind(tag)
-    .bind(&name)
-    .bind(i64::try_from(asset.id).unwrap_or(i64::MAX))
-    .bind(&url)
-    .bind(&t.sha256)
-    .execute(ctx.pool)
+    let asset_id = i64::try_from(asset.id).unwrap_or(i64::MAX);
+    let n = retry_db(ctx.db_retry_waits, "record mirrored file", || async {
+        sqlx::query(
+            "UPDATE docs.files SET mirror_repo = $3, mirror_tag = $4, mirror_asset = $5,
+                    mirror_asset_id = $6, mirror_url = $7, mirror_sha256 = $8,
+                    mirror_verified_at = now()
+              WHERE doc_id = $1 AND lang = $2 AND sha256 = $8",
+        )
+        .bind(&t.doc_id)
+        .bind(&t.lang)
+        .bind(ctx.repo)
+        .bind(tag)
+        .bind(&name)
+        .bind(asset_id)
+        .bind(&url)
+        .bind(&t.sha256)
+        .execute(ctx.pool)
+        .await
+    })
     .await?
     .rows_affected();
+    ctx.note_recorded();
     if n == 0 {
         tracing::warn!(doc = %t.doc_id, lang = %t.lang, "the file changed while it was uploaded; not recorded");
     }
@@ -1378,9 +1491,22 @@ pub async fn run(
 }
 
 /// [`run`] with the GitHub side supplied (tests use an in-memory one).
-#[allow(clippy::too_many_lines)]
 pub async fn run_with(
     pool: &PgPool,
+    store: &dyn BlobStore,
+    collection: &str,
+    opts: &MirrorOptions,
+    gh: &dyn Gh,
+) -> Result<MirrorReport> {
+    run_with_record_pool(pool, pool, store, collection, opts, gh).await
+}
+
+/// Like [`run_with`], using `record_pool` for recording verified files and checkpointing.
+#[doc(hidden)]
+#[allow(clippy::too_many_lines)]
+pub async fn run_with_record_pool(
+    pool: &PgPool,
+    record_pool: &PgPool,
     store: &dyn BlobStore,
     collection: &str,
     opts: &MirrorOptions,
@@ -1450,7 +1576,8 @@ pub async fn run_with(
         if opts.dry_run { " (dry run)" } else { "" }
     );
 
-    let ctx = Ctx::new(pool, store, gh, &opts.github_repo, opts.dry_run);
+    let ctx = Ctx::new(record_pool, store, gh, &opts.github_repo, opts.dry_run)
+        .with_db_retry_waits(&opts.db_retry_waits);
     let progress = Progress::new(todo.len(), total_bytes);
     let work = opts
         .work_dir
@@ -1503,6 +1630,13 @@ pub async fn run_with(
                         }
                         return Err(refused_err(&opts.github_repo, &e));
                     }
+                    if let Some(u) = db_unavailable(&e) {
+                        drop(inflight);
+                        if !opts.dry_run {
+                            let _ = std::fs::remove_dir_all(&work);
+                        }
+                        return Err(db_unavailable_err(&u.source, ctx.unrecorded()));
+                    }
                     mr.failed += 1;
                     let msg = format!("{} {}: {e:#}", t.doc_id, t.lang);
                     eprintln!("mirror: FAILED {msg}");
@@ -1521,7 +1655,7 @@ pub async fn run_with(
 
         if !opts.dry_run {
             std::fs::create_dir_all(&work)?;
-            match checkpoint(pool, &col, &ctx, opts, month, &work, mr.failed == 0).await {
+            match checkpoint(record_pool, &col, &ctx, opts, month, &work, mr.failed == 0).await {
                 Ok(cp) => {
                     mr.text_published = cp.text_published;
                     mr.committed = cp.committed;
@@ -1531,6 +1665,10 @@ pub async fn run_with(
                     if refused(&e) {
                         let _ = std::fs::remove_dir_all(&work);
                         return Err(refused_err(&opts.github_repo, &e));
+                    }
+                    if let Some(u) = db_unavailable(&e) {
+                        let _ = std::fs::remove_dir_all(&work);
+                        return Err(db_unavailable_err(&u.source, ctx.unrecorded()));
                     }
                     let msg = format!("{month}: checkpoint failed: {e:#}");
                     eprintln!("mirror: {msg}");
@@ -1691,7 +1829,10 @@ async fn checkpoint(
     let repo = &opts.repo_dir;
     let token = opts.token.as_deref();
     let (from, to) = month_range(month)?;
-    let docs = load_docs(pool, col, from, to).await?;
+    let docs = retry_db(ctx.db_retry_waits, "checkpoint load docs", || {
+        load_docs_sqlx(pool, col, from, to)
+    })
+    .await?;
     let stats = month_stats(&docs);
     let mut cp = Checkpoint {
         text_published: false,
@@ -2321,5 +2462,133 @@ mod tests {
             origin_head
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[derive(Debug)]
+    struct FakeDbError {
+        code: &'static str,
+        msg: &'static str,
+    }
+
+    impl std::fmt::Display for FakeDbError {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(self.msg)
+        }
+    }
+
+    impl std::error::Error for FakeDbError {}
+
+    impl sqlx::error::DatabaseError for FakeDbError {
+        fn message(&self) -> &str {
+            self.msg
+        }
+
+        fn code(&self) -> Option<std::borrow::Cow<'_, str>> {
+            Some(std::borrow::Cow::Borrowed(self.code))
+        }
+
+        fn as_error(&self) -> &(dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn as_error_mut(&mut self) -> &mut (dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn into_error(self: Box<Self>) -> Box<dyn std::error::Error + Send + Sync + 'static> {
+            self
+        }
+
+        fn kind(&self) -> sqlx::error::ErrorKind {
+            if self.code == "23505" {
+                sqlx::error::ErrorKind::UniqueViolation
+            } else {
+                sqlx::error::ErrorKind::Other
+            }
+        }
+    }
+
+    fn db_code_err(code: &'static str, msg: &'static str) -> sqlx::Error {
+        sqlx::Error::Database(Box::new(FakeDbError { code, msg }))
+    }
+
+    #[test]
+    fn db_connection_error_classifies_only_connection_errors() {
+        assert_eq!(
+            DEFAULT_DB_RETRY_WAITS,
+            &[
+                Duration::from_secs(5),
+                Duration::from_secs(15),
+                Duration::from_secs(60),
+                Duration::from_secs(120),
+                Duration::from_secs(300),
+            ]
+        );
+        assert!(is_db_connection_error(&sqlx::Error::PoolTimedOut));
+        assert!(is_db_connection_error(&sqlx::Error::PoolClosed));
+        assert!(is_db_connection_error(&sqlx::Error::Io(
+            std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "refused")
+        )));
+        assert!(is_db_connection_error(&db_code_err(
+            "53300",
+            "too many clients already"
+        )));
+        assert!(is_db_connection_error(&db_code_err(
+            "57P03",
+            "the database system is starting up"
+        )));
+
+        assert!(!is_db_connection_error(&db_code_err(
+            "23505",
+            "duplicate key value violates unique constraint"
+        )));
+        assert!(!is_db_connection_error(&sqlx::Error::RowNotFound));
+        assert!(!is_db_connection_error(&sqlx::Error::Protocol(
+            "unexpected".into()
+        )));
+    }
+
+    #[tokio::test]
+    async fn retry_db_retries_connection_errors_and_skips_unique_violations() {
+        let fast = [Duration::from_millis(1); 3];
+
+        // fails twice with connection-class errors, succeeds on third try
+        let attempts = AtomicUsize::new(0);
+        let ok = retry_db(&fast, "test-recover", || {
+            let n = attempts.fetch_add(1, Ordering::Relaxed);
+            async move {
+                match n {
+                    0 => Err(sqlx::Error::PoolTimedOut),
+                    1 => Err(db_code_err("53300", "too many clients")),
+                    _ => Ok(42),
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(ok, 42);
+        assert_eq!(attempts.load(Ordering::Relaxed), 3);
+
+        // exhausts all waits and returns DbUnavailable
+        let attempts = AtomicUsize::new(0);
+        let err = retry_db(&fast, "test-exhaust", || {
+            attempts.fetch_add(1, Ordering::Relaxed);
+            async { Err::<(), _>(db_code_err("57P03", "shutting down")) }
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(attempts.load(Ordering::Relaxed), 4);
+        assert!(db_unavailable(&err).is_some(), "{err:#}");
+
+        // unique violation is not retried
+        let attempts = AtomicUsize::new(0);
+        let err = retry_db(&fast, "test-unique", || {
+            attempts.fetch_add(1, Ordering::Relaxed);
+            async { Err::<(), _>(db_code_err("23505", "duplicate key")) }
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(attempts.load(Ordering::Relaxed), 1);
+        assert!(db_unavailable(&err).is_none(), "{err:#}");
     }
 }

@@ -1036,6 +1036,86 @@ async fn run_source_chunks(url: String) {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn source_mirror_waits_for_database_then_stops_and_recovery_adopts() {
+    with_database("src_outage", run_source_outage).await;
+}
+
+async fn run_source_outage(url: String) {
+    let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+    db::migrate(&pool).await.expect("migrate");
+    let root = scratch("srcoutage");
+    let store = FsStore::new(root.join("store"));
+    seed_source(
+        &pool,
+        "open-data",
+        "cc-by-4.0",
+        "attribution",
+        "bulk",
+        false,
+    )
+    .await;
+    seed_artifact(
+        &pool,
+        &store,
+        "open-data",
+        "https://example.org/a.csv",
+        b"col\n1\n",
+    )
+    .await;
+    seed_artifact(
+        &pool,
+        &store,
+        "open-data",
+        "https://example.org/b.csv",
+        b"col\n2\n",
+    )
+    .await;
+
+    let (_bare, work) = make_repo(&root);
+    let mut opts = SourcesOptions::new(&work);
+    opts.github_repo = SRC_REPO.to_owned();
+    opts.concurrency = 1;
+    opts.db_retry_waits = vec![std::time::Duration::from_millis(5); 5];
+    let gh = FakeGh::default();
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    drop(listener);
+    let dead_pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(std::time::Duration::from_millis(20))
+        .connect_lazy(&format!(
+            "postgres://lanka:unused@127.0.0.1:{port}/postgres"
+        ))
+        .expect("lazy pool");
+
+    let err = srcmirror::run_with_record_pool(&pool, &dead_pool, &store, &opts, &gh)
+        .await
+        .expect_err("closed-port record pool must stop source mirror");
+    let msg = format!("{err:#}");
+    assert!(msg.contains("database unavailable for 8 minutes:"), "{msg}");
+    assert!(
+        msg.contains("1 files uploaded but not recorded will be adopted on the next run"),
+        "{msg}"
+    );
+    assert_eq!(gh.state().uploads.len(), 1);
+
+    // recovery run adopts the uploaded artifact without re-uploading
+    let rep = srcmirror::run_with(&pool, &store, &opts, &gh)
+        .await
+        .expect("recovery run");
+    assert_eq!(
+        (rep.uploaded, rep.adopted, rep.failed),
+        (1, 1, 0),
+        "{rep:?}"
+    );
+    assert!(rep.message.contains("1 adopted"), "{}", rep.message);
+    assert_eq!(gh.state().uploads.len(), 2);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 // ── extracts rebuilt on demand ─────────────────────────────────────────────
 
 mod extract_support {
