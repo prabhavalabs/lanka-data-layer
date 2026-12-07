@@ -9,8 +9,11 @@
 # Files: docker-compose.yml, plus docker-compose.prod.yml when LANKA_PROD=1
 # (in the env file or the environment: the production host sets it).
 # Environment: ENV_FILE (default /etc/lanka/v2.env, else infra/v2/.env).
-# deploy.sh and bootstrap.sh source this file for `compose` and `registry_auth`; they do not
-# run it as a command.
+# deploy.sh, bootstrap.sh and set-archive-token.sh source this file for
+# `compose`, `registry_auth` and `deployed_images`; they do not run it as a
+# command. Sourcing does NOT call `deployed_images` automatically: callers must
+# either export LANKA_*_IMAGE themselves or call `deployed_images` before
+# `compose up` / `compose run` (and pass `--no-build` to `compose up`).
 set -euo pipefail
 
 LANKA_V2_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -49,11 +52,13 @@ compose() {
   docker compose "${files[@]}" --env-file "$ENV_FILE" --profile green "$@"
 }
 
-# deployed_images: when the operator runs this script by hand (`compose.sh run
-# --rm worker ...`) and the image variables are unset, use the images the running
-# containers were deployed with. Without this, compose falls back to the
-# `lanka*:dev` defaults and, finding no such image, BUILDS the engine on this
-# shared host. deploy.sh sets the variables itself, so this only fills gaps.
+# deployed_images: when this script is run directly (`compose.sh run --rm
+# worker ...`) or a sourcing script calls it explicitly while the image
+# variables are unset, use the images the running containers were deployed
+# with. Without this, compose falls back to the `lanka*:dev` defaults and,
+# finding no such image, BUILDS the engine on this shared host. deploy.sh and
+# bootstrap.sh set the variables themselves; sourcing callers that do not must
+# call `deployed_images` and verify the needed variable is non-empty.
 deployed_images() {
   local svc var img
   for pair in serve:LANKA_IMAGE worker:LANKA_WORKER_IMAGE tools:LANKA_TOOLS_IMAGE; do
