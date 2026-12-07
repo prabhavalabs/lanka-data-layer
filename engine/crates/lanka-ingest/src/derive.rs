@@ -495,58 +495,60 @@ async fn run_one(
         res.ms = t0.elapsed().as_millis();
         return Ok(res);
     };
-    let deriv_outcome = if result.outcome == "unchanged" {
-        "unchanged"
-    } else {
-        "new"
-    };
-    let report = json!({
-        "steps": steps, "qa": qa, "not_emitted": output.not_emitted,
-        "publish": { "outcome": result.outcome, "rows": result.rows, "rows_written": result.rows_written,
-                     "diff": result.diff, "note": result.note },
-        "gate": gate,
-    });
-    let methods_json: Vec<Value> = methods
-        .iter()
-        .map(|(s, id, v)| json!({ "step": s, "id": id, "version": v }))
-        .collect();
-    sqlx::query(
-        "INSERT INTO data.derivations (version_id, recipe_id, fingerprint, outcome, methods, params, inputs,
-            tools, git_rev, engine_version, report, job_id, train_id, started_at, finished_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, now())
-         ON CONFLICT (recipe_id, fingerprint) DO UPDATE SET version_id = EXCLUDED.version_id,
-            outcome = EXCLUDED.outcome, methods = EXCLUDED.methods, params = EXCLUDED.params,
-            inputs = EXCLUDED.inputs, tools = EXCLUDED.tools, git_rev = EXCLUDED.git_rev,
-            engine_version = EXCLUDED.engine_version, report = EXCLUDED.report, job_id = EXCLUDED.job_id,
-            train_id = EXCLUDED.train_id, started_at = EXCLUDED.started_at, finished_at = now()",
-    )
-    .bind(result.version_id)
-    .bind(&spec.id)
-    .bind(fp.as_slice())
-    .bind(deriv_outcome)
-    .bind(json!(methods_json))
-    .bind(spec.canonical_json())
-    .bind(serde_json::to_value(&pins)?)
-    .bind(json!(tools))
-    .bind(lanka_core::git_rev())
-    .bind(lanka_core::ENGINE_VERSION)
-    .bind(&report)
-    .bind(opts.job_id)
-    .bind(opts.train_id)
-    .bind(started)
-    .execute(env.pool)
-    .await?;
-    if deriv_outcome == "new" {
-        for p in &pins {
-            sqlx::query(
-                "INSERT INTO data.version_inputs (version_id, input_version_id, port) VALUES ($1, $2, $3)
-                 ON CONFLICT DO NOTHING",
-            )
-            .bind(result.version_id)
-            .bind(p.version_id)
-            .bind(&p.port)
-            .execute(env.pool)
-            .await?;
+    if result.outcome != "held" {
+        let deriv_outcome = if result.outcome == "unchanged" {
+            "unchanged"
+        } else {
+            "new"
+        };
+        let report = json!({
+            "steps": steps, "qa": qa, "not_emitted": output.not_emitted,
+            "publish": { "outcome": result.outcome, "rows": result.rows, "rows_written": result.rows_written,
+                         "diff": result.diff, "note": result.note },
+            "gate": gate,
+        });
+        let methods_json: Vec<Value> = methods
+            .iter()
+            .map(|(s, id, v)| json!({ "step": s, "id": id, "version": v }))
+            .collect();
+        sqlx::query(
+            "INSERT INTO data.derivations (version_id, recipe_id, fingerprint, outcome, methods, params, inputs,
+                tools, git_rev, engine_version, report, job_id, train_id, started_at, finished_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, now())
+             ON CONFLICT (recipe_id, fingerprint) DO UPDATE SET version_id = EXCLUDED.version_id,
+                outcome = EXCLUDED.outcome, methods = EXCLUDED.methods, params = EXCLUDED.params,
+                inputs = EXCLUDED.inputs, tools = EXCLUDED.tools, git_rev = EXCLUDED.git_rev,
+                engine_version = EXCLUDED.engine_version, report = EXCLUDED.report, job_id = EXCLUDED.job_id,
+                train_id = EXCLUDED.train_id, started_at = EXCLUDED.started_at, finished_at = now()",
+        )
+        .bind(result.version_id)
+        .bind(&spec.id)
+        .bind(fp.as_slice())
+        .bind(deriv_outcome)
+        .bind(json!(methods_json))
+        .bind(spec.canonical_json())
+        .bind(serde_json::to_value(&pins)?)
+        .bind(json!(tools))
+        .bind(lanka_core::git_rev())
+        .bind(lanka_core::ENGINE_VERSION)
+        .bind(&report)
+        .bind(opts.job_id)
+        .bind(opts.train_id)
+        .bind(started)
+        .execute(env.pool)
+        .await?;
+        if deriv_outcome == "new" {
+            for p in &pins {
+                sqlx::query(
+                    "INSERT INTO data.version_inputs (version_id, input_version_id, port) VALUES ($1, $2, $3)
+                     ON CONFLICT DO NOTHING",
+                )
+                .bind(result.version_id)
+                .bind(p.version_id)
+                .bind(&p.port)
+                .execute(env.pool)
+                .await?;
+            }
         }
     }
     sqlx::query(
@@ -558,11 +560,12 @@ async fn run_one(
     let final_outcome: &'static str =
         match (result.outcome, gate.get("review").and_then(Value::as_bool)) {
             ("unchanged", _) => "unchanged",
+            ("held", _) => "held",
             ("approved", Some(false)) => "approved",
             _ => "in_review",
         };
     let status = match final_outcome {
-        "unchanged" => RunStatus::NoChange,
+        "unchanged" | "held" => RunStatus::NoChange,
         "approved" => RunStatus::Succeeded,
         _ => RunStatus::NeedsReview,
     };
@@ -755,7 +758,7 @@ async fn execute_and_stage(
     if result.outcome == "in_review" {
         reasons.push(result.note.clone());
     }
-    let review = !reasons.is_empty() && result.outcome != "unchanged";
+    let review = !reasons.is_empty() && !matches!(result.outcome, "unchanged" | "held");
     if review && result.outcome == "approved" {
         let mut tx = env.pool.begin().await?;
         sqlx::query(
