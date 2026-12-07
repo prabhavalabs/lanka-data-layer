@@ -16,7 +16,7 @@ Design: [docs/architecture-v2/](../docs/architecture-v2/README.md) (the standard
 | `lanka-mcp` | the MCP server (WP-14/WP-34): read-only tools over the shared query core on the official Rust SDK (`rmcp` 3.4.0), Streamable HTTP at `/mcp` (mounted by `lanka-server`) and stdio (`lanka mcp`) |
 | `lanka-cli` | the `lanka` binary |
 
-Toolchain: Rust 1.94+ (edition 2024; sqlx 0.9 needs 1.94). Crate versions are pinned exactly in `Cargo.toml`.
+Toolchain: Rust 1.94 (pinned in `rust-toolchain.toml`; edition 2024; sqlx 0.9 needs 1.94). Building `lanka-stats-wasm` also requires the `wasm32-unknown-unknown` target (`rustup target add wasm32-unknown-unknown --toolchain 1.94`). Crate versions are pinned exactly in `Cargo.toml`.
 
 ## Run it locally
 

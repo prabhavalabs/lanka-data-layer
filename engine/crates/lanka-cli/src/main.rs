@@ -79,6 +79,7 @@ struct Global {
         long,
         env = "DATABASE_URL",
         hide_env_values = true,
+        hide_default_value = true,
         global = true,
         default_value = "postgres://lanka:lanka-local-dev@127.0.0.1:55432/lanka"
     )]
