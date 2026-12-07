@@ -87,7 +87,7 @@ struct AreaRow {
 pub struct AreaValue {
     pub obs_id: i64,
     /// Dimension codes, e.g. `{"sex": "female"}`; `{}` when the indicator has none.
-    #[schema(value_type = Object, example = json!({"sex": "total"}))]
+    #[schema(value_type = crate::Dims)]
     pub dims: BTreeMap<String, String>,
     pub value: Option<f64>,
     pub lo: Option<f64>,
@@ -464,7 +464,7 @@ pub struct SeriesLine {
     pub geo: String,
     pub name: Option<String>,
     /// Dimension codes, e.g. `{"sex": "female"}`; `{}` when the indicator has none.
-    #[schema(value_type = Object, example = json!({"sex": "total"}))]
+    #[schema(value_type = crate::Dims)]
     pub dims: BTreeMap<String, String>,
     pub points: Vec<SeriesPoint>,
 }
@@ -726,7 +726,7 @@ pub struct MapData {
     pub level: i16,
     pub period: String,
     /// Dimension codes, e.g. `{"sex": "female"}`; `{}` when the indicator has none.
-    #[schema(value_type = Object, example = json!({"sex": "total"}))]
+    #[schema(value_type = crate::Dims)]
     pub dims: BTreeMap<String, String>,
     pub pcodes: Vec<String>,
     pub values: Vec<Option<f64>>,
@@ -737,7 +737,7 @@ pub struct MapData {
     /// Quantile class breaks (≤ 5 classes) over non-null values.
     pub breaks: Vec<f64>,
     /// Dimension combinations available for this indicator/period/level.
-    #[schema(value_type = Vec<Object>, example = json!([{"sex": "total"}]))]
+    #[schema(value_type = Vec<crate::Dims>, example = json!([{"sex": "total"}]))]
     pub available_dims: Vec<BTreeMap<String, String>>,
 }
 
@@ -1099,7 +1099,7 @@ pub struct Provenance {
     pub geo_code: String,
     pub period: String,
     /// Dimension codes, e.g. `{"sex": "female"}`; `{}` when the indicator has none.
-    #[schema(value_type = Object, example = json!({"sex": "total"}))]
+    #[schema(value_type = crate::Dims)]
     pub dims: BTreeMap<String, String>,
     pub value: Option<f64>,
     pub lo: Option<f64>,

@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::Serialize;
+use utoipa::ToSchema;
 
 /// Surrogate key of the empty dimension combination.
 pub const EMPTY_KEY: i32 = 0;
@@ -26,8 +27,9 @@ pub enum DimsError {
     Duplicate(String),
 }
 
-/// A canonical set of dimension pairs.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+/// A canonical set of dimension pairs, e.g. `{"sex": "total"}`; `{}` when none.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, ToSchema)]
+#[schema(example = json!({"sex": "total"}))]
 pub struct Dims(BTreeMap<String, String>);
 
 fn valid_key(k: &str) -> bool {

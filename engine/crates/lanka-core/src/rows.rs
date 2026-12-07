@@ -91,7 +91,7 @@ pub struct DataRow {
     #[schema(example = "2024")]
     pub period: String,
     /// Dimension codes, e.g. `{"sex": "female"}`; `{}` when the indicator has none.
-    #[schema(value_type = Object, example = json!({"sex": "total"}))]
+    #[schema(value_type = crate::Dims)]
     pub dims: BTreeMap<String, String>,
     /// The value (rounded, no float noise); null when missing.
     #[schema(example = 2_374_461.0)]

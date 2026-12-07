@@ -104,6 +104,7 @@ problem_response!(
     ),
     components(
         schemas(
+            lanka_core::Dims,
             lanka_core::Problem,
             lanka_core::ProblemCode,
             lanka_core::ProblemItem,
