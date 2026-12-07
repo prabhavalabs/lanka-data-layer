@@ -1,0 +1,9 @@
+# Pinned at the repository root so every cargo invocation (from `engine/` and
+# from the repo root via `--manifest-path engine/Cargo.toml`) uses the same
+# Rust version as CI and the production Dockerfiles (`rust:1.94-slim-trixie`).
+# Staying outside `engine/` also keeps this file out of the Docker build
+# context, where `rust:1.94-slim-trixie` ships `1.94.1` without rustfmt/clippy.
+[toolchain]
+channel = "1.94"
+components = ["rustfmt", "clippy"]
+profile = "minimal"
