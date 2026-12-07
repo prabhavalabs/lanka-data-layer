@@ -40,6 +40,9 @@ pub struct TickConfig {
     /// `None` = off, i.e. `LANKA_ARCHIVE_ENABLED=0` (13 §1.4). The GitHub token
     /// only decides whether the job mirrors; the job runs without it.
     pub archive_at: Option<NaiveTime>,
+    /// Whether this deployment runs backups (`LANKA_BACKUPS_ENABLED`, default true).
+    /// When false, stale `ops.backups` rows do not open `backup_stale` incidents.
+    pub backups_enabled: bool,
 }
 
 impl Default for TickConfig {
@@ -50,6 +53,7 @@ impl Default for TickConfig {
             local_inputs: HashMap::new(),
             store_pct: None,
             archive_at: None,
+            backups_enabled: true,
         }
     }
 }
@@ -70,6 +74,7 @@ impl TickConfig {
         c.local_inputs =
             parse_local_inputs(&std::env::var("LANKA_LOCAL_INPUTS").unwrap_or_default());
         c.archive_at = crate::docs::archive::schedule_from_env();
+        c.backups_enabled = lanka_core::status::backups_enabled_from_env();
         c
     }
 }
@@ -237,16 +242,18 @@ pub async fn sync_incidents(pool: &PgPool, cfg: &TickConfig) -> Result<(usize, u
             json!({ "store_pct": p }),
         ));
     }
-    let stale: Vec<(String, Option<DateTime<Utc>>)> = sqlx::query_as(
-        "SELECT k, (SELECT max(at) FROM ops.backups b WHERE b.kind = k AND b.ok)
-         FROM unnest(ARRAY['pg', 'store']) AS k
-         WHERE EXISTS (SELECT 1 FROM ops.backups)",
-    )
-    .fetch_all(pool)
-    .await?;
-    for (kind, last) in stale {
-        if last.is_none_or(|t| Utc::now() - t > chrono::Duration::hours(36)) {
-            holding.push(("backup_stale".into(), kind, json!({ "last_ok_at": last })));
+    if cfg.backups_enabled {
+        let stale: Vec<(String, Option<DateTime<Utc>>)> = sqlx::query_as(
+            "SELECT k, (SELECT max(at) FROM ops.backups b WHERE b.kind = k AND b.ok)
+             FROM unnest(ARRAY['pg', 'store']) AS k
+             WHERE EXISTS (SELECT 1 FROM ops.backups)",
+        )
+        .fetch_all(pool)
+        .await?;
+        for (kind, last) in stale {
+            if last.is_none_or(|t| Utc::now() - t > chrono::Duration::hours(36)) {
+                holding.push(("backup_stale".into(), kind, json!({ "last_ok_at": last })));
+            }
         }
     }
 

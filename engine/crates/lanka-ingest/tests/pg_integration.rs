@@ -2303,3 +2303,113 @@ async fn run_frames(url: String) {
         .expect("finish");
     pool.close().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn backups_switch_controls_status_and_incidents() {
+    with_database("backups_off", run_backups_switch).await;
+}
+
+async fn run_backups_switch(url: String) {
+    use chrono::Utc;
+    use lanka_core::health::{self, Measurements, State};
+    use lanka_core::status;
+    use lanka_ingest::scheduler::{self, TickConfig};
+
+    let pool = lanka_core::db::connect(&url, lanka_core::db::PoolRole::Worker)
+        .await
+        .expect("pool");
+    lanka_core::db::migrate(&pool).await.expect("migrate");
+
+    // Seed a fresh worker heartbeat and stale backup rows (like copied Mac rows).
+    sqlx::query(
+        "INSERT INTO ops.workers (id, lane, role, engine_version, slots, last_tick_at)
+         VALUES ('test-worker:1:0', 'batch', 'leader', '0.1.0', 2, now())",
+    )
+    .execute(&pool)
+    .await
+    .expect("worker");
+    for kind in ["pg", "store", "drill"] {
+        sqlx::query(
+            "INSERT INTO ops.backups (kind, at, ok)
+             VALUES ($1, now() - interval '10 days', true)",
+        )
+        .bind(kind)
+        .execute(&pool)
+        .await
+        .expect("backup row");
+    }
+
+    let build_report = |s: &status::StatusSummary| {
+        let m = Measurements {
+            uptime_s: 60,
+            db_latency_ms: Some(1.0),
+            queries_ok: true,
+            store_configured: false,
+            worker_tick_age_s: Some(5.0),
+            sources: Some(s.sources.clone()),
+            backups: Some(s.backups.clone()),
+            ..Measurements::default()
+        };
+        health::evaluate(&m, Utc::now(), "test")
+    };
+
+    // Default behaviour (backups enabled): stale rows degrade status and open incidents.
+    let s_on = status::summary(&pool).await.expect("summary default");
+    assert!(s_on.backups.configured);
+    assert!(s_on.backups.pg_last_ok_at.is_some());
+    assert!(s_on.backups.store_last_ok_at.is_some());
+    assert_eq!(s_on.overall, "degraded");
+    assert!(
+        s_on.reasons.iter().any(|r| r.contains("backup older than")),
+        "{:?}",
+        s_on.reasons
+    );
+    let r_on = build_report(&s_on);
+    let bk_on = r_on
+        .components
+        .iter()
+        .find(|c| c.id == "backups")
+        .expect("backups component");
+    assert_eq!(bk_on.state, State::Degraded);
+    assert_eq!(bk_on.code, "backups_old");
+    assert_eq!(r_on.public_overall, State::Degraded);
+
+    let cfg_on = TickConfig::default();
+    let (opened, _) = scheduler::sync_incidents(&pool, &cfg_on)
+        .await
+        .expect("sync_incidents on");
+    assert_eq!(opened, 2);
+
+    // Switch off (LANKA_BACKUPS_ENABLED=0/false): stale rows are ignored,
+    // status is not degraded, and existing backup_stale incidents close.
+    let s_off = status::summary_with_backups(&pool, false)
+        .await
+        .expect("summary off");
+    assert!(!s_off.backups.configured);
+    assert!(s_off.backups.pg_last_ok_at.is_none());
+    assert!(s_off.backups.store_last_ok_at.is_none());
+    assert!(s_off.backups.drill_last_ok_at.is_none());
+    assert_eq!(s_off.overall, "ok", "{:?}", s_off.reasons);
+    let r_off = build_report(&s_off);
+    let bk_off = r_off
+        .components
+        .iter()
+        .find(|c| c.id == "backups")
+        .expect("backups component");
+    assert_eq!(bk_off.state, State::Unknown);
+    assert_eq!(bk_off.code, "backups_not_configured");
+    assert_eq!(r_off.overall, State::Ok);
+    assert_eq!(r_off.public_overall, State::Ok);
+
+    let cfg_off = TickConfig {
+        backups_enabled: false,
+        ..TickConfig::default()
+    };
+    let (opened_off, closed_off) = scheduler::sync_incidents(&pool, &cfg_off)
+        .await
+        .expect("sync_incidents off");
+    assert_eq!(opened_off, 0);
+    assert_eq!(closed_off, 2);
+
+    pool.close().await;
+}

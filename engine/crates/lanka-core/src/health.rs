@@ -1255,6 +1255,50 @@ mod tests {
     }
 
     #[test]
+    fn backups_switched_off_does_not_degrade_overall_or_public_overall() {
+        let mut m = healthy();
+        m.backups = Some(Backups::not_configured());
+        let r = run(&m);
+        assert_eq!(r.overall, State::Ok);
+        assert_eq!(r.public_overall, State::Ok);
+        assert!(r.reasons.is_empty(), "{:?}", r.reasons);
+        let bk = comp(&r, "backups");
+        assert_eq!(bk.state, State::Unknown);
+        assert_eq!(bk.code, "backups_not_configured");
+        assert_eq!(bk.params, json!({}));
+
+        // Even if stale timestamps were present alongside configured: false,
+        // it still reports not configured and never degrades status.
+        m.backups = Some(Backups {
+            pg_last_ok_at: Some(now() - Duration::days(30)),
+            store_last_ok_at: Some(now() - Duration::days(30)),
+            drill_last_ok_at: Some(now() - Duration::days(30)),
+            configured: false,
+        });
+        let r = run(&m);
+        assert_eq!(r.overall, State::Ok);
+        assert_eq!(r.public_overall, State::Ok);
+        assert_eq!(comp(&r, "backups").state, State::Unknown);
+        assert_eq!(comp(&r, "backups").code, "backups_not_configured");
+    }
+
+    #[test]
+    fn backups_default_stale_rows_remain_degraded() {
+        let mut m = healthy();
+        m.backups = Some(Backups {
+            pg_last_ok_at: Some(now() - Duration::days(10)),
+            store_last_ok_at: Some(now() - Duration::days(10)),
+            drill_last_ok_at: Some(now() - Duration::days(15)),
+            configured: true,
+        });
+        let r = run(&m);
+        assert_eq!(r.overall, State::Ok);
+        assert_eq!(r.public_overall, State::Degraded);
+        assert_eq!(comp(&r, "backups").state, State::Degraded);
+        assert_eq!(comp(&r, "backups").code, "backups_old");
+    }
+
+    #[test]
     fn failing_outranks_degraded_and_lists_worst_first() {
         let mut m = healthy();
         m.last_harvest_ok_at = None;

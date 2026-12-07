@@ -21,11 +21,16 @@ services:
         limits: { memory: 3g, cpus: "4" }
 
   serve:
+    environment:
+      # Production runs no backups by owner decision (07-operations §6).
+      LANKA_BACKUPS_ENABLED: ${LANKA_BACKUPS_ENABLED:-0}
     deploy:
       resources:
         limits: { memory: 768m, cpus: "2" }
 
   serve-green:
+    environment:
+      LANKA_BACKUPS_ENABLED: ${LANKA_BACKUPS_ENABLED:-0}
     deploy:
       resources:
         limits: { memory: 768m, cpus: "2" }
@@ -34,6 +39,7 @@ services:
     environment:
       # four concurrent jobs are too many for a shared 8-core host
       LANKA_WORKER_SLOTS: ${LANKA_WORKER_SLOTS:-2}
+      LANKA_BACKUPS_ENABLED: ${LANKA_BACKUPS_ENABLED:-0}
     deploy:
       resources:
         limits: { memory: 2g, cpus: "3" }

@@ -101,9 +101,36 @@ pub struct Backups {
     pub pg_last_ok_at: Option<DateTime<Utc>>,
     pub store_last_ok_at: Option<DateTime<Utc>>,
     pub drill_last_ok_at: Option<DateTime<Utc>>,
-    /// False until the first `lanka ops record-backup` (WP-25); staleness
-    /// only counts once backups exist.
+    /// False until the first `lanka ops record-backup` (WP-25) or when backups
+    /// are switched off (`LANKA_BACKUPS_ENABLED=0`); staleness only counts when true.
     pub configured: bool,
+}
+
+impl Backups {
+    /// Represents a deployment with backups not configured / switched off.
+    #[must_use]
+    pub const fn not_configured() -> Self {
+        Self {
+            pg_last_ok_at: None,
+            store_last_ok_at: None,
+            drill_last_ok_at: None,
+            configured: false,
+        }
+    }
+}
+
+/// Whether backups are enabled for a given `LANKA_BACKUPS_ENABLED` value.
+/// Only `0` or `false` (trimmed, ASCII case-insensitive) switches backups off;
+/// unset or anything else keeps backups enabled.
+#[must_use]
+pub fn backups_enabled_value(v: Option<&str>) -> bool {
+    v.is_none_or(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false"))
+}
+
+/// Whether backups are enabled in this deployment (`LANKA_BACKUPS_ENABLED`).
+#[must_use]
+pub fn backups_enabled_from_env() -> bool {
+    backups_enabled_value(std::env::var("LANKA_BACKUPS_ENABLED").ok().as_deref())
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -177,6 +204,16 @@ FROM q, b";
 
 /// `/v2/status`: the one-screen summary with the computed `overall` state.
 pub async fn summary(pool: &PgPool) -> CoreResult<StatusSummary> {
+    summary_with_backups(pool, true).await
+}
+
+/// Like [`summary`], with an explicit deployment switch for backups
+/// (`LANKA_BACKUPS_ENABLED`). When `backups_enabled` is false, stale rows in
+/// `ops.backups` are ignored and `backups` is reported with `configured: false`.
+pub async fn summary_with_backups(
+    pool: &PgPool,
+    backups_enabled: bool,
+) -> CoreResult<StatusSummary> {
     let (row, counts, train) = tokio::join!(
         sqlx::query_as::<_, SummaryRow>(SUMMARY_SQL).fetch_one(pool),
         sqlx::query_as::<_, (String, bool, i64)>(
@@ -241,7 +278,7 @@ pub async fn summary(pool: &PgPool) -> CoreResult<StatusSummary> {
     if let Some(p) = store_pct.filter(|p| *p > DISK_DEGRADED_PCT) {
         degraded.push(format!("store disk {p:.0} % full"));
     }
-    if row.backups_any {
+    if backups_enabled && row.backups_any {
         for (kind, at) in [("pg", row.pg_last_ok_at), ("store", row.store_last_ok_at)] {
             if at.is_none_or(|t| age_s(t) > BACKUP_STALE_H * 3600.0) {
                 degraded.push(format!("{kind} backup older than {BACKUP_STALE_H} h"));
@@ -286,11 +323,15 @@ pub async fn summary(pool: &PgPool) -> CoreResult<StatusSummary> {
             pg_bytes: row.pg_bytes,
             pg_pct: None,
         },
-        backups: Backups {
-            pg_last_ok_at: row.pg_last_ok_at,
-            store_last_ok_at: row.store_last_ok_at,
-            drill_last_ok_at: row.drill_last_ok_at,
-            configured: row.backups_any,
+        backups: if backups_enabled {
+            Backups {
+                pg_last_ok_at: row.pg_last_ok_at,
+                store_last_ok_at: row.store_last_ok_at,
+                drill_last_ok_at: row.drill_last_ok_at,
+                configured: row.backups_any,
+            }
+        } else {
+            Backups::not_configured()
         },
     })
 }
@@ -691,4 +732,24 @@ pub async fn deep_health(
     .bind(admin_scheme)
     .fetch_one(pool)
     .await?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backups_enabled_switch_accepts_only_zero_or_false_as_off() {
+        assert!(backups_enabled_value(None));
+        assert!(backups_enabled_value(Some("")));
+        assert!(backups_enabled_value(Some("1")));
+        assert!(backups_enabled_value(Some("true")));
+        assert!(backups_enabled_value(Some("yes")));
+        assert!(backups_enabled_value(Some("anything")));
+        assert!(!backups_enabled_value(Some("0")));
+        assert!(!backups_enabled_value(Some(" 0 ")));
+        assert!(!backups_enabled_value(Some("false")));
+        assert!(!backups_enabled_value(Some("FALSE")));
+        assert!(!backups_enabled_value(Some(" False ")));
+    }
 }

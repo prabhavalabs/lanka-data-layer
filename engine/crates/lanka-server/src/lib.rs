@@ -51,6 +51,8 @@ pub struct AppState {
     started: std::time::Instant,
     /// Blob store root (read-only for the server); checked by /v2/health.
     store_dir: Option<std::path::PathBuf>,
+    /// Whether this deployment runs backups (`LANKA_BACKUPS_ENABLED`, default true).
+    backups_enabled: bool,
     /// The app plane (`/app/v1`), when `LANKA_APP_PLANE=on`. `/v2` handlers
     /// only ask whether it is mounted (oEmbed) and never use its pool.
     app: Option<lanka_app::AppPlane>,
@@ -90,15 +92,24 @@ impl AppState {
             .filter(|v| !v.is_empty())
             .map(std::path::PathBuf::from);
         let grids = load_grids(&pool, &cat, store_dir.as_deref()).await;
+        let backups_enabled = status::backups_enabled_from_env();
         Ok(Self {
             pool,
             catalog: Arc::new(RwLock::new(Arc::new(cat))),
             started: std::time::Instant::now(),
             store_dir,
+            backups_enabled,
             grids: Arc::new(RwLock::new(Arc::new(grids))),
             app: None,
             analysis: None,
         })
+    }
+
+    /// Overrides whether this server reports backups as enabled (`LANKA_BACKUPS_ENABLED`).
+    #[must_use]
+    pub fn with_backups_enabled(mut self, enabled: bool) -> Self {
+        self.backups_enabled = enabled;
+        self
     }
 
     /// Mounts the analysis engine (`/v2/analyses`).
@@ -1468,6 +1479,7 @@ mod tests {
             catalog: Arc::new(RwLock::new(Arc::new(cat))),
             started: std::time::Instant::now(),
             store_dir: None,
+            backups_enabled: true,
             app: None,
             grids: Arc::new(RwLock::new(Arc::new(grids::GridSet::default()))),
             analysis: None,

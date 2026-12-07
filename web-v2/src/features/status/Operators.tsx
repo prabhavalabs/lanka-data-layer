@@ -14,6 +14,8 @@ export function Operators({ data }: { data?: StatusPayload }) {
   const when = useWhen()
   const none = t('operators.unknown')
   const q = data?.worker?.queue
+  const backupsOff = data?.backups?.configured === false
+  const backupWhen = (iso?: string | null) => (backupsOff ? t('operators.backupsOff') : when(iso))
   const rows: [string, string][] = data
     ? [
         [t('operators.dataVersion'), data.version?.data_version ?? data.release?.data_version ?? none],
@@ -22,9 +24,9 @@ export function Operators({ data }: { data?: StatusPayload }) {
         [t('operators.tick'), when(data.worker?.last_tick_at)],
         [t('operators.queue'), q ? `${q.queued ?? 0} / ${q.running ?? 0} / ${q.waiting ?? 0}` : none],
         [t('operators.disk'), data.disk?.store_pct != null ? fmtPct(data.disk.store_pct, 0) : none],
-        [t('operators.backupDb'), when(data.backups?.pg_last_ok_at)],
-        [t('operators.backupFiles'), when(data.backups?.store_last_ok_at)],
-        [t('operators.backupDrill'), when(data.backups?.drill_last_ok_at)],
+        [t('operators.backupDb'), backupWhen(data.backups?.pg_last_ok_at)],
+        [t('operators.backupFiles'), backupWhen(data.backups?.store_last_ok_at)],
+        [t('operators.backupDrill'), backupWhen(data.backups?.drill_last_ok_at)],
       ]
     : []
   return (
