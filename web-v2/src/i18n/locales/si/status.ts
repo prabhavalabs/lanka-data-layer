@@ -92,6 +92,7 @@ const status: Namespace<'status'> = {
     backups_ok: 'දත්ත ගබඩාව උපස්ථ කළේ {{db}}. ගොනු උපස්ථ කළේ {{files}}.',
     backups_old: 'අවසන් උපස්ථය අපේක්ෂිතයට වඩා පරණයි: දත්ත ගබඩාව {{db}}, ගොනු {{files}}.',
     backups_not_configured: 'උපස්ථ තවම මෙහි සකසා නැත.',
+    backups_off: 'උපස්ථ අක්‍රිය කර ඇත. මූලාශ්‍ර ගොනු පොදු සංරක්ෂිතයේ තබා ඇත.',
     notChecked: 'අපට පරීක්ෂා කළ නොහැකි විය.',
     unknownCode: 'තවම වැඩි විස්තර නැත.',
   },

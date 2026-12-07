@@ -648,6 +648,7 @@ pub fn evaluate(m: &Measurements, now: DateTime<Utc>, git_rev: &str) -> HealthRe
 
     // ── backups (shown; never part of `overall`) ──
     let (bk_state, bk_code, bk_params) = match &m.backups {
+        Some(b) if !b.enabled => (State::Unknown, "backups_off", json!({})),
         Some(b) if b.configured => {
             let old =
                 |t: Option<DateTime<Utc>>| t.is_none_or(|t| secs(now, t) / 3600.0 > BACKUP_STALE_H);
@@ -984,6 +985,7 @@ mod tests {
                 store_last_ok_at: Some(n - Duration::hours(20)),
                 drill_last_ok_at: None,
                 configured: true,
+                enabled: true,
             }),
             data_version: Some("dv1".into()),
         }
@@ -1229,6 +1231,7 @@ mod tests {
             store_last_ok_at: None,
             drill_last_ok_at: None,
             configured: true,
+            enabled: true,
         });
         let r = run(&m);
         assert_eq!(r.overall, State::Ok);
@@ -1257,6 +1260,35 @@ mod tests {
     #[test]
     fn backups_switched_off_does_not_degrade_overall_or_public_overall() {
         let mut m = healthy();
+        m.backups = Some(Backups::switched_off());
+        let r = run(&m);
+        assert_eq!(r.overall, State::Ok);
+        assert_eq!(r.public_overall, State::Ok);
+        assert!(r.reasons.is_empty(), "{:?}", r.reasons);
+        let bk = comp(&r, "backups");
+        assert_eq!(bk.state, State::Unknown);
+        assert_eq!(bk.code, "backups_off");
+        assert_eq!(bk.params, json!({}));
+
+        // Even if stale timestamps or configured: true were present alongside
+        // enabled: false, it still reports backups_off and never degrades status.
+        m.backups = Some(Backups {
+            pg_last_ok_at: Some(now() - Duration::days(30)),
+            store_last_ok_at: Some(now() - Duration::days(30)),
+            drill_last_ok_at: Some(now() - Duration::days(30)),
+            configured: true,
+            enabled: false,
+        });
+        let r = run(&m);
+        assert_eq!(r.overall, State::Ok);
+        assert_eq!(r.public_overall, State::Ok);
+        assert_eq!(comp(&r, "backups").state, State::Unknown);
+        assert_eq!(comp(&r, "backups").code, "backups_off");
+    }
+
+    #[test]
+    fn backups_never_configured_reports_not_configured() {
+        let mut m = healthy();
         m.backups = Some(Backups::not_configured());
         let r = run(&m);
         assert_eq!(r.overall, State::Ok);
@@ -1267,13 +1299,14 @@ mod tests {
         assert_eq!(bk.code, "backups_not_configured");
         assert_eq!(bk.params, json!({}));
 
-        // Even if stale timestamps were present alongside configured: false,
-        // it still reports not configured and never degrades status.
+        // Even if stale timestamps were present alongside configured: false
+        // with enabled: true, it still reports not configured and never degrades status.
         m.backups = Some(Backups {
             pg_last_ok_at: Some(now() - Duration::days(30)),
             store_last_ok_at: Some(now() - Duration::days(30)),
             drill_last_ok_at: Some(now() - Duration::days(30)),
             configured: false,
+            enabled: true,
         });
         let r = run(&m);
         assert_eq!(r.overall, State::Ok);
@@ -1290,6 +1323,7 @@ mod tests {
             store_last_ok_at: Some(now() - Duration::days(10)),
             drill_last_ok_at: Some(now() - Duration::days(15)),
             configured: true,
+            enabled: true,
         });
         let r = run(&m);
         assert_eq!(r.overall, State::Ok);

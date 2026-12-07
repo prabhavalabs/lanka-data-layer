@@ -163,7 +163,7 @@ RPO: ≤ 5 min for Postgres (WAL archive timeout 300 s), ≤ 24 h for the store.
 
 **Restore drill**, quarterly, scripted (`infra/v2/restore-drill.sh`): restore the latest backup into a scratch container, run `lanka rebuild --verify` on three datasets and the conformance corpus against it, record the outcome with `lanka ops record-backup --kind drill`. `/v2/status.backups` exposes last-ok times; a stale backup becomes an incident.
 
-**Production status (2026-12-07).** Production currently runs no backups by the owner's decision. `infra/v2/docker-compose.prod.yml` sets `LANKA_BACKUPS_ENABLED=${LANKA_BACKUPS_ENABLED:-0}` on `serve`, `serve-green` and `worker`: when `0` or `false`, `/v2/status` reports `backups.configured: false` with component state `unknown` (`backups_not_configured`) regardless of older rows in `ops.backups`, and the worker stops opening `backup_stale` incidents. To turn backups back on in production, enable scheduled backup jobs, set `LANKA_BACKUPS_ENABLED=1` in `/etc/lanka/v2.env` (or remove the override from `docker-compose.prod.yml`), and recreate the live `serve` slot (`serve` or `serve-green`) and `worker`.
+**Production status (2026-12-07).** Production currently runs no backups by the owner's decision. `infra/v2/docker-compose.prod.yml` sets `LANKA_BACKUPS_ENABLED=${LANKA_BACKUPS_ENABLED:-0}` on `serve`, `serve-green` and `worker`: when `0` or `false`, `/v2/status` reports `backups.enabled: false` and `backups.configured: false` with component state `unknown` (`backups_off`) regardless of older rows in `ops.backups`, and the worker stops opening `backup_stale` incidents. To turn backups back on in production, enable scheduled backup jobs, set `LANKA_BACKUPS_ENABLED=1` in `/etc/lanka/v2.env` (or remove the override from `docker-compose.prod.yml`), and recreate the live `serve` slot (`serve` or `serve-green`) and `worker`.
 
 ### 6.1 Single-host form (built; the off-site copy above is still to come)
 
@@ -488,7 +488,7 @@ The same script runs locally: `BASE_URL=https://lanka-data-layer.prabhavalabs.co
 | | age of the oldest runnable queued job | > 6 h (`worker_queue_waiting`) | > 24 h |
 | `archive` | last `maintenance` job with `task = docs_archive` (daily); newest gazette; last successful incremental harvest | last run `failed` (`archive_failed`); no success in 36 h; a run `running` for over 6 h; newest gazette issued > 21 days ago; no successful harvest in 48 h (all `archive_behind`) | never (cannot take the platform down) |
 | `freshness` | source states from `ops.source_freshness` | any source overdue (`freshness_overdue`) or failing (`freshness_failing`) | never |
-| `backups` | `ops.backups` (shown only; `unknown` / `backups_not_configured` when `LANKA_BACKUPS_ENABLED=0` or `false`) | a recorded backup older than 36 h (`backups_old`) | never |
+| `backups` | `ops.backups` (shown only; `unknown` / `backups_off` when `LANKA_BACKUPS_ENABLED=0` or `false`, `backups_not_configured` when never configured) | a recorded backup older than 36 h (`backups_old`) | never |
 
 `overall` (operator and probe view): `failing` when `database`, `store` or `worker` is failing; else `degraded` when any of those or `archive` is degraded; else `ok`. `freshness` and `backups` are shown but never change `overall`: overdue sources are normal upstream noise (see `/v2/status/sources`) and backups are monitored elsewhere. `reasons` lists one entry for every rule that fired, worst first.
 
