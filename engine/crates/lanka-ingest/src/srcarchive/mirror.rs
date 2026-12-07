@@ -16,7 +16,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -32,7 +32,10 @@ use super::{
 };
 use crate::docs::files::blob_ref;
 use crate::docs::gh::{Gh, GhCli, GhStats};
-use crate::docs::mirror::{Ctx, git, human_bytes, prepare_clone, put_verified, sha_file, to_jsonl};
+use crate::docs::mirror::{
+    Ctx, DEFAULT_DB_RETRY_WAITS, db_unavailable, db_unavailable_err, git, human_bytes,
+    prepare_clone, put_verified, retry_db, sha_file, to_jsonl,
+};
 
 const VERIFY_WORKFLOW: &str = include_str!("../../assets/sources/verify.yml");
 const VERIFY_SCRIPT: &str = include_str!("../../assets/sources/verify.py");
@@ -57,6 +60,8 @@ pub struct SourcesOptions {
     pub per_minute: u32,
     pub per_hour: u32,
     pub max_assets: usize,
+    /// Waits between database retries when the database is unavailable.
+    pub db_retry_waits: Vec<Duration>,
 }
 
 impl SourcesOptions {
@@ -75,6 +80,7 @@ impl SourcesOptions {
             per_minute: 80,
             per_hour: 500,
             max_assets: MAX_ASSETS,
+            db_retry_waits: DEFAULT_DB_RETRY_WAITS.to_vec(),
         }
     }
 }
@@ -144,6 +150,13 @@ impl Row {
 /// Every artifact that is not a gazette PDF or a portrait, with its source's
 /// licence, oldest first. `sources` filters when non-empty.
 pub async fn load(pool: &PgPool, sources: &[String]) -> Result<(Vec<Row>, usize)> {
+    Ok(load_sqlx(pool, sources).await?)
+}
+
+async fn load_sqlx(
+    pool: &PgPool,
+    sources: &[String],
+) -> std::result::Result<(Vec<Row>, usize), sqlx::Error> {
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT a.id, a.source_id, encode(a.sha256, 'hex') AS sha256, a.bytes, a.url, a.fetched_at,
                 a.media_type, a.edition, a.mirror_tag, a.mirror_asset, a.mirror_url,
@@ -320,22 +333,28 @@ async fn mirror_one(ctx: &Ctx<'_>, r: &Row, tag: &str) -> Result<Outcome> {
         path
     };
     let (asset, existed) = put_verified(ctx.gh, &rel, &name, &path, &r.sha256, bytes).await?;
+    ctx.note_uploaded();
     let url = asset_url(ctx.repo, tag, &name);
-    let n = sqlx::query(
-        "UPDATE ops.artifacts SET mirror_repo = $2, mirror_tag = $3, mirror_asset = $4,
-                mirror_asset_id = $5, mirror_url = $6, mirror_sha256 = $7, mirror_verified_at = now()
-          WHERE id = $1 AND sha256 = decode($7, 'hex')",
-    )
-    .bind(r.id)
-    .bind(ctx.repo)
-    .bind(tag)
-    .bind(&name)
-    .bind(i64::try_from(asset.id).unwrap_or(i64::MAX))
-    .bind(&url)
-    .bind(&r.sha256)
-    .execute(ctx.pool)
+    let asset_id = i64::try_from(asset.id).unwrap_or(i64::MAX);
+    let n = retry_db(ctx.db_retry_waits, "record mirrored artifact", || async {
+        sqlx::query(
+            "UPDATE ops.artifacts SET mirror_repo = $2, mirror_tag = $3, mirror_asset = $4,
+                    mirror_asset_id = $5, mirror_url = $6, mirror_sha256 = $7, mirror_verified_at = now()
+              WHERE id = $1 AND sha256 = decode($7, 'hex')",
+        )
+        .bind(r.id)
+        .bind(ctx.repo)
+        .bind(tag)
+        .bind(&name)
+        .bind(asset_id)
+        .bind(&url)
+        .bind(&r.sha256)
+        .execute(ctx.pool)
+        .await
+    })
     .await?
     .rows_affected();
+    ctx.note_recorded();
     ensure!(
         n == 1,
         "{name}: the artifact row changed while it was uploaded; not recorded"
@@ -503,9 +522,21 @@ pub async fn run(
 }
 
 /// [`run`] with the GitHub side supplied (tests use an in-memory one).
-#[allow(clippy::too_many_lines)]
 pub async fn run_with(
     pool: &PgPool,
+    store: &dyn BlobStore,
+    opts: &SourcesOptions,
+    gh: &dyn Gh,
+) -> Result<SourcesReport> {
+    run_with_record_pool(pool, pool, store, opts, gh).await
+}
+
+/// Like [`run_with`], using `record_pool` for recording verified artifacts and committing.
+#[doc(hidden)]
+#[allow(clippy::too_many_lines)]
+pub async fn run_with_record_pool(
+    pool: &PgPool,
+    record_pool: &PgPool,
     store: &dyn BlobStore,
     opts: &SourcesOptions,
     gh: &dyn Gh,
@@ -590,7 +621,8 @@ pub async fn run_with(
         tags.insert(r.id, tag);
     }
 
-    let ctx = Ctx::new(pool, store, gh, &opts.github_repo, opts.dry_run);
+    let ctx = Ctx::new(record_pool, store, gh, &opts.github_repo, opts.dry_run)
+        .with_db_retry_waits(&opts.db_retry_waits);
     let mut source_ids: Vec<&str> = todo.iter().map(|r| r.source_id.as_str()).collect();
     source_ids.dedup();
     for sid in source_ids {
@@ -631,6 +663,10 @@ pub async fn run_with(
                 Ok(Outcome::WouldAdopt) => report.would_adopt += 1,
                 Ok(Outcome::WouldUpload) => sr.would_upload += 1,
                 Err(e) => {
+                    if let Some(u) = db_unavailable(&e) {
+                        drop(inflight);
+                        return Err(db_unavailable_err(&u.source, ctx.unrecorded()));
+                    }
                     sr.failed += 1;
                     let msg = format!("{} #{}: {e:#}", r.source_id, r.id);
                     eprintln!("sources: FAILED {msg}");
@@ -646,9 +682,12 @@ pub async fn run_with(
         report.would_upload += sr.would_upload;
         report.failed += sr.failed;
         if !opts.dry_run && sr.uploaded + sr.adopted > 0 {
-            match commit_source(pool, opts, sid).await {
+            match commit_source(record_pool, opts, sid).await {
                 Ok(c) => sr.committed = c,
                 Err(e) => {
+                    if let Some(u) = db_unavailable(&e) {
+                        return Err(db_unavailable_err(&u.source, ctx.unrecorded()));
+                    }
                     let msg = format!("{sid}: commit failed: {e:#}");
                     eprintln!("sources: {msg}");
                     report.failed += 1;
@@ -706,7 +745,10 @@ fn strip_stamp(s: &str) -> String {
 /// database, then commits and pushes. Returns whether a commit was made.
 async fn commit_source(pool: &PgPool, opts: &SourcesOptions, source: &str) -> Result<bool> {
     let repo = &opts.repo_dir;
-    let (rows, _) = load(pool, &[]).await?;
+    let (rows, _) = retry_db(&opts.db_retry_waits, "commit source load", || {
+        load_sqlx(pool, &[])
+    })
+    .await?;
     let mine: Vec<&Row> = rows.iter().filter(|r| r.source_id == source).collect();
     write_if_changed(
         &repo
