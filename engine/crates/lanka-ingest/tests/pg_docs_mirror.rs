@@ -946,3 +946,70 @@ async fn run_enqueue_archive(url: String) {
     assert!(!created2);
     assert_eq!(id1, id2);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn clone_hardening_rebuilds_only_local_and_uncommitted_months() {
+    with_database("hardening", run_clone_hardening).await;
+}
+
+async fn run_clone_hardening(url: String) {
+    let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+    db::migrate(&pool).await.expect("migrate");
+    let root: PathBuf =
+        std::env::temp_dir().join(format!("lanka-hardening-it-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("work")).expect("work");
+    let store = FsStore::new(root.join("store"));
+
+    for (doc, issued, body) in [
+        ("gze-6001-01", "2026-08-10", b"%PDF-1.4 aug" as &[u8]),
+        ("gze-6002-01", "2026-09-10", b"%PDF-1.4 sep" as &[u8]),
+        ("gze-6003-01", "2026-10-10", b"%PDF-1.4 oct" as &[u8]),
+    ] {
+        archive_doc(&pool, &store, doc, "en", body, issued).await;
+    }
+
+    let (bare, work) = make_repo(&root);
+    let opts = options(&work, &root);
+    let gh = FakeGh::default();
+    let rep = mirror::run_with(&pool, &store, COLLECTION, &opts, &gh)
+        .await
+        .expect("initial mirror");
+    assert_eq!((rep.uploaded, rep.failed), (3, 0), "{rep:?}");
+
+    // origin-only update to months/2026-08.json
+    let other = root.join("other");
+    assert!(
+        Command::new("git")
+            .arg("clone")
+            .arg(&bare)
+            .arg(&other)
+            .output()
+            .expect("git clone")
+            .status
+            .success()
+    );
+    git(&other, &["config", "user.email", "other@example.org"]);
+    git(&other, &["config", "user.name", "Other Clone"]);
+    git(&other, &["config", "commit.gpgsign", "false"]);
+    let aug = format!("{}\n", read(&other.join("months/2026-08.json")));
+    std::fs::write(other.join("months/2026-08.json"), aug).expect("origin edit");
+    git(&other, &["add", "months/2026-08.json"]);
+    git(&other, &["commit", "-m", "data: origin update 2026-08"]);
+    git(&other, &["push", "origin", "main"]);
+
+    // local unpushed commit on 2026-09 + uncommitted edit on 2026-10
+    std::fs::write(work.join("months/2026-09.json"), "{\"stale\": true}\n").expect("local 09");
+    git(&work, &["add", "months/2026-09.json"]);
+    git(&work, &["commit", "-m", "data: local unpushed 2026-09"]);
+    std::fs::write(work.join("months/2026-10.json"), "{\"dirty\": true}\n").expect("dirty 10");
+
+    let rep = mirror::run_with(&pool, &store, COLLECTION, &opts, &gh)
+        .await
+        .expect("hardened mirror");
+    assert_eq!(rep.failed, 0, "{rep:?}");
+    let months: Vec<&str> = rep.months.iter().map(|m| m.month.as_str()).collect();
+    assert_eq!(months, ["2026-09", "2026-10"], "{rep:?}");
+
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -839,7 +839,8 @@ pub(crate) fn git(dir: &Path, token: Option<&str>, args: &[&str]) -> Result<Stri
 }
 
 /// The repository clone: a cache of `github_repo`, reset to origin before each
-/// run. Returns any paths modified by discarded local commits.
+/// run. Returns any paths changed on the local side (discarded local commits
+/// and uncommitted changes under `months/`).
 fn prepare_repo(opts: &MirrorOptions) -> Result<Vec<String>> {
     prepare_clone(
         &opts.repo_dir,
@@ -851,8 +852,8 @@ fn prepare_repo(opts: &MirrorOptions) -> Result<Vec<String>> {
 
 /// [`prepare_repo`] for any repository: the local clone is a cache that is
 /// cloned when missing and reset (`git reset --hard`) to origin before every
-/// run. Returns the paths that differed from upstream when local commits were
-/// ahead (empty when the clone was not ahead).
+/// run. Returns the paths changed on the local side (discarded local commits
+/// and uncommitted changes under `months/`).
 pub(crate) fn prepare_clone(
     dir: &Path,
     github_repo: &str,
@@ -889,33 +890,50 @@ pub(crate) fn prepare_clone(
             String::from_utf8_lossy(&o.stderr).trim()
         );
     }
+    let canonical_dir = std::fs::canonicalize(dir).with_context(|| {
+        format!(
+            "refusing to reset: {} is not the top of a git work tree",
+            dir.display()
+        )
+    })?;
+    let toplevel = git(dir, None, &["rev-parse", "--show-toplevel"])
+        .ok()
+        .and_then(|s| std::fs::canonicalize(s.trim()).ok());
     ensure!(
-        dir.join(".git").exists(),
-        "{} is not a git clone; refusing to reset",
+        toplevel.as_deref() == Some(canonical_dir.as_path()),
+        "refusing to reset: {} is not the top of a git work tree",
         dir.display()
     );
     git(dir, token, &["fetch", "--prune", "origin"])?;
-    let upstream = git(
+    let upstream = git(dir, None, &["rev-parse", "@{u}"])?;
+    let upstream = upstream.trim();
+    let ahead: usize = git(
         dir,
         None,
-        &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
-    )?;
-    let upstream = upstream.trim();
-    let ahead: usize = git(dir, None, &["rev-list", "--count", "@{u}..HEAD"])?
+        &["rev-list", "--count", &format!("{upstream}..HEAD")],
+    )?
+    .trim()
+    .parse()
+    .context("parsing ahead commit count")?;
+    let mut discarded = if ahead > 0 {
+        let behind: usize = git(
+            dir,
+            None,
+            &["rev-list", "--count", &format!("HEAD..{upstream}")],
+        )?
         .trim()
         .parse()
-        .context("parsing ahead commit count")?;
-    let discarded = if ahead > 0 {
-        let behind: usize = git(dir, None, &["rev-list", "--count", "HEAD..@{u}"])?
-            .trim()
-            .parse()
-            .context("parsing behind commit count")?;
-        let paths: Vec<String> = git(dir, None, &["diff", "--name-only", "@{u}", "HEAD"])?
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .map(str::to_owned)
-            .collect();
+        .context("parsing behind commit count")?;
+        let paths: Vec<String> = git(
+            dir,
+            None,
+            &["diff", "--name-only", &format!("{upstream}...HEAD")],
+        )?
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_owned)
+        .collect();
         tracing::warn!(
             path = %dir.display(),
             upstream,
@@ -927,6 +945,22 @@ pub(crate) fn prepare_clone(
     } else {
         Vec::new()
     };
+    let dirty_months = git(
+        dir,
+        None,
+        &["status", "--porcelain", "-uall", "--", "months/"],
+    )?;
+    for line in dirty_months.lines() {
+        let Some(entry) = line.get(3..) else {
+            continue;
+        };
+        for path in entry.split(" -> ") {
+            let path = path.trim();
+            if !path.is_empty() && !discarded.iter().any(|p| p == path) {
+                discarded.push(path.to_owned());
+            }
+        }
+    }
     git(dir, None, &["reset", "--hard", upstream])?;
     Ok(discarded)
 }
@@ -1131,8 +1165,20 @@ fn refused(e: &anyhow::Error) -> bool {
             return true;
         }
         let msg = cause.to_string();
-        msg.contains("git push failed")
-            && (msg.contains("error: 403") || msg.contains("Permission to"))
+        let git_push = msg.contains("git push failed");
+        let git_read = msg.contains("git fetch failed")
+            || (msg.contains("git clone ") && msg.contains("failed"));
+        (git_push
+            && (msg.contains("error: 403")
+                || msg.contains("error: 401")
+                || msg.contains("Permission to")
+                || msg.contains("Authentication failed")
+                || msg.contains("could not read Username")))
+            || (git_read
+                && (msg.contains("403")
+                    || msg.contains("401")
+                    || msg.contains("Authentication failed")
+                    || msg.contains("could not read Username")))
     })
 }
 
@@ -1350,7 +1396,13 @@ pub async fn run_with(
     for m in &opts.months {
         month_range(m)?;
     }
-    let discarded = prepare_repo(opts)?;
+    let discarded = prepare_repo(opts).map_err(|e| {
+        if refused(&e) {
+            refused_err(&opts.github_repo, &e)
+        } else {
+            e
+        }
+    })?;
 
     // ── plan ──
     let mut todo = load_todo(pool, &col, &opts.months, opts.limit).await?;
@@ -2081,6 +2133,23 @@ mod tests {
         assert!(refused(&anyhow!(
             "git push failed: fatal: unable to access 'https://github.com/org/repo.git/': The requested URL returned error: 403"
         )));
+        assert!(refused(&anyhow!(
+            "git push failed: fatal: Authentication failed for 'https://github.com/org/repo.git/'"
+        )));
+
+        for op in [
+            "git fetch failed",
+            "git clone https://github.com/org/repo.git failed",
+        ] {
+            for detail in [
+                "fatal: unable to access 'https://github.com/org/repo.git/': The requested URL returned error: 403",
+                "fatal: unable to access 'https://github.com/org/repo.git/': The requested URL returned error: 401",
+                "fatal: Authentication failed for 'https://github.com/org/repo.git/'",
+                "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+            ] {
+                assert!(refused(&anyhow!("{op}: {detail}")), "{op}: {detail}");
+            }
+        }
 
         assert!(!refused(&gh_err(GhError::RateLimited(
             "secondary rate limit".into(),
@@ -2095,5 +2164,162 @@ mod tests {
         assert!(!refused(&anyhow!(
             "git push failed: ! [rejected] main -> main (non-fast-forward)"
         )));
+        assert!(!refused(&anyhow!(
+            "git fetch failed: fatal: unable to access 'https://github.com/org/repo.git/': Could not resolve host: github.com"
+        )));
+        assert!(!refused(&anyhow!(
+            "git clone https://github.com/org/repo.git failed: fatal: unable to access 'https://github.com/org/repo.git/': Failed to connect to github.com port 443: Connection refused"
+        )));
+    }
+
+    fn commit_file(dir: &Path, rel: &str, body: &str, msg: &str) {
+        std::fs::write(dir.join(rel), body).unwrap();
+        git(dir, None, &["add", rel]).unwrap();
+        git(dir, None, &["commit", "-m", msg]).unwrap();
+    }
+
+    fn setup_clone_pair(tag: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let root =
+            std::env::temp_dir().join(format!("lanka-mirror-clone-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let bare = root.join("remote.git");
+        let work = root.join("work");
+        std::fs::create_dir_all(work.join("months")).unwrap();
+        assert!(
+            Command::new("git")
+                .args(["init", "--bare", "-b", "main"])
+                .arg(&bare)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        git(&work, None, &["init", "-b", "main"]).unwrap();
+        for (k, v) in [
+            ("user.email", "t@example.org"),
+            ("user.name", "Test"),
+            ("commit.gpgsign", "false"),
+        ] {
+            git(&work, None, &["config", k, v]).unwrap();
+        }
+        git(
+            &work,
+            None,
+            &["remote", "add", "origin", bare.to_str().unwrap()],
+        )
+        .unwrap();
+        for m in ["2026-08", "2026-09", "2026-10"] {
+            std::fs::write(work.join(format!("months/{m}.json")), "{\"v\":1}\n").unwrap();
+        }
+        git(&work, None, &["add", "."]).unwrap();
+        git(&work, None, &["commit", "-m", "init"]).unwrap();
+        git(&work, None, &["push", "-u", "origin", "main"]).unwrap();
+        (root, bare, work)
+    }
+
+    fn clone_other(bare: &Path, dest: &Path) {
+        assert!(
+            Command::new("git")
+                .arg("clone")
+                .arg(bare)
+                .arg(dest)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        for (k, v) in [
+            ("user.email", "o@example.org"),
+            ("user.name", "Other"),
+            ("commit.gpgsign", "false"),
+        ] {
+            git(dest, None, &["config", k, v]).unwrap();
+        }
+    }
+
+    #[test]
+    fn prepare_clone_refuses_empty_git_dir_inside_parent_repo() {
+        let (root, _bare, parent) = setup_clone_pair("empty-git");
+        commit_file(&parent, "months/2026-08.json", "{\"v\":2}\n", "local");
+        std::fs::write(parent.join("months/2026-09.json"), "{\"dirty\":true}\n").unwrap();
+        let parent_head = git(&parent, None, &["rev-parse", "HEAD"]).unwrap();
+
+        let sub = parent.join("nested-clone");
+        std::fs::create_dir_all(sub.join(".git")).unwrap();
+
+        let err = prepare_clone(&sub, "org/archive", None, None).unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("refusing to reset:") && msg.contains("is not the top of a git work tree"),
+            "{msg}"
+        );
+        assert_eq!(
+            git(&parent, None, &["rev-parse", "HEAD"]).unwrap(),
+            parent_head
+        );
+        assert_eq!(
+            std::fs::read_to_string(parent.join("months/2026-09.json")).unwrap(),
+            "{\"dirty\":true}\n"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prepare_clone_returns_only_local_changes_and_uncommitted_months() {
+        let (root, bare, work) = setup_clone_pair("diff-and-status");
+        let other = root.join("other");
+        clone_other(&bare, &other);
+        commit_file(&other, "months/2026-08.json", "{\"v\":2}\n", "origin 08");
+        git(&other, None, &["push", "origin", "main"]).unwrap();
+        commit_file(&work, "months/2026-09.json", "{\"v\":99}\n", "local 09");
+
+        let discarded = prepare_clone(&work, "org/archive", None, None).unwrap();
+        assert_eq!(discarded, ["months/2026-09.json"]);
+        assert_eq!(
+            std::fs::read_to_string(work.join("months/2026-08.json")).unwrap(),
+            "{\"v\":2}\n"
+        );
+
+        // not ahead of origin: an uncommitted edit of months/2026-10.json is returned
+        std::fs::write(work.join("months/2026-10.json"), "{\"dirty\":true}\n").unwrap();
+        let discarded = prepare_clone(&work, "org/archive", None, None).unwrap();
+        assert_eq!(discarded, ["months/2026-10.json"]);
+        assert_eq!(
+            std::fs::read_to_string(work.join("months/2026-10.json")).unwrap(),
+            "{\"v\":1}\n"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prepare_clone_ignores_local_branch_shadowing_upstream_name() {
+        let (root, bare, work) = setup_clone_pair("shadow-branch");
+        let old_head = git(&work, None, &["rev-parse", "HEAD"])
+            .unwrap()
+            .trim()
+            .to_owned();
+
+        let other = root.join("other");
+        clone_other(&bare, &other);
+        commit_file(&other, "months/2026-08.json", "{\"v\":2}\n", "advance");
+        git(&other, None, &["push", "origin", "main"]).unwrap();
+        let origin_head = git(&other, None, &["rev-parse", "HEAD"])
+            .unwrap()
+            .trim()
+            .to_owned();
+        assert_ne!(old_head, origin_head);
+
+        // a local branch named `origin/main` must not shadow the upstream commit id
+        git(&work, None, &["branch", "origin/main", &old_head]).unwrap();
+        assert!(
+            prepare_clone(&work, "org/archive", None, None)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            git(&work, None, &["rev-parse", "HEAD"]).unwrap().trim(),
+            origin_head
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
