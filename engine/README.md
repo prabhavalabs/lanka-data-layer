@@ -432,6 +432,8 @@ measurable yet: no indicator is loaded at ADM4 (census is ADM2/ADM3, WDI nationa
 
 ## Tests and checks
 
+The Rust toolchain is pinned in [`../rust-toolchain.toml`](../rust-toolchain.toml) to the version production builds with, and `rustup` installs it on first use.
+
 ```bash
 cd engine
 cargo fmt --all --check
