@@ -1041,7 +1041,8 @@ async fn run(url: String) {
         ),
         (Some(0), true)
     );
-    // dims in both forms: `key:code,…` and the canonical `key=code;…`
+    // dims in both forms: `key:code,…` and the canonical `key=code;…`; responses return objects
+    let mut female_obs_id = 0i64;
     for d in ["sex:female", "sex=female"] {
         let v = get(
             &app,
@@ -1049,14 +1050,26 @@ async fn run(url: String) {
         )
         .await
         .json();
-        assert_eq!(v["data"]["series"][0]["dims"], "sex=female", "{d}: {v}");
+        assert_eq!(
+            v["data"]["series"][0]["dims"],
+            json!({"sex": "female"}),
+            "{d}: {v}"
+        );
+        female_obs_id = v["data"]["series"][0]["points"][0]["obs_id"]
+            .as_i64()
+            .expect("obs_id");
         let v = get(
             &app,
             &format!("/v2/indicators/da.count/map?level=2&dims={d}"),
         )
         .await
         .json();
-        assert_eq!(v["data"]["dims"], "sex=female", "{d}: {v}");
+        assert_eq!(v["data"]["dims"], json!({"sex": "female"}), "{d}: {v}");
+        assert_eq!(
+            v["data"]["available_dims"],
+            json!([{"sex": "female"}, {"sex": "male"}, {"sex": "total"}]),
+            "{d}: {v}"
+        );
         let v = get(
             &app,
             &format!("/v2/data?indicators=da.count&geo=ZZ12&dims={d}"),
@@ -1065,6 +1078,138 @@ async fn run(url: String) {
         .json();
         assert_eq!(v["data"].as_array().map(Vec::len), Some(3), "{d}: {v}");
     }
+    // undimensioned series, map, area profile and provenance return `{}` (and `[{}]` for available_dims)
+    let v = get(
+        &app,
+        "/v2/indicators/da.daily/series?geo=ZZ11&from=2020-01-01&to=2020-01-01",
+    )
+    .await
+    .json();
+    assert_eq!(v["data"]["series"][0]["dims"], json!({}), "{v}");
+    let daily_obs_id = v["data"]["series"][0]["points"][0]["obs_id"]
+        .as_i64()
+        .expect("daily obs_id");
+    let v = get(
+        &app,
+        "/v2/indicators/da.daily/map?level=2&period=2020-01-01",
+    )
+    .await
+    .json();
+    assert_eq!(v["data"]["dims"], json!({}), "{v}");
+    assert_eq!(v["data"]["available_dims"], json!([{}]), "{v}");
+    let v = get(&app, "/v2/areas/ZZ11").await.json();
+    let area_inds = v["data"]["indicators"].as_array().expect("indicators");
+    let count_ind = area_inds
+        .iter()
+        .find(|i| i["indicator_id"] == "da.count")
+        .expect("da.count in area profile");
+    let count_dims: Vec<&serde_json::Value> = count_ind["values"]
+        .as_array()
+        .expect("values")
+        .iter()
+        .map(|val| &val["dims"])
+        .collect();
+    assert_eq!(
+        count_dims,
+        vec![
+            &json!({"sex": "female"}),
+            &json!({"sex": "male"}),
+            &json!({"sex": "total"}),
+        ],
+        "{v}"
+    );
+    let daily_ind = area_inds
+        .iter()
+        .find(|i| i["indicator_id"] == "da.daily")
+        .expect("da.daily in area profile");
+    assert_eq!(daily_ind["values"][0]["dims"], json!({}), "{v}");
+    let v = get(
+        &app,
+        &format!("/v2/observations/{female_obs_id}/provenance"),
+    )
+    .await
+    .json();
+    assert_eq!(v["data"]["dims"], json!({"sex": "female"}), "{v}");
+    let v = get(&app, &format!("/v2/observations/{daily_obs_id}/provenance"))
+        .await
+        .json();
+    assert_eq!(v["data"]["dims"], json!({}), "{v}");
+    // MCP: structured results carry dims objects; text output keeps canonical `[sex=female]` style
+    let mcp_call = |name: &str, arguments: serde_json::Value| {
+        let rpc = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}});
+        Request::post("/mcp")
+            .header(header::HOST, "mcp.example.org")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ACCEPT, "application/json, text/event-stream")
+            .header("mcp-method", "tools/call")
+            .body(Body::from(rpc.to_string()))
+            .expect("req")
+    };
+    let v = send(
+        &app,
+        mcp_call(
+            "query_indicator",
+            json!({"indicator_id": "da.count", "geo": ["ZZ12"], "dims": "sex=female"}),
+        ),
+    )
+    .await
+    .json();
+    assert_eq!(v["result"]["isError"], false, "{v}");
+    assert_eq!(
+        v["result"]["structuredContent"]["data"]["rows"][0]["dims"],
+        json!({"sex": "female"}),
+        "{v}"
+    );
+    assert!(
+        v["result"]["content"][0]["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("[sex=female]")),
+        "{v}"
+    );
+    let v = send(
+        &app,
+        mcp_call(
+            "query_indicator",
+            json!({"indicator_id": "da.count", "level": 2, "dims": "sex=female"}),
+        ),
+    )
+    .await
+    .json();
+    assert_eq!(v["result"]["isError"], false, "{v}");
+    assert_eq!(
+        v["result"]["structuredContent"]["data"]["dims"],
+        json!({"sex": "female"}),
+        "{v}"
+    );
+    assert_eq!(
+        v["result"]["structuredContent"]["data"]["available_dims"],
+        json!([{"sex": "female"}, {"sex": "male"}, {"sex": "total"}]),
+        "{v}"
+    );
+    assert!(
+        v["result"]["content"][0]["text"]
+            .as_str()
+            .is_some_and(|t| t.contains(", dims sex=female")),
+        "{v}"
+    );
+    let v = send(
+        &app,
+        mcp_call("get_provenance", json!({"obs_id": female_obs_id})),
+    )
+    .await
+    .json();
+    assert_eq!(v["result"]["isError"], false, "{v}");
+    assert_eq!(
+        v["result"]["structuredContent"]["data"]["dims"],
+        json!({"sex": "female"}),
+        "{v}"
+    );
+    assert!(
+        v["result"]["content"][0]["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("[sex=female]")),
+        "{v}"
+    );
     let v = get(&app, "/v2/lookup?q=Unit&suggest=1").await.json();
     let res = v["data"].as_array().expect("results");
     assert!(
@@ -1173,6 +1318,10 @@ async fn run(url: String) {
     .await;
     let text = String::from_utf8(r.body.to_vec()).expect("utf-8");
     assert!(text.starts_with("indicator,geo,geo_name,"), "{text}");
+    assert!(
+        text.contains("\r\nda.count,ZZ11,Unit ZZ11,2,2020,sex=total,100.25,"),
+        "{text}"
+    );
     assert_eq!(text.split("\r\n").filter(|l| !l.is_empty()).count(), 7);
     let r = get(
         &app,

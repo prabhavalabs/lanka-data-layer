@@ -11,6 +11,22 @@ fn s<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
 }
 
+/// Format a `dims` member as canonical `k=v;…` text (object in contract 3, string in contract 2).
+fn dims_str(v: &Value) -> String {
+    match v {
+        Value::Object(m) => {
+            let mut pairs: Vec<String> = m
+                .iter()
+                .map(|(k, v)| format!("{k}={}", v.as_str().unwrap_or("")))
+                .collect();
+            pairs.sort();
+            pairs.join(";")
+        }
+        Value::String(x) => x.clone(),
+        _ => String::new(),
+    }
+}
+
 fn arr<'a>(v: &'a Value, k: &str) -> &'a [Value] {
     v.get(k)
         .and_then(Value::as_array)
@@ -242,7 +258,7 @@ pub fn series(d: &Value) -> String {
             rows.push(vec![
                 s(l, "geo").to_owned(),
                 s(l, "name").to_owned(),
-                s(l, "dims").to_owned(),
+                l.get("dims").map(dims_str).unwrap_or_default(),
                 s(p, "period").to_owned(),
                 num(&p["value"]),
                 s(p, "basis").to_owned(),
@@ -429,6 +445,13 @@ pub fn provenance(d: &Value) -> String {
     ];
     let mut rows = Vec::new();
     let mut push = |k: &str, v: &Value| {
+        if k == "dims" {
+            let text = dims_str(v);
+            if !text.is_empty() {
+                rows.push(vec![k.to_owned(), text]);
+            }
+            return;
+        }
         let text = match v {
             Value::Null => return,
             Value::String(x) if x.is_empty() => return,
@@ -491,7 +514,7 @@ pub fn area_markdown(d: &Value, meta: &Value) -> String {
                 (u, _) => u.to_owned(),
             };
             for v in arr(i, "values") {
-                let dims = s(v, "dims");
+                let dims = v.get("dims").map(dims_str).unwrap_or_default();
                 let label = if dims.is_empty() {
                     s(i, "label").to_owned()
                 } else {
@@ -600,9 +623,9 @@ mod tests {
             "indicators": [
                 {"indicator_id": "census24.pop_total", "label": "Population | total", "unit": "{person}",
                  "unit_mult": 0, "period": "2024", "values": [
-                    {"dims": "", "value": 2_374_461.0, "lo": null, "hi": null, "basis": "reported", "status": "provisional"}]},
+                    {"dims": {}, "value": 2_374_461.0, "lo": null, "hi": null, "basis": "reported", "status": "provisional"}]},
                 {"indicator_id": "x.rate", "label": "Rate", "unit": "%", "unit_mult": 0, "period": "2023",
-                 "values": [{"dims": "sex=F", "value": 4.25, "lo": 3.9, "hi": 4.6, "basis": "estimated", "status": "normal"}]}
+                 "values": [{"dims": {"sex": "F"}, "value": 4.25, "lo": 3.9, "hi": 4.6, "basis": "estimated", "status": "normal"}]}
             ]
         })
     }
@@ -664,11 +687,23 @@ Data version 20261204.1.
     fn series_and_catalog_render() {
         let out = series(&json!({
             "indicator": {"id": "census24.pop_total", "label": "Population", "unit": "{person}"},
-            "series": [{"geo": "LK11", "name": "Colombo District", "dims": "", "points": [
+            "series": [{"geo": "LK11", "name": "Colombo District", "dims": {"sex": "total"}, "points": [
                 {"period": "2024", "value": 2_374_461.0, "basis": "reported", "status": "normal", "obs_id": 42}]}]
         }));
         assert!(out.starts_with("census24.pop_total  Population ({person})\n"));
+        assert!(out.contains("sex=total"));
         assert!(out.contains("2,374,461"));
+        let p = provenance(&json!({
+            "obs_id": 42, "indicator_id": "census24.pop_total", "geo_code": "LK11", "period": "2024",
+            "dims": {"sex": "female"}, "value": 100.0
+        }));
+        assert!(p.contains("dims"));
+        assert!(p.contains("sex=female"));
+        let p_empty = provenance(&json!({
+            "obs_id": 42, "indicator_id": "census24.pop_total", "geo_code": "LK11", "period": "2024",
+            "dims": {}, "value": 100.0
+        }));
+        assert!(!p_empty.contains("dims"));
         let out = catalog(
             &json!([{"id": "a", "title": "A", "kind": "observations", "indicator_count": 2, "published": true}]),
         );

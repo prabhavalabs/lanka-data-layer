@@ -47,6 +47,7 @@ Rules:
 - Numbers are JSON numbers rounded to the precision the indicator declares (default 6 significant decimals); no float noise such as `76.33598888888886`.
 - Missing values are `null`, never omitted, inside rows.
 - Field names are `snake_case`. Dates are ISO 8601 (`YYYY-MM-DD`, timestamps in UTC with `Z`). Periods use the model's period syntax (`2024`, `2024-03`, `2024-Q1`).
+- In responses `dims` is always an object; `{}` means no dimensions. The canonical text appears only in CSV.
 
 GeoJSON: a features collection keeps the envelope, with `data` being a GeoJSON `FeatureCollection` object (`{type, features}`) and paging in `meta.page` / `links`. With `?format=geojson` (or `Accept: application/geo+json`) the bare `FeatureCollection` is returned as `application/geo+json`, with the paging and provenance headers of §7.
 

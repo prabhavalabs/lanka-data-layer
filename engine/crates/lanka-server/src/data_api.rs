@@ -964,7 +964,6 @@ fn series_rows(cat: &Catalog, s: &query::Series) -> Vec<DataRow> {
     };
     let mut out = Vec::new();
     for l in &s.series {
-        let dims = rows::dims_map(&l.dims);
         for p in &l.points {
             out.push(DataRow {
                 indicator: s.indicator.id.clone(),
@@ -972,7 +971,7 @@ fn series_rows(cat: &Catalog, s: &query::Series) -> Vec<DataRow> {
                 geo_name: l.name.clone(),
                 geo_level: level(&l.geo),
                 period: p.period.clone(),
-                dims: dims.clone(),
+                dims: l.dims.clone(),
                 value: p.value,
                 unit: s.indicator.unit.clone(),
                 unit_mult: s.indicator.unit_mult,
@@ -992,7 +991,6 @@ async fn map_rows(st: &AppState, m: &query::MapData) -> Result<Vec<DataRow>, Api
     let names = lanka_core::places::unit_names(&st.pool, &m.pcodes)
         .await
         .map_err(ApiError::from)?;
-    let dims = rows::dims_map(&m.dims);
     Ok((0..m.pcodes.len())
         .map(|i| DataRow {
             indicator: m.indicator_id.clone(),
@@ -1000,7 +998,7 @@ async fn map_rows(st: &AppState, m: &query::MapData) -> Result<Vec<DataRow>, Api
             geo_name: names.get(&m.pcodes[i]).cloned(),
             geo_level: Some(m.level),
             period: m.period.clone(),
-            dims: dims.clone(),
+            dims: m.dims.clone(),
             value: m.values[i],
             unit: m.unit.clone(),
             unit_mult: m.unit_mult,

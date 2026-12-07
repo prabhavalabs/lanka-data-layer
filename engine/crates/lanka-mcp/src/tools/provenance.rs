@@ -65,7 +65,7 @@ pub async fn get_provenance(
         if p.dims.is_empty() {
             String::new()
         } else {
-            format!(" [{}]", p.dims)
+            format!(" [{}]", lanka_core::rows::dims_text(&p.dims))
         },
         p.value.map_or_else(|| "no value".to_owned(), num),
         match (p.lo, p.hi) {

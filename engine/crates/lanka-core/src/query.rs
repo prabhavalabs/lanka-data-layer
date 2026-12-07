@@ -26,7 +26,7 @@ use crate::flags::Flags;
 use crate::geo_code::{GeoCode, Pcode};
 use crate::period::{Freq, Period};
 use crate::pin::Versions;
-use crate::rows::round_opt;
+use crate::rows::{self, round_opt};
 
 /// Max geographies per series request.
 pub const MAX_SERIES_GEOS: usize = 25;
@@ -86,8 +86,9 @@ struct AreaRow {
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct AreaValue {
     pub obs_id: i64,
-    /// Canonical dimension key, e.g. `sex=female`; empty for undimensioned.
-    pub dims: String,
+    /// Dimension codes, e.g. `{"sex": "female"}`; `{}` when the indicator has none.
+    #[schema(value_type = Object, example = json!({"sex": "total"}))]
+    pub dims: BTreeMap<String, String>,
     pub value: Option<f64>,
     pub lo: Option<f64>,
     pub hi: Option<f64>,
@@ -245,7 +246,7 @@ pub async fn area_profile(
             .into_iter()
             .map(|o| AreaValue {
                 obs_id: o.obs_id,
-                dims: dims_text(cat, o.dims_key),
+                dims: rows::dims_map(&dims_text(cat, o.dims_key)),
                 value: o.value,
                 lo: o.lo,
                 hi: o.hi,
@@ -254,7 +255,7 @@ pub async fn area_profile(
                 flags: Flags::from_db_lossy(o.flags),
             })
             .collect();
-        values.sort_by(|a, b| a.dims.cmp(&b.dims));
+        values.sort_by_cached_key(|v| rows::dims_text(&v.dims));
         indicators.push(AreaIndicator {
             indicator_id: ind_id,
             label: info.label.clone(),
@@ -462,7 +463,9 @@ pub struct SeriesPoint {
 pub struct SeriesLine {
     pub geo: String,
     pub name: Option<String>,
-    pub dims: String,
+    /// Dimension codes, e.g. `{"sex": "female"}`; `{}` when the indicator has none.
+    #[schema(value_type = Object, example = json!({"sex": "total"}))]
+    pub dims: BTreeMap<String, String>,
     pub points: Vec<SeriesPoint>,
 }
 
@@ -680,7 +683,7 @@ pub async fn series_at(
             obs_id: row.obs_id,
         };
         let (code, name) = by_key.get(&row.geo_key).copied().unwrap_or(("", ""));
-        let dims = dims_text(cat, row.dims_key);
+        let dims = rows::dims_map(&dims_text(cat, row.dims_key));
         match series.last_mut() {
             Some(l) if l.geo == code && l.dims == dims => l.points.push(point),
             _ => series.push(SeriesLine {
@@ -722,7 +725,9 @@ pub struct MapData {
     pub unit_mult: i16,
     pub level: i16,
     pub period: String,
-    pub dims: String,
+    /// Dimension codes, e.g. `{"sex": "female"}`; `{}` when the indicator has none.
+    #[schema(value_type = Object, example = json!({"sex": "total"}))]
+    pub dims: BTreeMap<String, String>,
     pub pcodes: Vec<String>,
     pub values: Vec<Option<f64>>,
     pub lo: Vec<Option<f64>>,
@@ -731,8 +736,9 @@ pub struct MapData {
     pub status: Vec<String>,
     /// Quantile class breaks (≤ 5 classes) over non-null values.
     pub breaks: Vec<f64>,
-    /// Other dims keys available for this indicator/period/level.
-    pub available_dims: Vec<String>,
+    /// Dimension combinations available for this indicator/period/level.
+    #[schema(value_type = Vec<Object>, example = json!([{"sex": "total"}]))]
+    pub available_dims: Vec<BTreeMap<String, String>>,
 }
 
 type MapRow = (String, Option<f64>, Option<f64>, Option<f64>, i16, i16);
@@ -899,7 +905,7 @@ pub async fn map_at(
         unit_mult: shown.unit_mult,
         level: q.level,
         period,
-        dims,
+        dims: rows::dims_map(&dims),
         pcodes: Vec::with_capacity(n),
         values: Vec::with_capacity(n),
         lo: Vec::with_capacity(n),
@@ -907,7 +913,10 @@ pub async fn map_at(
         basis: Vec::with_capacity(n),
         status: Vec::with_capacity(n),
         breaks: Vec::new(),
-        available_dims: available.into_iter().map(|a| a.0).collect(),
+        available_dims: available
+            .into_iter()
+            .map(|a| rows::dims_map(&a.0))
+            .collect(),
     };
     for (code, v, lo, hi, b, s) in rows {
         m.pcodes.push(code);
@@ -1089,7 +1098,9 @@ pub struct Provenance {
     pub indicator_id: String,
     pub geo_code: String,
     pub period: String,
-    pub dims: String,
+    /// Dimension codes, e.g. `{"sex": "female"}`; `{}` when the indicator has none.
+    #[schema(value_type = Object, example = json!({"sex": "total"}))]
+    pub dims: BTreeMap<String, String>,
     pub value: Option<f64>,
     pub lo: Option<f64>,
     pub hi: Option<f64>,
@@ -1184,7 +1195,7 @@ pub async fn provenance(pool: &PgPool, cat: &Catalog, obs_id: i64) -> CoreResult
         indicator_id,
         geo_code: r.geo_code,
         period: render_period(cat, r.freq, r.time_start)?,
-        dims: dims_text(cat, r.dims_key),
+        dims: rows::dims_map(&dims_text(cat, r.dims_key)),
         value: r.value,
         lo: r.lo,
         hi: r.hi,

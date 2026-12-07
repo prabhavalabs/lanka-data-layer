@@ -147,7 +147,7 @@ pub async fn query_indicator(
                     if line.dims.is_empty() {
                         String::new()
                     } else {
-                        format!(" [{}]", line.dims)
+                        format!(" [{}]", lanka_core::rows::dims_text(&line.dims))
                     },
                     tail.join(", "),
                     if line.points.len() > 10 {
@@ -276,7 +276,7 @@ pub async fn query_indicator(
         if m.dims.is_empty() {
             String::new()
         } else {
-            format!(", dims {}", m.dims)
+            format!(", dims {}", lanka_core::rows::dims_text(&m.dims))
         },
         a.parent
             .as_deref()
@@ -447,7 +447,7 @@ pub async fn rank_areas(
         if m.dims.is_empty() {
             String::new()
         } else {
-            format!(", dims {}", m.dims)
+            format!(", dims {}", lanka_core::rows::dims_text(&m.dims))
         },
         n_with,
         m.pcodes.len(),

@@ -322,7 +322,7 @@ pub async fn get_area_profile(
                         if v.dims.is_empty() {
                             String::new()
                         } else {
-                            format!("{}: ", v.dims)
+                            format!("{}: ", lanka_core::rows::dims_text(&v.dims))
                         },
                         value_text(v.value, i.unit.as_deref(), i.unit_mult),
                         match (v.lo, v.hi) {

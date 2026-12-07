@@ -16,7 +16,7 @@ use crate::catalog::Catalog;
 use crate::error::{CoreError, CoreResult};
 use crate::problem::{ProblemCode, ProblemItem};
 use crate::query::{self, MapQuery, SeriesQuery};
-use crate::rows::dims_map;
+use crate::rows::{dims_map, dims_text};
 
 pub const MIN_COMPARE_GEOS: usize = 2;
 pub const MAX_COMPARE_GEOS: usize = 25;
@@ -231,7 +231,7 @@ pub async fn compare(pool: &PgPool, cat: &Catalog, q: &CompareQuery) -> CoreResu
             BTreeMap::new();
         for l in &s.series {
             if let Some(p) = l.points.last() {
-                groups.entry(l.dims.clone()).or_default().push((l, p));
+                groups.entry(dims_text(&l.dims)).or_default().push((l, p));
             }
         }
         if groups.is_empty() {
