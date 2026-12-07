@@ -1179,6 +1179,7 @@ impl<'a> Fetcher<'a> {
                 edition, archive_path, http_status)
              VALUES ($1, $2, $3, now(), $4, $5, $6, $7, $8, $9, $10)
              ON CONFLICT (sha256) DO UPDATE SET
+               fetched_at = EXCLUDED.fetched_at,
                etag = coalesce(EXCLUDED.etag, ops.artifacts.etag),
                last_modified = coalesce(EXCLUDED.last_modified, ops.artifacts.last_modified),
                local = true
@@ -1688,13 +1689,16 @@ mod tests {
         n
     }
 
-    #[tokio::test]
-    async fn fetch_retries_error_envelope_and_archives_only_valid_body() {
+    async fn run_fetcher_test<F, Fut>(tag: &str, f: F)
+    where
+        F: FnOnce(PgPool, std::path::PathBuf, Registry, Profile) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = ()> + Send,
+    {
         let Ok(admin_url) = std::env::var("LANKA_TEST_DATABASE_URL") else {
             eprintln!("skipping: LANKA_TEST_DATABASE_URL not set");
             return;
         };
-        let db = format!("lanka_it_fetch_err_env_{}", std::process::id());
+        let db = format!("lanka_it_{tag}_{}", std::process::id());
         let mut admin = PgConnection::connect(&admin_url)
             .await
             .expect("connect admin");
@@ -1713,25 +1717,41 @@ mod tests {
             .rsplit_once('/')
             .map_or(admin_url.as_str(), |(b, _)| b);
         let db_url = format!("{base}/{db}");
+        let store_dir = std::env::temp_dir().join(format!("lanka-{tag}-{}", std::process::id()));
 
         let res = tokio::spawn(async move {
             let pool = lanka_core::db::connect(&db_url, lanka_core::db::PoolRole::Ingest)
                 .await
                 .expect("connect");
             lanka_core::db::migrate(&pool).await.expect("migrate");
-
             let reg_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../registry");
             let reg = Registry::load(&reg_root).expect("registry");
             let profile = Profile::discover(&reg_root)
                 .and_then(Profile::load)
                 .expect("profile");
             reg.sync(&pool, &profile).await.expect("sync");
-
-            let store_dir =
-                std::env::temp_dir().join(format!("lanka-fetch-env-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&store_dir);
-            let store = FsStore::new(&store_dir);
 
+            f(pool.clone(), store_dir.clone(), reg, profile).await;
+
+            pool.close().await;
+            let _ = std::fs::remove_dir_all(&store_dir);
+        })
+        .await;
+
+        admin
+            .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(drop_sql)))
+            .await
+            .expect("drop test db");
+        if let Err(e) = res {
+            std::panic::resume_unwind(e.into_panic());
+        }
+    }
+
+    #[tokio::test]
+    async fn fetch_retries_error_envelope_and_archives_only_valid_body() {
+        run_fetcher_test("fetch_err_env", |pool, store_dir, reg, profile| async move {
+            let store = FsStore::new(&store_dir);
             let env = Env {
                 pool: &pool,
                 registry: &reg,
@@ -1825,18 +1845,146 @@ mod tests {
             run.finish(RunStatus::Succeeded, "done")
                 .await
                 .expect("finish");
-            pool.close().await;
-            let _ = std::fs::remove_dir_all(&store_dir);
         })
         .await;
+    }
 
-        admin
-            .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(drop_sql)))
-            .await
-            .expect("drop test db");
-        if let Err(e) = res {
-            std::panic::resume_unwind(e.into_panic());
-        }
+    #[tokio::test]
+    async fn fetch_fails_after_three_error_envelopes_with_upstream_message() {
+        run_fetcher_test("fetch_err_exhausted", |pool, store_dir, reg, profile| async move {
+            let store = FsStore::new(&store_dir);
+            let env = Env {
+                pool: &pool,
+                registry: &reg,
+                profile: &profile,
+                store: &store,
+            };
+            let run = RunTracker::start(&pool, "irrigation-river-gauges", "manual")
+                .await
+                .expect("run");
+            let http = crate::http::Http::modern().expect("http");
+            let mut fetcher = Fetcher::new(&env, &run, &http, "irrigation-river-gauges");
+            fetcher.interval = Duration::ZERO;
+            fetcher.max_retry_after = Duration::from_millis(5);
+            fetcher.backoff_base = Duration::from_millis(5);
+
+            let (base_url, hits) = serve_sequence(vec![
+                ARCGIS_429.to_vec(),
+                ARCGIS_429.to_vec(),
+                ARCGIS_429.to_vec(),
+            ])
+            .await;
+            let cand = Candidate {
+                key: "gauges".to_owned(),
+                url: format!("{base_url}/query"),
+                ..Default::default()
+            };
+            let err = fetcher
+                .fetch(&cand, false)
+                .await
+                .expect_err("three error envelopes in a row must fail the fetch");
+            assert_eq!(
+                hits.load(Ordering::SeqCst),
+                usize::try_from(FETCH_ATTEMPTS).expect("attempts")
+            );
+            assert!(
+                format!("{err:#}").contains(
+                    "upstream error 429 in a 200 answer: Unable to perform query. Too many requests."
+                ),
+                "unexpected error: {err:#}"
+            );
+
+            let artifact_count: i64 = sqlx::query_scalar("SELECT count(*) FROM ops.artifacts")
+                .fetch_one(&pool)
+                .await
+                .expect("count");
+            assert_eq!(artifact_count, 0, "error envelopes must not be archived");
+            assert_eq!(count_files(&store_dir.join("raw")), 0);
+            assert_eq!(count_files(&store_dir.join("tmp")), 0);
+
+            run.finish(RunStatus::Failed, "exhausted")
+                .await
+                .expect("finish");
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn fetch_repeated_artifact_updates_fetched_at_for_prior() {
+        run_fetcher_test("fetch_aba", |pool, store_dir, reg, profile| async move {
+            let store = FsStore::new(&store_dir);
+            let env = Env {
+                pool: &pool,
+                registry: &reg,
+                profile: &profile,
+                store: &store,
+            };
+            let run = RunTracker::start(&pool, "irrigation-river-gauges", "manual")
+                .await
+                .expect("run");
+            let http = crate::http::Http::modern().expect("http");
+            let mut fetcher = Fetcher::new(&env, &run, &http, "irrigation-river-gauges");
+            fetcher.interval = Duration::ZERO;
+            fetcher.max_retry_after = Duration::from_millis(5);
+            fetcher.backoff_base = Duration::from_millis(5);
+
+            let body_a = br#"{"version":"A","value":1}"#.to_vec();
+            let body_b = br#"{"version":"B","value":2}"#.to_vec();
+            let (base_url, hits) =
+                serve_sequence(vec![body_a.clone(), body_b.clone(), body_a.clone()]).await;
+            let cand = Candidate {
+                key: "series".to_owned(),
+                url: format!("{base_url}/series"),
+                ..Default::default()
+            };
+
+            let (f1, dl1) = fetcher.fetch(&cand, false).await.expect("fetch A1");
+            assert!(dl1);
+            assert_eq!(
+                fetcher
+                    .prior(&cand.url)
+                    .await
+                    .expect("prior")
+                    .expect("A1")
+                    .sha256,
+                f1.sha256
+            );
+
+            let (f2, dl2) = fetcher.fetch(&cand, false).await.expect("fetch B");
+            assert!(dl2);
+            assert_ne!(f2.sha256, f1.sha256);
+            assert_eq!(
+                fetcher
+                    .prior(&cand.url)
+                    .await
+                    .expect("prior")
+                    .expect("B")
+                    .sha256,
+                f2.sha256
+            );
+
+            // Seeing A again hits ON CONFLICT (sha256) and must advance fetched_at.
+            let (f3, dl3) = fetcher.fetch(&cand, false).await.expect("fetch A2");
+            assert!(dl3);
+            assert_eq!(f3.artifact_id, f1.artifact_id);
+            let p3 = fetcher.prior(&cand.url).await.expect("prior").expect("A2");
+            assert_eq!(
+                p3.sha256, f1.sha256,
+                "prior must return A after sequence A, B, A"
+            );
+            assert_eq!(p3.id, f1.artifact_id);
+
+            // Settled reuse must now return A without making another HTTP request.
+            let (f4, dl4) = fetcher.fetch(&cand, true).await.expect("reuse A");
+            assert!(!dl4);
+            assert_eq!(f4.sha256, f1.sha256);
+            assert_eq!(hits.load(Ordering::SeqCst), 3);
+
+            run.finish(RunStatus::Succeeded, "done")
+                .await
+                .expect("finish");
+        })
+        .await;
     }
 
     /// Serves `[{"date":"<day>","value":10}]` for `GET /day/<day>` and records

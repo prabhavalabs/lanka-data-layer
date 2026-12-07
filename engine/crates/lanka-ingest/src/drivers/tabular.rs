@@ -192,33 +192,51 @@ pub struct DatesSpec {
 }
 
 impl DatesSpec {
-    fn end_day(&self, today: chrono::NaiveDate) -> chrono::NaiveDate {
-        self.to
-            .unwrap_or_else(|| today - chrono::Duration::days(i64::from(self.lag_days)))
+    fn end_day(&self, today: chrono::NaiveDate) -> Result<chrono::NaiveDate> {
+        match self.to {
+            Some(to) => Ok(to),
+            None => today
+                .checked_sub_days(chrono::Days::new(u64::from(self.lag_days)))
+                .with_context(|| {
+                    format!(
+                        "dates: lag_days {} is out of range for {today}",
+                        self.lag_days
+                    )
+                }),
+        }
     }
 
     /// The days, oldest first.
     pub fn days(&self, today: chrono::NaiveDate) -> Result<Vec<chrono::NaiveDate>> {
-        let to = self.end_day(today);
+        let to = self.end_day(today)?;
         ensure!(self.from <= to, "dates: from {} is after {to}", self.from);
-        let step = i64::from(self.step_days.max(1));
+        let step = u64::from(self.step_days.max(1));
         let mut out = Vec::new();
         let mut d = self.from;
         while d <= to {
             out.push(d);
-            d += chrono::Duration::days(step);
+            ensure!(out.len() <= 20_000, "dates: {} days is too many", out.len());
+            d = d
+                .checked_add_days(chrono::Days::new(step))
+                .with_context(|| {
+                    format!("dates: step_days {} overflows from {d}", self.step_days)
+                })?;
         }
-        ensure!(out.len() <= 20_000, "dates: {} days is too many", out.len());
         Ok(out)
     }
 
     /// Last settled day (`to` − `refetch_days`); days on or before it reuse
     /// their archived artifact when available. `None` when `refetch_days` is
     /// unset.
-    #[must_use]
-    pub fn settled(&self, today: chrono::NaiveDate) -> Option<chrono::NaiveDate> {
-        let n = self.refetch_days?;
-        Some(self.end_day(today) - chrono::Duration::days(i64::from(n)))
+    pub fn settled(&self, today: chrono::NaiveDate) -> Result<Option<chrono::NaiveDate>> {
+        let Some(n) = self.refetch_days else {
+            return Ok(None);
+        };
+        let to = self.end_day(today)?;
+        let day = to
+            .checked_sub_days(chrono::Days::new(u64::from(n)))
+            .with_context(|| format!("dates: refetch_days {n} is out of range for {to}"))?;
+        Ok(Some(day))
     }
 }
 
@@ -668,7 +686,7 @@ impl Tabular {
                 let spec = d.dates.as_ref().context("discover.dates")?;
                 ensure!(!d.files.is_empty(), "discover.files is empty");
                 let today = chrono::Utc::now().date_naive();
-                let settled_on = spec.settled(today);
+                let settled_on = spec.settled(today)?;
                 for day in spec.days(today)? {
                     let iso_day = day.format("%Y-%m-%d").to_string();
                     let is_settled = settled_on.is_some_and(|s| day <= s);
@@ -1558,26 +1576,139 @@ mod tests {
         let unset: DatesSpec =
             serde_json::from_value(serde_json::json!({ "from": "2026-11-01", "to": "2026-12-06" }))
                 .expect("ok");
-        assert_eq!(unset.settled(d("2026-12-07")), None);
+        assert_eq!(unset.settled(d("2026-12-07")).expect("ok"), None);
 
         let three: DatesSpec = serde_json::from_value(serde_json::json!({
             "from": "2026-11-01", "to": "2026-12-06", "refetch_days": 3
         }))
         .expect("ok");
-        assert_eq!(three.settled(d("2026-12-07")), Some(d("2026-12-03")));
+        assert_eq!(
+            three.settled(d("2026-12-07")).expect("ok"),
+            Some(d("2026-12-03"))
+        );
 
         // Without an explicit `to`, `to = today - lag_days` (default 1).
         let lagged: DatesSpec = serde_json::from_value(serde_json::json!({
             "from": "2026-11-01", "refetch_days": 3
         }))
         .expect("ok");
-        assert_eq!(lagged.settled(d("2026-12-07")), Some(d("2026-12-03")));
+        assert_eq!(
+            lagged.settled(d("2026-12-07")).expect("ok"),
+            Some(d("2026-12-03"))
+        );
 
         let zero: DatesSpec = serde_json::from_value(serde_json::json!({
             "from": "2026-11-01", "to": "2026-12-06", "refetch_days": 0
         }))
         .expect("ok");
-        assert_eq!(zero.settled(d("2026-12-07")), Some(d("2026-12-06")));
+        assert_eq!(
+            zero.settled(d("2026-12-07")).expect("ok"),
+            Some(d("2026-12-06"))
+        );
+    }
+
+    #[test]
+    fn dates_checked_arithmetic_rejects_overflow_values() {
+        let d = |s: &str| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").expect("date");
+        let today = d("2026-12-07");
+
+        let huge_lag = DatesSpec {
+            from: d("2026-11-01"),
+            to: None,
+            lag_days: u32::MAX,
+            step_days: 1,
+            refetch_days: Some(3),
+        };
+        assert!(
+            huge_lag.days(today).is_err(),
+            "u32::MAX lag_days must error"
+        );
+        assert!(
+            huge_lag.settled(today).is_err(),
+            "u32::MAX lag_days must error in settled"
+        );
+
+        let huge_refetch = DatesSpec {
+            from: d("2026-11-01"),
+            to: Some(d("2026-12-06")),
+            lag_days: 1,
+            step_days: 1,
+            refetch_days: Some(u32::MAX),
+        };
+        assert!(
+            huge_refetch.settled(today).is_err(),
+            "u32::MAX refetch_days must error"
+        );
+
+        let huge_step = DatesSpec {
+            from: d("2026-11-01"),
+            to: Some(d("2026-12-06")),
+            lag_days: 1,
+            step_days: u32::MAX,
+            refetch_days: None,
+        };
+        assert!(
+            huge_step.days(today).is_err(),
+            "u32::MAX step_days must error"
+        );
+    }
+
+    #[test]
+    fn dates_schema_bounds_lag_days_and_refetch_days() {
+        let schema_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../registry/schema/connector.schema.json");
+        let schema: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(schema_path).expect("read schema"))
+                .expect("parse schema");
+        let validator = jsonschema::draft202012::new(&schema).expect("compile schema");
+
+        let spec = |dates: serde_json::Value| {
+            serde_json::json!({
+                "source": "daily-bound",
+                "driver": "http_json",
+                "version": "1.0.0",
+                "discover": {
+                    "kind": "dates",
+                    "dates": dates,
+                    "files": [{ "key": "v", "url": "https://example.org/{date}" }]
+                },
+                "extract": {
+                    "format": "json",
+                    "tables": [{ "id": "t", "path": "$", "fields": { "date": "date", "value": "value" } }]
+                },
+                "standardise": {
+                    "dataset": "daily-bound-ds",
+                    "tables": [{ "id": "t", "source": "^t$" }],
+                    "outputs": [{
+                        "table": "t",
+                        "method": "api",
+                        "indicator": { "value": "test.bound_val" },
+                        "geo": { "root": true },
+                        "period": { "column": "date", "freq": "D", "parse": "%Y-%m-%d" },
+                        "value": { "column": "value" }
+                    }]
+                }
+            })
+        };
+
+        assert!(
+            validator.is_valid(&spec(
+                serde_json::json!({ "from": "2026-12-01", "lag_days": 3650, "refetch_days": 3650 })
+            )),
+            "3650 must be allowed"
+        );
+        assert!(
+            !validator.is_valid(&spec(
+                serde_json::json!({ "from": "2026-12-01", "refetch_days": 100_000 })
+            )),
+            "refetch_days: 100000 must fail schema validation"
+        );
+        assert!(
+            !validator.is_valid(&spec(
+                serde_json::json!({ "from": "2026-12-01", "lag_days": 100_000 })
+            )),
+            "lag_days: 100000 must fail schema validation"
+        );
     }
 
     #[test]
