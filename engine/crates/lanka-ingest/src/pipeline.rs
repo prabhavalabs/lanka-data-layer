@@ -1179,7 +1179,12 @@ impl<'a> Fetcher<'a> {
                 edition, archive_path, http_status)
              VALUES ($1, $2, $3, now(), $4, $5, $6, $7, $8, $9, $10)
              ON CONFLICT (sha256) DO UPDATE SET
-               fetched_at = EXCLUDED.fetched_at,
+               fetched_at = CASE
+                 WHEN ops.artifacts.source_id = EXCLUDED.source_id
+                  AND ops.artifacts.url = EXCLUDED.url
+                 THEN EXCLUDED.fetched_at
+                 ELSE ops.artifacts.fetched_at
+               END,
                etag = coalesce(EXCLUDED.etag, ops.artifacts.etag),
                last_modified = coalesce(EXCLUDED.last_modified, ops.artifacts.last_modified),
                local = true
@@ -1984,6 +1989,157 @@ mod tests {
                 .await
                 .expect("finish");
         })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn fetch_other_url_same_bytes_does_not_override_prior() {
+        run_fetcher_test(
+            "fetch_other_url",
+            |pool, store_dir, reg, profile| async move {
+                let store = FsStore::new(&store_dir);
+                let env = Env {
+                    pool: &pool,
+                    registry: &reg,
+                    profile: &profile,
+                    store: &store,
+                };
+                let run = RunTracker::start(&pool, "irrigation-river-gauges", "manual")
+                    .await
+                    .expect("run");
+                let http = crate::http::Http::modern().expect("http");
+                let mut fetcher = Fetcher::new(&env, &run, &http, "irrigation-river-gauges");
+                fetcher.interval = Duration::ZERO;
+                fetcher.max_retry_after = Duration::from_millis(5);
+                fetcher.backoff_base = Duration::from_millis(5);
+
+                let placeholder_a = br#"{"status":"placeholder","rows":[]}"#.to_vec();
+                let full_b = br#"{"status":"ready","rows":[{"value":42}]}"#.to_vec();
+                let (base_url, hits) = serve_sequence(vec![
+                    placeholder_a.clone(),
+                    full_b.clone(),
+                    placeholder_a.clone(),
+                    placeholder_a.clone(),
+                ])
+                .await;
+
+                let cand_d = Candidate {
+                    key: "day_2026-12-01".to_owned(),
+                    url: format!("{base_url}/day/2026-12-01"),
+                    ..Default::default()
+                };
+                let cand_d1 = Candidate {
+                    key: "day_2026-12-02".to_owned(),
+                    url: format!("{base_url}/day/2026-12-02"),
+                    ..Default::default()
+                };
+
+                // 1. URL D fetches placeholder A.
+                let (f_a, dl_a) = fetcher.fetch(&cand_d, false).await.expect("fetch D -> A");
+                assert!(dl_a);
+                let fetched_at_a: chrono::DateTime<chrono::Utc> =
+                    sqlx::query_scalar("SELECT fetched_at FROM ops.artifacts WHERE id = $1")
+                        .bind(f_a.artifact_id)
+                        .fetch_one(&pool)
+                        .await
+                        .expect("fetched_at A");
+
+                // 2. URL D then fetches full body B.
+                let (f_b, dl_b) = fetcher.fetch(&cand_d, false).await.expect("fetch D -> B");
+                assert!(dl_b);
+                assert_ne!(f_b.sha256, f_a.sha256);
+                assert_eq!(
+                    fetcher
+                        .prior(&cand_d.url)
+                        .await
+                        .expect("prior D")
+                        .expect("B")
+                        .sha256,
+                    f_b.sha256
+                );
+
+                // 3. Different URL D+1 fetches the same placeholder bytes A.
+                //    This conflicts on sha256 with D's row for A, so fetched_at must stay unchanged.
+                let (f_d1, dl_d1) = fetcher
+                    .fetch(&cand_d1, false)
+                    .await
+                    .expect("fetch D+1 -> A");
+                assert!(dl_d1);
+                assert_eq!(f_d1.artifact_id, f_a.artifact_id);
+                let fetched_at_a_after_d1: chrono::DateTime<chrono::Utc> =
+                    sqlx::query_scalar("SELECT fetched_at FROM ops.artifacts WHERE id = $1")
+                        .bind(f_a.artifact_id)
+                        .fetch_one(&pool)
+                        .await
+                        .expect("fetched_at A after D+1");
+                assert_eq!(
+                    fetched_at_a_after_d1, fetched_at_a,
+                    "conflict from a different URL must not advance fetched_at"
+                );
+
+                // prior(D) and settled reuse of D must still return B.
+                let prior_d = fetcher
+                    .prior(&cand_d.url)
+                    .await
+                    .expect("prior D")
+                    .expect("B");
+                assert_eq!(
+                    prior_d.sha256, f_b.sha256,
+                    "prior(D) must still return B after D+1 fetched A"
+                );
+                assert_eq!(prior_d.id, f_b.artifact_id);
+
+                let (reused_d, dl_reuse) = fetcher.fetch(&cand_d, true).await.expect("reuse D");
+                assert!(!dl_reuse);
+                assert_eq!(reused_d.sha256, f_b.sha256);
+                assert_eq!(hits.load(Ordering::SeqCst), 3);
+
+                // 4. A different source fetching URL D with bytes A also must not advance fetched_at.
+                let other_run = RunTracker::start(&pool, "cbsl-exchange-rates", "manual")
+                    .await
+                    .expect("other run");
+                let mut other_fetcher =
+                    Fetcher::new(&env, &other_run, &http, "cbsl-exchange-rates");
+                other_fetcher.interval = Duration::ZERO;
+                other_fetcher.max_retry_after = Duration::from_millis(5);
+                other_fetcher.backoff_base = Duration::from_millis(5);
+
+                let (f_other, dl_other) = other_fetcher
+                    .fetch(&cand_d, false)
+                    .await
+                    .expect("fetch other source -> A");
+                assert!(dl_other);
+                assert_eq!(f_other.artifact_id, f_a.artifact_id);
+                let fetched_at_a_after_other: chrono::DateTime<chrono::Utc> =
+                    sqlx::query_scalar("SELECT fetched_at FROM ops.artifacts WHERE id = $1")
+                        .bind(f_a.artifact_id)
+                        .fetch_one(&pool)
+                        .await
+                        .expect("fetched_at A after other source");
+                assert_eq!(
+                    fetched_at_a_after_other, fetched_at_a,
+                    "conflict from a different source must not advance fetched_at"
+                );
+                assert_eq!(
+                    fetcher
+                        .prior(&cand_d.url)
+                        .await
+                        .expect("prior D after other source")
+                        .expect("B")
+                        .sha256,
+                    f_b.sha256
+                );
+                assert_eq!(hits.load(Ordering::SeqCst), 4);
+
+                other_run
+                    .finish(RunStatus::Succeeded, "done")
+                    .await
+                    .expect("finish other");
+                run.finish(RunStatus::Succeeded, "done")
+                    .await
+                    .expect("finish");
+            },
+        )
         .await;
     }
 
