@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # infra/v2/set-archive-token.sh: turn the documents archive job on (or off).
-# Run as root on the VPS. The token (write access to the archive repository,
-# lanka-data-layer/archive-gazettes) is read from stdin or a hidden prompt,
-# never from an argument, and never printed:
+# Run as root on the VPS. The token must be a fine-grained personal access
+# token whose resource owner is the `lanka-data-layer` organisation, for the
+# repositories `archive-gazettes` and `archive-sources` (and one per
+# collection in LANKA_ARCHIVE_EXTRA), with Contents read and write and
+# Workflows read and write. It is read from stdin or a hidden prompt, never
+# from an argument, and never printed:
 #
 #   infra/v2/set-archive-token.sh            # prompts (input hidden)
 #   infra/v2/set-archive-token.sh --clear    # GitHub mirror off again (harvest keeps running)
@@ -19,7 +22,8 @@ ENV_FILE=${ENV_FILE:-/etc/lanka/v2.env}
 if [[ ${1:-} == --clear ]]; then
   token=""
 elif [[ -t 0 ]]; then
-  read -rsp "archive token (input hidden): " token
+  read -rsp "Fine-grained personal access token whose resource owner is the lanka-data-layer organisation, for archive-gazettes and archive-sources (and one per collection in LANKA_ARCHIVE_EXTRA), with Contents read and write and Workflows read and write.
+archive token (input hidden): " token
   echo
 else
   read -r token
