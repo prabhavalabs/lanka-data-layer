@@ -118,7 +118,7 @@ export const dimCombosQuery = (ind: RawIndicator, levels: number[]) =>
 
 /* ------------------------------ series ------------------------------ */
 export type SeriesPoint = { period: string; value: number | null; basis: string; status: string }
-export type RawSeries = { geo: string; name: string; dims: string; points: SeriesPoint[] }
+export type RawSeries = { geo: string; name: string; dims: Record<string, string>; points: SeriesPoint[] }
 
 export const seriesQuery = (indicator: string, geos: string[], dims: string, enabled = true) =>
   queryOptions({

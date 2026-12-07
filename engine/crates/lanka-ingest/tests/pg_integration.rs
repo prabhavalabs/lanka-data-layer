@@ -575,8 +575,12 @@ async fn run_cycle(url: String) {
     .await
     .expect("map");
     assert_eq!(
-        (m.pcodes.as_slice(), m.period.as_str(), m.dims.as_str()),
-        (["ZZ11".to_owned()].as_slice(), "2029", "sex=female")
+        (m.pcodes.as_slice(), m.period.as_str(), &m.dims),
+        (
+            ["ZZ11".to_owned()].as_slice(),
+            "2029",
+            &lanka_core::rows::dims_map("sex=female")
+        )
     );
     let m1 = query::map(
         &pool,

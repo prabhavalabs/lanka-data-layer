@@ -707,8 +707,8 @@
             "type": "string"
           },
           "dims": {
-            "description": "Canonical dimension key, e.g. `sex=female`; empty for undimensioned.",
-            "type": "string"
+            "description": "Dimension codes, e.g. `{\"sex\": \"female\"}`; `{}` when the indicator has none.",
+            "type": "object"
           },
           "flags": {
             "description": "Registered quality/method flag names.",
@@ -3774,9 +3774,14 @@
             "description": "Compact columnar payload for choropleths: join `pcodes[i]` to the\n`admin.pmtiles` feature id client-side; no geometry on the wire.",
             "properties": {
               "available_dims": {
-                "description": "Other dims keys available for this indicator/period/level.",
+                "description": "Dimension combinations available for this indicator/period/level.",
+                "example": [
+                  {
+                    "sex": "total"
+                  }
+                ],
                 "items": {
-                  "type": "string"
+                  "type": "object"
                 },
                 "type": "array"
               },
@@ -3806,7 +3811,8 @@
                 "type": "string"
               },
               "dims": {
-                "type": "string"
+                "description": "Dimension codes, e.g. `{\"sex\": \"female\"}`; `{}` when the indicator has none.",
+                "type": "object"
               },
               "hi": {
                 "items": {
@@ -4492,7 +4498,8 @@
                 "type": "string"
               },
               "dims": {
-                "type": "string"
+                "description": "Dimension codes, e.g. `{\"sex\": \"female\"}`; `{}` when the indicator has none.",
+                "type": "object"
               },
               "dsv": {
                 "description": "Version that introduced this row (`vfrom`).",
@@ -10325,9 +10332,14 @@
         "description": "Compact columnar payload for choropleths: join `pcodes[i]` to the\n`admin.pmtiles` feature id client-side; no geometry on the wire.",
         "properties": {
           "available_dims": {
-            "description": "Other dims keys available for this indicator/period/level.",
+            "description": "Dimension combinations available for this indicator/period/level.",
+            "example": [
+              {
+                "sex": "total"
+              }
+            ],
             "items": {
-              "type": "string"
+              "type": "object"
             },
             "type": "array"
           },
@@ -10357,7 +10369,8 @@
             "type": "string"
           },
           "dims": {
-            "type": "string"
+            "description": "Dimension codes, e.g. `{\"sex\": \"female\"}`; `{}` when the indicator has none.",
+            "type": "object"
           },
           "hi": {
             "items": {
@@ -12231,7 +12244,8 @@
             "type": "string"
           },
           "dims": {
-            "type": "string"
+            "description": "Dimension codes, e.g. `{\"sex\": \"female\"}`; `{}` when the indicator has none.",
+            "type": "object"
           },
           "dsv": {
             "description": "Version that introduced this row (`vfrom`).",
@@ -13010,7 +13024,8 @@
       "SeriesLine": {
         "properties": {
           "dims": {
-            "type": "string"
+            "description": "Dimension codes, e.g. `{\"sex\": \"female\"}`; `{}` when the indicator has none.",
+            "type": "object"
           },
           "geo": {
             "type": "string"

@@ -8,6 +8,7 @@ import { currentLang } from '@/i18n'
 import { SITE } from '@/lib/site'
 import type { Area, AreaProfile, ChildRow, Dataset, DatasetDetail, Headline, LicenceStatus, Meta, Provenance, PyramidRow, RankItem, SampleKeys, SearchHit, Stats, ThemeId, ThemeInfo } from '../types'
 import { asItems, getAll, getBytes, getEnvelope, getJson, type Meta as ApiMeta } from '../http'
+import { dimsKey } from './series'
 
 /* ------------------------------ plumbing ------------------------------ */
 const memo = new Map<string, Promise<unknown>>()
@@ -50,7 +51,7 @@ type RawFrame = {
   codes: string[]
   columns: { indicator: string; dims: Record<string, string> | null; period: string; unit: string; values: (number | null)[] }[]
 }
-type Obs = { obs_id: number; dims: string; value: number | null; basis: string; status: string }
+type Obs = { obs_id: number; dims: Record<string, string>; value: number | null; basis: string; status: string }
 /** `completed_from`: a value the engine completed from another indicator (ADM1 census counts summed from the districts) */
 type AreaInd = { indicator_id: string; label: string; unit: string; dataset_id: string; period: string; values: Obs[]; class?: string; completed_from?: string }
 type RawRef = { pcode: string; level: number; name_en: string; name_si: string | null; name_ta: string | null }
@@ -282,7 +283,7 @@ const sum = (xs: number[]) => xs.reduce((s, x) => s + x, 0)
 const num = (v: number | null | undefined): v is number => typeof v === 'number' && Number.isFinite(v)
 
 const pick = (a: RawArea, id: string) => a.indicators.find((i) => i.indicator_id === id)
-const obsOf = (i: AreaInd | undefined, dims = '') => i?.values.find((v) => v.dims === dims)
+const obsOf = (i: AreaInd | undefined, dims = '') => i?.values.find((v) => dimsKey(v.dims) === dims)
 /** A figure the engine completed from the units below (ADM1 census counts from the districts) says so, quietly. */
 const basisOf = (i: AreaInd | undefined): Headline['basis'] => (i?.completed_from ? { kind: 'computed', label: 'computed', hint: 'Summed from the districts: the census publishes this table by district and DS division' } : undefined)
 
@@ -399,7 +400,7 @@ async function childStats(a: RawArea): Promise<ChildStats | null> {
 function landFrom(i: AreaInd | undefined): AreaProfile['land'] | null {
   if (!i) return null
   const by = new Map<string, number>()
-  for (const v of i.values) if (num(v.value)) by.set(v.dims.replace('lc_class=', ''), v.value)
+  for (const v of i.values) if (num(v.value)) by.set(v.dims.lc_class ?? '', v.value)
   if (!by.size) return null
   const g = (...k: string[]) => sum(k.map((x) => by.get(x) ?? 0))
   const tree = g('10')
@@ -477,7 +478,7 @@ export async function areaProfile(pcodeRaw: string): Promise<AreaProfile> {
   const popObs = obsOf(popInd, 'sex=total')
   const popValue = popObs?.value ?? (ageObs.every((o) => num(o?.value)) ? sum(ageObs.map((o) => o!.value as number)) : null)
   // density from the census where it counts the unit; a GN division has no census count, so its density is WorldPop's model
-  const censusDen = a.indicators.find((i) => i.indicator_id === 'derived.per_km2')?.values.find((v) => v.dims.endsWith('census24.pop_total'))
+  const censusDen = a.indicators.find((i) => i.indicator_id === 'derived.per_km2')?.values.find((v) => (v.dims.source_indicator ?? '').endsWith('census24.pop_total'))
   const denObs = censusDen ?? obsOf(pick(a, 'pop.grid_density'))
   const denBasis: Headline['basis'] = !censusDen && denObs ? { kind: 'modelled', label: 'modelled (WorldPop)', hint: 'WorldPop 2025, 100 m constrained population grid, summed over the unit and divided by its area' } : undefined
   const areaObs = obsOf(pick(a, 'admin.area_km2'))

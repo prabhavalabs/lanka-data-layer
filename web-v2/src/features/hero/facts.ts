@@ -8,7 +8,7 @@ import type { Landmark } from './sites'
 
 type AreaRef = { pcode: string; level: number; name_en: string }
 type Reverse = { unit: AreaRef; ancestors: AreaRef[] }
-type AreaIndicator = { indicator_id: string; label: string; period: string; unit?: string | null; unit_mult: number; values: { dims: string; value?: number | null }[] }
+type AreaIndicator = { indicator_id: string; label: string; period: string; unit?: string | null; unit_mult: number; values: { dims: Record<string, string>; value?: number | null }[] }
 type AreaProfile = { pcode: string; name_en: string; indicators: AreaIndicator[] }
 
 export type LandmarkFact = { id: string; label: string; value: string; period: string }
@@ -30,7 +30,7 @@ export const landmarkFactsQuery = (lm: Landmark) =>
       const district = chain.find((u) => u.level === 2)?.name_en ?? null
       const area = await getJson<AreaProfile>(`/v2/areas/${encodeURIComponent(ds.pcode)}`)
       const facts = area.indicators.flatMap((ind): LandmarkFact[] => {
-        const v = ind.values.find((x) => x.dims === '' && typeof x.value === 'number')?.value
+        const v = ind.values.find((x) => Object.keys(x.dims).length === 0 && typeof x.value === 'number')?.value
         return typeof v === 'number' ? [{ id: ind.indicator_id, label: ind.label, value: fmt(ind, v), period: ind.period }] : []
       })
       return { pcode: ds.pcode, district, facts: facts.slice(0, 3) }
