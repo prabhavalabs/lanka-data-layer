@@ -170,6 +170,7 @@ const status: Namespace<'status'> = {
     backupDb: 'දත්ත ගබඩා උපස්ථය',
     backupFiles: 'ගොනු උපස්ථය',
     backupDrill: 'ප්‍රතිස්ථාපන පුහුණුව',
+    backupsOff: 'අක්‍රියයි',
     raw: 'අමු තත්ත්වය',
     unknown: 'නොදනී',
   },

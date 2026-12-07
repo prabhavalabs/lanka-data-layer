@@ -169,6 +169,7 @@ const status = {
     backupDb: 'database backup',
     backupFiles: 'files backup',
     backupDrill: 'restore drill',
+    backupsOff: 'Switched off',
     raw: 'raw status',
     unknown: 'unknown',
   },

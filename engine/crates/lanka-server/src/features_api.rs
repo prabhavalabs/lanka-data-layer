@@ -643,6 +643,7 @@ mod tests {
             catalog: Arc::new(RwLock::new(Arc::new(cat))),
             started: Instant::now(),
             store_dir: None,
+            backups_enabled: true,
             app: None,
             grids: Arc::new(RwLock::new(Arc::new(crate::grids::GridSet::default()))),
             analysis: None,
