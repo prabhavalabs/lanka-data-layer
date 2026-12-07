@@ -78,6 +78,7 @@ struct Global {
     #[arg(
         long,
         env = "DATABASE_URL",
+        hide_env_values = true,
         global = true,
         default_value = "postgres://lanka:lanka-local-dev@127.0.0.1:55432/lanka"
     )]
@@ -1439,4 +1440,38 @@ async fn shutdown_signal() {
     let term = std::future::pending::<()>();
     tokio::select! { () = ctrl_c => {}, () = term => {} }
     tracing::info!("shutdown requested");
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    use super::Cli;
+
+    fn assert_secret_env_values_hidden(cmd: &clap::Command, path: &str) {
+        const SECRET_PARTS: [&str; 5] = ["URL", "PASSWORD", "TOKEN", "SECRET", "KEY"];
+        for arg in cmd.get_arguments() {
+            let Some(env) = arg.get_env().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let upper = env.to_ascii_uppercase();
+            if SECRET_PARTS.iter().any(|part| upper.contains(part)) {
+                assert!(
+                    arg.is_hide_env_values_set(),
+                    "arg --{} in `{path}` reads {env} without hide_env_values = true",
+                    arg.get_id()
+                );
+            }
+        }
+        for sub in cmd.get_subcommands() {
+            let sub_path = format!("{path} {}", sub.get_name());
+            assert_secret_env_values_hidden(sub, &sub_path);
+        }
+    }
+
+    #[test]
+    fn secret_env_args_hide_values_across_all_subcommands() {
+        let cmd = Cli::command();
+        assert_secret_env_values_hidden(&cmd, "lanka");
+    }
 }
