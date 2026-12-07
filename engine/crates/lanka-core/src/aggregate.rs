@@ -138,7 +138,7 @@ pub struct AggregateRow {
     pub period: String,
     /// The dimension codes of the group: grouped dimensions, filtered ones and
     /// the total codes used for the others.
-    #[schema(value_type = Object, example = json!({"sex": "female"}))]
+    #[schema(value_type = crate::Dims)]
     pub dims: BTreeMap<String, String>,
     /// `sum` | `mean` | `min` | `max` | `count`.
     #[serde(rename = "fn")]

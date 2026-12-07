@@ -123,8 +123,8 @@
         "description": "One group.",
         "properties": {
           "dims": {
-            "description": "The dimension codes of the group: grouped dimensions, filtered ones and\nthe total codes used for the others.",
-            "type": "object"
+            "$ref": "#/components/schemas/Dims",
+            "description": "The dimension codes of the group: grouped dimensions, filtered ones and\nthe total codes used for the others."
           },
           "fn": {
             "description": "`sum` | `mean` | `min` | `max` | `count`.",
@@ -707,8 +707,8 @@
             "type": "string"
           },
           "dims": {
-            "description": "Dimension codes, e.g. `{\"sex\": \"female\"}`; `{}` when the indicator has none.",
-            "type": "object"
+            "$ref": "#/components/schemas/Dims",
+            "description": "Dimension codes, e.g. `{\"sex\": \"female\"}`; `{}` when the indicator has none."
           },
           "flags": {
             "description": "Registered quality/method flag names.",
@@ -1404,7 +1404,7 @@
             "type": "string"
           },
           "dims": {
-            "type": "object"
+            "$ref": "#/components/schemas/Dims"
           },
           "geo": {
             "example": "LK11",
@@ -1694,8 +1694,8 @@
             "type": "string"
           },
           "dims": {
-            "description": "Dimension codes, e.g. `{\"sex\": \"female\"}`; `{}` when the indicator has none.",
-            "type": "object"
+            "$ref": "#/components/schemas/Dims",
+            "description": "Dimension codes, e.g. `{\"sex\": \"female\"}`; `{}` when the indicator has none."
           },
           "geo": {
             "description": "Geography code (p-code, or `scheme:code`).",
@@ -2335,6 +2335,19 @@
           "dim",
           "codes"
         ],
+        "type": "object"
+      },
+      "Dims": {
+        "additionalProperties": {
+          "type": "string"
+        },
+        "description": "A canonical set of dimension pairs, e.g. `{\"sex\": \"total\"}`; `{}` when none.",
+        "example": {
+          "sex": "total"
+        },
+        "propertyNames": {
+          "type": "string"
+        },
         "type": "object"
       },
       "Document": {
@@ -3781,7 +3794,7 @@
                   }
                 ],
                 "items": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/Dims"
                 },
                 "type": "array"
               },
@@ -3811,8 +3824,8 @@
                 "type": "string"
               },
               "dims": {
-                "description": "Dimension codes, e.g. `{\"sex\": \"female\"}`; `{}` when the indicator has none.",
-                "type": "object"
+                "$ref": "#/components/schemas/Dims",
+                "description": "Dimension codes, e.g. `{\"sex\": \"female\"}`; `{}` when the indicator has none."
               },
               "hi": {
                 "items": {
@@ -4498,8 +4511,8 @@
                 "type": "string"
               },
               "dims": {
-                "description": "Dimension codes, e.g. `{\"sex\": \"female\"}`; `{}` when the indicator has none.",
-                "type": "object"
+                "$ref": "#/components/schemas/Dims",
+                "description": "Dimension codes, e.g. `{\"sex\": \"female\"}`; `{}` when the indicator has none."
               },
               "dsv": {
                 "description": "Version that introduced this row (`vfrom`).",
@@ -5103,8 +5116,8 @@
               "description": "One group.",
               "properties": {
                 "dims": {
-                  "description": "The dimension codes of the group: grouped dimensions, filtered ones and\nthe total codes used for the others.",
-                  "type": "object"
+                  "$ref": "#/components/schemas/Dims",
+                  "description": "The dimension codes of the group: grouped dimensions, filtered ones and\nthe total codes used for the others."
                 },
                 "fn": {
                   "description": "`sum` | `mean` | `min` | `max` | `count`.",
@@ -5397,8 +5410,8 @@
                   "type": "string"
                 },
                 "dims": {
-                  "description": "Dimension codes, e.g. `{\"sex\": \"female\"}`; `{}` when the indicator has none.",
-                  "type": "object"
+                  "$ref": "#/components/schemas/Dims",
+                  "description": "Dimension codes, e.g. `{\"sex\": \"female\"}`; `{}` when the indicator has none."
                 },
                 "geo": {
                   "description": "Geography code (p-code, or `scheme:code`).",
@@ -8014,7 +8027,7 @@
             "type": "string"
           },
           "dims": {
-            "type": "object"
+            "$ref": "#/components/schemas/Dims"
           },
           "flags": {
             "description": "Flag bitmasks; `null` when no value carries a flag.",
@@ -10339,7 +10352,7 @@
               }
             ],
             "items": {
-              "type": "object"
+              "$ref": "#/components/schemas/Dims"
             },
             "type": "array"
           },
@@ -10369,8 +10382,8 @@
             "type": "string"
           },
           "dims": {
-            "description": "Dimension codes, e.g. `{\"sex\": \"female\"}`; `{}` when the indicator has none.",
-            "type": "object"
+            "$ref": "#/components/schemas/Dims",
+            "description": "Dimension codes, e.g. `{\"sex\": \"female\"}`; `{}` when the indicator has none."
           },
           "hi": {
             "items": {
@@ -12244,8 +12257,8 @@
             "type": "string"
           },
           "dims": {
-            "description": "Dimension codes, e.g. `{\"sex\": \"female\"}`; `{}` when the indicator has none.",
-            "type": "object"
+            "$ref": "#/components/schemas/Dims",
+            "description": "Dimension codes, e.g. `{\"sex\": \"female\"}`; `{}` when the indicator has none."
           },
           "dsv": {
             "description": "Version that introduced this row (`vfrom`).",
@@ -13024,8 +13037,8 @@
       "SeriesLine": {
         "properties": {
           "dims": {
-            "description": "Dimension codes, e.g. `{\"sex\": \"female\"}`; `{}` when the indicator has none.",
-            "type": "object"
+            "$ref": "#/components/schemas/Dims",
+            "description": "Dimension codes, e.g. `{\"sex\": \"female\"}`; `{}` when the indicator has none."
           },
           "geo": {
             "type": "string"

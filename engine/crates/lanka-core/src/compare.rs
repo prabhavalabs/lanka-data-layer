@@ -75,7 +75,7 @@ pub struct CompareIndicator {
 pub struct CompareRow {
     #[schema(example = "census24.pop_total")]
     pub indicator: String,
-    #[schema(value_type = Object, example = json!({"sex": "total"}))]
+    #[schema(value_type = crate::Dims)]
     pub dims: BTreeMap<String, String>,
     /// The canonical dims text (`sex=total`).
     #[serde(skip)]

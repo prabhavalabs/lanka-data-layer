@@ -109,7 +109,7 @@ pub struct FrameColumn {
     pub id: String,
     pub indicator: String,
     pub dataset: String,
-    #[schema(value_type = Object)]
+    #[schema(value_type = crate::Dims)]
     pub dims: BTreeMap<String, String>,
     pub period: String,
     /// UCUM unit code.
