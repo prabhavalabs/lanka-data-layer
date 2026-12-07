@@ -137,7 +137,7 @@ expect:                                 # dataset-specific expectations, merged 
 
 Selectors are intentionally small (column by header text or index, anchor text, regex capture, number/date parsers, wide→long melt with a dimension mapping, constant fields, lookup through a codelist alias table). When a spec needs logic the selector language does not have, the source gets a **code connector** — the escape hatch is Rust, not a scripting language embedded in YAML.
 
-`registry/schema/connector.schema.json` validates these files; `lanka connector test <source> --from <dir>` runs extract + standardise against fixtures and prints the first rows and every expectation.
+`registry/schema/connector.schema.json` validates these files; `lanka connector test <source> --from <dir>` runs extract + standardise against fixtures and prints the first rows and every expectation. For `discover.kind: dates`, setting `dates.refetch_days` marks days on or before `to` − `refetch_days` as settled so their archived artifact is reused without an HTTP request (unless `--force` is set or the blob is missing).
 
 ### 2.3 Code connectors
 

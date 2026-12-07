@@ -411,6 +411,7 @@ impl Connector for HttpJson {
         Ok(Discovery {
             candidates,
             fingerprint,
+            ..Discovery::default()
         })
     }
 

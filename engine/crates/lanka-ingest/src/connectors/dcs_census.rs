@@ -540,6 +540,7 @@ impl Connector for DcsCensus2024 {
             // One-off final report: local files are fingerprinted by the
             // pipeline; remote ones are always fetched (sha256 then decides).
             fingerprint: None,
+            ..Discovery::default()
         })
     }
 

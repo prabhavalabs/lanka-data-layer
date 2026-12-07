@@ -198,6 +198,7 @@ impl Connector for CodAb {
                 })
                 .collect(),
             fingerprint: None,
+            ..Discovery::default()
         })
     }
 

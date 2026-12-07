@@ -688,6 +688,7 @@ impl Connector for OsmPbf {
                     ..Candidate::default()
                 }],
                 fingerprint: None,
+                ..Discovery::default()
             });
         }
         // The -latest URL redirects to the dated daily file: one HEAD tells
@@ -736,6 +737,7 @@ impl Connector for OsmPbf {
                 ..Candidate::default()
             }],
             fingerprint: Some(Sha256::digest(fp_text.as_bytes()).into()),
+            ..Discovery::default()
         })
     }
 

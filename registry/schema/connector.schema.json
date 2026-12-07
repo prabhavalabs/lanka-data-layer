@@ -1535,6 +1535,11 @@
                 "step_days": {
                   "type": "integer",
                   "minimum": 1
+                },
+                "refetch_days": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Trailing days up to `to` still fetched on every run; days on or before `to - refetch_days` reuse their archived artifact when available."
                 }
               }
             },
