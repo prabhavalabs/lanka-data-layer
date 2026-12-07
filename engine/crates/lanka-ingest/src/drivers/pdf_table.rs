@@ -569,6 +569,7 @@ impl PdfTable {
         Ok(Discovery {
             candidates,
             fingerprint: ctx.opts.from_dir.is_none().then(|| h.finalize().into()),
+            ..Discovery::default()
         })
     }
 
@@ -936,6 +937,7 @@ impl Connector for PdfTable {
         Ok(Discovery {
             candidates,
             fingerprint: None,
+            ..Discovery::default()
         })
     }
 

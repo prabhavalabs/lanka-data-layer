@@ -36,6 +36,10 @@
 //!   to `to` (default: today − `lag_days`, default 1) in `step_days`. The
 //!   candidate key is `<files[].key>_<YYYY-MM-DD>` (a per-day API: generation
 //!   by day, gauge readings by day); with `--from DIR` each reads `DIR/<key>`.
+//!   For `discover.kind: dates`, setting `dates.refetch_days` marks days on or
+//!   before `to` − `refetch_days` as settled so their archived artifact is
+//!   reused without an HTTP request (unless `--force` is set or the blob is
+//!   missing).
 //! - `ckan`: `package` (a `package_show` URL); `resources: [{key, name, format}]`
 //!   pick the newest resource whose name matches the regex. The fingerprint
 //!   is the resources' ids and `last_modified` stamps.
@@ -52,7 +56,7 @@
 //! `json` (`tables: [{id, path, entries, fields}]`). `zip_member` (a regex)
 //! reads one member of a zip archive first (`files[].zip_member` per file).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Read};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -181,14 +185,21 @@ pub struct DatesSpec {
     pub lag_days: u32,
     #[serde(default = "one_day")]
     pub step_days: u32,
+    /// Trailing days up to `to` still fetched on every run; days on or before
+    /// `to` − `refetch_days` reuse their archived artifact when available.
+    #[serde(default)]
+    pub refetch_days: Option<u32>,
 }
 
 impl DatesSpec {
+    fn end_day(&self, today: chrono::NaiveDate) -> chrono::NaiveDate {
+        self.to
+            .unwrap_or_else(|| today - chrono::Duration::days(i64::from(self.lag_days)))
+    }
+
     /// The days, oldest first.
     pub fn days(&self, today: chrono::NaiveDate) -> Result<Vec<chrono::NaiveDate>> {
-        let to = self
-            .to
-            .unwrap_or_else(|| today - chrono::Duration::days(i64::from(self.lag_days)));
+        let to = self.end_day(today);
         ensure!(self.from <= to, "dates: from {} is after {to}", self.from);
         let step = i64::from(self.step_days.max(1));
         let mut out = Vec::new();
@@ -199,6 +210,15 @@ impl DatesSpec {
         }
         ensure!(out.len() <= 20_000, "dates: {} days is too many", out.len());
         Ok(out)
+    }
+
+    /// Last settled day (`to` − `refetch_days`); days on or before it reuse
+    /// their archived artifact when available. `None` when `refetch_days` is
+    /// unset.
+    #[must_use]
+    pub fn settled(&self, today: chrono::NaiveDate) -> Option<chrono::NaiveDate> {
+        let n = self.refetch_days?;
+        Some(self.end_day(today) - chrono::Duration::days(i64::from(n)))
     }
 }
 
@@ -452,7 +472,10 @@ impl Tabular {
     }
 
     #[allow(clippy::too_many_lines)]
-    async fn candidates(&self, ctx: &DiscoverCtx<'_>) -> Result<(Vec<Candidate>, Vec<String>)> {
+    async fn candidates(
+        &self,
+        ctx: &DiscoverCtx<'_>,
+    ) -> Result<(Vec<Candidate>, Vec<String>, BTreeSet<String>)> {
         let d = &self.spec.discover;
         let iso = &ctx.profile.spec.iso3166;
         let base = |key: &str| {
@@ -467,6 +490,7 @@ impl Tabular {
         let offline = ctx.opts.from_dir.is_some();
         let mut out = Vec::new();
         let mut stamps = Vec::new();
+        let mut settled = BTreeSet::new();
         let mk = |key: &str, url: String, mt: Option<&String>| Candidate {
             key: key.to_owned(),
             url,
@@ -643,8 +667,11 @@ impl Tabular {
             DiscoverKind::Dates => {
                 let spec = d.dates.as_ref().context("discover.dates")?;
                 ensure!(!d.files.is_empty(), "discover.files is empty");
-                for day in spec.days(chrono::Utc::now().date_naive())? {
+                let today = chrono::Utc::now().date_naive();
+                let settled_on = spec.settled(today);
+                for day in spec.days(today)? {
                     let iso_day = day.format("%Y-%m-%d").to_string();
+                    let is_settled = settled_on.is_some_and(|s| day <= s);
                     for f in &d.files {
                         let key = format!("{}_{iso_day}", f.key);
                         let url = render_vars(
@@ -661,6 +688,9 @@ impl Tabular {
                         let mut c = mk(&key, url, f.media_type.as_ref());
                         c.edition = Some(iso_day.clone());
                         self.local(ctx, &mut c, Some(&key))?;
+                        if is_settled {
+                            settled.insert(key);
+                        }
                         out.push(c);
                     }
                 }
@@ -807,7 +837,7 @@ impl Tabular {
             }
         }
         ensure!(!out.is_empty(), "discover found nothing");
-        Ok((out, stamps))
+        Ok((out, stamps, settled))
     }
 }
 
@@ -1301,7 +1331,7 @@ impl Connector for Tabular {
     }
 
     async fn discover(&self, ctx: &DiscoverCtx<'_>) -> Result<Discovery> {
-        let (candidates, stamps) = self.candidates(ctx).await?;
+        let (candidates, stamps, settled) = self.candidates(ctx).await?;
         let fingerprint = (!stamps.is_empty()).then(|| {
             let mut h = Sha256::new();
             for c in &candidates {
@@ -1325,6 +1355,7 @@ impl Connector for Tabular {
         Ok(Discovery {
             candidates,
             fingerprint,
+            settled,
         })
     }
 
@@ -1519,6 +1550,34 @@ mod tests {
         let late: DatesSpec =
             serde_json::from_value(serde_json::json!({ "from": "2026-12-01" })).expect("ok");
         assert!(late.days(d("2026-11-21")).is_err(), "from after to");
+    }
+
+    #[test]
+    fn dates_settled_boundary_follows_refetch_days() {
+        let d = |s: &str| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").expect("date");
+        let unset: DatesSpec =
+            serde_json::from_value(serde_json::json!({ "from": "2026-11-01", "to": "2026-12-06" }))
+                .expect("ok");
+        assert_eq!(unset.settled(d("2026-12-07")), None);
+
+        let three: DatesSpec = serde_json::from_value(serde_json::json!({
+            "from": "2026-11-01", "to": "2026-12-06", "refetch_days": 3
+        }))
+        .expect("ok");
+        assert_eq!(three.settled(d("2026-12-07")), Some(d("2026-12-03")));
+
+        // Without an explicit `to`, `to = today - lag_days` (default 1).
+        let lagged: DatesSpec = serde_json::from_value(serde_json::json!({
+            "from": "2026-11-01", "refetch_days": 3
+        }))
+        .expect("ok");
+        assert_eq!(lagged.settled(d("2026-12-07")), Some(d("2026-12-03")));
+
+        let zero: DatesSpec = serde_json::from_value(serde_json::json!({
+            "from": "2026-11-01", "to": "2026-12-06", "refetch_days": 0
+        }))
+        .expect("ok");
+        assert_eq!(zero.settled(d("2026-12-07")), Some(d("2026-12-06")));
     }
 
     #[test]

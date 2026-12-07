@@ -60,6 +60,9 @@ pub struct Discovery {
     /// `lastupdated` stamps, resource ids). `None` = always fetch. When every
     /// candidate is a local file the pipeline derives one from file metadata.
     pub fingerprint: Option<[u8; 32]>,
+    /// Candidate keys whose archived artifact may be reused without an HTTP
+    /// request (settled days of `discover.kind: dates`).
+    pub settled: std::collections::BTreeSet<String>,
 }
 
 /// An archived artifact handed to `extract`: a path, not bytes — large

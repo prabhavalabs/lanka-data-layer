@@ -307,7 +307,12 @@ async fn execute(
 
     // ── fetch + archive ──
     let fetcher = Fetcher::new(env, run, &http, &source_id);
-    let results = futures::future::join_all(disc.candidates.iter().map(|c| fetcher.fetch(c))).await;
+    let results = futures::future::join_all(
+        disc.candidates
+            .iter()
+            .map(|c| fetcher.fetch(c, !opts.force && disc.settled.contains(&c.key))),
+    )
+    .await;
     let mut fetched = Vec::with_capacity(results.len());
     let mut downloaded = 0;
     for r in results {
@@ -1089,9 +1094,21 @@ impl<'a> Fetcher<'a> {
         )
     }
 
+    /// Whether an archived raw blob is available locally or in the verified
+    /// GitHub mirror (`ensure_fetched` reads mirrored blobs back before extract).
+    async fn blob_available(&self, sha256: &[u8; 32]) -> Result<bool> {
+        let key = Ns::Raw.cas_key(sha256);
+        Ok(self.env.store.exists(Ns::Raw, &key).await?
+            || crate::srcarchive::readthrough::is_mirrored(
+                self.env.pool,
+                &hex::encode(sha256.as_slice()),
+            )
+            .await?)
+    }
+
     /// Fetches (or reads) one candidate into the store and records the
     /// artifact. Returns whether bytes were downloaded.
-    async fn fetch(&self, c: &Candidate) -> Result<(Fetched, bool)> {
+    async fn fetch(&self, c: &Candidate, reuse: bool) -> Result<(Fetched, bool)> {
         let store = self.env.store;
         let (blob, created, etag, last_modified, media_type, status, downloaded) = match &c
             .local_path
@@ -1105,19 +1122,34 @@ impl<'a> Fetcher<'a> {
             }
             None => {
                 let prior = self.prior(&c.url).await?;
+                if reuse
+                    && let Some(p) = &prior
+                    && self.blob_available(&p.sha256).await?
+                {
+                    self.run
+                        .event(
+                            Level::Debug,
+                            Stage::Fetch,
+                            &format!("{}: settled, archived copy reused", c.key),
+                            None,
+                        )
+                        .await;
+                    return Ok((
+                        self.link(
+                            c,
+                            p.id,
+                            p.sha256,
+                            u64::try_from(p.bytes)?,
+                            p.media_type.clone(),
+                        )
+                        .await?,
+                        false,
+                    ));
+                }
                 match self.http_get(c, prior.as_ref()).await? {
                     Got::NotModified => {
                         let p = prior.context("304 without a prior artifact")?;
-                        let key = Ns::Raw.cas_key(&p.sha256);
-                        // unchanged upstream: a blob that is only on GitHub (verified) is linked
-                        // without being downloaded; `ensure_fetched` reads it back before extraction
-                        if store.exists(Ns::Raw, &key).await?
-                            || crate::srcarchive::readthrough::is_mirrored(
-                                self.env.pool,
-                                &hex::encode(p.sha256.as_slice()),
-                            )
-                            .await?
-                        {
+                        if self.blob_available(&p.sha256).await? {
                             self.run
                                 .event(
                                     Level::Debug,
@@ -1729,7 +1761,7 @@ mod tests {
                 ..Default::default()
             };
             let (fetched, downloaded) = fetcher
-                .fetch(&cand)
+                .fetch(&cand, false)
                 .await
                 .expect("must succeed on attempt 3");
             assert!(downloaded);
@@ -1762,7 +1794,7 @@ mod tests {
                 ..Default::default()
             };
             let err = fetcher
-                .fetch(&bad_cand)
+                .fetch(&bad_cand, false)
                 .await
                 .expect_err("400 error envelope must fail");
             assert_eq!(bad_hits.load(Ordering::SeqCst), 1, "400 must not retry");
@@ -1786,7 +1818,7 @@ mod tests {
                 url: format!("{big_url}/query"),
                 ..Default::default()
             };
-            let (big_fetched, _) = fetcher.fetch(&big_cand).await.expect("5 KB fetch");
+            let (big_fetched, _) = fetcher.fetch(&big_cand, false).await.expect("5 KB fetch");
             assert_eq!(big_hits.load(Ordering::SeqCst), 1);
             assert_eq!(big_fetched.bytes, 5120);
 
@@ -1795,6 +1827,289 @@ mod tests {
                 .expect("finish");
             pool.close().await;
             let _ = std::fs::remove_dir_all(&store_dir);
+        })
+        .await;
+
+        admin
+            .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(drop_sql)))
+            .await
+            .expect("drop test db");
+        if let Err(e) = res {
+            std::panic::resume_unwind(e.into_panic());
+        }
+    }
+
+    /// Serves `[{"date":"<day>","value":10}]` for `GET /day/<day>` and records
+    /// every requested path.
+    async fn serve_days() -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let hits = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let hits_srv = Arc::clone(&hits);
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    return;
+                };
+                let hits_req = Arc::clone(&hits_srv);
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).await.unwrap_or(0);
+                    let line = std::str::from_utf8(&buf[..n])
+                        .unwrap_or("")
+                        .lines()
+                        .next()
+                        .unwrap_or("");
+                    let path = line.split_whitespace().nth(1).unwrap_or("").to_owned();
+                    let day = path.rsplit('/').next().unwrap_or("");
+                    let body = format!(r#"[{{"date":"{day}","value":10}}]"#);
+                    hits_req.lock().expect("hits").push(path);
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+        (format!("http://{addr}"), hits)
+    }
+
+    #[tokio::test]
+    async fn dates_refetch_days_reuses_settled_artifacts() {
+        let Ok(admin_url) = std::env::var("LANKA_TEST_DATABASE_URL") else {
+            eprintln!("skipping: LANKA_TEST_DATABASE_URL not set");
+            return;
+        };
+        let db = format!("lanka_it_dates_refetch_{}", std::process::id());
+        let mut admin = PgConnection::connect(&admin_url)
+            .await
+            .expect("connect admin");
+        let drop_sql = format!("DROP DATABASE IF EXISTS {db} WITH (FORCE)");
+        admin
+            .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(drop_sql.clone())))
+            .await
+            .expect("drop");
+        admin
+            .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+                "CREATE DATABASE {db}"
+            ))))
+            .await
+            .expect("create");
+        let base = admin_url
+            .rsplit_once('/')
+            .map_or(admin_url.as_str(), |(b, _)| b);
+        let db_url = format!("{base}/{db}");
+
+        let res = tokio::spawn(async move {
+            let pool = lanka_core::db::connect(&db_url, lanka_core::db::PoolRole::Ingest)
+                .await
+                .expect("connect");
+            lanka_core::db::migrate(&pool).await.expect("migrate");
+
+            let (base_url, hits) = serve_days().await;
+            let tmp = std::env::temp_dir().join(format!("lanka-dates-refetch-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&tmp);
+            let reg_dir = tmp.join("registry");
+            for d in ["schema", "sources", "datasets", "codelists", "connectors"] {
+                std::fs::create_dir_all(reg_dir.join(d)).expect("mkdir");
+            }
+            let repo_reg = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../registry");
+            for f in [
+                "source.schema.json",
+                "dataset.schema.json",
+                "codelist.schema.json",
+                "units.schema.json",
+                "connector.schema.json",
+            ] {
+                std::fs::copy(repo_reg.join("schema").join(f), reg_dir.join("schema").join(f))
+                    .expect("copy schema");
+            }
+            std::fs::write(
+                reg_dir.join("units.yaml"),
+                "units:\n  - { code: '{thing}', label: things, kind: count }\n",
+            )
+            .expect("units");
+            std::fs::write(
+                reg_dir.join("sources/daily-test.yaml"),
+                "id: daily-test\npublisher: Test\ntitle: Daily test\nhomepage: https://example.org\n\
+                 access: {method: api, endpoint: https://example.org, auth: none}\n\
+                 licence: {id: cc-by-4.0, status: open}\ncadence: {frequency: daily}\n\
+                 geo: {levels: [national], join: none}\nthemes: [ECON]\ndatasets: [daily-ds]\n\
+                 priority: P3\neffort: S\nstatus: active\n",
+            )
+            .expect("source");
+            std::fs::write(
+                reg_dir.join("datasets/daily-ds.yaml"),
+                "id: daily-ds\ntitle: Daily ds\ndescription: Test daily dataset.\nsource_ids: [daily-test]\n\
+                 indicators:\n  - {id: test.daily_val, label: Daily, unit: '{thing}', measure_type: count,\n\
+                 \x20     aggregation: sum, class: official, dims: [], geo_levels: [national], period_type: day}\n\
+                 time_coverage: {from: '2026-12-01'}\nmethod: Test.\nlimits: [Test.]\npublication_class: A\n",
+            )
+            .expect("dataset");
+            std::fs::write(
+                reg_dir.join("connectors/daily-test.yaml"),
+                format!(
+                    "source: daily-test\ndriver: http_json\nversion: 1.0.0\n\
+                     discover:\n  kind: dates\n  dates: {{ from: '2026-12-01', to: '2026-12-04', refetch_days: 2 }}\n\
+                     \x20 files:\n    - {{ key: v, url: '{base_url}/day/{{date}}' }}\n\
+                     extract:\n  format: json\n  tables:\n    - {{ id: t, path: $, fields: {{ date: date, value: value }} }}\n\
+                     standardise:\n  dataset: daily-ds\n  tables: [{{ id: t, source: ^t$ }}]\n  outputs:\n\
+                     \x20   - table: t\n      method: api\n      indicator: {{ value: test.daily_val }}\n\
+                     \x20     geo: {{ root: true }}\n      period: {{ column: date, freq: D, parse: '%Y-%m-%d' }}\n\
+                     \x20     value: {{ column: value }}\n"
+                ),
+            )
+            .expect("connector");
+
+            let reg = Registry::load(&reg_dir).expect("load registry");
+            let profile = Profile::discover(&repo_reg)
+                .and_then(Profile::load)
+                .expect("profile");
+            reg.sync(&pool, &profile).await.expect("sync");
+            sqlx::query(
+                "INSERT INTO geo.units (code, scheme_id, level, name_en) VALUES ('LK', 'admin', 0, 'Sri Lanka')",
+            )
+            .execute(&pool)
+            .await
+            .expect("geo root");
+
+            let store = FsStore::new(tmp.join("store"));
+            let env = Env {
+                pool: &pool,
+                registry: &reg,
+                profile: &profile,
+                store: &store,
+            };
+            let take_hits = || {
+                let mut v = std::mem::take(&mut *hits.lock().expect("hits"));
+                v.sort();
+                v
+            };
+
+            // 1. First run fetches every candidate (4 days).
+            let r1 = run_source(&env, "daily-test", &RunOptions::default())
+                .await
+                .expect("run 1");
+            assert_eq!(r1.status, RunStatus::Succeeded);
+            assert_eq!(r1.artifacts, 4);
+            assert_eq!(r1.fetched, 4);
+            assert_eq!(
+                take_hits(),
+                vec![
+                    "/day/2026-12-01",
+                    "/day/2026-12-02",
+                    "/day/2026-12-03",
+                    "/day/2026-12-04",
+                ]
+            );
+            let h1: Vec<u8> =
+                sqlx::query_scalar("SELECT input_hash FROM ops.ingestion_runs WHERE id = $1")
+                    .bind(r1.run_id)
+                    .fetch_one(&pool)
+                    .await
+                    .expect("h1");
+            let linked1: Vec<i64> = sqlx::query_scalar(
+                "SELECT artifact_id FROM ops.run_artifacts WHERE run_id = $1 ORDER BY artifact_id",
+            )
+            .bind(r1.run_id)
+            .fetch_all(&pool)
+            .await
+            .expect("linked1");
+            assert_eq!(linked1.len(), 4);
+
+            // 2. Second run requests only the last `refetch_days` (2) days and ends no_change.
+            let r2 = run_source(&env, "daily-test", &RunOptions::default())
+                .await
+                .expect("run 2");
+            assert_eq!(r2.status, RunStatus::NoChange);
+            assert_eq!(r2.short_circuit.as_deref(), Some("artifacts"));
+            assert_eq!(r2.artifacts, 4);
+            assert_eq!(r2.fetched, 2);
+            assert_eq!(take_hits(), vec!["/day/2026-12-03", "/day/2026-12-04"]);
+            let h2: Vec<u8> =
+                sqlx::query_scalar("SELECT input_hash FROM ops.ingestion_runs WHERE id = $1")
+                    .bind(r2.run_id)
+                    .fetch_one(&pool)
+                    .await
+                    .expect("h2");
+            assert_eq!(h2, h1, "input_hash must still cover every candidate");
+            let linked2: Vec<i64> = sqlx::query_scalar(
+                "SELECT artifact_id FROM ops.run_artifacts WHERE run_id = $1 ORDER BY artifact_id",
+            )
+            .bind(r2.run_id)
+            .fetch_all(&pool)
+            .await
+            .expect("linked2");
+            assert_eq!(linked2, linked1, "reused artifacts must be linked to the run");
+            let reused_msgs: Vec<String> = sqlx::query_scalar(
+                "SELECT message FROM ops.run_events WHERE run_id = $1 AND message LIKE '%settled, archived copy reused' ORDER BY message",
+            )
+            .bind(r2.run_id)
+            .fetch_all(&pool)
+            .await
+            .expect("reused events");
+            assert_eq!(
+                reused_msgs,
+                vec![
+                    "v_2026-12-01: settled, archived copy reused",
+                    "v_2026-12-02: settled, archived copy reused",
+                ]
+            );
+
+            // 3. Removing one settled artifact's blob (not mirrored) re-fetches that candidate.
+            let sha01: Vec<u8> = sqlx::query_scalar(
+                "SELECT sha256 FROM ops.artifacts WHERE source_id = 'daily-test' AND url LIKE '%/day/2026-12-01'",
+            )
+            .fetch_one(&pool)
+            .await
+            .expect("sha01");
+            let sha01: [u8; 32] = sha01.as_slice().try_into().expect("32 bytes");
+            let blob_path = store
+                .local_path(Ns::Raw, &Ns::Raw.cas_key(&sha01))
+                .expect("local path");
+            std::fs::remove_file(&blob_path).expect("remove blob");
+            assert!(!store.exists(Ns::Raw, &Ns::Raw.cas_key(&sha01)).await.expect("exists"));
+
+            let r3 = run_source(&env, "daily-test", &RunOptions::default())
+                .await
+                .expect("run 3");
+            assert_eq!(r3.status, RunStatus::NoChange);
+            assert_eq!(r3.artifacts, 4);
+            assert_eq!(r3.fetched, 3);
+            assert_eq!(
+                take_hits(),
+                vec!["/day/2026-12-01", "/day/2026-12-03", "/day/2026-12-04"]
+            );
+            assert!(store.exists(Ns::Raw, &Ns::Raw.cas_key(&sha01)).await.expect("restored"));
+
+            // 4. `--force` fetches everything.
+            let r4 = run_source(
+                &env,
+                "daily-test",
+                &RunOptions {
+                    force: true,
+                    ..RunOptions::default()
+                },
+            )
+            .await
+            .expect("run 4");
+            assert_eq!(r4.artifacts, 4);
+            assert_eq!(r4.fetched, 4);
+            assert_eq!(
+                take_hits(),
+                vec![
+                    "/day/2026-12-01",
+                    "/day/2026-12-02",
+                    "/day/2026-12-03",
+                    "/day/2026-12-04",
+                ]
+            );
+
+            pool.close().await;
+            let _ = std::fs::remove_dir_all(&tmp);
         })
         .await;
 
