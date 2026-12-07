@@ -317,6 +317,11 @@ CREATE TABLE ops.review_cells (           -- class C per-cell sign-off; class B 
 
 A correction (`decision = correct`) writes a **new extract** (reader `manual`, parent extract recorded) — the original reading is never edited. Approving records `reviewed_by/at` on the version and marks it `approved` for the next train. Reviewer identity is a handle from `LANKA_REVIEWERS` (allow-list in config); there are no accounts.
 
+Two rules govern how live datasets interact with the gate and pending approvals:
+
+- **Live feature attributes (`review.live_attrs`).** A `features` dataset whose rows carry live readings (e.g. `irrigation-river-water-levels`: `water_level_m`, `rainfall_mm`, `observed_at_ms`) may list those declared field names under `review.live_attrs`. The class-A changed-share gate then counts a feature as changed only when an attribute outside `live_attrs`, its geometry, kind, name, flags or entity id changed. The removed-share gate and every expectation still apply.
+- **Approved versions wait for the train.** A newer staging supersedes an open `staged`, `in_review` or auto-approved version, but never discards a version approved by a person (`data.dataset_versions.reviewed_by` is set) that the release train has not published yet. While such a version is waiting, a newer staging ends with outcome `held` (`version <seq> is approved and waits for the release train`) and stages nothing.
+
 Budget **[A, from the parity audit]**: 0.1–0.25 person-days per class-B release, ~3–4 person-days a month at steady state. The ordering-by-risk and the template checks exist to keep it there.
 
 ## 7. Backfills, failures, idempotency

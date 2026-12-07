@@ -695,3 +695,291 @@ async fn daily_refresh_writes_only_the_churn() {
         std::panic::resume_unwind(e.into_panic());
     }
 }
+
+/// T8: a `features` dataset with `review.live_attrs` auto-approves when only
+/// live attributes change, goes to review when a non-live attribute, name,
+/// geometry or removal trips the gate, and never discards a human-approved
+/// unpublished version before the release train publishes it.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn live_dataset_review_gate_and_held_approval() {
+    let Ok(admin_url) = std::env::var("LANKA_TEST_DATABASE_URL") else {
+        eprintln!("skipping: LANKA_TEST_DATABASE_URL not set");
+        return;
+    };
+    let db = format!("lanka_it_featlive_{}", std::process::id());
+    let mut admin = PgConnection::connect(&admin_url).await.expect("admin");
+    for sql in [
+        format!("DROP DATABASE IF EXISTS {db} WITH (FORCE)"),
+        format!("CREATE DATABASE {db}"),
+    ] {
+        admin
+            .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(sql)))
+            .await
+            .expect("db");
+    }
+    let url = format!(
+        "{}/{db}",
+        admin_url
+            .rsplit_once('/')
+            .map_or(admin_url.as_str(), |(b, _)| b)
+    );
+    let result = tokio::spawn(async move { run_live_gate(&url).await }).await;
+    admin
+        .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "DROP DATABASE IF EXISTS {db} WITH (FORCE)"
+        ))))
+        .await
+        .expect("drop");
+    if let Err(e) = result {
+        std::panic::resume_unwind(e.into_panic());
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+async fn run_live_gate(url: &str) {
+    let pool = lanka_core::db::connect(url, lanka_core::db::PoolRole::Ingest)
+        .await
+        .expect("pool");
+    lanka_core::db::migrate(&pool).await.expect("migrate");
+    let (dir, profile) = fixture();
+    std::fs::write(
+        dir.join("sources/ft-src.yaml"),
+        "id: ft-src\npublisher: Test\ntitle: Feature source\nhomepage: https://example.org\n\
+         access: {method: api, endpoint: https://example.org, auth: none}\n\
+         licence: {id: odbl-1.0, status: attribution, attribution: (c) test contributors}\ncadence: {frequency: realtime}\n\
+         geo: {levels: [point], join: spatial}\nthemes: [ENVI]\ndatasets: [ft-geo, ft-feat, ft-gauges]\n\
+         priority: P3\neffort: S\nstatus: active\n",
+    )
+    .expect("source");
+    std::fs::write(
+        dir.join("datasets/ft-gauges.yaml"),
+        "id: ft-gauges\ntitle: Fixture river gauges\ndescription: Fixture live river gauging stations.\nsource_ids: [ft-src]\n\
+         indicators: []\ntime_coverage: {}\nmethod: Fixture.\nlimits: [Not real.]\npublication_class: A\n\
+         kind: features\nsearchable: true\n\
+         fields:\n\
+         - {name: river, type: string}\n\
+         - {name: alert_level_m, type: number}\n\
+         - {name: water_level_m, type: number}\n\
+         - {name: rainfall_mm, type: number}\n\
+         - {name: observed_at_ms, type: integer}\n\
+         review: {live_attrs: [water_level_m, rainfall_mm, observed_at_ms]}\n",
+    )
+    .expect("gauges dataset");
+    let reg = Registry::load(&dir).expect("registry");
+    reg.sync(&pool, &profile).await.expect("sync");
+
+    let units = vec![
+        unit("ZZ", 0, None, square(79.5, 6.0, 1.0, 1.0)),
+        unit("ZZ1", 1, Some("ZZ"), square(79.5, 6.0, 1.0, 1.0)),
+        unit("ZZ11", 2, Some("ZZ1"), square(79.5, 6.0, 0.5, 1.0)),
+        unit("ZZ12", 2, Some("ZZ1"), square(80.0, 6.0, 0.5, 1.0)),
+    ];
+    let set = BoundarySet {
+        id: "ft-set".into(),
+        title: "Fixture".into(),
+        vintage: Some("2026".into()),
+        notes: None,
+    };
+    let run_id = RunTracker::start(&pool, "ft-src", "test")
+        .await
+        .expect("run")
+        .run_id;
+    publish_admin_units(&pool, &profile, run_id, "ft-geo", &set, &units, &[], &[])
+        .await
+        .expect("units");
+
+    let gauge = |i: u32, tick: u32| -> FeatureIn {
+        let x = lanka_ingest::geom::round6(79.6 + f64::from(i % 20) * 0.04);
+        let y = lanka_ingest::geom::round6(6.2 + f64::from(i / 20) * 0.3);
+        let mut attrs = serde_json::Map::new();
+        attrs.insert("river".into(), json!(format!("River {}", i % 5)));
+        attrs.insert("alert_level_m".into(), json!(5.0 + f64::from(i % 3)));
+        attrs.insert(
+            "water_level_m".into(),
+            json!(1.5 + f64::from(tick) * 0.25 + f64::from(i) * 0.01),
+        );
+        attrs.insert("rainfall_mm".into(), json!(f64::from(tick) * 2.0));
+        attrs.insert(
+            "observed_at_ms".into(),
+            json!(1_765_000_000_000_i64 + i64::from(tick) * 900_000),
+        );
+        FeatureIn {
+            key: format!("gauges/G{i:02}"),
+            kind: "river_gauge".into(),
+            name_en: Some(format!("Gauge {i}")),
+            name_si: None,
+            name_ta: None,
+            geometry: format!(r#"{{"type":"Point","coordinates":[{x:.6},{y:.6}]}}"#),
+            rep: [x, y],
+            attrs,
+            flags: Flags::EMPTY,
+            entity_id: None,
+            artifact: 0,
+            prov: None,
+        }
+    };
+    let stage_gauges = |rows: Vec<FeatureIn>| {
+        let pool = pool.clone();
+        let reg = reg.clone();
+        let profile = profile.clone();
+        async move {
+            let cov = load_coverage(&pool, &profile).await.expect("cov");
+            let run_id = RunTracker::start(&pool, "ft-src", "test")
+                .await
+                .expect("run")
+                .run_id;
+            publish_features(
+                &pool,
+                &reg,
+                &profile,
+                FeatureStageInput {
+                    run_id,
+                    dataset_id: "ft-gauges",
+                    vintage: Some("2026-12-07"),
+                    rows: &rows,
+                    artifact_ids: &[],
+                    extract_ids: &[],
+                    coverage: cov.as_deref(),
+                    grid_units: None,
+                },
+            )
+            .await
+            .expect("publish_features")
+        }
+    };
+
+    // Initial load of 40 gauges: auto-approved and published.
+    let v1: Vec<FeatureIn> = (0..40).map(|i| gauge(i, 0)).collect();
+    let r1 = stage_gauges(v1).await;
+    assert_eq!(r1.outcome, "approved", "{}", r1.note);
+    release(&pool).await;
+
+    // 1. All 40 gauges change all three live attributes, nothing else → auto-approved.
+    let v2: Vec<FeatureIn> = (0..40).map(|i| gauge(i, 1)).collect();
+    let r2 = stage_gauges(v2).await;
+    assert_eq!(r2.outcome, "approved", "{}", r2.note);
+    assert_eq!(r2.rows_written, 40);
+    assert_eq!(r2.diff.as_ref().map(|d| d.rows_changed), Some(40));
+
+    // An auto-approved unpublished version is still superseded by a newer run.
+    let v2b: Vec<FeatureIn> = (0..40).map(|i| gauge(i, 2)).collect();
+    let r2b = stage_gauges(v2b).await;
+    assert_eq!(r2b.outcome, "approved", "{}", r2b.note);
+    let r2_status: String =
+        sqlx::query_scalar("SELECT status FROM data.dataset_versions WHERE id = $1")
+            .bind(r2.version_id)
+            .fetch_one(&pool)
+            .await
+            .expect("r2 status");
+    assert_eq!(r2_status, "rejected", "auto-approved version is superseded");
+    release(&pool).await;
+
+    // 2. Threshold (non-live attr `alert_level_m`) changes on 2 of 40 gauges (5 %) → review.
+    let mut v3: Vec<FeatureIn> = (0..40).map(|i| gauge(i, 3)).collect();
+    for f in v3.iter_mut().take(2) {
+        f.attrs.insert("alert_level_m".into(), json!(9.9));
+    }
+    let r3 = stage_gauges(v3).await;
+    assert_eq!(r3.outcome, "in_review", "{}", r3.note);
+    assert!(r3.note.contains("2 features changed"), "{}", r3.note);
+
+    // Geometry change on 2 gauges (5 %) → review (supersedes the earlier in_review version).
+    let mut v3_geom: Vec<FeatureIn> = (0..40).map(|i| gauge(i, 4)).collect();
+    for f in v3_geom.iter_mut().take(2) {
+        let nx = lanka_ingest::geom::round6(f.rep[0] + 0.005);
+        let ny = f.rep[1];
+        f.rep = [nx, ny];
+        f.geometry = format!(r#"{{"type":"Point","coordinates":[{nx:.6},{ny:.6}]}}"#);
+    }
+    let r3_geom = stage_gauges(v3_geom).await;
+    assert_eq!(r3_geom.outcome, "in_review", "{}", r3_geom.note);
+    assert!(
+        r3_geom.note.contains("2 features changed"),
+        "{}",
+        r3_geom.note
+    );
+
+    // Name change on 2 gauges (5 %) → review.
+    let mut v3_name: Vec<FeatureIn> = (0..40).map(|i| gauge(i, 5)).collect();
+    for f in v3_name.iter_mut().take(2) {
+        f.name_en = Some(format!("{} (renamed)", f.name_en.as_deref().unwrap_or("")));
+    }
+    let r3_name = stage_gauges(v3_name).await;
+    assert_eq!(r3_name.outcome, "in_review", "{}", r3_name.note);
+    assert!(
+        r3_name.note.contains("2 features changed"),
+        "{}",
+        r3_name.note
+    );
+
+    // 3. Two gauges removed (5 %) → review.
+    let v4: Vec<FeatureIn> = (0..38).map(|i| gauge(i, 6)).collect();
+    let r4 = stage_gauges(v4).await;
+    assert_eq!(r4.outcome, "in_review", "{}", r4.note);
+    assert!(r4.note.contains("2 features removed"), "{}", r4.note);
+
+    // 4. A person approves the version; a newer run before the train ends `held`
+    //    and leaves the approved version untouched until the train publishes it.
+    let approved = publish::approve(&pool, &r4.dsv, "tester", Some("decommissioned gauges"))
+        .await
+        .expect("approve");
+    assert_eq!(approved.outcome, "approved");
+    let approved_seq: i32 =
+        sqlx::query_scalar("SELECT seq FROM data.dataset_versions WHERE id = $1")
+            .bind(r4.version_id)
+            .fetch_one(&pool)
+            .await
+            .expect("seq");
+    let closes_before = count(&pool, "SELECT count(*) FROM data.version_closes").await;
+    let versions_before = count(
+        &pool,
+        "SELECT count(*) FROM data.dataset_versions WHERE dataset_id = 'ft-gauges'",
+    )
+    .await;
+
+    let v5: Vec<FeatureIn> = (0..38).map(|i| gauge(i, 7)).collect();
+    let held = stage_gauges(v5.clone()).await;
+    assert_eq!(held.outcome, "held", "{}", held.note);
+    assert_eq!(held.version_id, r4.version_id);
+    assert_eq!(held.dsv, r4.dsv);
+    assert_eq!(held.rows_written, 0);
+    assert_eq!(
+        held.note,
+        format!("version {approved_seq} is approved and waits for the release train")
+    );
+    let (status_after, reviewer_after): (String, Option<String>) =
+        sqlx::query_as("SELECT status, reviewed_by FROM data.dataset_versions WHERE id = $1")
+            .bind(r4.version_id)
+            .fetch_one(&pool)
+            .await
+            .expect("approved row");
+    assert_eq!(status_after, "approved");
+    assert_eq!(reviewer_after.as_deref(), Some("tester"));
+    assert_eq!(
+        count(&pool, "SELECT count(*) FROM data.version_closes").await,
+        closes_before
+    );
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT count(*) FROM data.dataset_versions WHERE dataset_id = 'ft-gauges'"
+        )
+        .await,
+        versions_before
+    );
+
+    // After the train publishes the human-approved version, the next live run stages and auto-approves.
+    release(&pool).await;
+    let published_status: String =
+        sqlx::query_scalar("SELECT status FROM data.dataset_versions WHERE id = $1")
+            .bind(r4.version_id)
+            .fetch_one(&pool)
+            .await
+            .expect("published status");
+    assert_eq!(published_status, "published");
+
+    let r5 = stage_gauges(v5).await;
+    assert_eq!(r5.outcome, "approved", "{}", r5.note);
+    assert_eq!(r5.rows_written, 38);
+}

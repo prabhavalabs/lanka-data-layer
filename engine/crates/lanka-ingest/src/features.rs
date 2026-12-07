@@ -38,7 +38,7 @@ use crate::copy_bin::BinCopy;
 use crate::geom::Coverage;
 use crate::publish::{
     Diff, MAX_CHANGED_SHARE, MAX_REMOVED_SHARE, OBS_KEY_SHIFT, PublishResult, current_full,
-    discard_open, lock_dataset, mark_approved, open_review,
+    discard_or_hold_open, lock_dataset, mark_approved, open_review,
 };
 use crate::registry::{FieldType, Registry};
 
@@ -383,6 +383,44 @@ async fn classify(conn: &mut PgConnection, dataset_key: i32, cur_seq: i32) -> Re
     })
 }
 
+/// Counts changed features (`feat_diff.change = 'c'`) where something outside
+/// `live_attrs` changed: another attribute, geometry, kind, name, flags or
+/// entity id. Called only when `live_attrs` is non-empty and after `write_rows`
+/// has written version `seq`.
+async fn count_non_live_changes(
+    conn: &mut PgConnection,
+    dataset_key: i32,
+    seq: i32,
+    live_attrs: &[String],
+) -> Result<i64> {
+    let n: i64 = sqlx::query_scalar(
+        "SELECT count(*)
+         FROM feat_diff d
+         JOIN geo.features old
+           ON old.dataset_key = $1 AND old.feature_id = d.cur_id
+         JOIN geo.features nw
+           ON nw.dataset_key = $1 AND nw.vfrom = $2 AND nw.vto = 2147483647
+          AND nw.feature_key = old.feature_key
+         WHERE d.change = 'c'
+           AND (
+             old.kind IS DISTINCT FROM nw.kind
+             OR old.name_en IS DISTINCT FROM nw.name_en
+             OR old.name_si IS DISTINCT FROM nw.name_si
+             OR old.name_ta IS DISTINCT FROM nw.name_ta
+             OR ST_AsEWKB(old.geom) IS DISTINCT FROM ST_AsEWKB(nw.geom)
+             OR old.flags IS DISTINCT FROM nw.flags
+             OR old.entity_id IS DISTINCT FROM nw.entity_id
+             OR (old.attrs - $3::text[]) IS DISTINCT FROM (nw.attrs - $3::text[])
+           )",
+    )
+    .bind(dataset_key)
+    .bind(seq)
+    .bind(live_attrs)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(n)
+}
+
 /// COPYs the full rows of new and changed features and inserts them as
 /// version `seq`, deriving geometry validity, cell and unit.
 #[allow(clippy::too_many_arguments)]
@@ -565,10 +603,14 @@ pub async fn publish_features(
     input: FeatureStageInput<'_>,
 ) -> Result<PublishResult> {
     let dataset_id = input.dataset_id;
-    let class = registry
+    let dataset = registry
         .dataset(dataset_id)
-        .map(|d| d.publication_class.clone())
         .with_context(|| format!("dataset {dataset_id:?} not in registry"))?;
+    let class = dataset.publication_class.clone();
+    let live_attrs: &[String] = dataset
+        .review
+        .as_ref()
+        .map_or(&[], |r| r.live_attrs.as_slice());
     let (kept, outside) = validate(registry, profile, &input)?;
     let n_rows = i64::try_from(kept.len())?;
     let n = u64::try_from(kept.len())?;
@@ -652,24 +694,18 @@ pub async fn publish_features(
         }
         return Ok(r);
     }
-    let open: Vec<(i64, i32)> = sqlx::query_as(
-        "SELECT id, seq FROM data.dataset_versions
-         WHERE dataset_id = $1 AND status IN ('staged', 'in_review', 'approved')",
-    )
-    .bind(dataset_id)
-    .fetch_all(&mut *tx)
-    .await?;
-    for (vid, seq) in open {
-        discard_open(
-            &mut tx,
-            dataset_key,
-            vid,
-            seq,
-            "rejected",
-            None,
-            &format!("superseded by a newer staging of {dsv}"),
-        )
-        .await?;
+    if let Some(held) = discard_or_hold_open(&mut tx, dataset_id, dataset_key, &dsv).await? {
+        tx.rollback().await?;
+        let mut r = unchanged(
+            held.version_id,
+            held.dsv,
+            format!(
+                "version {} is approved and waits for the release train",
+                held.seq
+            ),
+        );
+        r.outcome = "held";
+        return Ok(r);
     }
 
     copy_keys(&mut tx, &kept).await?;
@@ -763,14 +799,18 @@ pub async fn publish_features(
     .await?;
 
     let has_prev = current.is_some() && diff.prev_rows > 0;
+    let gate_changed = if has_prev && !live_attrs.is_empty() && diff.rows_changed > 0 {
+        count_non_live_changes(&mut tx, dataset_key, seq, live_attrs).await?
+    } else {
+        diff.rows_changed
+    };
     #[allow(clippy::cast_precision_loss)]
     let gate_failure = has_prev
         .then(|| {
             let prev = diff.prev_rows.max(1) as f64;
-            if diff.rows_changed as f64 / prev > MAX_CHANGED_SHARE {
+            if gate_changed as f64 / prev > MAX_CHANGED_SHARE {
                 Some(format!(
-                    "{} features changed (> {:.0}%)",
-                    diff.rows_changed,
+                    "{gate_changed} features changed (> {:.0}%)",
                     MAX_CHANGED_SHARE * 100.0
                 ))
             } else if diff.rows_removed as f64 / prev > MAX_REMOVED_SHARE {

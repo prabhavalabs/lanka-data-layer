@@ -2431,3 +2431,161 @@ async fn run_backups_switch(url: String) {
 
     pool.close().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn approved_observation_version_is_held_until_train() {
+    with_database("held_obs", run_held_obs).await;
+}
+
+async fn run_held_obs(url: String) {
+    let pool = lanka_core::db::connect(&url, lanka_core::db::PoolRole::Ingest)
+        .await
+        .expect("pool");
+    lanka_core::db::migrate(&pool).await.expect("migrate");
+    let (dir, profile) = fixture_registry();
+    let store = FsStore::new(tmp("held-obs-store"));
+    let reg = Registry::load(&dir).expect("registry");
+    reg.sync(&pool, &profile).await.expect("sync");
+    let run = RunTracker::start(&pool, "it-src", "test")
+        .await
+        .expect("run");
+    let (aid, _) = fetched(&pool, &store, run.run_id, b"held-obs").await;
+
+    let set = BoundarySet {
+        id: "it-set".into(),
+        title: "Fixture".into(),
+        vintage: None,
+        notes: None,
+    };
+    let units = vec![
+        unit("ZZ", 0, None, square(0.0, 0.0, 2.0)),
+        unit("ZZ1", 1, Some("ZZ"), square(0.0, 0.0, 2.0)),
+        unit("ZZ11", 2, Some("ZZ1"), square(0.0, 0.0, 1.0)),
+    ];
+    publish_admin_units(
+        &pool,
+        &profile,
+        run.run_id,
+        "it-geo",
+        &set,
+        &units,
+        &[aid],
+        &[],
+    )
+    .await
+    .expect("units");
+
+    let mk = |v: f64| vec![obs("ZZ11", "2024", "total", v)];
+
+    // v1 auto-approved; v1b before the train supersedes the auto-approved v1.
+    let v1 = stage_only(
+        &pool,
+        &reg,
+        &profile,
+        run.run_id,
+        "it-a",
+        None,
+        &mk(10.0),
+        aid,
+    )
+    .await
+    .expect("v1");
+    assert_eq!(v1.outcome, "approved");
+    let v1b = stage_only(
+        &pool,
+        &reg,
+        &profile,
+        run.run_id,
+        "it-a",
+        None,
+        &mk(11.0),
+        aid,
+    )
+    .await
+    .expect("v1b");
+    assert_eq!(v1b.outcome, "approved");
+    let v1_status: String =
+        sqlx::query_scalar("SELECT status FROM data.dataset_versions WHERE id = $1")
+            .bind(v1.version_id)
+            .fetch_one(&pool)
+            .await
+            .expect("v1 status");
+    assert_eq!(v1_status, "rejected");
+    let t = run_train(&pool, "test", None, None).await.expect("train 1");
+    assert_eq!(t.outcome, "released");
+
+    // v2 changes 100 % of rows (> 1 % gate) → in_review, then human-approved.
+    let v2 = stage_only(
+        &pool,
+        &reg,
+        &profile,
+        run.run_id,
+        "it-a",
+        None,
+        &mk(20.0),
+        aid,
+    )
+    .await
+    .expect("v2");
+    assert_eq!(v2.outcome, "in_review");
+    let ap = publish::approve(&pool, &v2.dsv, "reviewer", Some("looks right"))
+        .await
+        .expect("approve");
+    assert_eq!(ap.outcome, "approved");
+    let v2_seq: i32 = sqlx::query_scalar("SELECT seq FROM data.dataset_versions WHERE id = $1")
+        .bind(v2.version_id)
+        .fetch_one(&pool)
+        .await
+        .expect("seq");
+
+    // v3 before the train: held; v2 keeps its approved status.
+    let v3 = stage_only(
+        &pool,
+        &reg,
+        &profile,
+        run.run_id,
+        "it-a",
+        None,
+        &mk(30.0),
+        aid,
+    )
+    .await
+    .expect("v3");
+    assert_eq!(v3.outcome, "held", "{}", v3.note);
+    assert_eq!(v3.version_id, v2.version_id);
+    assert_eq!(v3.dsv, v2.dsv);
+    assert_eq!(v3.rows_written, 0);
+    assert_eq!(
+        v3.note,
+        format!("version {v2_seq} is approved and waits for the release train")
+    );
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM data.dataset_versions WHERE id = $1")
+            .bind(v2.version_id)
+            .fetch_one(&pool)
+            .await
+            .expect("status");
+    assert_eq!(status, "approved");
+
+    // Once the train releases v2, v3 stages normally.
+    let t = run_train(&pool, "test", None, None).await.expect("train 2");
+    assert_eq!(t.outcome, "released");
+    let v3_after = stage_only(
+        &pool,
+        &reg,
+        &profile,
+        run.run_id,
+        "it-a",
+        None,
+        &mk(30.0),
+        aid,
+    )
+    .await
+    .expect("v3 after train");
+    assert_eq!(v3_after.outcome, "in_review");
+
+    run.finish(RunStatus::Succeeded, "ok")
+        .await
+        .expect("finish");
+    pool.close().await;
+}

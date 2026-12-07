@@ -364,6 +364,9 @@ async fn execute(
     // ── grid (rasters, WP-05): canonical arrays are the L1 of a raster ──
     if let Some(r) = c.grid() {
         let mut report = crate::grid::build_and_publish(env, run, c, r, &fetched).await?;
+        if report.published.iter().any(|p| p.outcome == "held") {
+            run.set_change_keys(c.version(), None, None).await?;
+        }
         report.fetched = downloaded;
         return Ok(report);
     }
@@ -406,6 +409,11 @@ async fn execute(
 
     let artifact_ids: Vec<i64> = fetched.iter().map(|f| f.artifact_id).collect();
     let mut report = standardise_and_publish(env, run, c, &extracts, &artifact_ids).await?;
+    if report.published.iter().any(|p| p.outcome == "held") {
+        // Nothing was staged for the held dataset(s); clear change keys so the
+        // run after the release train does not short-circuit on these inputs.
+        run.set_change_keys(c.version(), None, None).await?;
+    }
     report.fetched = downloaded;
     Ok(report)
 }
@@ -898,7 +906,10 @@ async fn standardise_and_publish(
     .await?;
     let status = if published.iter().any(|p| p.outcome == "in_review") {
         RunStatus::NeedsReview
-    } else if published.iter().all(|p| p.outcome == "unchanged") {
+    } else if published
+        .iter()
+        .all(|p| matches!(p.outcome, "unchanged" | "held"))
+    {
         RunStatus::NoChange
     } else {
         RunStatus::Succeeded
