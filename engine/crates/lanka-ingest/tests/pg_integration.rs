@@ -2320,7 +2320,7 @@ async fn run_backups_switch(url: String) {
         .expect("pool");
     lanka_core::db::migrate(&pool).await.expect("migrate");
 
-    // Seed a fresh worker heartbeat and stale backup rows (like copied Mac rows).
+    // Seed a fresh worker heartbeat first.
     sqlx::query(
         "INSERT INTO ops.workers (id, lane, role, engine_version, slots, last_tick_at)
          VALUES ('test-worker:1:0', 'batch', 'leader', '0.1.0', 2, now())",
@@ -2328,16 +2328,6 @@ async fn run_backups_switch(url: String) {
     .execute(&pool)
     .await
     .expect("worker");
-    for kind in ["pg", "store", "drill"] {
-        sqlx::query(
-            "INSERT INTO ops.backups (kind, at, ok)
-             VALUES ($1, now() - interval '10 days', true)",
-        )
-        .bind(kind)
-        .execute(&pool)
-        .await
-        .expect("backup row");
-    }
 
     let build_report = |s: &status::StatusSummary| {
         let m = Measurements {
@@ -2353,8 +2343,35 @@ async fn run_backups_switch(url: String) {
         health::evaluate(&m, Utc::now(), "test")
     };
 
+    // Never configured (enabled by default, no rows in ops.backups):
+    // reports backups_not_configured.
+    let s_unconfigured = status::summary(&pool).await.expect("summary unconfigured");
+    assert!(s_unconfigured.backups.enabled);
+    assert!(!s_unconfigured.backups.configured);
+    let r_unconfigured = build_report(&s_unconfigured);
+    let bk_unconfigured = r_unconfigured
+        .components
+        .iter()
+        .find(|c| c.id == "backups")
+        .expect("backups component");
+    assert_eq!(bk_unconfigured.state, State::Unknown);
+    assert_eq!(bk_unconfigured.code, "backups_not_configured");
+
+    // Seed stale backup rows (like copied Mac rows).
+    for kind in ["pg", "store", "drill"] {
+        sqlx::query(
+            "INSERT INTO ops.backups (kind, at, ok)
+             VALUES ($1, now() - interval '10 days', true)",
+        )
+        .bind(kind)
+        .execute(&pool)
+        .await
+        .expect("backup row");
+    }
+
     // Default behaviour (backups enabled): stale rows degrade status and open incidents.
     let s_on = status::summary(&pool).await.expect("summary default");
+    assert!(s_on.backups.enabled);
     assert!(s_on.backups.configured);
     assert!(s_on.backups.pg_last_ok_at.is_some());
     assert!(s_on.backups.store_last_ok_at.is_some());
@@ -2385,6 +2402,7 @@ async fn run_backups_switch(url: String) {
     let s_off = status::summary_with_backups(&pool, false)
         .await
         .expect("summary off");
+    assert!(!s_off.backups.enabled);
     assert!(!s_off.backups.configured);
     assert!(s_off.backups.pg_last_ok_at.is_none());
     assert!(s_off.backups.store_last_ok_at.is_none());
@@ -2397,7 +2415,7 @@ async fn run_backups_switch(url: String) {
         .find(|c| c.id == "backups")
         .expect("backups component");
     assert_eq!(bk_off.state, State::Unknown);
-    assert_eq!(bk_off.code, "backups_not_configured");
+    assert_eq!(bk_off.code, "backups_off");
     assert_eq!(r_off.overall, State::Ok);
     assert_eq!(r_off.public_overall, State::Ok);
 

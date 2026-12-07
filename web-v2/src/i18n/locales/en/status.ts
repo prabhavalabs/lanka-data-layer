@@ -91,6 +91,7 @@ const status = {
     backups_ok: 'Database backed up {{db}}. Files {{files}}.',
     backups_old: 'The last backup is older than expected: database {{db}}, files {{files}}.',
     backups_not_configured: 'Backups are not set up here yet.',
+    backups_off: 'Backups are switched off. The source files are kept in the public archive.',
     notChecked: 'We could not check.',
     unknownCode: 'No further detail yet.',
   },

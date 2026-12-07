@@ -14,7 +14,8 @@ export function Operators({ data }: { data?: StatusPayload }) {
   const when = useWhen()
   const none = t('operators.unknown')
   const q = data?.worker?.queue
-  const backupsOff = data?.backups?.configured === false
+  const backupsCode = data?.components?.find((c) => c.id === 'backups')?.code
+  const backupsOff = backupsCode ? backupsCode === 'backups_off' : data?.backups?.enabled === false
   const backupWhen = (iso?: string | null) => (backupsOff ? t('operators.backupsOff') : when(iso))
   const rows: [string, string][] = data
     ? [

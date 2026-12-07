@@ -98,6 +98,8 @@ export function useSentence() {
         return { text: t(row.code === 'backups_ok' ? 'sentence.backups_ok' : 'sentence.backups_old', { db: when(str(q.pg_last_ok_at)), files: when(str(q.store_last_ok_at)) }) }
       case 'backups_not_configured':
         return { text: t('sentence.backups_not_configured') }
+      case 'backups_off':
+        return { text: t('sentence.backups_off') }
     }
     const english = reasonText(p, row.id)
     if (english) return { text: english, en: true }

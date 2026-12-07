@@ -104,10 +104,12 @@ pub struct Backups {
     /// False until the first `lanka ops record-backup` (WP-25) or when backups
     /// are switched off (`LANKA_BACKUPS_ENABLED=0`); staleness only counts when true.
     pub configured: bool,
+    /// False when backups are switched off by setting (`LANKA_BACKUPS_ENABLED=0` / `false`).
+    pub enabled: bool,
 }
 
 impl Backups {
-    /// Represents a deployment with backups not configured / switched off.
+    /// Represents a deployment where backups have not been configured yet.
     #[must_use]
     pub const fn not_configured() -> Self {
         Self {
@@ -115,6 +117,19 @@ impl Backups {
             store_last_ok_at: None,
             drill_last_ok_at: None,
             configured: false,
+            enabled: true,
+        }
+    }
+
+    /// Represents a deployment where backups are switched off by setting (`LANKA_BACKUPS_ENABLED=0`).
+    #[must_use]
+    pub const fn switched_off() -> Self {
+        Self {
+            pg_last_ok_at: None,
+            store_last_ok_at: None,
+            drill_last_ok_at: None,
+            configured: false,
+            enabled: false,
         }
     }
 }
@@ -209,7 +224,8 @@ pub async fn summary(pool: &PgPool) -> CoreResult<StatusSummary> {
 
 /// Like [`summary`], with an explicit deployment switch for backups
 /// (`LANKA_BACKUPS_ENABLED`). When `backups_enabled` is false, stale rows in
-/// `ops.backups` are ignored and `backups` is reported with `configured: false`.
+/// `ops.backups` are ignored and `backups` is reported with `enabled: false`
+/// and `configured: false`.
 pub async fn summary_with_backups(
     pool: &PgPool,
     backups_enabled: bool,
@@ -329,9 +345,10 @@ pub async fn summary_with_backups(
                 store_last_ok_at: row.store_last_ok_at,
                 drill_last_ok_at: row.drill_last_ok_at,
                 configured: row.backups_any,
+                enabled: true,
             }
         } else {
-            Backups::not_configured()
+            Backups::switched_off()
         },
     })
 }
