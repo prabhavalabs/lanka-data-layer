@@ -348,6 +348,8 @@ infra/v2/set-archive-token.sh --clear  # GitHub mirror off again (harvest keeps 
 
 `LANKA_ARCHIVE_AUTOPRUNE=1` in the env file (then `infra/v2/compose.sh up -d worker`) deletes a PDF's local copy once GitHub has verified it; the server therefore never accumulates the PDFs. `LANKA_ARCHIVE_AT` (UTC, default 01:30) moves the run. The job's result is in `/v2/status` and the worker log.
 
+The clone under `/store/archive-gazettes` is a cache and is reset (`git reset --hard`) to origin at the start of every run; never edit it by hand. To run the job now outside its daily schedule, enqueue it with `lanka jobs enqueue archive`. A `403 … personal access token` error stops the mirror run and means `LANKA_ARCHIVE_GITHUB_TOKEN` lacks Contents write permission on that repository.
+
 ### 9.8 Logs and status
 
 | What | How |

@@ -14,7 +14,7 @@
 //! lanka extract publish x<extract>   (approved class C → dataset version; B/C stay in review)
 //! lanka release cut [--note TEXT] | list
 //! lanka worker [--lane batch|interactive] [--slots 4] [--once]
-//! lanka jobs list | show <id> | enqueue ingest|restandardise|release … | cancel <id>
+//! lanka jobs list | show <id> | enqueue ingest|restandardise|release|recipe|archive … | cancel <id>
 //! lanka ops tick | record-backup --kind pg|store|drill (--ok|--failed)
 //! lanka serve [--bind 127.0.0.1:8601] | serve rebuild
 //! lanka mcp [--pack DIR]      (MCP over stdio; DATABASE_URL like serve)
@@ -329,6 +329,8 @@ enum EnqueueCmd {
         #[arg(long)]
         force: bool,
     },
+    /// Run the documents archive job now (harvest, mirror, prune).
+    Archive,
 }
 
 #[derive(Subcommand)]
@@ -1009,6 +1011,10 @@ async fn run(cli: Cli) -> Result<()> {
                             j.payload =
                                 serde_json::json!({ "train_trigger": "manual", "note": note });
                             j
+                        }
+                        EnqueueCmd::Archive => {
+                            let day = chrono::Utc::now().format("%Y%m%d").to_string();
+                            NewJob::docs_archive(&day, "manual")
                         }
                     };
                     let (id, created) = jobs::enqueue(&pool, &job).await?;
