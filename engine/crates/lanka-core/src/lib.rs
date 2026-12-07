@@ -5,6 +5,7 @@
 //! other crate uses: country profile, geography codes, periods, units,
 //! basis/status/flags, dimensions and dataset-version hashing.
 
+pub mod archive_licence;
 pub mod basis;
 pub mod catalog;
 pub mod civic;

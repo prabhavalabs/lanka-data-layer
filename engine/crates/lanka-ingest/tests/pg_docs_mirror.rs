@@ -1367,3 +1367,343 @@ async fn run_checkpoint_outage(url: String) {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cache_sweep_evicts_by_age_and_cap_and_guards_unverified_and_shared_blobs() {
+    with_database("cache_sweep", run_cache_sweep).await;
+}
+
+#[allow(clippy::too_many_lines)]
+async fn run_cache_sweep(url: String) {
+    use lanka_ingest::docs::prune::SweepOptions;
+    use std::time::{Duration, SystemTime};
+
+    let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+    db::migrate(&pool).await.expect("migrate");
+    let root: PathBuf = std::env::temp_dir().join(format!("lanka-sweep-it-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("root");
+    let store = FsStore::new(root.join("store"));
+
+    let set_age = |ns: Ns, key: &str, age: Duration| {
+        let path = store.local_path(ns, key).expect("local path");
+        let f = std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .expect("open blob");
+        let ts = SystemTime::now()
+            .checked_sub(age)
+            .expect("valid past timestamp");
+        f.set_modified(ts).expect("set_modified");
+    };
+
+    // 1. Three verified PDFs: one 3 days old, two fresh (2 h and 1 h old).
+    let b_old = archive_doc(
+        &pool,
+        &store,
+        "gze-8001-01",
+        "en",
+        &[b'A'; 100],
+        "2026-09-01",
+    )
+    .await;
+    let b_fresh1 = archive_doc(
+        &pool,
+        &store,
+        "gze-8002-01",
+        "en",
+        &[b'B'; 100],
+        "2026-09-02",
+    )
+    .await;
+    let b_fresh2 = archive_doc(
+        &pool,
+        &store,
+        "gze-8003-01",
+        "en",
+        &[b'C'; 100],
+        "2026-09-03",
+    )
+    .await;
+    // 2. Unverified old PDF (10 days old): must never be deleted.
+    let b_unverified = archive_doc(
+        &pool,
+        &store,
+        "gze-8004-01",
+        "en",
+        &[b'U'; 100],
+        "2026-09-04",
+    )
+    .await;
+    // 3. Verified old PDF shared with an unverified ops.artifacts row: must never be deleted.
+    let b_shared_art = archive_doc(
+        &pool,
+        &store,
+        "gze-8005-01",
+        "en",
+        &[b'S'; 100],
+        "2026-09-05",
+    )
+    .await;
+    // 4. Verified old PDF shared with a portrait (direct sha256 and derivative): must never be deleted.
+    let b_portrait = archive_doc(
+        &pool,
+        &store,
+        "gze-8006-01",
+        "en",
+        &[b'P'; 100],
+        "2026-09-06",
+    )
+    .await;
+    let b_portrait_deriv = archive_doc(
+        &pool,
+        &store,
+        "gze-8007-01",
+        "en",
+        &[b'D'; 100],
+        "2026-09-07",
+    )
+    .await;
+    // 5. Verified PDF marked local=true whose blob is already gone from disk.
+    let b_absent = archive_doc(
+        &pool,
+        &store,
+        "gze-8008-01",
+        "en",
+        &[b'X'; 100],
+        "2026-09-08",
+    )
+    .await;
+    store
+        .delete(Ns::Raw, &b_absent.key)
+        .await
+        .expect("remove absent blob");
+
+    // Mark all except gze-8004-01 as verified on GitHub.
+    for (doc, blob) in [
+        ("gze-8001-01", &b_old),
+        ("gze-8002-01", &b_fresh1),
+        ("gze-8003-01", &b_fresh2),
+        ("gze-8005-01", &b_shared_art),
+        ("gze-8006-01", &b_portrait),
+        ("gze-8007-01", &b_portrait_deriv),
+        ("gze-8008-01", &b_absent),
+    ] {
+        sqlx::query(
+            "UPDATE docs.files SET mirror_repo = 'o/r', mirror_tag = 't', mirror_asset = 'x.pdf',
+                    mirror_asset_id = 1, mirror_url = 'https://example.invalid/x.pdf',
+                    mirror_sha256 = $2, mirror_verified_at = now()
+              WHERE doc_id = $1",
+        )
+        .bind(doc)
+        .bind(blob.hex())
+        .execute(&pool)
+        .await
+        .expect("verify pdf");
+    }
+
+    // Seed an unverified ops.artifacts row sharing b_shared_art's blob.
+    sqlx::query(
+        "INSERT INTO catalog.licences (id, status, redistribution, non_commercial)
+         VALUES ('cc-by-4.0', 'attribution', 'bulk', false) ON CONFLICT (id) DO NOTHING",
+    )
+    .execute(&pool)
+    .await
+    .expect("licence");
+    sqlx::query(
+        "INSERT INTO catalog.sources (id, publisher, title, homepage, access_method, endpoint, auth, licence_id,
+            cadence, geo_levels, geo_join, themes, priority, effort, status, spec, spec_sha256)
+         VALUES ('sweep-src', 'Pub', 'Sweep Source', 'https://example.org', 'csv', 'https://example.org/x',
+                 'none', 'cc-by-4.0', 'annual', '{national}', 'none', '{ECON}', 'P1', 'S', 'active', '{}', '\\x00')",
+    )
+    .execute(&pool)
+    .await
+    .expect("source");
+    sqlx::query(
+        "INSERT INTO ops.artifacts (sha256, source_id, url, fetched_at, bytes, media_type, archive_path)
+         VALUES ($1, 'sweep-src', 'https://example.org/shared.pdf', now(), 100, 'application/pdf', $2)",
+    )
+    .bind(b_shared_art.sha256.as_slice())
+    .bind(b_shared_art.rel_path())
+    .execute(&pool)
+    .await
+    .expect("shared artifact");
+
+    // Seed a verified source artifact whose blob is already absent, and a verified old one present.
+    let (b_src_old, _) = store
+        .put_cas(Ns::Raw, Bytes::from_static(&[b'R'; 120]))
+        .await
+        .expect("src old");
+    let (b_src_absent, _) = store
+        .put_cas(Ns::Raw, Bytes::from_static(&[b'Z'; 80]))
+        .await
+        .expect("src absent");
+    store
+        .delete(Ns::Raw, &b_src_absent.key)
+        .await
+        .expect("remove absent src");
+    for (u, blob) in [
+        ("https://example.org/old.csv", &b_src_old),
+        ("https://example.org/absent.csv", &b_src_absent),
+    ] {
+        sqlx::query(
+            "INSERT INTO ops.artifacts (sha256, source_id, url, fetched_at, bytes, media_type, archive_path,
+                mirror_repo, mirror_tag, mirror_asset, mirror_asset_id, mirror_url, mirror_sha256, mirror_verified_at, local)
+             VALUES ($1, 'sweep-src', $2, now(), $3, 'text/csv', $4,
+                'o/s', 'sweep-src', 'a.csv', 1, 'https://example.invalid/a.csv', $5, now(), true)",
+        )
+        .bind(blob.sha256.as_slice())
+        .bind(u)
+        .bind(i64::try_from(blob.bytes).expect("bytes"))
+        .bind(blob.rel_path())
+        .bind(blob.hex())
+        .execute(&pool)
+        .await
+        .expect("verified artifact");
+    }
+
+    // Seed a portrait referencing b_portrait (direct) and b_portrait_deriv (derivative).
+    sqlx::query(
+        "INSERT INTO civic.persons (person_key, name, short_name)
+         VALUES ('test-person', 'Test Person', 'T. Person')",
+    )
+    .execute(&pool)
+    .await
+    .expect("person");
+    sqlx::query(
+        "INSERT INTO civic.person_media
+            (person_key, role, sha256, derivatives, width, height, source_url, licence, licence_url, artist, verified_at)
+         VALUES ('test-person', 'portrait', $1, $2, 100, 100, 'https://commons.wikimedia.org/x',
+                 'CC-BY-4.0', 'https://creativecommons.org/licenses/by/4.0/', 'Author', now())",
+    )
+    .bind(b_portrait.hex())
+    .bind(serde_json::json!({ "96": b_portrait_deriv.hex() }))
+    .execute(&pool)
+    .await
+    .expect("portrait");
+
+    // Seed a verified text blob that is already absent so text_local repair is checked too.
+    let (b_text_absent, _) = store
+        .put_cas(Ns::Text, Bytes::from_static(b"absent text body"))
+        .await
+        .expect("text blob");
+    store
+        .delete(Ns::Text, &b_text_absent.key)
+        .await
+        .expect("remove absent text");
+    sqlx::query(
+        "INSERT INTO docs.text_archives
+            (month, repo, tag, asset, asset_id, url, sha256, bytes, files,
+             manifest_asset, manifest_sha256, manifest_bytes, verified_at)
+         VALUES ('2026-09', 'o/r', 'text-2026-09', 'text-2026-09.tar.gz', 1,
+                 'https://example.invalid/t.tar.gz', repeat('a', 64), 10, 1,
+                 'manifest-2026-09.jsonl', repeat('b', 64), 10, now())",
+    )
+    .execute(&pool)
+    .await
+    .expect("text archive");
+    sqlx::query(
+        "UPDATE docs.files SET text_status = 'text', text_sha256 = $1, text_mirror_month = '2026-09',
+                text_mirror_sha256 = $1, text_mirror_verified_at = now(), text_local = true
+          WHERE doc_id = 'gze-8002-01'",
+    )
+    .bind(b_text_absent.hex())
+    .execute(&pool)
+    .await
+    .expect("verify text");
+
+    // Assign file mtimes.
+    let day = Duration::from_secs(86_400);
+    let hour = Duration::from_secs(3_600);
+    set_age(Ns::Raw, &b_old.key, 3 * day);
+    set_age(Ns::Raw, &b_fresh1.key, 2 * hour);
+    set_age(Ns::Raw, &b_fresh2.key, hour);
+    set_age(Ns::Raw, &b_unverified.key, 10 * day);
+    set_age(Ns::Raw, &b_shared_art.key, 10 * day);
+    set_age(Ns::Raw, &b_portrait.key, 10 * day);
+    set_age(Ns::Raw, &b_portrait_deriv.key, 10 * day);
+    set_age(Ns::Raw, &b_src_old.key, 4 * day);
+
+    // First sweep with approved defaults (2 days, 2 GiB):
+    // - deletes b_old (PDF, 3d old) and b_src_old (source, 4d old)
+    // - repairs already_absent flags for b_absent (PDF), b_text_absent (text), b_src_absent (source)
+    // - keeps both fresh PDFs (b_fresh1, b_fresh2), unverified, artifact-shared and portrait blobs
+    let rep = prune::sweep(
+        &pool,
+        &store,
+        &SweepOptions {
+            dry_run: false,
+            older_than: Some(2 * day),
+            keep_bytes: Some(2 * 1024 * 1024 * 1024),
+        },
+    )
+    .await
+    .expect("default sweep");
+    assert_eq!(rep.errors, Vec::<String>::new());
+    assert_eq!(rep.pdfs.pruned, 1, "{rep:?}");
+    assert_eq!(rep.pdfs.already_absent, 1, "{rep:?}");
+    assert_eq!(rep.text.pruned, 0, "{rep:?}");
+    assert_eq!(rep.text.already_absent, 1, "{rep:?}");
+    assert_eq!(rep.sources.pruned, 1, "{rep:?}");
+    assert_eq!(rep.sources.already_absent, 1, "{rep:?}");
+    assert_eq!(rep.remaining_bytes, 200, "two fresh 100B PDFs stay");
+
+    assert!(!store.exists(Ns::Raw, &b_old.key).await.expect("exists"));
+    assert!(!store.exists(Ns::Raw, &b_src_old.key).await.expect("exists"));
+    for (label, blob) in [
+        ("fresh1", &b_fresh1),
+        ("fresh2", &b_fresh2),
+        ("unverified", &b_unverified),
+        ("shared artifact", &b_shared_art),
+        ("portrait", &b_portrait),
+        ("portrait derivative", &b_portrait_deriv),
+    ] {
+        assert!(
+            store.exists(Ns::Raw, &blob.key).await.expect("exists"),
+            "{label} must remain on disk"
+        );
+    }
+
+    // Verify DB local flags were repaired for all absent and evicted rows.
+    let absent_pdf_local: bool =
+        sqlx::query_scalar("SELECT local FROM docs.files WHERE doc_id = 'gze-8008-01'")
+            .fetch_one(&pool)
+            .await
+            .expect("absent pdf");
+    let absent_text_local: bool =
+        sqlx::query_scalar("SELECT text_local FROM docs.files WHERE doc_id = 'gze-8002-01'")
+            .fetch_one(&pool)
+            .await
+            .expect("absent text");
+    let absent_src_local: bool = sqlx::query_scalar(
+        "SELECT local FROM ops.artifacts WHERE url = 'https://example.org/absent.csv'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("absent src");
+    assert!(!absent_pdf_local && !absent_text_local && !absent_src_local);
+
+    // Second sweep with keep_bytes = 150 (below the two fresh 100B files' combined 200B):
+    // deletes ONLY the older of the two fresh files (b_fresh1); b_fresh2 stays.
+    let rep2 = prune::sweep(
+        &pool,
+        &store,
+        &SweepOptions {
+            dry_run: false,
+            older_than: Some(2 * day),
+            keep_bytes: Some(150),
+        },
+    )
+    .await
+    .expect("cap sweep");
+    assert_eq!(rep2.pruned, 1, "{rep2:?}");
+    assert_eq!(rep2.remaining_bytes, 100, "{rep2:?}");
+    assert!(!store.exists(Ns::Raw, &b_fresh1.key).await.expect("exists"));
+    assert!(store.exists(Ns::Raw, &b_fresh2.key).await.expect("exists"));
+    // Guarded blobs still untouched.
+    for blob in [&b_unverified, &b_shared_art, &b_portrait, &b_portrait_deriv] {
+        assert!(store.exists(Ns::Raw, &blob.key).await.expect("exists"));
+    }
+
+    let _ = std::fs::remove_dir_all(&root);
+}

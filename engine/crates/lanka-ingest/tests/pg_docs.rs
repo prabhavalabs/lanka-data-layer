@@ -497,3 +497,122 @@ async fn health_run(url: String) {
     assert_eq!(r.archive.last_run_status, Some("failed"));
     assert!(r.archive.last_success_at.is_some());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn health_measures_archive_storage_classes() {
+    with_database("health_storage", health_storage_run).await;
+}
+
+#[allow(clippy::too_many_lines)]
+async fn health_storage_run(url: String) {
+    use lanka_core::health::{self, Measurements, State};
+    let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+    db::migrate(&pool).await.expect("migrate");
+
+    for sql in [
+        "INSERT INTO ops.workers (id, lane, role, engine_version, slots, last_tick_at)
+         VALUES ('w:1:s', 'batch', 'leader', 'test', 1, now())",
+        "INSERT INTO ops.jobs (kind, dedupe_key, payload, state, trigger, finished_at, started_at, result)
+         VALUES ('maintenance', 'maintenance:docs-archive:20261207', '{\"task\":\"docs_archive\"}', 'succeeded',
+                 'schedule', now(), now() - interval '5 minutes',
+                 '{\"harvest\":{\"new\":1},\"mirror\":{\"uploaded\":1,\"failed\":0}}')",
+        "INSERT INTO docs.documents (doc_id, collection, number, issued_on, title, upstream_id, meta_hash)
+         VALUES ('gze-9-01', 'lk-gazette-extraordinary', '9', current_date, '{\"en\":\"t\"}', 'u9', 'h9')",
+        "INSERT INTO docs.harvests (collection, mode, finished_at)
+         VALUES ('lk-gazette-extraordinary', 'incremental', now())",
+        // 1. verified + local PDF -> cache_bytes (1000)
+        "INSERT INTO docs.files (doc_id, lang, upstream_path, status, sha256, bytes, fetched_at,
+            mirror_repo, mirror_tag, mirror_asset, mirror_asset_id, mirror_url, mirror_sha256, mirror_verified_at, local)
+         VALUES ('gze-9-01', 'en', 'en.pdf', 'ok', repeat('1', 64), 1000, now() - interval '2 hours',
+            'o/r', 't', 'a.pdf', 1, 'https://example.invalid/a.pdf', repeat('1', 64), now(), true)",
+        // 2. verified + pruned PDF (local=false) -> neither staging nor cache
+        "INSERT INTO docs.files (doc_id, lang, upstream_path, status, sha256, bytes, fetched_at,
+            mirror_repo, mirror_tag, mirror_asset, mirror_asset_id, mirror_url, mirror_sha256, mirror_verified_at, local)
+         VALUES ('gze-9-01', 'si', 'si.pdf', 'ok', repeat('2', 64), 2000, now() - interval '2 hours',
+            'o/r', 't', 'b.pdf', 2, 'https://example.invalid/b.pdf', repeat('2', 64), now(), false)",
+        // 3. unverified ok PDF fetched 40 h ago -> staging (1 file, 3000 bytes, > 36 h!)
+        "INSERT INTO docs.files (doc_id, lang, upstream_path, status, sha256, bytes, fetched_at, local)
+         VALUES ('gze-9-01', 'ta', 'ta.pdf', 'ok', repeat('3', 64), 3000, now() - interval '40 hours', true)",
+        // Licences & sources: one allowlisted, one refused.
+        "INSERT INTO catalog.licences (id, status, redistribution, non_commercial)
+         VALUES ('cc-by-4.0', 'attribution', 'bulk', false),
+                ('lk-gov-unstated', 'permission_unclear', 'api', false)
+         ON CONFLICT (id) DO NOTHING",
+        "INSERT INTO catalog.sources (id, publisher, title, homepage, access_method, endpoint, auth, licence_id,
+            cadence, geo_levels, geo_join, themes, priority, effort, status, spec, spec_sha256)
+         VALUES ('src-open', 'P', 'Open', 'https://example.org', 'csv', 'https://example.org/o', 'none', 'cc-by-4.0',
+                 'annual', '{national}', 'none', '{ECON}', 'P1', 'S', 'active', '{}', '\\x00'),
+                ('src-gov', 'P', 'Gov', 'https://example.org', 'csv', 'https://example.org/g', 'none', 'lk-gov-unstated',
+                 'annual', '{national}', 'none', '{ECON}', 'P1', 'S', 'active', '{}', '\\x00')",
+        // 4. allowlisted verified local source -> cache_bytes (+4000)
+        "INSERT INTO ops.artifacts (sha256, source_id, url, fetched_at, bytes, archive_path,
+            mirror_repo, mirror_tag, mirror_asset, mirror_asset_id, mirror_url, mirror_sha256, mirror_verified_at, local)
+         VALUES (decode(repeat('4', 64), 'hex'), 'src-open', 'https://example.org/1.csv', now(), 4000, 'raw/44/44/4',
+            'o/s', 'src-open', '1.csv', 1, 'https://example.invalid/1.csv', repeat('4', 64), now(), true)",
+        // 5. allowlisted unverified source -> staging (+1 file, +5000 bytes)
+        "INSERT INTO ops.artifacts (sha256, source_id, url, fetched_at, bytes, archive_path, local)
+         VALUES (decode(repeat('5', 64), 'hex'), 'src-open', 'https://example.org/2.csv', now() - interval '2 hours', 5000, 'raw/55/55/5', true)",
+        // 6. refused-licence unverified source -> unarchivable_bytes (+6000)
+        "INSERT INTO ops.artifacts (sha256, source_id, url, fetched_at, bytes, archive_path, local)
+         VALUES (decode(repeat('6', 64), 'hex'), 'src-gov', 'https://example.org/3.csv', now() - interval '72 hours', 6000, 'raw/66/66/6', true)",
+        // 7. refused-licence verified (e.g. private archive) pruned source -> neither unarchivable nor cache
+        "INSERT INTO ops.artifacts (sha256, source_id, url, fetched_at, bytes, archive_path,
+            mirror_repo, mirror_tag, mirror_asset, mirror_asset_id, mirror_url, mirror_sha256, mirror_verified_at, local)
+         VALUES (decode(repeat('7', 64), 'hex'), 'src-gov', 'https://example.org/4.csv', now(), 7000, 'raw/77/77/7',
+            'o/p', 'src-gov', '4.csv', 2, 'https://example.invalid/4.csv', repeat('7', 64), now(), false)",
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(sql.to_owned()))
+            .execute(&pool)
+            .await
+            .expect(sql);
+    }
+
+    let mut m = Measurements {
+        db_latency_ms: Some(1.0),
+        store_configured: true,
+        store_reachable: true,
+        store_free_pct: Some(50.0),
+        ..Measurements::default()
+    };
+    health::measure_db(&pool, &mut m).await;
+    let r = health::evaluate(&m, Utc::now(), "test");
+
+    assert_eq!(r.archive.staging_files, Some(2));
+    assert_eq!(r.archive.staging_bytes, Some(8000));
+    assert_eq!(r.archive.cache_bytes, Some(5000));
+    assert_eq!(r.archive.unarchivable_bytes, Some(6000));
+    assert_eq!(r.overall, State::Degraded);
+    assert_eq!(
+        r.components
+            .iter()
+            .find(|c| c.id == "archive")
+            .expect("archive")
+            .code,
+        "archive_behind"
+    );
+
+    // Once the 40 h old staging PDF is verified, only the 2 h old source remains in staging -> Ok.
+    sqlx::query(
+        "UPDATE docs.files SET mirror_repo = 'o/r', mirror_tag = 't', mirror_asset = 'c.pdf',
+                mirror_asset_id = 3, mirror_url = 'https://example.invalid/c.pdf',
+                mirror_sha256 = sha256, mirror_verified_at = now()
+          WHERE doc_id = 'gze-9-01' AND lang = 'ta'",
+    )
+    .execute(&pool)
+    .await
+    .expect("verify ta");
+    let mut m2 = Measurements {
+        db_latency_ms: Some(1.0),
+        store_configured: true,
+        store_reachable: true,
+        store_free_pct: Some(50.0),
+        ..Measurements::default()
+    };
+    health::measure_db(&pool, &mut m2).await;
+    let r2 = health::evaluate(&m2, Utc::now(), "test");
+    assert_eq!(r2.archive.staging_files, Some(1));
+    assert_eq!(r2.archive.staging_bytes, Some(5000));
+    assert_eq!(r2.archive.cache_bytes, Some(8000));
+    assert_eq!(r2.archive.unarchivable_bytes, Some(6000));
+    assert_eq!(r2.overall, State::Ok, "{:?}", r2.reasons);
+}

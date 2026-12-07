@@ -9,13 +9,17 @@
 //! `ops.artifacts.local` is false and the read-through restores a blob when
 //! the engine needs it.
 
+use std::time::{Duration, SystemTime};
+
 use anyhow::Result;
+use chrono::{DateTime, Utc};
 use lanka_store::{BlobStore, Ns};
 use serde::Serialize;
 use sqlx::PgPool;
 
 use crate::docs::files::blob_ref;
 use crate::docs::mirror::human_bytes;
+use crate::docs::prune::{ABSENT_BATCH, file_meta, should_evict};
 
 #[derive(Debug, Clone, Default)]
 pub struct PruneOptions {
@@ -23,6 +27,13 @@ pub struct PruneOptions {
     /// Only these sources; empty = all.
     pub sources: Vec<String>,
     pub limit: Option<usize>,
+    /// Evict present verified blobs whose file is at least this old. When both
+    /// `older_than` and `keep_bytes` are `None`, every qualifying candidate is
+    /// deleted.
+    pub older_than: Option<Duration>,
+    /// Continue evicting oldest present verified blobs while their total size
+    /// exceeds this cap.
+    pub keep_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -36,9 +47,20 @@ pub struct PruneReport {
     pub errors: Vec<String>,
 }
 
-pub async fn run(pool: &PgPool, store: &dyn BlobStore, opts: &PruneOptions) -> Result<PruneReport> {
-    let rows: Vec<(i64, String, i64)> = sqlx::query_as(
-        "SELECT a.id, encode(a.sha256, 'hex'), a.bytes
+pub(crate) struct SourceCandidate {
+    pub id: i64,
+    pub sha: String,
+    pub bytes: i64,
+    pub verified_at: DateTime<Utc>,
+}
+
+pub(crate) async fn load_source_candidates(
+    pool: &PgPool,
+    sources: &[String],
+    sql_limit: Option<usize>,
+) -> Result<Vec<SourceCandidate>> {
+    let rows: Vec<(i64, String, i64, Option<DateTime<Utc>>)> = sqlx::query_as(
+        "SELECT a.id, encode(a.sha256, 'hex'), a.bytes, a.mirror_verified_at
            FROM ops.artifacts a
           WHERE a.local AND a.mirror_verified_at IS NOT NULL
             AND a.mirror_sha256 = encode(a.sha256, 'hex')
@@ -50,43 +72,101 @@ pub async fn run(pool: &PgPool, store: &dyn BlobStore, opts: &PruneOptions) -> R
           ORDER BY a.id
           LIMIT $2",
     )
-    .bind(&opts.sources)
-    .bind(
-        opts.limit
-            .map_or(i64::MAX, |l| i64::try_from(l).unwrap_or(i64::MAX)),
-    )
+    .bind(sources)
+    .bind(sql_limit.map_or(i64::MAX, |l| i64::try_from(l).unwrap_or(i64::MAX)))
     .fetch_all(pool)
     .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, sha, bytes, verified_at)| SourceCandidate {
+            id,
+            sha,
+            bytes,
+            verified_at: verified_at.unwrap_or_else(Utc::now),
+        })
+        .collect())
+}
+
+pub(crate) async fn clear_source_local(pool: &PgPool, id: i64) -> Result<()> {
+    sqlx::query(
+        "UPDATE ops.artifacts SET local = false
+          WHERE id = $1 AND mirror_verified_at IS NOT NULL
+            AND mirror_sha256 = encode(sha256, 'hex')",
+    )
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub(crate) async fn clear_source_local_batch(pool: &PgPool, ids: &[i64]) -> Result<()> {
+    for chunk in ids.chunks(ABSENT_BATCH) {
+        sqlx::query(
+            "UPDATE ops.artifacts SET local = false
+              WHERE id = ANY($1) AND mirror_verified_at IS NOT NULL
+                AND mirror_sha256 = encode(sha256, 'hex')",
+        )
+        .bind(chunk)
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
+
+pub async fn run(pool: &PgPool, store: &dyn BlobStore, opts: &PruneOptions) -> Result<PruneReport> {
+    let bounded = opts.older_than.is_some() || opts.keep_bytes.is_some();
+    let candidates =
+        load_source_candidates(pool, &opts.sources, if bounded { None } else { opts.limit })
+            .await?;
     let mut rep = PruneReport {
         dry_run: opts.dry_run,
-        candidates: rows.len(),
+        candidates: candidates.len(),
         ..PruneReport::default()
     };
-    for (id, sha, bytes) in rows {
-        let blob = blob_ref(&sha, bytes)?;
-        let size = store
-            .local_path(Ns::Raw, &blob.key)
-            .and_then(|p| std::fs::metadata(p).ok())
-            .map_or(u64::try_from(bytes).unwrap_or(0), |m| m.len());
-        let present = store.exists(Ns::Raw, &blob.key).await?;
-        if present {
-            if !opts.dry_run
-                && let Err(e) = store.delete(Ns::Raw, &blob.key).await
-            {
+    let mut absent: Vec<i64> = Vec::new();
+    let mut present: Vec<(i64, String, String, u64, SystemTime)> = Vec::new();
+    for c in candidates {
+        let blob = blob_ref(&c.sha, c.bytes)?;
+        if store.exists(Ns::Raw, &blob.key).await? {
+            let fallback_bytes = u64::try_from(c.bytes).unwrap_or(0);
+            let (size, mtime) = file_meta(store, Ns::Raw, &blob.key, fallback_bytes, c.verified_at);
+            present.push((c.id, c.sha, blob.key, size, mtime));
+        } else {
+            rep.already_absent += 1;
+            absent.push(c.id);
+        }
+    }
+    if !opts.dry_run && !absent.is_empty() {
+        clear_source_local_batch(pool, &absent).await?;
+    }
+    if bounded {
+        present.sort_by(|a, b| a.4.cmp(&b.4).then_with(|| a.1.cmp(&b.1)));
+    }
+    let now = SystemTime::now();
+    let mut remaining_bytes: u64 = present.iter().map(|(_, _, _, sz, _)| *sz).sum();
+    for (id, sha, key, size, mtime) in present {
+        if !should_evict(
+            now,
+            mtime,
+            remaining_bytes,
+            opts.older_than,
+            opts.keep_bytes,
+        ) {
+            break;
+        }
+        if opts.limit.is_some_and(|l| rep.pruned >= l) {
+            break;
+        }
+        if !opts.dry_run {
+            if let Err(e) = store.delete(Ns::Raw, &key).await {
                 rep.errors.push(format!("{sha}: {e:#}"));
                 continue;
             }
-            rep.pruned += 1;
-            rep.bytes_freed += size;
-        } else {
-            rep.already_absent += 1;
+            clear_source_local(pool, id).await?;
         }
-        if !opts.dry_run {
-            sqlx::query("UPDATE ops.artifacts SET local = false WHERE id = $1")
-                .bind(id)
-                .execute(pool)
-                .await?;
-        }
+        remaining_bytes = remaining_bytes.saturating_sub(size);
+        rep.pruned += 1;
+        rep.bytes_freed += size;
     }
     rep.freed = human_bytes(rep.bytes_freed);
     Ok(rep)

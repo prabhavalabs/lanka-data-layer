@@ -149,6 +149,7 @@ pub async fn run(g: &Global, cmd: SourcesCmd) -> Result<()> {
                     dry_run,
                     sources: source,
                     limit,
+                    ..prune::PruneOptions::default()
                 },
             )
             .await

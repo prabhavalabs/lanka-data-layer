@@ -30,6 +30,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use utoipa::ToSchema;
 
+use crate::archive_licence::{Licence, classify};
 use crate::status::{Backups, SourceCounts};
 
 /// Database `SELECT 1` slower than this is `degraded` (unreachable is `failing`).
@@ -48,6 +49,8 @@ pub const QUEUE_DEGRADED_S: f64 = 6.0 * 3600.0;
 pub const QUEUE_FAILING_S: f64 = 24.0 * 3600.0;
 /// The daily archive job: no success within this long is `degraded`.
 pub const ARCHIVE_STALE_H: f64 = 36.0;
+/// Unarchived staging files older than this degrade the `archive` component.
+pub const ARCHIVE_STAGING_STALE_H: f64 = 36.0;
 /// A run claimed longer ago than this and still running is `degraded` (stuck).
 pub const ARCHIVE_RUNNING_MAX_H: f64 = 6.0;
 /// Newest gazette issued longer ago than this is `degraded`.
@@ -94,7 +97,7 @@ pub struct ArchiveRun {
     pub result: Option<Value>,
 }
 
-/// Totals of the gazette archive.
+/// Totals of the gazette archive and store storage classes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ArchiveTotals {
     pub documents: i64,
@@ -102,6 +105,16 @@ pub struct ArchiveTotals {
     pub files_mirrored: i64,
     pub files_pending: i64,
     pub files_failed: i64,
+    /// `ok` files (gazette PDFs and allowlisted source artifacts) not yet verified on GitHub.
+    pub staging_files: i64,
+    /// Bytes of those unverified `ok` files.
+    pub staging_bytes: i64,
+    /// `fetched_at` of the oldest unverified `ok` file, for the 36 h staleness check.
+    pub oldest_staging_at: Option<DateTime<Utc>>,
+    /// Verified blobs still marked local in the store (evictable cache).
+    pub cache_bytes: i64,
+    /// Source artifacts whose licence the public allowlist refuses and no archive holds yet.
+    pub unarchivable_bytes: i64,
 }
 
 /// One of the last 30 days of the archive job.
@@ -221,6 +234,14 @@ pub struct ArchiveSection {
     pub files_mirrored: Option<i64>,
     pub files_pending: Option<i64>,
     pub files_failed: Option<i64>,
+    /// `ok` files (PDFs and allowlisted source artifacts) not yet verified on GitHub.
+    pub staging_files: Option<i64>,
+    /// Bytes of those unverified `ok` files.
+    pub staging_bytes: Option<i64>,
+    /// Verified blobs still marked local in the store (evictable cache).
+    pub cache_bytes: Option<i64>,
+    /// Source artifacts whose licence the public allowlist refuses and no archive holds yet.
+    pub unarchivable_bytes: Option<i64>,
     /// `off` when the last run skipped the GitHub mirror (no token on this
     /// deployment: harvest still runs, so the archive is judged on harvest);
     /// `on` when it mirrored; null when there is no run to tell from. While
@@ -544,6 +565,7 @@ pub fn evaluate(m: &Measurements, now: DateTime<Utc>, git_rev: &str) -> HealthRe
         .archive_last
         .as_ref()
         .and_then(|l| l.finished_at.or(l.started_at));
+    let mirror = mirror_state(m.archive_last.as_ref());
     let (archive_state, archive_code, archive_params) = if !m.queries_ok || m.archive_last.is_none()
     {
         // database down, or never scheduled on this deployment
@@ -577,6 +599,27 @@ pub fn evaluate(m: &Measurements, now: DateTime<Utc>, git_rev: &str) -> HealthRe
                 json!({ "age_h": archive_age_h.map(round1) }),
                 format!("no successful archive run in {ARCHIVE_STALE_H} h"),
             ));
+        }
+        if mirror != Some("off")
+            && let Some(t) = m.archive_totals
+            && t.staging_files > 0
+            && let Some(oldest) = t.oldest_staging_at
+        {
+            let age_h = secs(now, oldest) / 3600.0;
+            if age_h > ARCHIVE_STAGING_STALE_H {
+                rules.push(fired(
+                    State::Degraded,
+                    "archive_behind",
+                    json!({
+                        "staging_files": t.staging_files,
+                        "staging_age_h": round1(age_h),
+                    }),
+                    format!(
+                        "{} files unarchived for over {ARCHIVE_STAGING_STALE_H} h",
+                        t.staging_files
+                    ),
+                ));
+            }
         }
         if m.gazette.is_some() {
             if let Some(d) = gazette_age_days.filter(|d| *d > GAZETTE_STALE_DAYS) {
@@ -745,7 +788,11 @@ pub fn evaluate(m: &Measurements, now: DateTime<Utc>, git_rev: &str) -> HealthRe
             files_mirrored: m.archive_totals.map(|t| t.files_mirrored),
             files_pending: m.archive_totals.map(|t| t.files_pending),
             files_failed: m.archive_totals.map(|t| t.files_failed),
-            mirror: mirror_state(m.archive_last.as_ref()),
+            staging_files: m.archive_totals.map(|t| t.staging_files),
+            staging_bytes: m.archive_totals.map(|t| t.staging_bytes),
+            cache_bytes: m.archive_totals.map(|t| t.cache_bytes),
+            unarchivable_bytes: m.archive_totals.map(|t| t.unarchivable_bytes),
+            mirror,
             days: m.archive_days.clone(),
         },
         freshness: FreshnessSection {
@@ -769,6 +816,31 @@ type ArchiveRow = (
 );
 type GazetteRow = (String, Option<String>, NaiveDate, DateTime<Utc>);
 type DayRow = (NaiveDate, i64, i64, i64);
+
+#[derive(sqlx::FromRow)]
+struct DocTotalsRow {
+    documents: i64,
+    files: i64,
+    files_mirrored: i64,
+    files_pending: i64,
+    files_failed: i64,
+    staging_files: i64,
+    staging_bytes: i64,
+    oldest_staging_at: Option<DateTime<Utc>>,
+    cache_bytes: i64,
+}
+
+#[derive(sqlx::FromRow)]
+struct SourceStorageRow {
+    licence_id: String,
+    licence_status: String,
+    redistribution: String,
+    non_commercial: bool,
+    unverified_files: i64,
+    unverified_bytes: i64,
+    oldest_unverified_at: Option<DateTime<Utc>>,
+    verified_local_bytes: i64,
+}
 
 /// Fills the database-backed measurements (`queries_ok` stays false when a core query
 /// fails; each is bounded by 3 s). `uptime_s`, `db_latency_ms`, the store fields,
@@ -823,15 +895,57 @@ pub async fn measure_db(pool: &PgPool, m: &mut Measurements) {
     );
     let totals = tokio::time::timeout(
         t,
-        sqlx::query_as::<_, (i64, i64, i64, i64, i64)>(
-            "SELECT (SELECT count(*) FROM docs.documents WHERE withdrawn_at IS NULL),
-                    count(*),
-                    count(*) FILTER (WHERE mirror_verified_at IS NOT NULL),
-                    count(*) FILTER (WHERE status = 'pending'),
-                    count(*) FILTER (WHERE status IN ('failed', 'corrupt'))
+        sqlx::query_as::<_, DocTotalsRow>(
+            "SELECT (SELECT count(*) FROM docs.documents WHERE withdrawn_at IS NULL) AS documents,
+                    count(*) AS files,
+                    count(*) FILTER (WHERE mirror_verified_at IS NOT NULL) AS files_mirrored,
+                    count(*) FILTER (WHERE status = 'pending') AS files_pending,
+                    count(*) FILTER (WHERE status IN ('failed', 'corrupt')) AS files_failed,
+                    count(*) FILTER (WHERE status = 'ok'
+                                       AND (mirror_verified_at IS NULL
+                                            OR mirror_sha256 IS DISTINCT FROM sha256)) AS staging_files,
+                    coalesce(sum(bytes) FILTER (WHERE status = 'ok'
+                                                  AND (mirror_verified_at IS NULL
+                                                       OR mirror_sha256 IS DISTINCT FROM sha256)), 0)::bigint AS staging_bytes,
+                    min(fetched_at) FILTER (WHERE status = 'ok'
+                                              AND (mirror_verified_at IS NULL
+                                                   OR mirror_sha256 IS DISTINCT FROM sha256)) AS oldest_staging_at,
+                    coalesce(sum(bytes) FILTER (WHERE status = 'ok'
+                                                  AND mirror_verified_at IS NOT NULL
+                                                  AND sha256 IS NOT NULL
+                                                  AND mirror_sha256 = sha256
+                                                  AND local), 0)::bigint AS cache_bytes
              FROM docs.files",
         )
         .fetch_one(pool),
+    );
+    let source_storage = tokio::time::timeout(
+        t,
+        sqlx::query_as::<_, SourceStorageRow>(
+            "SELECT s.licence_id,
+                    l.status::text AS licence_status,
+                    l.redistribution,
+                    l.non_commercial,
+                    count(*) FILTER (WHERE a.mirror_verified_at IS NULL
+                                        OR a.mirror_sha256 IS DISTINCT FROM encode(a.sha256, 'hex')) AS unverified_files,
+                    coalesce(sum(a.bytes) FILTER (WHERE a.mirror_verified_at IS NULL
+                                                     OR a.mirror_sha256 IS DISTINCT FROM encode(a.sha256, 'hex')), 0)::bigint AS unverified_bytes,
+                    min(a.fetched_at) FILTER (WHERE a.mirror_verified_at IS NULL
+                                                 OR a.mirror_sha256 IS DISTINCT FROM encode(a.sha256, 'hex')) AS oldest_unverified_at,
+                    coalesce(sum(a.bytes) FILTER (WHERE a.mirror_verified_at IS NOT NULL
+                                                    AND a.mirror_sha256 = encode(a.sha256, 'hex')
+                                                    AND a.local), 0)::bigint AS verified_local_bytes
+               FROM ops.artifacts a
+               JOIN catalog.sources s ON s.id = a.source_id
+               JOIN catalog.licences l ON l.id = s.licence_id
+              WHERE a.purged_at IS NULL
+                AND NOT EXISTS (SELECT 1 FROM docs.files f WHERE f.sha256 = encode(a.sha256, 'hex'))
+                AND NOT EXISTS (SELECT 1 FROM civic.person_media m
+                                 WHERE m.sha256 = encode(a.sha256, 'hex')
+                                    OR m.derivatives::text LIKE '%' || encode(a.sha256, 'hex') || '%')
+              GROUP BY s.licence_id, l.status, l.redistribution, l.non_commercial",
+        )
+        .fetch_all(pool),
     );
     let days = tokio::time::timeout(
         t,
@@ -856,8 +970,16 @@ pub async fn measure_db(pool: &PgPool, m: &mut Measurements) {
         )
         .fetch_optional(pool),
     );
-    let (worker, archive, archive_ok, gazette, harvest, totals, days, overdue) = tokio::join!(
-        worker, archive, archive_ok, gazette, harvest, totals, days, overdue
+    let (worker, archive, archive_ok, gazette, harvest, totals, source_storage, days, overdue) = tokio::join!(
+        worker,
+        archive,
+        archive_ok,
+        gazette,
+        harvest,
+        totals,
+        source_storage,
+        days,
+        overdue
     );
     let now = Utc::now();
     let (Ok(Ok(w)), Ok(Ok(a)), Ok(Ok(ao)), Ok(Ok(g)), Ok(Ok(h))) =
@@ -886,15 +1008,42 @@ pub async fn measure_db(pool: &PgPool, m: &mut Measurements) {
     });
     m.last_harvest_ok_at = h;
     // the extras are best-effort: a failure leaves them out, it does not fail the summary
-    m.archive_totals = totals.ok().and_then(Result::ok).map(
-        |(documents, files, files_mirrored, files_pending, files_failed)| ArchiveTotals {
-            documents,
-            files,
-            files_mirrored,
-            files_pending,
-            files_failed,
-        },
-    );
+    m.archive_totals = totals.ok().and_then(Result::ok).map(|d| {
+        let mut t = ArchiveTotals {
+            documents: d.documents,
+            files: d.files,
+            files_mirrored: d.files_mirrored,
+            files_pending: d.files_pending,
+            files_failed: d.files_failed,
+            staging_files: d.staging_files,
+            staging_bytes: d.staging_bytes,
+            oldest_staging_at: d.oldest_staging_at,
+            cache_bytes: d.cache_bytes,
+            unarchivable_bytes: 0,
+        };
+        if let Some(rows) = source_storage.ok().and_then(Result::ok) {
+            for r in rows {
+                t.cache_bytes += r.verified_local_bytes;
+                let lic = Licence {
+                    id: r.licence_id,
+                    status: r.licence_status,
+                    redistribution: r.redistribution,
+                    non_commercial: r.non_commercial,
+                };
+                if classify(&lic).allowed() {
+                    t.staging_files += r.unverified_files;
+                    t.staging_bytes += r.unverified_bytes;
+                    t.oldest_staging_at = match (t.oldest_staging_at, r.oldest_unverified_at) {
+                        (Some(a), Some(b)) => Some(a.min(b)),
+                        (a, b) => a.or(b),
+                    };
+                } else {
+                    t.unarchivable_bytes += r.unverified_bytes;
+                }
+            }
+        }
+        t
+    });
     m.archive_days = days
         .ok()
         .and_then(Result::ok)
@@ -960,6 +1109,7 @@ mod tests {
                 files_mirrored: 5,
                 files_pending: 0,
                 files_failed: 1,
+                ..ArchiveTotals::default()
             }),
             archive_days: vec![ArchiveDay {
                 date: n.date_naive(),
@@ -1168,6 +1318,7 @@ mod tests {
             files_mirrored: 0,
             files_pending: 0,
             files_failed: 0,
+            ..ArchiveTotals::default()
         });
         let r = run(&m);
         assert_eq!(r.overall, State::Ok);
@@ -1345,6 +1496,60 @@ mod tests {
     }
 
     #[test]
+    fn storage_classes_reported_and_old_staging_degrades_archive() {
+        let n = now();
+        let mut m = healthy();
+        m.archive_totals = Some(ArchiveTotals {
+            documents: 10,
+            files: 20,
+            files_mirrored: 18,
+            files_pending: 0,
+            files_failed: 0,
+            staging_files: 2,
+            staging_bytes: 40_000,
+            oldest_staging_at: Some(n - Duration::hours(12)),
+            cache_bytes: 500_000,
+            unarchivable_bytes: 650_000_000,
+        });
+        let r = run(&m);
+        // Fresh staging (< 36 h) and unarchivable bytes do not degrade archive.
+        assert_eq!(r.overall, State::Ok, "{:?}", r.reasons);
+        assert_eq!(comp(&r, "archive").state, State::Ok);
+        assert_eq!(r.archive.staging_files, Some(2));
+        assert_eq!(r.archive.staging_bytes, Some(40_000));
+        assert_eq!(r.archive.cache_bytes, Some(500_000));
+        assert_eq!(r.archive.unarchivable_bytes, Some(650_000_000));
+
+        // Exactly 36 h is still within the threshold.
+        m.archive_totals.as_mut().expect("totals").oldest_staging_at =
+            Some(n - Duration::hours(36));
+        assert_eq!(run(&m).overall, State::Ok);
+
+        // Over 36 h with mirror on degrades archive (and overall).
+        m.archive_totals.as_mut().expect("totals").oldest_staging_at =
+            Some(n - Duration::hours(37));
+        let r = run(&m);
+        assert_eq!(r.overall, State::Degraded);
+        assert_eq!(comp(&r, "archive").state, State::Degraded);
+        assert_eq!(comp(&r, "archive").code, "archive_behind");
+        assert_eq!(comp(&r, "archive").params["staging_files"], 2);
+        assert!(r.reasons.iter().any(|x| x.text.contains("unarchived")));
+
+        // With the GitHub mirror switched off (no token), old staging does not degrade.
+        if let Some(l) = m.archive_last.as_mut() {
+            l.result = Some(json!({
+                "harvest": {"new": 2},
+                "mirror": {"skipped": "no_token"},
+            }));
+        }
+        let r = run(&m);
+        assert_eq!(r.overall, State::Ok, "{:?}", r.reasons);
+        assert_eq!(comp(&r, "archive").state, State::Ok);
+        assert_eq!(r.archive.staging_files, Some(2));
+        assert_eq!(r.archive.unarchivable_bytes, Some(650_000_000));
+    }
+
+    #[test]
     fn serialises_lowercase_without_internals() {
         let v = serde_json::to_value(run(&healthy())).expect("json");
         assert_eq!(v["overall"], "ok");
@@ -1353,6 +1558,10 @@ mod tests {
         assert_eq!(v["components"][1]["code"], "db_ok");
         assert_eq!(v["database"]["ok"], true);
         assert_eq!(v["archive"]["days"][0]["status"], "added");
+        assert_eq!(v["archive"]["staging_files"], 0);
+        assert_eq!(v["archive"]["staging_bytes"], 0);
+        assert_eq!(v["archive"]["cache_bytes"], 0);
+        assert_eq!(v["archive"]["unarchivable_bytes"], 0);
         assert!(v.get("leader").is_none());
     }
 }
