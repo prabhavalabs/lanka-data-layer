@@ -22,7 +22,7 @@ export const REST_RESPONSE = `{
       "dataset_id": "dcs-census-2024-population",
       "class": "official",
       "period": "2024",
-      "values": [{ "dims": "sex=total", "value": 2375415,
+      "values": [{ "dims": { "sex": "total" }, "value": 2375415,
         "basis": "reported", "status": "normal", "obs_id": 86861418594313 }, …]
     }, …]
   },
@@ -61,7 +61,7 @@ export const MCP_RESULT = `{
     "indicator_id": "census24.pop_age_sex",
     "geo_code": "LK1103",
     "period": "2024",
-    "dims": "age_group=0-14;sex=total",
+    "dims": { "age_group": "0-14", "sex": "total" },
     "value": 60723,
     "verbatim": "60723",
     "locator": { "sheet": "A5", "cell": "F12" },
