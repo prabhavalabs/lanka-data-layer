@@ -46,6 +46,8 @@ const FETCH_ATTEMPTS: u32 = 3;
 const PER_HOST: usize = 2;
 /// Longest `Retry-After` we honour inside a run.
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
+/// Largest HTTP 200 body we open to check for an embedded JSON error envelope.
+const ERROR_ENVELOPE_MAX_BYTES: u64 = 4096;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct RunReport {
@@ -1016,6 +1018,8 @@ struct Fetcher<'a> {
     source_id: &'a str,
     hosts: std::sync::Mutex<HashMap<String, Arc<HostGate>>>,
     interval: Duration,
+    max_retry_after: Duration,
+    backoff_base: Duration,
 }
 
 impl<'a> Fetcher<'a> {
@@ -1037,6 +1041,8 @@ impl<'a> Fetcher<'a> {
             source_id,
             hosts: std::sync::Mutex::new(HashMap::new()),
             interval: Duration::from_secs_f64(1.0 / rps),
+            max_retry_after: MAX_RETRY_AFTER,
+            backoff_base: Duration::from_millis(500),
         }
     }
 
@@ -1233,13 +1239,33 @@ impl<'a> Fetcher<'a> {
                     req = req.header(reqwest::header::IF_MODIFIED_SINCE, lm);
                 }
             }
-            let mut wait = Duration::from_millis(500 * u64::from(attempt * attempt));
+            let mut wait = self.backoff_base * (attempt * attempt);
             match req.send().await {
                 Ok(resp) if resp.status() == reqwest::StatusCode::NOT_MODIFIED => {
                     return Ok(Got::NotModified);
                 }
                 Ok(resp) if resp.status().is_success() => match self.stream_body(c, resp).await {
-                    Ok(b) => return Ok(Got::Body(b)),
+                    Ok(b) => {
+                        match inspect_200_body(&b.tmp, b.bytes, wait, self.max_retry_after).await {
+                            Ok(EnvelopeDecision::Accept) => return Ok(Got::Body(b)),
+                            Ok(EnvelopeDecision::Reject {
+                                error,
+                                wait: next_wait,
+                                stop,
+                            }) => {
+                                let _ = tokio::fs::remove_file(&b.tmp).await;
+                                last_err = anyhow!("{error}");
+                                wait = next_wait;
+                                if stop {
+                                    break;
+                                }
+                            }
+                            Err(e) => {
+                                let _ = tokio::fs::remove_file(&b.tmp).await;
+                                last_err = e;
+                            }
+                        }
+                    }
                     Err(e) => last_err = e,
                 },
                 Ok(resp) => {
@@ -1249,7 +1275,7 @@ impl<'a> Fetcher<'a> {
                         .and_then(|v| v.to_str().ok())
                         .and_then(|v| v.trim().parse::<u64>().ok())
                     {
-                        wait = Duration::from_secs(s).min(MAX_RETRY_AFTER);
+                        wait = Duration::from_secs(s).min(self.max_retry_after);
                     }
                     let status = resp.status();
                     last_err = anyhow!("HTTP {status}");
@@ -1317,6 +1343,60 @@ impl<'a> Fetcher<'a> {
             status,
         })
     }
+}
+
+/// Outcome of inspecting an HTTP 200 body for an embedded JSON error envelope.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum EnvelopeDecision {
+    /// Normal payload (or larger than [`ERROR_ENVELOPE_MAX_BYTES`]): keep it.
+    Accept,
+    /// Upstream error inside a 200 answer: discard the body and retry unless `stop`.
+    Reject {
+        error: String,
+        wait: Duration,
+        stop: bool,
+    },
+}
+
+/// Pure decision for a small HTTP 200 body: rejects JSON error envelopes,
+/// waits `max_retry_after` on 429, keeps `default_wait` otherwise, and stops
+/// retrying on 4xx other than 429.
+fn decide_error_envelope(
+    body: &[u8],
+    default_wait: Duration,
+    max_retry_after: Duration,
+) -> EnvelopeDecision {
+    let Some((code, message)) = crate::http::error_envelope(body) else {
+        return EnvelopeDecision::Accept;
+    };
+    let wait = if code == 429 {
+        max_retry_after
+    } else {
+        default_wait
+    };
+    let stop = (400..=499).contains(&code) && code != 429;
+    EnvelopeDecision::Reject {
+        error: format!("upstream error {code} in a 200 answer: {message}"),
+        wait,
+        stop,
+    }
+}
+
+/// Reads `path` only when `bytes <= ERROR_ENVELOPE_MAX_BYTES` and runs
+/// [`decide_error_envelope`]. Bodies over 4 KiB are never opened.
+async fn inspect_200_body(
+    path: &Path,
+    bytes: u64,
+    default_wait: Duration,
+    max_retry_after: Duration,
+) -> Result<EnvelopeDecision> {
+    if bytes > ERROR_ENVELOPE_MAX_BYTES {
+        return Ok(EnvelopeDecision::Accept);
+    }
+    let buf = tokio::fs::read(path)
+        .await
+        .with_context(|| format!("reading {} to check for error envelope", path.display()))?;
+    Ok(decide_error_envelope(&buf, default_wait, max_retry_after))
 }
 
 enum Got {
@@ -1388,4 +1468,342 @@ pub fn extract_reader(out: &ExtractOut) -> Option<String> {
         .iter()
         .all(|c| c.reader == first)
         .then(|| first.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use sqlx::{Connection, Executor, PgConnection};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use super::*;
+
+    const ARCGIS_429: &[u8] = br#"{"error":{"code":429,"message":"Unable to perform query. Too many requests.","details":["API calls quota exceeded (542 request units)! maximum allowed request units (500) per Minute. Retry after 60 sec."]}}"#;
+
+    #[test]
+    fn decide_error_envelope_handles_429_4xx_5xx_and_valid_bodies() {
+        let default_wait = Duration::from_millis(500);
+
+        assert_eq!(
+            decide_error_envelope(ARCGIS_429, default_wait, MAX_RETRY_AFTER),
+            EnvelopeDecision::Reject {
+                error: "upstream error 429 in a 200 answer: Unable to perform query. Too many requests."
+                    .to_owned(),
+                wait: MAX_RETRY_AFTER,
+                stop: false,
+            }
+        );
+
+        assert_eq!(
+            decide_error_envelope(
+                br#"{"error":{"code":500,"message":"server busy"}}"#,
+                default_wait,
+                MAX_RETRY_AFTER,
+            ),
+            EnvelopeDecision::Reject {
+                error: "upstream error 500 in a 200 answer: server busy".to_owned(),
+                wait: default_wait,
+                stop: false,
+            }
+        );
+
+        for code in [400, 403, 404, 499] {
+            let body = format!(r#"{{"error":{{"code":{code},"message":"bad"}}}}"#);
+            assert_eq!(
+                decide_error_envelope(body.as_bytes(), default_wait, MAX_RETRY_AFTER),
+                EnvelopeDecision::Reject {
+                    error: format!("upstream error {code} in a 200 answer: bad"),
+                    wait: default_wait,
+                    stop: true,
+                }
+            );
+        }
+
+        let geojson = br#"{"type":"FeatureCollection","features":[]}"#;
+        assert_eq!(
+            decide_error_envelope(geojson, default_wait, MAX_RETRY_AFTER),
+            EnvelopeDecision::Accept
+        );
+    }
+
+    #[tokio::test]
+    async fn inspect_200_body_never_opens_bodies_over_4096_bytes() {
+        let default_wait = Duration::from_millis(500);
+        let dir = std::env::temp_dir().join(format!("lanka-env-check-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+
+        // A missing path proves `inspect_200_body` does not open the file:
+        // opening it would return Err.
+        let missing = dir.join("does-not-exist.json");
+        assert_eq!(
+            inspect_200_body(&missing, 5120, default_wait, MAX_RETRY_AFTER)
+                .await
+                .expect("5 KB body must be accepted without opening"),
+            EnvelopeDecision::Accept
+        );
+        assert_eq!(
+            inspect_200_body(
+                &missing,
+                ERROR_ENVELOPE_MAX_BYTES + 1,
+                default_wait,
+                MAX_RETRY_AFTER
+            )
+            .await
+            .expect("4097 B body must be accepted without opening"),
+            EnvelopeDecision::Accept
+        );
+        assert!(
+            inspect_200_body(
+                &missing,
+                ERROR_ENVELOPE_MAX_BYTES,
+                default_wait,
+                MAX_RETRY_AFTER
+            )
+            .await
+            .is_err(),
+            "4096 B body must be opened and checked"
+        );
+
+        // Also check a real 5 KB valid JSON file on disk and a small error envelope.
+        let mut big = String::from(r#"{"type":"FeatureCollection","features":[],"pad":""#);
+        big.push_str(&"x".repeat(5120 - big.len() - 2));
+        big.push_str("\"}");
+        assert_eq!(big.len(), 5120);
+        let big_path = dir.join("big.json");
+        std::fs::write(&big_path, big.as_bytes()).expect("write big");
+        assert_eq!(
+            inspect_200_body(&big_path, big.len() as u64, default_wait, MAX_RETRY_AFTER)
+                .await
+                .expect("big"),
+            EnvelopeDecision::Accept
+        );
+
+        let err_path = dir.join("err.json");
+        std::fs::write(&err_path, ARCGIS_429).expect("write err");
+        assert_eq!(
+            inspect_200_body(
+                &err_path,
+                ARCGIS_429.len() as u64,
+                default_wait,
+                MAX_RETRY_AFTER
+            )
+            .await
+            .expect("err"),
+            EnvelopeDecision::Reject {
+                error: "upstream error 429 in a 200 answer: Unable to perform query. Too many requests."
+                    .to_owned(),
+                wait: MAX_RETRY_AFTER,
+                stop: false,
+            }
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Serves a scripted sequence of HTTP 200 bodies on a local loopback port.
+    async fn serve_sequence(bodies: Vec<Vec<u8>>) -> (String, Arc<AtomicUsize>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_srv = Arc::clone(&hits);
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    return;
+                };
+                let idx = hits_srv.fetch_add(1, Ordering::SeqCst);
+                let body = bodies
+                    .get(idx)
+                    .cloned()
+                    .unwrap_or_else(|| bodies.last().cloned().unwrap_or_default());
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let _ = stream.read(&mut buf).await;
+                    let mut resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    )
+                    .into_bytes();
+                    resp.extend_from_slice(&body);
+                    let _ = stream.write_all(&resp).await;
+                });
+            }
+        });
+        (format!("http://{addr}"), hits)
+    }
+
+    fn count_files(dir: &Path) -> usize {
+        if !dir.exists() {
+            return 0;
+        }
+        let mut n = 0;
+        let mut stack = vec![dir.to_path_buf()];
+        while let Some(p) = stack.pop() {
+            for entry in std::fs::read_dir(&p).expect("read_dir") {
+                let entry = entry.expect("entry");
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else {
+                    n += 1;
+                }
+            }
+        }
+        n
+    }
+
+    #[tokio::test]
+    async fn fetch_retries_error_envelope_and_archives_only_valid_body() {
+        let Ok(admin_url) = std::env::var("LANKA_TEST_DATABASE_URL") else {
+            eprintln!("skipping: LANKA_TEST_DATABASE_URL not set");
+            return;
+        };
+        let db = format!("lanka_it_fetch_err_env_{}", std::process::id());
+        let mut admin = PgConnection::connect(&admin_url)
+            .await
+            .expect("connect admin");
+        let drop_sql = format!("DROP DATABASE IF EXISTS {db} WITH (FORCE)");
+        admin
+            .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(drop_sql.clone())))
+            .await
+            .expect("drop");
+        admin
+            .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+                "CREATE DATABASE {db}"
+            ))))
+            .await
+            .expect("create");
+        let base = admin_url
+            .rsplit_once('/')
+            .map_or(admin_url.as_str(), |(b, _)| b);
+        let db_url = format!("{base}/{db}");
+
+        let res = tokio::spawn(async move {
+            let pool = lanka_core::db::connect(&db_url, lanka_core::db::PoolRole::Ingest)
+                .await
+                .expect("connect");
+            lanka_core::db::migrate(&pool).await.expect("migrate");
+
+            let reg_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../registry");
+            let reg = Registry::load(&reg_root).expect("registry");
+            let profile = Profile::discover(&reg_root)
+                .and_then(Profile::load)
+                .expect("profile");
+            reg.sync(&pool, &profile).await.expect("sync");
+
+            let store_dir =
+                std::env::temp_dir().join(format!("lanka-fetch-env-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&store_dir);
+            let store = FsStore::new(&store_dir);
+
+            let env = Env {
+                pool: &pool,
+                registry: &reg,
+                profile: &profile,
+                store: &store,
+            };
+            let run = RunTracker::start(&pool, "irrigation-river-gauges", "manual")
+                .await
+                .expect("run");
+            let http = crate::http::Http::modern().expect("http");
+            let mut fetcher = Fetcher::new(&env, &run, &http, "irrigation-river-gauges");
+            fetcher.interval = Duration::ZERO;
+            fetcher.max_retry_after = Duration::from_millis(5);
+            fetcher.backoff_base = Duration::from_millis(5);
+
+            // 1. Two 429 error envelopes in HTTP 200, followed by valid GeoJSON on attempt 3.
+            let valid = br#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"station":"A"}}]}"#.to_vec();
+            let (base_url, hits) = serve_sequence(vec![
+                ARCGIS_429.to_vec(),
+                ARCGIS_429.to_vec(),
+                valid.clone(),
+            ])
+            .await;
+            let cand = Candidate {
+                key: "gauges".to_owned(),
+                url: format!("{base_url}/query"),
+                ..Default::default()
+            };
+            let (fetched, downloaded) = fetcher
+                .fetch(&cand)
+                .await
+                .expect("must succeed on attempt 3");
+            assert!(downloaded);
+            assert_eq!(hits.load(Ordering::SeqCst), 3);
+            assert_eq!(fetched.bytes, valid.len() as u64);
+            assert_eq!(std::fs::read(&fetched.path).expect("read blob"), valid);
+
+            let artifact_count: i64 = sqlx::query_scalar("SELECT count(*) FROM ops.artifacts")
+                .fetch_one(&pool)
+                .await
+                .expect("count");
+            assert_eq!(artifact_count, 1, "only the valid artifact must be archived");
+            assert_eq!(
+                count_files(&store_dir.join("raw")),
+                1,
+                "only one raw blob must exist in store"
+            );
+            assert_eq!(
+                count_files(&store_dir.join("tmp")),
+                0,
+                "rejected temp files must be deleted"
+            );
+
+            // 2. A 400 error envelope in HTTP 200 stops after the first attempt without retrying.
+            let err_400 = br#"{"error":{"code":400,"message":"Invalid query."}}"#.to_vec();
+            let (bad_url, bad_hits) = serve_sequence(vec![err_400, valid.clone()]).await;
+            let bad_cand = Candidate {
+                key: "gauges-bad".to_owned(),
+                url: format!("{bad_url}/query"),
+                ..Default::default()
+            };
+            let err = fetcher
+                .fetch(&bad_cand)
+                .await
+                .expect_err("400 error envelope must fail");
+            assert_eq!(bad_hits.load(Ordering::SeqCst), 1, "400 must not retry");
+            assert!(
+                format!("{err:#}").contains("upstream error 400 in a 200 answer: Invalid query."),
+                "unexpected error: {err:#}"
+            );
+            assert_eq!(
+                count_files(&store_dir.join("tmp")),
+                0,
+                "rejected 400 temp file must be deleted"
+            );
+
+            // 3. A 5 KB valid JSON body succeeds cleanly on attempt 1.
+            let mut big = String::from(r#"{"type":"FeatureCollection","features":[],"pad":""#);
+            big.push_str(&"x".repeat(5120 - big.len() - 2));
+            big.push_str("\"}");
+            let (big_url, big_hits) = serve_sequence(vec![big.as_bytes().to_vec()]).await;
+            let big_cand = Candidate {
+                key: "gauges-big".to_owned(),
+                url: format!("{big_url}/query"),
+                ..Default::default()
+            };
+            let (big_fetched, _) = fetcher.fetch(&big_cand).await.expect("5 KB fetch");
+            assert_eq!(big_hits.load(Ordering::SeqCst), 1);
+            assert_eq!(big_fetched.bytes, 5120);
+
+            run.finish(RunStatus::Succeeded, "done")
+                .await
+                .expect("finish");
+            pool.close().await;
+            let _ = std::fs::remove_dir_all(&store_dir);
+        })
+        .await;
+
+        admin
+            .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(drop_sql)))
+            .await
+            .expect("drop test db");
+        if let Err(e) = res {
+            std::panic::resume_unwind(e.into_panic());
+        }
+    }
 }
