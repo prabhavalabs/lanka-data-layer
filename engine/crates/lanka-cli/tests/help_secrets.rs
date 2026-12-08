@@ -65,3 +65,34 @@ fn help_hides_github_token_value_but_keeps_env_var_name() {
         );
     }
 }
+
+#[test]
+fn help_without_database_url_never_shows_the_dev_default() {
+    for args in [
+        &["--help"][..],
+        &["db", "migrate", "--help"][..],
+        &["serve", "--help"][..],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_lanka"))
+            .args(args)
+            .env_remove("DATABASE_URL")
+            .output()
+            .expect("run lanka --help");
+        assert!(
+            out.status.success(),
+            "lanka {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let help = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            !help.contains("lanka-local-dev"),
+            "lanka {} showed the dev database URL:\n{help}",
+            args.join(" ")
+        );
+    }
+}
