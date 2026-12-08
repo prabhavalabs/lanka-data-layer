@@ -23,15 +23,28 @@
 #   2 text        docs.files with text (text_sha256) not verified in a month tarball
 #                 (files without text_sha256, i.e. text_status none/empty/too_large, have no text to keep)
 #   3 artifacts   ops.artifacts (not purged) verified neither in archive-sources nor in archive-private
+#                 (a retired source's never-mirrored artifacts are not counted here: see `retired`)
 #   4 extracts    ops.extracts neither mirrored (mirror_verified_at + mirror_url in archive-private,
 #                 migration 0028) nor proven (rebuild_verified_at with the current extractor_ver and
 #                 every linked artifact unpurged and verified on GitHub: the engine's prune rule,
 #                 with "verified on GitHub" required instead of "local"). Before 0028 only the
 #                 proven rule can hold, so unproven extracts fail ("apply 0028 to mirror them").
-#   5 inputs      --inputs DIR: files whose sha256 is missing from the private inputs.jsonl
-#   6 workflows   the `verify` workflow of archive-gazettes and archive-sources, dispatched and watched
+#                 A retired source's never-mirrored, unproven extracts are not counted: see `retired`.
+#   5 inputs      --inputs DIR: files whose sha256 is missing from the private inputs.jsonl;
+#                 an empty DIR fails (it proves nothing)
+#   6 workflows   the `verify` workflow of archive-gazettes and archive-sources, dispatched on the
+#                 repository's default branch and watched; a dispatched run GitHub has not listed
+#                 yet is an error (exit 2: re-run the gate), never a pass
 #   7 sample      --sample N verified PDFs downloaded from their public URL, plus up to 20 private
 #                 assets; fails unless min(N, verified) PDFs and min(20, mirrored) assets all match
+#
+#   retired       information only, never blocks: artifacts and extracts of retired sources
+#                 (catalog.sources.status = 'retired') that were never mirrored. The owner's policy
+#                 for a source dropped from the registry is to drop its data: the engine uploads
+#                 nothing new for it, so these will never be archived and are listed, not failed.
+#                 Anything of a retired source that WAS mirrored is still checked by 3 and 4, and
+#                 so is a retired source's artifact or extract that a source which is not retired
+#                 also uses (one row per sha256: an extract or run of a live source refers to it).
 #
 # Options: --psql local|vps|url, --inputs DIR, --sample N (default 200; 0 skips),
 # --no-workflows, --json, -h/--help.
@@ -44,17 +57,26 @@
 set -Eeuo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-MODE=local INPUTS='' SAMPLE=200 WORKFLOWS=1 JSON=0
+MODE=local INPUTS='' SAMPLE=200 WORKFLOWS=1 JSON=0 tmp=''
 GAZ_REPO=${LANKA_ARCHIVE_REPO:-lanka-data-layer/archive-gazettes}
 SRC_REPO=${LANKA_ARCHIVE_SOURCES_REPO:-lanka-data-layer/archive-sources}
 PRIVATE_REPO=${LANKA_ARCHIVE_PRIVATE_REPO:-lanka-data-layer/archive-private}
 export PGOPTIONS='-c default_transaction_read_only=on'
 
 usage() { sed -n '2,/^set -Eeuo/p' "${BASH_SOURCE[0]}" | sed -e '$d' -e 's/^# \{0,1\}//'; }
-die() { printf 'error: %s\n' "$*" >&2; exit 2; }
+# die REASON: exit 2. Called inside a command substitution (qn), it leaves a
+# mark so the main shell's ERR trap exits 2 without a second, misleading message.
+die() {
+  printf 'error: %s\n' "$*" >&2
+  if [[ -n ${tmp:-} ]]; then : >"$tmp/died" || true; fi
+  exit 2
+}
 say() { [[ $JSON == 1 ]] || printf '%s\n' "$*" >&2; }
-# Anything unexpected is an error (exit 2), never a pass or a partial.
-trap 'die "unexpected failure at line $LINENO"' ERR
+# Anything unexpected is an error (exit 2), never a pass or a partial. Only the
+# main shell reports it: a command substitution that fails (handled by the
+# caller with `|| x=''` or `|| die`) must not print a stray error on the way,
+# and one that already died with its reason is not reported twice.
+trap '(( BASH_SUBSHELL )) || { [[ -n ${tmp:-} && -e $tmp/died ]] && exit 2; die "unexpected failure at line $LINENO"; }' ERR
 
 while [[ $# -gt 0 ]]; do
   case $1 in
@@ -147,7 +169,26 @@ art_ok() {
   printf "coalesce(%smirror_verified_at IS NOT NULL AND %smirror_sha256 = encode(%ssha256, 'hex')
      AND coalesce(%smirror_repo, '') IN ('%s', '%s'), false)" "$1" "$1" "$1" "$1" "$SRC_REPO" "$PRIVATE_REPO"
 }
-ART_BAD="purged_at IS NULL AND NOT $(art_ok '')"
+# retired SOURCE_ID_EXPR: the source was dropped from the registry (no new uploads, ever)
+retired() { printf "EXISTS (SELECT 1 FROM catalog.sources rs WHERE rs.id = %s AND rs.status = 'retired')" "$1"; }
+# ops.artifacts and ops.extracts are one row per sha256, owned by the source that
+# wrote it first. A retired owner's row that a source which is NOT retired also
+# uses is live data: it counts as retired only when nothing live refers to it.
+# art_live ID_EXPR: an extract or an ingestion run of a live source used the artifact
+art_live() {
+  printf "(EXISTS (SELECT 1 FROM ops.extract_artifacts lea JOIN ops.extracts le ON le.id = lea.extract_id
+                   WHERE lea.artifact_id = %s AND NOT %s)
+     OR EXISTS (SELECT 1 FROM ops.run_artifacts lra JOIN ops.ingestion_runs lr ON lr.id = lra.run_id
+                 WHERE lra.artifact_id = %s AND NOT %s))" "$1" "$(retired le.source_id)" "$1" "$(retired lr.source_id)"
+}
+# x_live ID_EXPR: an ingestion run of a live source produced or reused the extract
+x_live() {
+  printf "EXISTS (SELECT 1 FROM ops.run_extracts lrx JOIN ops.ingestion_runs lr ON lr.id = lrx.run_id
+                  WHERE lrx.extract_id = %s AND NOT %s)" "$1" "$(retired lr.source_id)"
+}
+ART_RETIRED="purged_at IS NULL AND mirror_verified_at IS NULL AND $(retired ops.artifacts.source_id)
+   AND NOT $(art_live ops.artifacts.id)"
+ART_BAD="purged_at IS NULL AND NOT $(art_ok '') AND NOT ($ART_RETIRED)"
 count_check artifacts \
   "SELECT count(*) FROM ops.artifacts WHERE $ART_BAD" \
   "SELECT source_id || ':' || count(*) FROM ops.artifacts WHERE $ART_BAD
@@ -163,10 +204,13 @@ X_PROVEN="e.rebuild_verified_at IS NOT NULL AND e.rebuild_extractor_ver IS NOT N
 if [[ $HAS_XMIRROR == 1 ]]; then
   X_MIRRORED="e.mirror_verified_at IS NOT NULL AND e.mirror_url IS NOT NULL
      AND coalesce(e.mirror_repo, '') = '$PRIVATE_REPO'"
-  X_BAD="NOT coalesce(($X_MIRRORED) OR ($X_PROVEN), false)"
+  X_RETIRED="NOT coalesce(($X_MIRRORED) OR ($X_PROVEN), false)
+     AND e.mirror_verified_at IS NULL AND $(retired e.source_id) AND NOT $(x_live e.id)"
+  X_BAD="NOT coalesce(($X_MIRRORED) OR ($X_PROVEN), false) AND NOT ($X_RETIRED)"
   x_note=''
 else
-  X_BAD="NOT coalesce(($X_PROVEN), false)"
+  X_RETIRED="NOT coalesce(($X_PROVEN), false) AND $(retired e.source_id) AND NOT $(x_live e.id)"
+  X_BAD="NOT coalesce(($X_PROVEN), false) AND NOT ($X_RETIRED)"
   x_note="migration 0028 not applied: only rebuild proofs count, apply 0028 to mirror them"
 fi
 count_check extracts \
@@ -175,12 +219,28 @@ count_check extracts \
     GROUP BY e.source_id ORDER BY count(*) DESC, e.source_id LIMIT 10" \
   "$x_note"
 
+# retired sources: listed, never failed (the owner's policy drops their data)
+ret_art=$(qn "retired artifacts" "SELECT count(*) FROM ops.artifacts WHERE $ART_RETIRED")
+ret_x=$(qn "retired extracts" "SELECT count(*) FROM ops.extracts e WHERE $X_RETIRED")
+ret_note="retired, not archived: $((ret_art + ret_x)) ($ret_art artifact(s), $ret_x extract(s); retired sources are dropped by policy: purged, not mirrored)"
+if [[ $((ret_art + ret_x)) != 0 ]]; then
+  detail=$(q "SELECT source_id || ':' || count(*) FROM (
+                SELECT source_id FROM ops.artifacts WHERE $ART_RETIRED
+                UNION ALL SELECT e.source_id FROM ops.extracts e WHERE $X_RETIRED) r
+               GROUP BY source_id ORDER BY count(*) DESC, source_id LIMIT 10") \
+    || die "query failed: retired examples"
+  ret_note+="; e.g. $(printf '%s\n' "$detail" | paste -sd ';' -)"
+fi
+record retired "$((ret_art + ret_x))" info "$ret_note"
+
 # 5 source inputs against the private inputs.jsonl
 if [[ -n $INPUTS ]]; then
   mkdir -p "$tmp/inputs"
   find "$INPUTS" -type f ! -name .DS_Store -print0 >"$tmp/files" || die "cannot list --inputs $INPUTS"
   total=$(tr -cd '\0' <"$tmp/files" | wc -c | tr -d ' ')
-  if gh release download inputs -R "$PRIVATE_REPO" -p inputs.jsonl -D "$tmp/inputs" >/dev/null 2>&1 \
+  if [[ $total == 0 ]]; then
+    record inputs 1 fail "no files in --inputs $INPUTS: an empty directory proves nothing (wrong path or not mounted?)"
+  elif gh release download inputs -R "$PRIVATE_REPO" -p inputs.jsonl -D "$tmp/inputs" >/dev/null 2>&1 \
      && [[ -s $tmp/inputs/inputs.jsonl ]]; then
     { grep -oE '"sha256"[[:space:]]*:[[:space:]]*"[0-9a-fA-F]{64}"' "$tmp/inputs/inputs.jsonl" || true; } \
       | grep -oE '[0-9a-fA-F]{64}' | tr 'A-F' 'a-f' | sort -u >"$tmp/known"
@@ -204,21 +264,27 @@ fi
 if [[ $WORKFLOWS == 1 ]]; then
   bad=0 notes=''
   for repo in "$GAZ_REPO" "$SRC_REPO"; do
+    branch=$(gh repo view "$repo" --json defaultBranchRef --jq .defaultBranchRef.name 2>/dev/null) || branch=''
+    if [[ -z $branch ]]; then bad=$((bad + 1)); notes+="$repo: default branch unreadable; "; continue; fi
     since=$(utc "$(($(date +%s) - 10))")  # small allowance for clock skew with GitHub
-    if ! gh workflow run verify.yml -R "$repo" >/dev/null 2>&1; then
+    if ! out=$(gh workflow run verify.yml -R "$repo" --ref "$branch" 2>&1); then
       bad=$((bad + 1)); notes+="$repo: dispatch failed; "; continue
     fi
-    # the first dispatched run created after `since`; bounded, no waiting between tries
-    id='' tries=0
-    while [[ -z $id && $tries -lt 60 ]]; do
+    # gh prints the created run's URL when GitHub returns it; otherwise look the
+    # run up: verify.yml, dispatched on the default branch after `since`. Bounded
+    # lookups, no pauses; a run GitHub has not listed yet is an error, not a fail.
+    id=$({ printf '%s\n' "$out" | grep -oE '/actions/runs/[0-9]+' || true; } | head -1 | { grep -oE '[0-9]+$' || true; })
+    tries=0
+    while [[ -z $id && $tries -lt 30 ]]; do
       tries=$((tries + 1))
-      id=$(gh run list -R "$repo" --workflow verify.yml --event workflow_dispatch --limit 20 \
+      id=$(gh run list -R "$repo" --workflow verify.yml --branch "$branch" --event workflow_dispatch --limit 20 \
              --json databaseId,createdAt,event,headBranch \
-             --jq "[.[] | select(.event == \"workflow_dispatch\" and .createdAt >= \"$since\")]
+             --jq "[.[] | select(.event == \"workflow_dispatch\" and .headBranch == \"$branch\"
+                                and .createdAt >= \"$since\")]
                    | sort_by(.createdAt) | .[0].databaseId // empty" 2>/dev/null) || id=''
       [[ $id =~ ^[0-9]+$ ]] || id=''
     done
-    if [[ -z $id ]]; then bad=$((bad + 1)); notes+="$repo: run not found after $tries lookups; "; continue; fi
+    [[ -n $id ]] || die "$repo: the dispatched verify run is not listed yet after $tries lookups (GitHub can be slow to register it); run not found yet, nothing was judged: re-run the gate"
     say "watching $repo run $id"
     if gh run watch "$id" -R "$repo" --exit-status >"$tmp/watch.log" 2>&1; then notes+="$repo: run $id passed; "
     else bad=$((bad + 1)); notes+="$repo: run $id FAILED (gh run view $id -R $repo --log-failed); "; fi
@@ -278,7 +344,7 @@ fi
 fails=$(awk -F'\t' '$3 == "fail"' "$tmp/results" | wc -l | tr -d ' ')
 skips=$(awk -F'\t' '$3 == "skip" { print $1 }' "$tmp/results" | paste -sd ',' -)
 nskip=$(awk -F'\t' '$3 == "skip"' "$tmp/results" | wc -l | tr -d ' ')
-others=$(awk -F'\t' '$3 != "ok" && $3 != "fail" && $3 != "skip"' "$tmp/results" | wc -l | tr -d ' ')
+others=$(awk -F'\t' '$3 != "ok" && $3 != "fail" && $3 != "skip" && $3 != "info"' "$tmp/results" | wc -l | tr -d ' ')
 [[ $others == 0 ]] || die "internal: unknown check state"
 if [[ $fails != 0 ]]; then verdict=fail rc=1
 elif [[ $nskip != 0 ]]; then verdict=partial rc=3

@@ -8,7 +8,11 @@
 # wrongly now exits non-zero (a failing sample query, an unproven extract
 # before migration 0028, a stale extractor version, a proof that rests on a
 # purged unmirrored artifact, NULL mirror columns, a skipped check, an
-# unreachable database).
+# unreachable database, an empty --inputs directory, a dispatched verify run
+# GitHub has not listed yet); a retired source's never-mirrored files are
+# listed but do not block, unless a source that is not retired also uses them
+# (one row per sha256); no run that reaches a verdict prints the ERR trap's
+# "unexpected failure" message.
 #
 #   infra/v2/test/verify-archive-test.sh
 set -euo pipefail
@@ -23,7 +27,7 @@ trap 'docker rm -f "$name" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
 PRIVATE=lanka-data-layer/archive-private
 SRC=lanka-data-layer/archive-sources
 
-docker run -d --name "$name" -e POSTGRES_USER=lanka -e POSTGRES_DB=lanka \
+docker run -d --name "$name" --memory 384m -e POSTGRES_USER=lanka -e POSTGRES_DB=lanka \
   -e POSTGRES_PASSWORD=test -p 127.0.0.1::5432 "$image" >/dev/null
 # TCP only answers once the final server is up (the init server is socket-only);
 # a bounded number of immediate re-checks, no fixed pauses
@@ -46,9 +50,17 @@ case "$1 $2" in
     dir=''; while [[ $# -gt 0 ]]; do [[ $1 == -D ]] && dir=$2; shift; done
     [[ ${STUB_NO_INPUTS:-0} == 1 ]] && exit 1
     cp "$blobs/inputs.jsonl" "$dir/inputs.jsonl" ;;
-  "workflow run") exit "${STUB_DISPATCH_RC:-0}" ;;
-  "run list") echo 4242 ;;
-  "run watch") exit "${STUB_WATCH_RC:-0}" ;;
+  "repo view") echo main ;;
+  "workflow run")
+    printf 'dispatch %s\n' "$*" >>"${STUB_LOG:?}"
+    [[ ${STUB_DISPATCH_RC:-0} == 0 ]] || exit "$STUB_DISPATCH_RC"
+    # newer GitHub returns the created run; gh prints its URL
+    [[ ${STUB_RUN_URL:-0} == 1 ]] && echo "https://github.com/x/y/actions/runs/5151"
+    exit 0 ;;
+  "run list")
+    # only a lookup filtered on the default branch finds the run
+    [[ ${STUB_RUN_LIST_EMPTY:-0} == 1 || " $* " != *" --branch main "* ]] || echo 4242 ;;
+  "run watch") printf 'watch %s\n' "$3" >>"${STUB_LOG:?}"; exit "${STUB_WATCH_RC:-0}" ;;
   api*) for a in "$@"; do last=$a; done; cat "$blobs/asset-${last##*/}" ;;
   *) echo "gh stub: unexpected $*" >&2; exit 1 ;;
 esac
@@ -79,8 +91,10 @@ printf '{"path":"source.xlsx","sha256":"%s"}\n' "$IN1" >"$work/blobs/inputs.json
 reset() {
   P <<SQL
 SET client_min_messages = warning;
-DROP SCHEMA IF EXISTS docs CASCADE; DROP SCHEMA IF EXISTS ops CASCADE;
-CREATE SCHEMA docs; CREATE SCHEMA ops;
+DROP SCHEMA IF EXISTS docs CASCADE; DROP SCHEMA IF EXISTS ops CASCADE; DROP SCHEMA IF EXISTS catalog CASCADE;
+CREATE SCHEMA docs; CREATE SCHEMA ops; CREATE SCHEMA catalog;
+CREATE TABLE catalog.sources (id text PRIMARY KEY, status text NOT NULL);
+INSERT INTO catalog.sources VALUES ('cbsl', 'active'), ('ocr', 'active'), ('gone', 'retired');
 CREATE TABLE docs.files (doc_id text, lang text, status text, sha256 text,
   mirror_url text, mirror_sha256 text, mirror_verified_at timestamptz,
   text_sha256 text, text_mirror_sha256 text, text_mirror_verified_at timestamptz);
@@ -90,6 +104,9 @@ CREATE TABLE ops.extracts (id bigint PRIMARY KEY, source_id text, sha256 bytea, 
   rebuild_verified_at timestamptz, rebuild_extractor_ver text,
   mirror_repo text, mirror_url text, mirror_asset_id bigint, mirror_verified_at timestamptz);
 CREATE TABLE ops.extract_artifacts (extract_id bigint, idx int, artifact_id bigint);
+CREATE TABLE ops.ingestion_runs (id bigint PRIMARY KEY, source_id text);
+CREATE TABLE ops.run_artifacts (run_id bigint, artifact_id bigint);
+CREATE TABLE ops.run_extracts (run_id bigint, extract_id bigint);
 INSERT INTO docs.files VALUES ('d1', 'en', 'ok', '$PDF1', 'https://example.invalid/d1-en.pdf', '$PDF1', now(),
   'tt', 'tt', now()), ('d2', 'si', 'missing', NULL, NULL, NULL, NULL, NULL, NULL, NULL);
 INSERT INTO ops.artifacts VALUES
@@ -99,6 +116,9 @@ INSERT INTO ops.extracts VALUES
   (1, 'cbsl', decode('$X1', 'hex'), '1.0', now(), '1.0', NULL, NULL, NULL, NULL),
   (2, 'ocr', decode('$X2', 'hex'), '1.0', NULL, NULL, '$PRIVATE', 'https://example.invalid/x2', 78, now());
 INSERT INTO ops.extract_artifacts VALUES (1, 0, 1), (2, 0, 2);
+INSERT INTO ops.ingestion_runs VALUES (1, 'cbsl'), (2, 'ocr');
+INSERT INTO ops.run_artifacts VALUES (1, 1), (2, 2);
+INSERT INTO ops.run_extracts VALUES (1, 1), (2, 2);
 SQL
 }
 
@@ -109,10 +129,17 @@ expect() {
   reset
   [[ -z $sql ]] || printf '%s\n' "$sql" | P
   local rc=0
-  env PATH="$work/bin:$PATH" STUB_BLOBS="$work/blobs" LANKA_DB_CONTAINER="${TEST_CONTAINER:-$name}" \
+  : >"$work/stub.log"
+  env PATH="$work/bin:$PATH" STUB_BLOBS="$work/blobs" STUB_LOG="$work/stub.log" \
+    LANKA_DB_CONTAINER="${TEST_CONTAINER:-$name}" \
     "$gate" "$@" >"$work/out" 2>&1 || rc=$?
   if [[ $rc == "$want" ]]; then pass=$((pass + 1)); printf 'ok    %-62s exit %s\n' "$what" "$rc"
   else failed=$((failed + 1)); printf 'FAIL  %-62s exit %s, want %s\n' "$what" "$rc" "$want"; sed 's/^/      /' "$work/out"; fi
+  # the ERR trap's message is for the unexpected only: never on a run that ends
+  # in a verdict (exit 0, 1, 3), nor on an expected error (exit 2 with a reason)
+  if grep -q 'unexpected failure' "$work/out"; then
+    failed=$((failed + 1)); printf 'FAIL  %-62s printed the ERR trap message\n' "$what"; sed 's/^/      /' "$work/out"
+  fi
 }
 FULL=(--inputs "$work/inputs" --sample 5)
 
@@ -157,11 +184,76 @@ expect 1 "artifact mirror_sha256 NULL" "UPDATE ops.artifacts SET mirror_sha256 =
 expect 1 "pdf ok with sha256 NULL" "UPDATE docs.files SET sha256 = NULL, mirror_sha256 = NULL WHERE doc_id = 'd1'" -- "${FULL[@]}"
 expect 1 "text not in a tarball" "UPDATE docs.files SET text_mirror_sha256 = 'zz'" -- "${FULL[@]}"
 
+# out_has WHAT FILE PATTERN: the last run's output (or stub log) contains PATTERN
+out_has() {
+  if grep -qE -- "$3" "$2"; then pass=$((pass + 1)); printf 'ok    %s\n' "$1"
+  else failed=$((failed + 1)); printf 'FAIL  %s: no /%s/ in\n' "$1" "$3"; sed 's/^/      /' "$2"; fi
+}
+
+# retired sources (owner policy: dropped): never-mirrored files are listed, not failed
+RETIRED_UNMIRRORED="INSERT INTO ops.artifacts VALUES (3, 'gone', decode(repeat('ab', 32), 'hex'), NULL, NULL, NULL, NULL, NULL);
+  INSERT INTO ops.extracts VALUES (3, 'gone', decode(repeat('cd', 32), 'hex'), '1.0', NULL, NULL, NULL, NULL, NULL, NULL);
+  INSERT INTO ops.extract_artifacts VALUES (3, 0, 3);"
+expect 0 "retired source, never mirrored: listed, does not block" "$RETIRED_UNMIRRORED" -- "${FULL[@]}"
+out_has "retired line counts the artifact and the extract" "$work/out" \
+  '^retired +2  info +retired, not archived: 2 \(1 artifact\(s\), 1 extract\(s\).*e\.g\. gone:2'
+expect 0 "retired source, pre-0028, unproven extract: listed, does not block" \
+  "$RETIRED_UNMIRRORED
+   ALTER TABLE ops.extracts DROP COLUMN mirror_repo, DROP COLUMN mirror_url, DROP COLUMN mirror_asset_id, DROP COLUMN mirror_verified_at;
+   DELETE FROM ops.extracts WHERE id = 2;" -- "${FULL[@]}"
+expect 1 "same files, source active again: they fail" \
+  "$RETIRED_UNMIRRORED UPDATE catalog.sources SET status = 'active' WHERE id = 'gone';" -- "${FULL[@]}"
+expect 1 "retired source, mirrored artifact with a wrong digest: still checked" \
+  "UPDATE catalog.sources SET status = 'retired' WHERE id = 'cbsl'; UPDATE ops.artifacts SET mirror_sha256 = 'zz' WHERE id = 1" \
+  -- "${FULL[@]}"
+expect 1 "retired source, mirrored extract in some other repo: still checked" \
+  "UPDATE catalog.sources SET status = 'retired' WHERE id = 'ocr'; UPDATE ops.extracts SET mirror_repo = 'someone/else' WHERE id = 2" \
+  -- "${FULL[@]}"
+# one row per sha256: a retired owner's file that a live source also uses is live data
+expect 1 "retired owner's artifact read by a live source's extract: fails" \
+  "$RETIRED_UNMIRRORED
+   INSERT INTO ops.extracts VALUES (4, 'cbsl', decode(repeat('ef', 32), 'hex'), '1.0', NULL, NULL, NULL, NULL, NULL, NULL);
+   INSERT INTO ops.extract_artifacts VALUES (4, 0, 3);" -- "${FULL[@]}"
+out_has "the shared artifact is counted under artifacts" "$work/out" '^artifacts +1  fail +e\.g\. gone:1'
+expect 1 "retired owner's artifact fetched by a live source's run: fails" \
+  "$RETIRED_UNMIRRORED INSERT INTO ops.run_artifacts VALUES (1, 3);" -- "${FULL[@]}"
+out_has "the run-shared artifact is counted under artifacts" "$work/out" '^artifacts +1  fail +e\.g\. gone:1'
+out_has "the retired line no longer counts it" "$work/out" '^retired +1  info '
+expect 1 "retired owner's extract reused by a live source's run: fails" \
+  "$RETIRED_UNMIRRORED INSERT INTO ops.run_extracts VALUES (1, 3);" -- "${FULL[@]}"
+out_has "the shared extract is counted under extracts" "$work/out" '^extracts +1  fail +e\.g\. gone:1'
+expect 1 "same, pre-0028: the shared extract fails" \
+  "$RETIRED_UNMIRRORED INSERT INTO ops.run_extracts VALUES (1, 3);
+   ALTER TABLE ops.extracts DROP COLUMN mirror_repo, DROP COLUMN mirror_url, DROP COLUMN mirror_asset_id, DROP COLUMN mirror_verified_at;
+   DELETE FROM ops.extracts WHERE id = 2;" -- "${FULL[@]}"
+out_has "pre-0028 shared extract is counted under extracts" "$work/out" '^extracts +1  fail '
+expect 0 "retired owner's files used only by other retired sources: still listed" \
+  "$RETIRED_UNMIRRORED
+   INSERT INTO catalog.sources VALUES ('gone2', 'retired');
+   INSERT INTO ops.ingestion_runs VALUES (9, 'gone2');
+   INSERT INTO ops.run_artifacts VALUES (9, 3); INSERT INTO ops.run_extracts VALUES (9, 3);
+   INSERT INTO ops.extracts VALUES (5, 'gone2', decode(repeat('12', 32), 'hex'), '1.0', NULL, NULL, NULL, NULL, NULL, NULL);
+   INSERT INTO ops.extract_artifacts VALUES (5, 0, 3);" -- "${FULL[@]}"
+out_has "retired-only use stays on the retired line" "$work/out" '^retired +3  info '
+
+expect 0 "nothing retired: retired line reads 0" "" -- "${FULL[@]}"
+out_has "retired line present with 0" "$work/out" '^retired +0  info '
+
 # other checks
+mkdir -p "$work/empty-inputs"
+expect 1 "empty --inputs directory" "" -- --inputs "$work/empty-inputs" --sample 5
+out_has "empty --inputs names the directory" "$work/out" "no files in --inputs $work/empty-inputs"
 expect 1 "input file not in inputs.jsonl" "" -- --inputs "$here" --sample 5
 STUB_NO_INPUTS=1 expect 1 "inputs.jsonl unreadable" "" -- "${FULL[@]}"
 STUB_WATCH_RC=1 expect 1 "verify workflow failed" "" -- "${FULL[@]}"
 STUB_DISPATCH_RC=1 expect 1 "verify workflow dispatch failed" "" -- "${FULL[@]}"
+expect 0 "verify run looked up on the default branch" "" -- "${FULL[@]}"
+out_has "dispatched on the default branch" "$work/stub.log" '^dispatch workflow run verify.yml -R [^ ]+ --ref main$'
+out_has "the looked-up run is watched" "$work/stub.log" '^watch 4242$'
+STUB_RUN_LIST_EMPTY=1 expect 2 "dispatched run not listed yet: error, not a fail" "" -- "${FULL[@]}"
+out_has "run not found says re-run the gate" "$work/out" 'run not found yet.*re-run the gate'
+STUB_RUN_URL=1 STUB_RUN_LIST_EMPTY=1 expect 0 "run id from gh's dispatch output, no lookup needed" "" -- "${FULL[@]}"
+out_has "the dispatched run is watched" "$work/stub.log" '^watch 5151$'
 
 # skipped checks are never a pass
 expect 3 "--no-workflows" "" -- "${FULL[@]}" --no-workflows
@@ -186,7 +278,7 @@ fi
 printf 'x' >"$work/inputs/$(printf 'bad\001name')"
 reset
 rc=0
-env PATH="$work/bin:$PATH" STUB_BLOBS="$work/blobs" LANKA_DB_CONTAINER="$name" \
+env PATH="$work/bin:$PATH" STUB_BLOBS="$work/blobs" STUB_LOG="$work/stub.log" LANKA_DB_CONTAINER="$name" \
   "$gate" "${FULL[@]}" --json >"$work/json" 2>/dev/null || rc=$?
 if [[ $rc == 1 ]] && python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["ok"] is False and d["verdict"] == "fail"' <"$work/json"; then
   pass=$((pass + 1)); echo "ok    --json with a control character in a note is valid JSON"
