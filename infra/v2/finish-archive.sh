@@ -41,6 +41,7 @@
 #
 # Needs on the server: the lanka-worker image that knows `lanka archive`
 # (deploy the merge of this change first).
+# Gate: run infra/v2/verify-archive.sh first and remove nothing unless it exits 0.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
