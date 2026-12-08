@@ -1083,6 +1083,7 @@ async fn run_b1_and_n1(url: String) {
         sources_dir: pub_work.clone(),
         private_repo: Some(PRIV_REPO.to_owned()),
         private_dir: pub_work.clone(),
+        snapshot: lanka_ingest::srcarchive::snapshot::SnapshotSettings::default(),
     };
     let err = cfg
         .validate_private_archive()

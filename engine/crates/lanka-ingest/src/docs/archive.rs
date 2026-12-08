@@ -29,6 +29,9 @@
 //! | `LANKA_ARCHIVE_SOURCES_DIR` | local clone of that repository (default `<store>/../archive-sources`) |
 //! | `LANKA_ARCHIVE_PRIVATE_REPO` | `owner/name` of the private archive repository for denied-licence sources, `inputs/` and non-rebuildable extracts (default: empty = off) |
 //! | `LANKA_ARCHIVE_PRIVATE_DIR` | local clone of the private archive repository (default `<store>/../archive-private`) |
+//! | `LANKA_ARCHIVE_SNAPSHOT_EVERY` | ISO 8601 interval of the database state snapshot in the private archive, e.g. `P7D` (default: empty = off); see [`crate::srcarchive::snapshot`] |
+//! | `LANKA_ARCHIVE_SNAPSHOT_KEEP` | complete `state-*` releases kept (default `4`) |
+//! | `LANKA_ARCHIVE_SNAPSHOT_DATABASE_URL` | database the snapshot dumps (default `DATABASE_URL`) |
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -50,6 +53,7 @@ use crate::srcarchive::private::{
     ENV_PRIVATE_DIR, ENV_PRIVATE_REPO, PrivateRepoConfig, validate_private_dir_disjoint,
 };
 use crate::srcarchive::prune as srcprune;
+use crate::srcarchive::snapshot::{self, SnapshotOptions, SnapshotSettings};
 
 pub const DEFAULT_COLLECTION: &str = lanka_core::health::DEFAULT_ARCHIVE_COLLECTION;
 /// Default age before a verified local blob is evicted from the store cache.
@@ -80,6 +84,8 @@ pub struct ArchiveConfig {
     /// and non-rebuildable extracts (`LANKA_ARCHIVE_PRIVATE_REPO`, empty = off).
     pub private_repo: Option<String>,
     pub private_dir: PathBuf,
+    /// The weekly database state snapshot (`LANKA_ARCHIVE_SNAPSHOT_*`, off by default).
+    pub snapshot: SnapshotSettings,
 }
 
 fn truthy(v: &str) -> bool {
@@ -206,6 +212,7 @@ impl ArchiveConfig {
                 || store_root.join("..").join("archive-private"),
                 PathBuf::from,
             ),
+            snapshot: SnapshotSettings::from_env(),
         })
     }
 
@@ -646,6 +653,17 @@ pub async fn run_job(
     } else {
         out["sweep"] = json!({ "skipped": "autoprune_off" });
     }
+    // the database state snapshot, last: after everything above has written its rows
+    match snapshot_step(pool, store, cfg, token).await {
+        Ok(v) => out["snapshot"] = v,
+        Err(e) => {
+            let msg = format!("{e:#}");
+            tracing::warn!(error = %msg, "database state snapshot failed");
+            out["snapshot"] = json!({ "error": msg });
+            private_failed += 1;
+            private_errors.push(format!("snapshot: {msg}"));
+        }
+    }
     anyhow::ensure!(
         m_failed == 0 && s.failed == 0 && private_failed == 0 && extra_errors.is_empty(),
         "mirror: {} PDFs, {} source files and {} private items failed ({}){}{}",
@@ -669,6 +687,58 @@ pub async fn run_job(
         }
     );
     Ok(out)
+}
+
+/// The snapshot step of the job: `{"skipped": "off"}` while
+/// `LANKA_ARCHIVE_SNAPSHOT_EVERY` is empty, `{"skipped": "no_private_repo"}`
+/// without `LANKA_ARCHIVE_PRIVATE_REPO`, otherwise the [`snapshot::SnapshotReport`]
+/// (which may itself say `not_due` or `insufficient_disk`). An error fails the job.
+pub async fn snapshot_step(
+    pool: &PgPool,
+    store: &dyn BlobStore,
+    cfg: &ArchiveConfig,
+    token: &str,
+) -> Result<Value> {
+    snapshot_step_with(pool, store, cfg, token, None).await
+}
+
+/// [`snapshot_step`] with the GitHub side supplied (tests use a double).
+pub async fn snapshot_step_with(
+    pool: &PgPool,
+    store: &dyn BlobStore,
+    cfg: &ArchiveConfig,
+    token: &str,
+    gh: Option<&dyn crate::docs::gh::Gh>,
+) -> Result<Value> {
+    let set = &cfg.snapshot;
+    if let Some(bad) = &set.invalid {
+        anyhow::bail!("{bad}");
+    }
+    let Some(every) = set.every else {
+        return Ok(json!({ "skipped": "off" }));
+    };
+    let Some(priv_cfg) = cfg.private_archive() else {
+        return Ok(json!({ "skipped": "no_private_repo" }));
+    };
+    cfg.validate_private_archive()?;
+    let db_url = set.db_url.as_deref().context(
+        "no database URL for the snapshot: set LANKA_ARCHIVE_SNAPSHOT_DATABASE_URL or DATABASE_URL",
+    )?;
+    let root = store
+        .local_root()
+        .context("the store is not local: no disk for the snapshot parts")?;
+    let mut opts = SnapshotOptions::new(db_url, &priv_cfg.repo, root);
+    opts.every = Some(every);
+    opts.keep = set.keep;
+    let rep = match gh {
+        Some(gh) => snapshot::snapshot_with(pool, gh, &opts).await?,
+        None => {
+            let mut p = priv_cfg.clone();
+            p.token = Some(token.to_owned());
+            snapshot::snapshot_with(pool, &p.gh(80, 500), &opts).await?
+        }
+    };
+    Ok(serde_json::to_value(&rep)?)
 }
 
 #[cfg(test)]
@@ -759,6 +829,7 @@ mod tests {
             sources_dir: PathBuf::from("/store/archive-sources"),
             private_repo: None,
             private_dir: PathBuf::from("/store/archive-private"),
+            snapshot: SnapshotSettings::default(),
         };
         assert!(cfg.private_archive().is_none());
 

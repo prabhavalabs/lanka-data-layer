@@ -172,6 +172,11 @@ services:
       # private archive (denied-licence sources, inputs/, non-rebuildable extracts): empty = off
       LANKA_ARCHIVE_PRIVATE_REPO: ${LANKA_ARCHIVE_PRIVATE_REPO:-}
       LANKA_ARCHIVE_PRIVATE_DIR: /store/archive-private
+      # database state snapshot to the private archive (pg_dump in 1.9 GiB parts under /store/tmp, never /tmp): empty = off
+      LANKA_ARCHIVE_SNAPSHOT_EVERY: ${LANKA_ARCHIVE_SNAPSHOT_EVERY:-}
+      LANKA_ARCHIVE_SNAPSHOT_KEEP: ${LANKA_ARCHIVE_SNAPSHOT_KEEP:-4}
+      # pg_dump must read every table: lanka_ingest (DATABASE_URL above) cannot, so the operator sets a reading role here
+      LANKA_ARCHIVE_SNAPSHOT_DATABASE_URL: ${LANKA_ARCHIVE_SNAPSHOT_DATABASE_URL:-}
       # the mirror commits to the archive clone; git needs an identity
       GIT_AUTHOR_NAME: ${LANKA_ARCHIVE_GIT_NAME:-Lanka Data Layer archive}
       GIT_AUTHOR_EMAIL: ${LANKA_ARCHIVE_GIT_EMAIL:-archive@lanka-data-layer.prabhavalabs.com}

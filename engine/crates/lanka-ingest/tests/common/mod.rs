@@ -206,6 +206,19 @@ impl Gh for FakeGh {
         Ok(st.is_private)
     }
 
+    async fn list_releases(&self) -> Result<Vec<Release>, GhError> {
+        Ok(self
+            .state()
+            .releases
+            .iter()
+            .rev()
+            .map(|(tag, r)| Release {
+                id: r.0,
+                tag_name: tag.clone(),
+            })
+            .collect())
+    }
+
     async fn download_asset(&self, asset_id: u64, dest: &Path) -> Result<(), GhError> {
         let bytes = {
             let st = self.state();

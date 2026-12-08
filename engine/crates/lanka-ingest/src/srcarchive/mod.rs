@@ -19,6 +19,7 @@
 //! | [`extracts`] | rebuild an extract from its artifacts, prove it, prune provable ones, or mirror non-rebuildable ones to the private archive |
 //! | [`inputs`] | `lanka sources mirror-inputs` / `fetch-inputs`: hand-placed inputs in the private archive |
 //! | [`private`] | shared private-archive configuration, visibility guard and authenticated asset download |
+//! | [`snapshot`] | `lanka archive snapshot` / `restore-snapshot`: the database state in the private archive |
 //!
 //! **Layout.** One release per source (tag = the source id; a source with more
 //! than [`MAX_ASSETS`] artifacts continues in `<id>-2`, `-3`, …), one asset per
@@ -33,6 +34,7 @@ pub mod mirror;
 pub mod private;
 pub mod prune;
 pub mod readthrough;
+pub mod snapshot;
 
 use std::collections::BTreeMap;
 
