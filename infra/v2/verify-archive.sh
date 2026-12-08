@@ -42,7 +42,9 @@
 #                 (catalog.sources.status = 'retired') that were never mirrored. The owner's policy
 #                 for a source dropped from the registry is to drop its data: the engine uploads
 #                 nothing new for it, so these will never be archived and are listed, not failed.
-#                 Anything of a retired source that WAS mirrored is still checked by 3 and 4.
+#                 Anything of a retired source that WAS mirrored is still checked by 3 and 4, and
+#                 so is a retired source's artifact or extract that a source which is not retired
+#                 also uses (one row per sha256: an extract or run of a live source refers to it).
 #
 # Options: --psql local|vps|url, --inputs DIR, --sample N (default 200; 0 skips),
 # --no-workflows, --json, -h/--help.
@@ -55,17 +57,26 @@
 set -Eeuo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-MODE=local INPUTS='' SAMPLE=200 WORKFLOWS=1 JSON=0
+MODE=local INPUTS='' SAMPLE=200 WORKFLOWS=1 JSON=0 tmp=''
 GAZ_REPO=${LANKA_ARCHIVE_REPO:-lanka-data-layer/archive-gazettes}
 SRC_REPO=${LANKA_ARCHIVE_SOURCES_REPO:-lanka-data-layer/archive-sources}
 PRIVATE_REPO=${LANKA_ARCHIVE_PRIVATE_REPO:-lanka-data-layer/archive-private}
 export PGOPTIONS='-c default_transaction_read_only=on'
 
 usage() { sed -n '2,/^set -Eeuo/p' "${BASH_SOURCE[0]}" | sed -e '$d' -e 's/^# \{0,1\}//'; }
-die() { printf 'error: %s\n' "$*" >&2; exit 2; }
+# die REASON: exit 2. Called inside a command substitution (qn), it leaves a
+# mark so the main shell's ERR trap exits 2 without a second, misleading message.
+die() {
+  printf 'error: %s\n' "$*" >&2
+  if [[ -n ${tmp:-} ]]; then : >"$tmp/died" || true; fi
+  exit 2
+}
 say() { [[ $JSON == 1 ]] || printf '%s\n' "$*" >&2; }
-# Anything unexpected is an error (exit 2), never a pass or a partial.
-trap 'die "unexpected failure at line $LINENO"' ERR
+# Anything unexpected is an error (exit 2), never a pass or a partial. Only the
+# main shell reports it: a command substitution that fails (handled by the
+# caller with `|| x=''` or `|| die`) must not print a stray error on the way,
+# and one that already died with its reason is not reported twice.
+trap '(( BASH_SUBSHELL )) || { [[ -n ${tmp:-} && -e $tmp/died ]] && exit 2; die "unexpected failure at line $LINENO"; }' ERR
 
 while [[ $# -gt 0 ]]; do
   case $1 in
@@ -160,7 +171,23 @@ art_ok() {
 }
 # retired SOURCE_ID_EXPR: the source was dropped from the registry (no new uploads, ever)
 retired() { printf "EXISTS (SELECT 1 FROM catalog.sources rs WHERE rs.id = %s AND rs.status = 'retired')" "$1"; }
-ART_RETIRED="purged_at IS NULL AND mirror_verified_at IS NULL AND $(retired source_id)"
+# ops.artifacts and ops.extracts are one row per sha256, owned by the source that
+# wrote it first. A retired owner's row that a source which is NOT retired also
+# uses is live data: it counts as retired only when nothing live refers to it.
+# art_live ID_EXPR: an extract or an ingestion run of a live source used the artifact
+art_live() {
+  printf "(EXISTS (SELECT 1 FROM ops.extract_artifacts lea JOIN ops.extracts le ON le.id = lea.extract_id
+                   WHERE lea.artifact_id = %s AND NOT %s)
+     OR EXISTS (SELECT 1 FROM ops.run_artifacts lra JOIN ops.ingestion_runs lr ON lr.id = lra.run_id
+                 WHERE lra.artifact_id = %s AND NOT %s))" "$1" "$(retired le.source_id)" "$1" "$(retired lr.source_id)"
+}
+# x_live ID_EXPR: an ingestion run of a live source produced or reused the extract
+x_live() {
+  printf "EXISTS (SELECT 1 FROM ops.run_extracts lrx JOIN ops.ingestion_runs lr ON lr.id = lrx.run_id
+                  WHERE lrx.extract_id = %s AND NOT %s)" "$1" "$(retired lr.source_id)"
+}
+ART_RETIRED="purged_at IS NULL AND mirror_verified_at IS NULL AND $(retired ops.artifacts.source_id)
+   AND NOT $(art_live ops.artifacts.id)"
 ART_BAD="purged_at IS NULL AND NOT $(art_ok '') AND NOT ($ART_RETIRED)"
 count_check artifacts \
   "SELECT count(*) FROM ops.artifacts WHERE $ART_BAD" \
@@ -178,11 +205,11 @@ if [[ $HAS_XMIRROR == 1 ]]; then
   X_MIRRORED="e.mirror_verified_at IS NOT NULL AND e.mirror_url IS NOT NULL
      AND coalesce(e.mirror_repo, '') = '$PRIVATE_REPO'"
   X_RETIRED="NOT coalesce(($X_MIRRORED) OR ($X_PROVEN), false)
-     AND e.mirror_verified_at IS NULL AND $(retired e.source_id)"
+     AND e.mirror_verified_at IS NULL AND $(retired e.source_id) AND NOT $(x_live e.id)"
   X_BAD="NOT coalesce(($X_MIRRORED) OR ($X_PROVEN), false) AND NOT ($X_RETIRED)"
   x_note=''
 else
-  X_RETIRED="NOT coalesce(($X_PROVEN), false) AND $(retired e.source_id)"
+  X_RETIRED="NOT coalesce(($X_PROVEN), false) AND $(retired e.source_id) AND NOT $(x_live e.id)"
   X_BAD="NOT coalesce(($X_PROVEN), false) AND NOT ($X_RETIRED)"
   x_note="migration 0028 not applied: only rebuild proofs count, apply 0028 to mirror them"
 fi
@@ -246,7 +273,7 @@ if [[ $WORKFLOWS == 1 ]]; then
     # gh prints the created run's URL when GitHub returns it; otherwise look the
     # run up: verify.yml, dispatched on the default branch after `since`. Bounded
     # lookups, no pauses; a run GitHub has not listed yet is an error, not a fail.
-    id=$({ printf '%s\n' "$out" | grep -oE '/actions/runs/[0-9]+' || true; } | head -1 | grep -oE '[0-9]+$') || id=''
+    id=$({ printf '%s\n' "$out" | grep -oE '/actions/runs/[0-9]+' || true; } | head -1 | { grep -oE '[0-9]+$' || true; })
     tries=0
     while [[ -z $id && $tries -lt 30 ]]; do
       tries=$((tries + 1))

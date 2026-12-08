@@ -148,6 +148,10 @@ pub struct Row {
     /// stay listed, with their attribution, in that repository's README and
     /// NOTICE.
     pub retired: bool,
+    /// A source that is not retired also uses these bytes (`ops.artifacts`
+    /// is one row per sha256, owned by whichever source fetched it first):
+    /// an extract of that source read it, or one of its runs fetched it.
+    pub live_use: bool,
 }
 
 impl Row {
@@ -182,12 +186,22 @@ impl Row {
         self.mirrored() && self.mirror_repo.as_deref() == Some(repo)
     }
 
+    /// Dropped with its retired source: owned by a retired source and used
+    /// by no source that is not retired. A retired owner's file that a live
+    /// source still uses is archived like any other (the archive gate,
+    /// `infra/v2/verify-archive.sh`, requires it).
+    #[must_use]
+    pub fn dropped(&self) -> bool {
+        self.retired && !self.live_use
+    }
+
     /// Still to be uploaded to the repository of `target`: on its side of the
-    /// licence allowlist, not yet verified there, and of a source that is not
-    /// retired.
+    /// licence allowlist, not yet verified there, and not [`Row::dropped`].
     #[must_use]
     pub fn wants_upload(&self, target: Target) -> bool {
-        !self.retired && !self.mirrored() && self.verdict().allowed() == (target == Target::Public)
+        !self.dropped()
+            && !self.mirrored()
+            && self.verdict().allowed() == (target == Target::Public)
     }
 
     #[must_use]
@@ -199,7 +213,8 @@ impl Row {
 /// Every artifact that is not a gazette PDF or a portrait, with its source's
 /// licence, oldest first. `sources` filters when non-empty. Artifacts of a
 /// retired source are included (README and NOTICE still credit what is
-/// mirrored); [`Row::wants_upload`] and [`plan`] leave them out.
+/// mirrored); [`Row::wants_upload`] and [`plan`] leave them out unless a live
+/// source uses them too ([`Row::dropped`]).
 pub async fn load(pool: &PgPool, sources: &[String]) -> Result<(Vec<Row>, usize)> {
     Ok(load_sqlx(pool, sources).await?)
 }
@@ -215,7 +230,15 @@ async fn load_sqlx(
                 s.licence_id, l.status::text AS licence_status, l.redistribution, l.non_commercial,
                 s.spec #>> '{licence,attribution}' AS attribution,
                 coalesce(s.spec #>> '{licence,url}', l.url) AS licence_url,
-                s.publisher, s.title, s.homepage, s.status = 'retired' AS retired
+                s.publisher, s.title, s.homepage, s.status = 'retired' AS retired,
+                (EXISTS (SELECT 1 FROM ops.extract_artifacts ea
+                           JOIN ops.extracts e ON e.id = ea.extract_id
+                           JOIN catalog.sources es ON es.id = e.source_id
+                          WHERE ea.artifact_id = a.id AND es.status <> 'retired')
+                 OR EXISTS (SELECT 1 FROM ops.run_artifacts ra
+                              JOIN ops.ingestion_runs r ON r.id = ra.run_id
+                              JOIN catalog.sources rs ON rs.id = r.source_id
+                             WHERE ra.artifact_id = a.id AND rs.status <> 'retired')) AS live_use
            FROM ops.artifacts a
            JOIN catalog.sources s ON s.id = a.source_id
            JOIN catalog.licences l ON l.id = s.licence_id
@@ -240,9 +263,9 @@ async fn load_sqlx(
     Ok((rows, usize::try_from(excluded).unwrap_or(0)))
 }
 
-/// Counts and bytes per licence bucket, allowed and denied. Artifacts of a
-/// retired source are only counted in `retired_artifacts`: they are not
-/// planned for either archive.
+/// Counts and bytes per licence bucket, allowed and denied. Artifacts dropped
+/// with a retired source ([`Row::dropped`]) are only counted in
+/// `retired_artifacts`: they are not planned for either archive.
 #[must_use]
 pub fn plan(rows: &[Row], excluded: usize) -> Plan {
     let mut p = Plan {
@@ -250,7 +273,7 @@ pub fn plan(rows: &[Row], excluded: usize) -> Plan {
         ..Plan::default()
     };
     for r in rows {
-        if r.retired {
+        if r.dropped() {
             p.retired_artifacts += 1;
             continue;
         }
@@ -698,7 +721,7 @@ pub async fn run_with_record_pool(
             "source {s:?} has no artifacts (or only gazette PDFs)"
         );
         ensure!(
-            rows.iter().any(|r| &r.source_id == s && !r.retired),
+            rows.iter().any(|r| &r.source_id == s && !r.dropped()),
             "source {s:?} is retired (dropped from the registry); its files are not mirrored"
         );
         let wrong_bucket = rows
@@ -1011,6 +1034,7 @@ mod tests {
             title: "Title".to_owned(),
             homepage: None,
             retired: false,
+            live_use: false,
         }
     }
 
@@ -1048,6 +1072,24 @@ mod tests {
         assert!(!gone_open.wants_upload(Target::Public));
         assert!(!gone_gov.wants_upload(Target::Private));
         assert!(live.wants_upload(Target::Public) && !live.wants_upload(Target::Private));
+    }
+
+    #[test]
+    fn a_retired_owners_file_that_a_live_source_uses_is_still_mirrored() {
+        let mut shared = row(1, "gone", "cc-by-4.0", "attribution", 100);
+        shared.retired = true;
+        shared.live_use = true;
+        let mut shared_gov = row(2, "gone-gov", "lk-gov-unstated", "permission_unclear", 7);
+        shared_gov.retired = true;
+        shared_gov.live_use = true;
+        assert!(!shared.dropped() && !shared_gov.dropped());
+        assert!(shared.wants_upload(Target::Public) && !shared.wants_upload(Target::Private));
+        assert!(shared_gov.wants_upload(Target::Private));
+        let p = plan(&[shared, shared_gov], 0);
+        assert_eq!(
+            (p.allowed_artifacts, p.denied_artifacts, p.retired_artifacts),
+            (1, 1, 0)
+        );
     }
 
     #[test]

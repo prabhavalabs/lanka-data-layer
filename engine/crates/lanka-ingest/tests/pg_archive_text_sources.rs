@@ -1637,3 +1637,101 @@ async fn sha32(pool: &PgPool, id: i64) -> [u8; 32] {
         .expect("sha");
     v.as_slice().try_into().expect("32 bytes")
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retired_owners_artifact_that_a_live_source_uses_is_still_planned() {
+    with_database("archsrcshared", run_retired_shared_artifact).await;
+}
+
+/// `ops.artifacts` is one row per sha256, owned by the source that fetched it
+/// first. A retired owner's artifact that a live source's extract read or run
+/// fetched is still mirrored; one only retired sources use is dropped.
+async fn run_retired_shared_artifact(url: String) {
+    let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+    db::migrate(&pool).await.expect("migrate");
+    let root = scratch("srcshared");
+    let store = FsStore::new(root.join("store"));
+    for id in ["gone-a", "gone-b", "live-src"] {
+        seed_source(&pool, id, "cc-by-4.0", "attribution", "bulk", false).await;
+    }
+    let (by_extract, _) = seed_artifact(
+        &pool,
+        &store,
+        "gone-a",
+        "https://example.org/e.csv",
+        b"read by a live extract",
+    )
+    .await;
+    let (by_run, _) = seed_artifact(
+        &pool,
+        &store,
+        "gone-a",
+        "https://example.org/r.csv",
+        b"fetched by a live run",
+    )
+    .await;
+    let (by_retired, _) = seed_artifact(
+        &pool,
+        &store,
+        "gone-a",
+        "https://example.org/d.csv",
+        b"used only by retired sources",
+    )
+    .await;
+    sqlx::query("UPDATE catalog.sources SET status = 'retired' WHERE id IN ('gone-a', 'gone-b')")
+        .execute(&pool)
+        .await
+        .expect("retire");
+    // live-src's extract read `by_extract`; gone-b's extract read `by_retired`
+    for (n, (source, artifact)) in [("live-src", by_extract), ("gone-b", by_retired)]
+        .into_iter()
+        .enumerate()
+    {
+        sqlx::query(
+            "WITH x AS (INSERT INTO ops.extracts
+                          (sha256, source_id, shape, extractor, extractor_ver, rows, bytes, store_key)
+                        VALUES (decode(lpad(to_hex($3::int), 64, '0'), 'hex'), $1, 'records', 'csv',
+                                '1.0.0', 1, 1, 'k' || $3)
+                        RETURNING id)
+             INSERT INTO ops.extract_artifacts (extract_id, idx, artifact_id, key, url)
+             SELECT id, 0, $2, 'k', 'https://example.org' FROM x",
+        )
+        .bind(source)
+        .bind(artifact)
+        .bind(i32::try_from(n + 1).expect("n"))
+        .execute(&pool)
+        .await
+        .expect("extract reads artifact");
+    }
+    // live-src's run fetched `by_run`; gone-b's run fetched `by_retired`
+    for (source, artifact) in [("live-src", by_run), ("gone-b", by_retired)] {
+        sqlx::query(
+            "WITH r AS (INSERT INTO ops.ingestion_runs (source_id, trigger, status, engine_version)
+                        VALUES ($1, 'test', 'succeeded', 'test') RETURNING id)
+             INSERT INTO ops.run_artifacts (run_id, artifact_id) SELECT id, $2 FROM r",
+        )
+        .bind(source)
+        .bind(artifact)
+        .execute(&pool)
+        .await
+        .expect("run fetched artifact");
+    }
+
+    let (rows, excluded) = srcmirror::load(&pool, &[]).await.expect("load");
+    let row = |id: i64| rows.iter().find(|r| r.id == id).expect("row");
+    for id in [by_extract, by_run] {
+        let r = row(id);
+        assert!(r.retired && r.live_use && !r.dropped(), "{r:?}");
+        assert!(r.wants_upload(srcmirror::Target::Public), "{r:?}");
+    }
+    let r = row(by_retired);
+    assert!(r.retired && !r.live_use && r.dropped(), "{r:?}");
+    assert!(!r.wants_upload(srcmirror::Target::Public), "{r:?}");
+    let plan = srcmirror::plan(&rows, excluded);
+    assert_eq!(
+        (plan.allowed_artifacts, plan.retired_artifacts),
+        (2, 1),
+        "{plan:?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

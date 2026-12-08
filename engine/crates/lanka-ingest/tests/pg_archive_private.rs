@@ -1706,3 +1706,101 @@ async fn fetch_inputs_refuses_symlinks_existing_mismatches_and_missing_digests()
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retired_sources_extract_that_a_live_run_uses_is_still_mirrored() {
+    with_database("privretshared", run_retired_shared_extract).await;
+}
+
+/// `ops.extracts` is one row per sha256, owned by the source that wrote it
+/// first. When that source is retired but a run of a live source produced or
+/// reused the same extract, the extract is still uploaded (the archive gate
+/// requires it); one used only by retired sources' runs is not.
+async fn run_retired_shared_extract(url: String) {
+    let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+    db::migrate(&pool).await.expect("migrate");
+    let root = scratch("retshared");
+    let store = FsStore::new(root.join("store"));
+    for (id, status) in [
+        ("gone-a", "retired"),
+        ("gone-b", "retired"),
+        ("live-src", "active"),
+    ] {
+        seed_source(
+            &pool,
+            id,
+            "lk-gov-unstated",
+            "permission_unclear",
+            "api",
+            false,
+        )
+        .await;
+        sqlx::query("UPDATE catalog.sources SET status = $2 WHERE id = $1")
+            .bind(id)
+            .bind(status)
+            .execute(&pool)
+            .await
+            .expect("status");
+    }
+    let mut ids = Vec::new();
+    for data in [
+        &b"PAR1-retired-owner-live-user-extract-PAR1"[..],
+        &b"PAR1-retired-owner-retired-user-extract-PAR1"[..],
+    ] {
+        let (b, _) = store
+            .put_cas(Ns::Extract, Bytes::copy_from_slice(data))
+            .await
+            .expect("put extract");
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO ops.extracts
+               (sha256, source_id, shape, extractor, extractor_ver, rows, bytes, store_key, reader)
+             VALUES ($1, 'gone-a', 'records', 'manual_ext', '1.0.0', 1, $2, $3, 'manual')
+             RETURNING id",
+        )
+        .bind(b.sha256.as_slice())
+        .bind(i64::try_from(b.bytes).expect("bytes"))
+        .bind(&b.key)
+        .fetch_one(&pool)
+        .await
+        .expect("insert extract");
+        ids.push(id);
+    }
+    let (x_shared, x_dropped) = (ids[0], ids[1]);
+    for (source, extract) in [("live-src", x_shared), ("gone-b", x_dropped)] {
+        sqlx::query(
+            "WITH r AS (INSERT INTO ops.ingestion_runs (source_id, trigger, status, engine_version)
+                        VALUES ($1, 'test', 'succeeded', 'test') RETURNING id)
+             INSERT INTO ops.run_extracts (run_id, extract_id) SELECT id, $2 FROM r",
+        )
+        .bind(source)
+        .bind(extract)
+        .execute(&pool)
+        .await
+        .expect("run uses extract");
+    }
+
+    let (bare, work) = make_repo(&root.join("repo"));
+    let mut eopts = ExtractMirrorOptions::new(PRIV_REPO);
+    eopts.repo_dir = Some(work.clone());
+    eopts.clone_url = Some(bare.to_string_lossy().into_owned());
+    let gh = FakeGh::private();
+    let rep = extracts::mirror_with(&pool, &store, &eopts, &gh)
+        .await
+        .expect("mirror extracts");
+    assert_eq!((rep.selected, rep.uploaded), (1, 1), "{rep:?}");
+    assert!(
+        extracts::meta(&pool, x_shared)
+            .await
+            .expect("meta shared")
+            .is_mirrored(),
+        "a retired owner's extract that a live run uses is mirrored"
+    );
+    assert!(
+        !extracts::meta(&pool, x_dropped)
+            .await
+            .expect("meta dropped")
+            .is_mirrored(),
+        "an extract only retired sources use is not"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

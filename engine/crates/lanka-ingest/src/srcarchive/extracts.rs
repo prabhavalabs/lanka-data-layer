@@ -651,8 +651,9 @@ fn extracts_release_notes(tag: &str) -> String {
     )
 }
 
-/// Non-rebuildable extracts not yet mirrored, of sources that are not
-/// retired (no new uploads for a source dropped from the registry).
+/// Non-rebuildable extracts not yet mirrored, except those dropped with a
+/// retired source (no new uploads for a source dropped from the registry,
+/// unless a run of a live source also uses the extract).
 async fn load_non_rebuildable_unmirrored(
     pool: &PgPool,
     sources: &[String],
@@ -663,9 +664,15 @@ async fn load_non_rebuildable_unmirrored(
           WHERE e.mirror_verified_at IS NULL
             AND (cardinality($1::text[]) = 0 OR e.source_id = ANY($1))
             -- a retired source (dropped from the registry) gets no new
-            -- uploads; extracts mirrored before it was retired stay
-            AND NOT EXISTS (SELECT 1 FROM catalog.sources s
-                             WHERE s.id = e.source_id AND s.status = 'retired')
+            -- uploads; extracts mirrored before it was retired stay. An
+            -- extract (one row per sha256) that a run of a source that is
+            -- not retired also produced or reused is still uploaded.
+            AND NOT (EXISTS (SELECT 1 FROM catalog.sources s
+                              WHERE s.id = e.source_id AND s.status = 'retired')
+                     AND NOT EXISTS (SELECT 1 FROM ops.run_extracts rx
+                                       JOIN ops.ingestion_runs r ON r.id = rx.run_id
+                                       JOIN catalog.sources rs ON rs.id = r.source_id
+                                      WHERE rx.extract_id = e.id AND rs.status <> 'retired'))
             AND (
               e.approved_at IS NOT NULL
               OR e.parent_id IS NOT NULL

@@ -10,7 +10,9 @@
 # purged unmirrored artifact, NULL mirror columns, a skipped check, an
 # unreachable database, an empty --inputs directory, a dispatched verify run
 # GitHub has not listed yet); a retired source's never-mirrored files are
-# listed but do not block.
+# listed but do not block, unless a source that is not retired also uses them
+# (one row per sha256); no run that reaches a verdict prints the ERR trap's
+# "unexpected failure" message.
 #
 #   infra/v2/test/verify-archive-test.sh
 set -euo pipefail
@@ -102,6 +104,9 @@ CREATE TABLE ops.extracts (id bigint PRIMARY KEY, source_id text, sha256 bytea, 
   rebuild_verified_at timestamptz, rebuild_extractor_ver text,
   mirror_repo text, mirror_url text, mirror_asset_id bigint, mirror_verified_at timestamptz);
 CREATE TABLE ops.extract_artifacts (extract_id bigint, idx int, artifact_id bigint);
+CREATE TABLE ops.ingestion_runs (id bigint PRIMARY KEY, source_id text);
+CREATE TABLE ops.run_artifacts (run_id bigint, artifact_id bigint);
+CREATE TABLE ops.run_extracts (run_id bigint, extract_id bigint);
 INSERT INTO docs.files VALUES ('d1', 'en', 'ok', '$PDF1', 'https://example.invalid/d1-en.pdf', '$PDF1', now(),
   'tt', 'tt', now()), ('d2', 'si', 'missing', NULL, NULL, NULL, NULL, NULL, NULL, NULL);
 INSERT INTO ops.artifacts VALUES
@@ -111,6 +116,9 @@ INSERT INTO ops.extracts VALUES
   (1, 'cbsl', decode('$X1', 'hex'), '1.0', now(), '1.0', NULL, NULL, NULL, NULL),
   (2, 'ocr', decode('$X2', 'hex'), '1.0', NULL, NULL, '$PRIVATE', 'https://example.invalid/x2', 78, now());
 INSERT INTO ops.extract_artifacts VALUES (1, 0, 1), (2, 0, 2);
+INSERT INTO ops.ingestion_runs VALUES (1, 'cbsl'), (2, 'ocr');
+INSERT INTO ops.run_artifacts VALUES (1, 1), (2, 2);
+INSERT INTO ops.run_extracts VALUES (1, 1), (2, 2);
 SQL
 }
 
@@ -127,6 +135,11 @@ expect() {
     "$gate" "$@" >"$work/out" 2>&1 || rc=$?
   if [[ $rc == "$want" ]]; then pass=$((pass + 1)); printf 'ok    %-62s exit %s\n' "$what" "$rc"
   else failed=$((failed + 1)); printf 'FAIL  %-62s exit %s, want %s\n' "$what" "$rc" "$want"; sed 's/^/      /' "$work/out"; fi
+  # the ERR trap's message is for the unexpected only: never on a run that ends
+  # in a verdict (exit 0, 1, 3), nor on an expected error (exit 2 with a reason)
+  if grep -q 'unexpected failure' "$work/out"; then
+    failed=$((failed + 1)); printf 'FAIL  %-62s printed the ERR trap message\n' "$what"; sed 's/^/      /' "$work/out"
+  fi
 }
 FULL=(--inputs "$work/inputs" --sample 5)
 
@@ -196,6 +209,33 @@ expect 1 "retired source, mirrored artifact with a wrong digest: still checked" 
 expect 1 "retired source, mirrored extract in some other repo: still checked" \
   "UPDATE catalog.sources SET status = 'retired' WHERE id = 'ocr'; UPDATE ops.extracts SET mirror_repo = 'someone/else' WHERE id = 2" \
   -- "${FULL[@]}"
+# one row per sha256: a retired owner's file that a live source also uses is live data
+expect 1 "retired owner's artifact read by a live source's extract: fails" \
+  "$RETIRED_UNMIRRORED
+   INSERT INTO ops.extracts VALUES (4, 'cbsl', decode(repeat('ef', 32), 'hex'), '1.0', NULL, NULL, NULL, NULL, NULL, NULL);
+   INSERT INTO ops.extract_artifacts VALUES (4, 0, 3);" -- "${FULL[@]}"
+out_has "the shared artifact is counted under artifacts" "$work/out" '^artifacts +1  fail +e\.g\. gone:1'
+expect 1 "retired owner's artifact fetched by a live source's run: fails" \
+  "$RETIRED_UNMIRRORED INSERT INTO ops.run_artifacts VALUES (1, 3);" -- "${FULL[@]}"
+out_has "the run-shared artifact is counted under artifacts" "$work/out" '^artifacts +1  fail +e\.g\. gone:1'
+out_has "the retired line no longer counts it" "$work/out" '^retired +1  info '
+expect 1 "retired owner's extract reused by a live source's run: fails" \
+  "$RETIRED_UNMIRRORED INSERT INTO ops.run_extracts VALUES (1, 3);" -- "${FULL[@]}"
+out_has "the shared extract is counted under extracts" "$work/out" '^extracts +1  fail +e\.g\. gone:1'
+expect 1 "same, pre-0028: the shared extract fails" \
+  "$RETIRED_UNMIRRORED INSERT INTO ops.run_extracts VALUES (1, 3);
+   ALTER TABLE ops.extracts DROP COLUMN mirror_repo, DROP COLUMN mirror_url, DROP COLUMN mirror_asset_id, DROP COLUMN mirror_verified_at;
+   DELETE FROM ops.extracts WHERE id = 2;" -- "${FULL[@]}"
+out_has "pre-0028 shared extract is counted under extracts" "$work/out" '^extracts +1  fail '
+expect 0 "retired owner's files used only by other retired sources: still listed" \
+  "$RETIRED_UNMIRRORED
+   INSERT INTO catalog.sources VALUES ('gone2', 'retired');
+   INSERT INTO ops.ingestion_runs VALUES (9, 'gone2');
+   INSERT INTO ops.run_artifacts VALUES (9, 3); INSERT INTO ops.run_extracts VALUES (9, 3);
+   INSERT INTO ops.extracts VALUES (5, 'gone2', decode(repeat('12', 32), 'hex'), '1.0', NULL, NULL, NULL, NULL, NULL, NULL);
+   INSERT INTO ops.extract_artifacts VALUES (5, 0, 3);" -- "${FULL[@]}"
+out_has "retired-only use stays on the retired line" "$work/out" '^retired +3  info '
+
 expect 0 "nothing retired: retired line reads 0" "" -- "${FULL[@]}"
 out_has "retired line present with 0" "$work/out" '^retired +0  info '
 
