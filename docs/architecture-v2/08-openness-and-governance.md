@@ -112,13 +112,13 @@ CREATE TABLE ops.takedowns (
 
 Prepared without legal advice; under review by counsel. This section states the project's position; it is not a legal opinion.
 
-**The reasoned exception.** The gazette archive (13 §1) holds official texts that name private individuals: about 25,000 land acquisition and title-settlement notices name claimants and owners with parcel and village details, and 59 designation lists and freezing orders name individuals. The rule above would reject them. They are accepted because they are **statutory public notices**: the law requires them to be published in the Gazette so that affected people can object and claim (Land Acquisition Act ss.4 and 7; Registration of Title Act ss.12 and 14), and an archive of the Gazette that left them out would not be a record of the state's acts. The exception holds **only with these safeguards**, and it covers the gazette archive only, not any other source:
+**The reasoned exception.** The gazette archive (13 §1) holds official texts that name private individuals: about 25,000 land acquisition and title-settlement notices name claimants and owners with parcel and village details, and 59 designation lists and freezing orders name individuals. The rule above would reject them. They are accepted because they are **statutory public notices**: the law requires them to be published in the Gazette so that affected people can object and claim (Land Acquisition Act ss.4 and 7; Registration of Title Act ss.12 and 14), and an archive of the Gazette that left them out would not be a record of the state's acts. The exception holds **only with these safeguards**, and it covers the gazette archive only, not any other source. Only the first and the last are in place today; the others are being built and are due before 1 January 2027 (see the [status table](../governance/README.md#the-safeguards-and-their-state)):
 
 - title, number, date and place search only for the title-only kinds; their body text is not searchable (13 §1.5);
-- no public text of title-only kinds: it is kept in the private archive (13 §1.4);
+- no public text of title-only kinds: it is to be kept in the private archive (13 §1.4);
 - designation and freezing-order lists by title and the documents.gov.lk link only, with no copy of their PDFs in the public archive;
 - `noindex` on the website pages that render these gazettes;
-- a private request channel: requests about personal data go to the privacy email address (to be published), never to public issue forms, and are answered within one month, extendable by two further months with notice, free of charge, with the reasons for any refusal recorded and given (PDPA s.17 as amended by Act No. 22 of 2025);
+- a private request channel: requests about personal data go to the privacy email address (to be published), never to public issue forms, and are answered within one month, extendable by two further months with notice, free of charge, with the reasons for any refusal recorded (PDPA s.17(3), as amended by Act No. 22 of 2025);
 - person pages for public office holders in their official role only.
 
 A change that weakens one of them needs a new ADR and a revised assessment.

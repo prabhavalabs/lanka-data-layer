@@ -52,7 +52,7 @@ These points support the interest. They are not a defence on their own: the PDPA
 | Public PDFs of designation lists | **No** | The official copy is on documents.gov.lk; a link serves the purpose (M3). |
 | Searchable body text of title-only kinds | **No** | Searching by title, number, date and place finds every notice about a place or project. Searching the body would add search by person, which the purposes do not need (M1). |
 | Public bulk text of title-only kinds | **No** | Bulk text adds nothing the PDFs do not give a reader, and it makes name search over the whole archive trivial (M2). |
-| Extracted text, privately held | Yes | It is needed for classification, place matching and the excerpts of searchable kinds. It is kept in a private archive, not published. |
+| Extracted text, privately held | Yes | It is needed for classification, place matching and the excerpts of searchable kinds. Under M2 (in progress; due before 1 January 2027) it is kept in a private archive, not published. |
 | Person pages | Only for public office holders | The accountability purpose concerns office holders in their official role (M8). |
 
 **Conclusion of the necessity test:** the processing is necessary once the elements marked "No" are removed. The safeguards M1 to M3 remove them.
@@ -73,14 +73,14 @@ These points support the interest. They are not a defence on their own: the PDPA
 - **Minors.** Children may be named incidentally as heirs or claimants in land notices.
 - **Re-identification and misuse.** Parcel and village details could help someone locate a person or attempt land fraud.
 
-**Mitigations.** M1 to M9 together: no name search; no public text of title-only kinds; designation lists by title and official link only; `noindex` on the pages that render these gazettes; a private request channel with answers within one month (+2 with notice), free, with reasons for any refusal; a privacy notice; withdrawn gazettes marked.
+**Mitigations.** M1 to M9 together: no name search; no public text of title-only kinds; designation lists by title and official link only; `noindex` on the pages that render these gazettes; a private request channel with answers within one month (+2 with notice), free, with the reasons for any refusal recorded; a privacy notice; withdrawn gazettes marked.
 
 **Conclusion of the balancing test.** With M1 to M7 in place, the interests of the people named in land and title notices do not override the project's legitimate interest, because the processing then reproduces public notices without adding a way to find a person. Without M2, the balance is doubtful. For designation lists the balance is not attempted; they are restricted (M3).
 
 ## 6. Residual risks
 
 - **R1. Bulk PDFs stay public.** A determined person can download the PDFs of land and title notices and run their own OCR and name search. The project does not add that ability but does not prevent it. The project's option 3 (moving land notices to a private repository) was rejected for now as disproportionate; it remains available if counsel advises.
-- **R2. Third-party copies.** Copies already taken of the public text tarballs, of the PDFs, and of the old metadata lines in the public repository's git history (which keep text checksums and links of designation PDFs) cannot be recalled. Rewriting that history is an open owner question.
+- **R2. Third-party copies.** Copies already taken of the public text tarballs, of the PDFs, and of the old metadata lines in the public repository's git history (which keep text checksums and links of designation PDFs) cannot be recalled. The owner decided on 8 December 2026 not to rewrite that history: the old commits hold only hashes and links, not the text itself.
 - **R3. Expectations over time,** as above. Reviewed yearly.
 
 ## 7. Outcome

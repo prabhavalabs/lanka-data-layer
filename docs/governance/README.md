@@ -29,7 +29,7 @@ The assessments rely on these measures. Each document refers to them by number.
 | M3 | **Designation and freezing-order lists by title and official link only.** The 59 gazettes of this kind are shown as metadata with a link to the copy on documents.gov.lk. Their PDFs leave the public archive. | In progress; due before 1 January 2027 |
 | M4 | **Search engines.** The API, app and download routes are excluded by `robots.txt` and `X-Robots-Tag: noindex`. The gazette pages of the website carry `noindex, nofollow`. | API routes: in place. Gazette pages: in progress |
 | M5 | **A private request channel.** Requests about personal data go to the privacy email address (to be published), not to public issue forms. The public GitHub forms are kept for corrections only. | In progress; due before 1 January 2027 |
-| M6 | **Answers within one month**, extendable by two further months with notice, free of charge, with the reasons for any refusal recorded and given (s.17 as amended by Act No. 22 of 2025 [2]). | In progress (the Terms still say 21 working days) |
+| M6 | **Answers within one month**, extendable by two further months with notice, free of charge, with the reasons for any refusal recorded (s.17 as amended by Act No. 22 of 2025 [2]). | In progress (the Terms still say 21 working days) |
 | M7 | **A privacy notice** covering the items of Schedule V. | In progress; due before 1 January 2027 |
 | M8 | **Person pages for public office holders only**, acting in their official role. | In place |
 | M9 | **Withdrawn gazettes are marked** when documents.gov.lk stops listing them. | In place |

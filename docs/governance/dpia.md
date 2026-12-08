@@ -19,7 +19,7 @@ Scale of the measures below, counted in the archive database on 4 to 8 December 
 
 ## 3. Necessity and proportionality
 
-Set out in the [legitimate interest assessment](legitimate-interest-assessment.md), §4 and §5. In summary: storing and republishing the official text is necessary for the archive's purposes; search by person, public bulk text of title-only kinds and public copies of designation lists are not, and are removed.
+Set out in the [legitimate interest assessment](legitimate-interest-assessment.md), §4 and §5. In summary: storing and republishing the official text is necessary for the archive's purposes; search by person, public bulk text of title-only kinds and public copies of designation lists are not, and are being removed (M2 and M3, due before 1 January 2027; see the [status table](README.md#the-safeguards-and-their-state)).
 
 ## 4. Risks
 

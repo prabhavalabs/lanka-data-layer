@@ -11,7 +11,7 @@ This record is part of the Data Protection Management Programme required by s.12
 | Operator | Prabhava Labs, Sri Lanka |
 | Controller | **Open question.** Whether the controller is Prabhava Labs or its owner as an individual, and whether that matters, is question 1 to counsel. Until counsel answers, Prabhava Labs acts as controller. |
 | Contact | The privacy email address (to be published) |
-| Data protection officer | None appointed. A DPO is mandatory for categories of processing that the Authority determines by guidelines (s.20(1)(b)(iii), as amended); none covers this processing yet. The role may be outsourced (s.56). To be reviewed with counsel (memo question 13). |
+| Data protection officer | None appointed. Under s.20(1), as amended, a DPO is mandatory for a Ministry or Department, or where the core activities consist of systematic monitoring, of special categories of data at a scale to be prescribed, or of categories of processing that the Authority determines by guidelines (s.20(1)(b)(iii)). The project is not a Ministry or Department and monitors no one; whether its special-category gazettes could fall within a prescribed scale or future guidelines is open, and no such guidelines have been issued. The role may be outsourced (s.56). To be reviewed with counsel (memo question 13). |
 
 ## 2. Processing activities
 
@@ -36,7 +36,7 @@ This record is part of the Data Protection Management Programme required by s.12
 | Purpose | Answering requests for access, rectification, erasure and objection, and complaints. |
 | Lawful basis | Schedule I(f) (handling the request), and the s.12 duty to facilitate rights. |
 | Data | The requester's name, contact details, the record concerned, and the correspondence. |
-| Channel | The privacy email address (to be published). Requests are private; they are not posted in public issue forms (M5). |
+| Channel | The privacy email address (to be published). Requests are to be private and not posted in public issue forms (M5, in progress; due before 1 January 2027). |
 | Recipients | The operator only. The public transparency log records the date, requester category and outcome, with no personal details. |
 | Retention | Not yet decided. Open owner action. |
 
@@ -53,13 +53,13 @@ This record is part of the Data Protection Management Programme required by s.12
 | Service | Role | Location | Data | State of terms (s.21(1)(b)) |
 |---|---|---|---|---|
 | Hetzner | Hosting of the server (database, search index, extracted text) | Germany | All of activity A, and the server logs of C | Not yet reviewed. Owner action. |
-| GitHub | Hosting of the public archive (PDFs, metadata, public text) and the private archive | United States | Activity A | Not yet reviewed. GitHub's standard terms for a free organisation may not satisfy s.21; whether GitHub is a processor or an independent controller is memo question 9. Owner action. |
+| GitHub | Hosting of the public archive (PDFs, metadata, public text) and, once M2 is deployed, the private archive | United States | Activity A | Not yet reviewed. GitHub's standard terms for a free organisation may not satisfy s.21; whether GitHub is a processor or an independent controller is memo question 9. Owner action. |
 | Cloudflare | Proxy in front of the website | Global network | Request details of C | Not yet reviewed. Owner action. |
 | OpenFreeMap | Basemap, requested by the visitor's browser | — | Request details of C | Not a processor of the project's data; disclosed to visitors. |
 
 ## 4. Cross-border data flows
 
-- **Storage in Germany (Hetzner) and the United States (GitHub).** The data leaves Sri Lanka for processing in a third country, which falls within the definition of a cross-border data flow in s.56 as amended [2].
+- **Storage in Germany (Hetzner) and the United States (GitHub).** The data leaves Sri Lanka for processing in a third country, which appears to fall within the definition of a cross-border data flow in s.56 as amended [2] (memo question 8; to be confirmed by counsel).
 - **Publication worldwide.** Whether making files available on the open web is itself a cross-border data flow is unclear (memo question 8).
 - **The rule.** New s.26(1) allows a flow "only where such controller … ensures compliance with the provisions of Part I, Part II and sections 20, 21, 22, 23, 24 and 25", and s.26(2) requires the controller to adopt the instruments specified by directive of the Authority under s.33(c) [2]. That directive has not been issued under the new s.26. The draft directive of 2 October 2024 [12] was made under the old s.26, and Circular No. 01/2026 [11] still points to it.
 - **What the project does meanwhile.** It complies with Part I and the duties of Part III, puts processor terms in place or records their adequacy (M10), and tracks the Authority's directive.
@@ -75,9 +75,9 @@ This record is part of the Data Protection Management Programme required by s.12
 
 - The server is a single host with the database, the search index and the extracted text; the public website and API are behind a proxy, with rate limits.
 - Every archived PDF and text tarball is verified by SHA-256 checksum against GitHub's digest and size; a tampered file is refused on read.
-- With M2, the engine checks that the private archive is private before uploading anything to it; if it is not, title-only text stays on the server and is not uploaded anywhere.
+- With M2 (in progress), the engine will check that the private archive is private before uploading anything to it; if it is not, title-only text stays on the server and is not uploaded anywhere.
 - A database constraint prevents the body text of a title-only kind from being made searchable (M1).
-- Search engines are kept off the API routes and the gazette pages (M4).
+- Search engines are kept off the API routes; the same for the gazette pages is in progress (M4).
 - Breach notification follows the rules to be made under s.23; none has been made yet.
 
 ## 7. Requests and their deadlines
@@ -86,7 +86,7 @@ Part II (rights) is not yet in force, but s.12(1)(h) requires the management pro
 
 - **Channel:** the privacy email address (to be published) (M5).
 - **Deadline:** within one month of receipt, extendable by two further months with notice to the requester; free of charge (s.17(1), (1A) to (1C) and (6), as amended by Act No. 22 of 2025 [2]). This replaces the former "twenty-one working days" (M6).
-- **Refusals:** the reasons are recorded and given to the requester (s.17(3)). Grounds for refusal under s.17(2) include "the rights and freedoms of other persons under any written law" [1].
+- **Refusals:** the reasons are recorded (s.17(3)). Grounds for refusal under s.17(2) include "the rights and freedoms of other persons under any written law" [1].
 - **Erasure:** under s.16, only where processing contravenes ss.5 to 11, consent is withdrawn, or written law or a court requires it [1].
 - **Objection:** under s.14(2), available against processing on Schedule I(e) or (f) [1]. Because the project relies on Schedule I(f), objections are assessed case by case against the legitimate interest assessment.
 - **Appeal and complaint:** to the Data Protection Authority (s.19), then to the Court of Appeal [1].

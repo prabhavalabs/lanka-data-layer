@@ -29,7 +29,7 @@ Prepared without legal advice; under review by counsel. This is not a legal opin
    - **designation lists by title and official link only**: a new policy list `RESTRICTED_KINDS = ["designation_lists"]`, a subset of the title-only kinds. Their PDFs (168 files over 126 releases) move to private releases `gazettes-restricted-YYYY`; the API shows `host: "publisher"` with the documents.gov.lk URL and redirects the PDF route there;
    - `noindex, nofollow` on the `/gazettes` pages (nginx `X-Robots-Tag` and a robots meta tag); `robots.txt` stays open for them so crawlers can see the noindex;
    - private requests by email to the privacy email address (to be published); the public GitHub forms for corrections only;
-   - answers within one month, extendable by two months with notice, free, with reasons for a refusal recorded and given;
+   - answers within one month, extendable by two months with notice, free, with reasons for a refusal recorded (s.17(3));
    - a privacy notice at `/privacy` covering Schedule V;
    - person pages for public office holders only (unchanged).
 4. **Retention.** The archive is kept indefinitely: its value is historical and the source can withdraw items. Withdrawn gazettes are marked. The safeguards are reviewed yearly and whenever counsel advises.
@@ -38,8 +38,8 @@ Prepared without legal advice; under review by counsel. This is not a legal opin
 ## Consequences
 
 - **Storage split.** Text has two scopes per month (public and private); migration 0030 gives `docs.text_archives` a `scope` and a composite key. The sweep evicts a title-only text only once it is verified in a private tarball. Without a private repository the text is held locally, never leaked. Replacing the public back catalogue is a separate owner step (stage, then promote). Restricted PDFs are recorded in the existing `docs.files.mirror_*` columns, so the PDF prune guard is unchanged.
-- **API contract change** for restricted kinds only: `files[].host` gains the value `publisher`, `files[].url` is the documents.gov.lk URL, and `GET /v2/documents/{doc_id}/{lang}.pdf` answers 302 to the publisher (or 404 when there is no publisher URL). This needs the owner's explicit approval.
-- **Public git history keeps old lines** (text checksums, designation links). Rewriting it would need a force push; it is an open owner question and not part of this decision.
+- **API contract change** for restricted kinds only: `files[].host` gains the value `publisher`, `files[].url` is the documents.gov.lk URL, and `GET /v2/documents/{doc_id}/{lang}.pdf` answers 302 to the publisher (or 404 when there is no publisher URL). The owner approved this change on 8 December 2026.
+- **Public git history keeps old lines** (text checksums, designation links). The owner decided on 8 December 2026 not to rewrite it: the old commits hold only hashes and links, not the text itself, and a rewrite would need a force push.
 - **The bulk PDFs of land and title notices stay public.** That is the residual risk the assessments accept.
 - **Deadline.** Every safeguard must be deployed by 31 December 2026. If one is not, the DPIA's residual risk is high and the assessments must be revisited.
 - **Open for counsel:** the controller's identity, the archiving purpose of a private archive, the status of designation lists, cross-border flows and GitHub's role, and the DPO. These are listed in the governance documents.
