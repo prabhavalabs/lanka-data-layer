@@ -97,6 +97,10 @@ struct MonthCounts {
     title_only_in_public: i64,
     /// Title-only files not verified in a private tarball.
     private_unverified: i64,
+    /// Files not verified in the scope their kind requires.
+    needs_record: i64,
+    /// The recorded public tarball holds files no longer verified in it.
+    stale: bool,
 }
 
 async fn month_counts(
@@ -104,8 +108,9 @@ async fn month_counts(
     collection: &str,
     months: &[String],
 ) -> Result<Vec<MonthCounts>> {
-    Ok(sqlx::query_as(
-        "SELECT to_char(d.issued_on, 'YYYY-MM') AS month,
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT x.*, {} AS stale FROM (
+         SELECT to_char(d.issued_on, 'YYYY-MM') AS month,
                 count(*) FILTER (WHERE docs.required_text_scope(d.kind) = 'public') AS public_members,
                 count(*) FILTER (WHERE docs.required_text_scope(d.kind) = 'private') AS private_members,
                 count(*) FILTER (WHERE docs.required_text_scope(d.kind) = 'private'
@@ -114,12 +119,17 @@ async fn month_counts(
                                    AND NOT coalesce(f.text_mirror_verified_at IS NOT NULL
                                                     AND f.text_mirror_sha256 = f.text_sha256
                                                     AND f.text_mirror_scope = 'private', false))
-                  AS private_unverified
+                  AS private_unverified,
+                count(*) FILTER (WHERE NOT coalesce(f.text_mirror_verified_at IS NOT NULL
+                                                    AND f.text_mirror_sha256 = f.text_sha256
+                                                    AND f.text_mirror_scope = docs.required_text_scope(d.kind), false))
+                  AS needs_record
            FROM docs.files f JOIN docs.documents d USING (doc_id)
           WHERE d.collection = $1 AND f.status = 'ok' AND f.text_sha256 IS NOT NULL
             AND (cardinality($2::text[]) = 0 OR to_char(d.issued_on, 'YYYY-MM') = ANY($2))
-          GROUP BY 1 ORDER BY 1",
-    )
+          GROUP BY 1) x ORDER BY 1",
+        tm::stale_public_sql("x.month")
+    )))
     .bind(collection)
     .bind(months)
     .fetch_all(pool)
@@ -228,18 +238,22 @@ pub async fn stage(
             ..StageMonth::default()
         };
         let row = publics.get(&c.month);
-        let to_do =
-            c.private_members > 0 && (c.title_only_in_public > 0 || c.private_unverified > 0);
+        let staged = row.is_some_and(|r| r.asset == next_tar_name(&c.month));
+        // a staged month is re-staged whenever a text of it is not verified
+        // where its kind requires (new text, a reclassification, a re-stage
+        // that failed after it replaced the staged tarball): the archive job
+        // leaves staged months to this command
+        let to_do = c.private_members > 0
+            && (c.title_only_in_public > 0
+                || c.private_unverified > 0
+                || c.stale
+                || (staged && c.needs_record > 0));
         sm.outcome = if c.private_members == 0 {
             "clean"
         } else if row.is_none() {
             "no_public_archive"
         } else if !to_do {
-            if row.is_some_and(|r| r.asset == next_tar_name(&c.month)) {
-                "already_staged"
-            } else {
-                "clean"
-            }
+            if staged { "already_staged" } else { "clean" }
         } else if o.dry_run {
             "would_stage"
         } else {
@@ -306,19 +320,48 @@ async fn stage_month(
 
     // the old public tarball, verified against its record
     let id = asset_id_of(ctx.gh, row.asset_id, &row.tag, &row.asset).await?;
-    let (tmp, _, _) = download_blob_verified(
-        ctx.store,
-        &PrivateSource::Gh(ctx.gh),
-        id,
-        &row.sha256,
-        row.bytes,
-    )
-    .await
-    .with_context(|| format!("{month}: downloading the public tarball {}", row.asset))?;
-    let tmp2 = tmp.clone();
-    let have = tokio::task::spawn_blocking(move || tm::read_all_members(&tmp2)).await?;
-    let _ = std::fs::remove_file(&tmp);
-    let have = have?;
+    let restage = row.asset == next_tar_name(month);
+    let gone = restage
+        && match ctx.gh.get_asset(id).await {
+            Ok(a) => !a.matches(&row.sha256, u64::try_from(row.bytes).unwrap_or(0)),
+            Err(super::gh::GhError::NotFound) => true,
+            Err(e) => return Err(gh_err(e)),
+        };
+    let have = if gone {
+        // an earlier re-stage deleted the staged tarball and failed before
+        // its replacement was verified: the guard unmarked its rows and put
+        // their text in the store first, so the month is rebuilt from there
+        tracing::warn!(month, asset = %row.asset, "the staged public tarball is gone: rebuilding from the store");
+        HashMap::new()
+    } else {
+        let (tmp, _, _) = download_blob_verified(
+            ctx.store,
+            &PrivateSource::Gh(ctx.gh),
+            id,
+            &row.sha256,
+            row.bytes,
+        )
+        .await
+        .with_context(|| format!("{month}: downloading the public tarball {}", row.asset))?;
+        let tmp2 = tmp.clone();
+        let have = tokio::task::spawn_blocking(move || tm::read_all_members(&tmp2)).await?;
+        let _ = std::fs::remove_file(&tmp);
+        have?
+    };
+    // text the old public tarball lacks (a month staged before, whose text
+    // moved to the private tarball and was evicted) is read back into the
+    // store through the private archive's client, not the environment token
+    let src = PrivateSource::Gh(p.gh);
+    for (m, _) in tm::members_of(&docs, Scope::Public)
+        .into_iter()
+        .chain(tm::members_of(&docs, Scope::Private))
+    {
+        if !have.contains_key(&m.text_sha256) {
+            tm::text_bytes_with(ctx.pool, ctx.store, &m.text_sha256, Some(&src))
+                .await
+                .with_context(|| format!("{month}: {} {}: reading its text", m.doc_id, m.lang))?;
+        }
+    }
 
     // both tarballs, from the old one (and the store for text it lacks)
     let private_built = tm::build_from(
@@ -330,6 +373,7 @@ async fn stage_month(
         Scope::Private,
         &have,
         false,
+        Some(&src),
     )
     .await?
     .with_context(|| format!("{month}: no title-only text to stage"))?;
@@ -342,6 +386,7 @@ async fn stage_month(
         Scope::Public,
         &have,
         true,
+        Some(&src),
     )
     .await?
     .context("the public tarball")?;
@@ -374,6 +419,7 @@ async fn stage_month(
         pman.len() as u64,
     )
     .await?;
+
     // replacing a private tarball (a month split before whose title-only set
     // changed since) unmarks its rows before the old asset goes: the shared
     // guard in `put_verified_text_tar` reads every such row's text into the
@@ -385,6 +431,8 @@ async fn stage_month(
         &prel,
         month,
         Scope::Private,
+        &tar_name(month),
+        None,
         &private_built.path,
         &private_built.sha256,
         private_built.bytes,
@@ -433,10 +481,18 @@ async fn stage_month(
             man.len() as u64,
         )
         .await?;
-        let (t_asset, _) = put_verified(
+        // re-staging a staged month replaces the recorded `.next` tarball:
+        // the same guard as every other replace keeps its rows' text (from
+        // the tarball just read) and unmarks them before it is deleted
+        let (t_asset, _) = put_verified_text_tar(
+            ctx.pool,
+            ctx.store,
             ctx.gh,
             &rel,
+            month,
+            Scope::Public,
             &next_tar_name(month),
+            Some(&have),
             &public_built.path,
             &public_built.sha256,
             public_built.bytes,
@@ -638,6 +694,12 @@ pub async fn check(
     }
 
     if what.public {
+        for m in tm::stale_public_months(pool, &o.months).await? {
+            rep.problem(format!(
+                "{m}: the public tarball holds text files no longer verified in it \
+                 (title-only text may still be public); the archive job or --stage rebuilds it"
+            ));
+        }
         let publics = archive_rows(pool, Scope::Public).await?;
         for r in publics.values().filter(|r| in_months(&r.month)) {
             if r.asset != tar_name(&r.month) || r.manifest_asset != manifest_name(&r.month) {
