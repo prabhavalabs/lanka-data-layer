@@ -73,6 +73,15 @@ pub struct TextArchive {
     pub manifest_sha256: String,
     pub manifest_bytes: i64,
     pub verified_at: DateTime<Utc>,
+    /// `public` (archive-gazettes) or `private` (archive-private, the text of
+    /// the title-only kinds; migration 0031). Files written before 0031 have
+    /// no scope: they are public.
+    #[serde(default = "public_scope")]
+    pub scope: String,
+}
+
+fn public_scope() -> String {
+    "public".to_owned()
 }
 
 /// A gazette PDF verified on GitHub (`docs.files.mirror_*`).
@@ -102,6 +111,9 @@ pub struct GazetteText {
     /// The sha256 of the month's tarball the text is a member of: the import
     /// only links a file to the archive row it has the same bytes of.
     pub archive_sha256: String,
+    /// The scope of that tarball (see [`TextArchive::scope`]).
+    #[serde(default = "public_scope")]
+    pub text_mirror_scope: String,
 }
 
 /// A source file verified on GitHub (`ops.artifacts.mirror_*`).
@@ -159,8 +171,8 @@ pub async fn export<W: Write>(pool: &PgPool, out: &mut W) -> Result<ExportReport
     )?;
     let archives: Vec<TextArchive> = sqlx::query_as(
         "SELECT month, repo, tag, asset, asset_id, url, sha256, bytes, files,
-                manifest_asset, manifest_sha256, manifest_bytes, verified_at
-           FROM docs.text_archives ORDER BY month",
+                manifest_asset, manifest_sha256, manifest_bytes, verified_at, scope
+           FROM docs.text_archives ORDER BY month, scope",
     )
     .fetch_all(pool)
     .await?;
@@ -183,8 +195,9 @@ pub async fn export<W: Write>(pool: &PgPool, out: &mut W) -> Result<ExportReport
     }
     let texts: Vec<GazetteText> = sqlx::query_as(
         "SELECT f.doc_id, f.lang, f.text_sha256, f.text_mirror_month, f.text_mirror_sha256,
-                f.text_mirror_verified_at, a.sha256 AS archive_sha256
-           FROM docs.files f JOIN docs.text_archives a ON a.month = f.text_mirror_month
+                f.text_mirror_verified_at, a.sha256 AS archive_sha256, f.text_mirror_scope
+           FROM docs.files f
+           JOIN docs.text_archives a ON a.month = f.text_mirror_month AND a.scope = f.text_mirror_scope
           WHERE f.text_mirror_verified_at IS NOT NULL AND f.text_sha256 IS NOT NULL
             AND f.text_mirror_sha256 = f.text_sha256
           ORDER BY f.doc_id, f.lang",
@@ -431,9 +444,9 @@ async fn import_archives(
         let ins = sqlx::query(
             "INSERT INTO docs.text_archives
                (month, repo, tag, asset, asset_id, url, sha256, bytes, files,
-                manifest_asset, manifest_sha256, manifest_bytes, verified_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-             ON CONFLICT (month) DO NOTHING",
+                manifest_asset, manifest_sha256, manifest_bytes, verified_at, scope)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+             ON CONFLICT (month, scope) DO NOTHING",
         )
         .bind(&a.month)
         .bind(&a.repo)
@@ -448,6 +461,7 @@ async fn import_archives(
         .bind(&a.manifest_sha256)
         .bind(a.manifest_bytes)
         .bind(a.verified_at)
+        .bind(&a.scope)
         .execute(&mut **tx)
         .await?;
         if ins.rows_affected() == 1 {
@@ -455,11 +469,13 @@ async fn import_archives(
             continue;
         }
         let same: bool = sqlx::query_scalar(
-            "SELECT sha256 = $2 AND manifest_sha256 = $3 FROM docs.text_archives WHERE month = $1",
+            "SELECT sha256 = $2 AND manifest_sha256 = $3 FROM docs.text_archives
+              WHERE month = $1 AND scope = $4",
         )
         .bind(&a.month)
         .bind(&a.sha256)
         .bind(&a.manifest_sha256)
+        .bind(&a.scope)
         .fetch_one(&mut **tx)
         .await?;
         if same {
@@ -538,22 +554,26 @@ async fn import_texts(tx: &mut Tx<'_>, rows: &[GazetteText], k: &mut KindReport)
         let counts: Counts = sqlx::query_as(
             "WITH i AS (
                SELECT * FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[],
-                                    $6::timestamptz[], $7::text[])
-                 AS t(doc_id, lang, text_sha256, month, mirror_sha256, verified_at, archive_sha256)),
+                                    $6::timestamptz[], $7::text[], $8::text[])
+                 AS t(doc_id, lang, text_sha256, month, mirror_sha256, verified_at, archive_sha256,
+                      scope)),
              c AS (
                SELECT i.*, CASE
                    WHEN f.doc_id IS NULL THEN 'missing'
                    WHEN f.text_sha256 IS DISTINCT FROM i.text_sha256 THEN 'mismatch'
                    WHEN NOT EXISTS (SELECT 1 FROM docs.text_archives a
-                                     WHERE a.month = i.month AND a.sha256 = i.archive_sha256)
+                                     WHERE a.month = i.month AND a.scope = i.scope
+                                       AND a.sha256 = i.archive_sha256)
                         THEN 'mismatch'
                    WHEN f.text_mirror_verified_at IS NOT NULL AND f.text_mirror_sha256 = f.text_sha256
+                        AND f.text_mirror_scope = i.scope
                         AND f.text_mirror_verified_at >= i.verified_at THEN 'current'
                    ELSE 'update' END AS class
                  FROM i LEFT JOIN docs.files f ON f.doc_id = i.doc_id AND f.lang = i.lang),
              u AS (
                UPDATE docs.files f SET text_mirror_month = c.month,
-                      text_mirror_sha256 = c.mirror_sha256, text_mirror_verified_at = c.verified_at
+                      text_mirror_sha256 = c.mirror_sha256, text_mirror_verified_at = c.verified_at,
+                      text_mirror_scope = c.scope
                  FROM c
                 WHERE c.class = 'update' AND f.doc_id = c.doc_id AND f.lang = c.lang
                   AND f.text_sha256 = c.text_sha256
@@ -571,6 +591,7 @@ async fn import_texts(tx: &mut Tx<'_>, rows: &[GazetteText], k: &mut KindReport)
         .bind(ch.iter().map(|r| r.text_mirror_sha256.clone()).collect::<Vec<_>>())
         .bind(ch.iter().map(|r| r.text_mirror_verified_at).collect::<Vec<_>>())
         .bind(ch.iter().map(|r| r.archive_sha256.clone()).collect::<Vec<_>>())
+        .bind(ch.iter().map(|r| r.text_mirror_scope.clone()).collect::<Vec<_>>())
         .fetch_one(&mut **tx)
         .await
         .context("importing gazette text verification")?;
@@ -760,17 +781,19 @@ async fn local_texts(
     for ch in rows.chunks(CHUNK) {
         let cur: Vec<(String, String, String, bool)> = sqlx::query_as(
             "SELECT f.doc_id, f.lang, f.text_sha256, f.text_local
-               FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[])
-                    AS t(doc_id, lang, sha256, month, archive_sha256)
+               FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[])
+                    AS t(doc_id, lang, sha256, month, archive_sha256, scope)
                JOIN docs.files f ON f.doc_id = t.doc_id AND f.lang = t.lang AND f.text_sha256 = t.sha256
               WHERE EXISTS (SELECT 1 FROM docs.text_archives a
-                             WHERE a.month = t.month AND a.sha256 = t.archive_sha256)",
+                             WHERE a.month = t.month AND a.scope = t.scope
+                               AND a.sha256 = t.archive_sha256)",
         )
         .bind(ch.iter().map(|r| r.doc_id.clone()).collect::<Vec<_>>())
         .bind(ch.iter().map(|r| r.lang.clone()).collect::<Vec<_>>())
         .bind(ch.iter().map(|r| r.text_sha256.clone()).collect::<Vec<_>>())
         .bind(ch.iter().map(|r| r.text_mirror_month.clone()).collect::<Vec<_>>())
         .bind(ch.iter().map(|r| r.archive_sha256.clone()).collect::<Vec<_>>())
+        .bind(ch.iter().map(|r| r.text_mirror_scope.clone()).collect::<Vec<_>>())
         .fetch_all(&mut **tx)
         .await?;
         let (mut ids, mut langs, mut flags) = (Vec::new(), Vec::new(), Vec::new());
@@ -922,10 +945,12 @@ pub async fn status(pool: &PgPool, collection: &str) -> Result<Status> {
              WHERE d.collection = $1 AND f.status = 'ok' AND f.local)::bigint AS files_local,
            (SELECT count(DISTINCT f.text_sha256) FROM docs.files f JOIN docs.documents d USING (doc_id)
              WHERE d.collection = $1 AND f.text_sha256 IS NOT NULL
-               AND NOT (f.text_mirror_verified_at IS NOT NULL AND f.text_mirror_sha256 = f.text_sha256))::bigint AS text_unverified,
+               AND NOT (f.text_mirror_verified_at IS NOT NULL AND f.text_mirror_sha256 = f.text_sha256
+                        AND f.text_mirror_scope = docs.required_text_scope(d.kind)))::bigint AS text_unverified,
            (SELECT count(DISTINCT f.text_sha256) FROM docs.files f JOIN docs.documents d USING (doc_id)
              WHERE d.collection = $1 AND f.text_sha256 IS NOT NULL
-               AND f.text_mirror_verified_at IS NOT NULL AND f.text_mirror_sha256 = f.text_sha256)::bigint AS text_verified,
+               AND f.text_mirror_verified_at IS NOT NULL AND f.text_mirror_sha256 = f.text_sha256
+               AND f.text_mirror_scope = docs.required_text_scope(d.kind))::bigint AS text_verified,
            (SELECT count(DISTINCT f.text_sha256) FROM docs.files f JOIN docs.documents d USING (doc_id)
              WHERE d.collection = $1 AND f.text_sha256 IS NOT NULL AND f.text_local)::bigint AS text_local,
            (SELECT count(*) FROM ops.artifacts
@@ -1010,13 +1035,17 @@ pub async fn prunable_keys(pool: &PgPool, collection: &str, kind: KeyKind) -> Re
             let shas: Vec<String> = sqlx::query_scalar(
                 "SELECT DISTINCT f.text_sha256
                    FROM docs.files f JOIN docs.documents d USING (doc_id)
-                   JOIN docs.text_archives a ON a.month = f.text_mirror_month
+                   JOIN docs.text_archives a
+                     ON a.month = f.text_mirror_month AND a.scope = f.text_mirror_scope
                   WHERE d.collection = $1 AND f.text_sha256 IS NOT NULL
                     AND f.text_mirror_verified_at IS NOT NULL AND f.text_mirror_sha256 = f.text_sha256
+                    AND f.text_mirror_scope = docs.required_text_scope(d.kind)
                     AND NOT EXISTS (SELECT 1 FROM docs.files o
+                                      JOIN docs.documents od ON od.doc_id = o.doc_id
                                      WHERE o.text_sha256 = f.text_sha256
                                        AND NOT (o.text_mirror_verified_at IS NOT NULL
-                                                AND o.text_mirror_sha256 = o.text_sha256))
+                                                AND o.text_mirror_sha256 = o.text_sha256
+                                                AND o.text_mirror_scope = docs.required_text_scope(od.kind)))
                   ORDER BY 1",
             )
             .bind(collection)

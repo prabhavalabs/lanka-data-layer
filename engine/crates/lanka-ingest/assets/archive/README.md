@@ -11,11 +11,13 @@ Every PDF is its own release asset, so each has one stable public link.
 | Path | What |
 |---|---|
 | Release `gazettes-YYYY-MM-<lang>` | The PDFs of one month in one language (`en`, `si`, `ta`), one asset per file, named `<doc_id>_<lang>.pdf`. A release never holds more than 950 assets; a busier month continues in `gazettes-YYYY-MM-<lang>-2`, `-3`, … |
-| Release `text-YYYY-MM` | `text-YYYY-MM.tar.gz` (UTF-8 text of the month's files, pages separated by form feeds) and `manifest-YYYY-MM.jsonl` (every file of the month with its SHA-256, size, link and source URL) |
+| Release `text-YYYY-MM` | `text-YYYY-MM.tar.gz` (UTF-8 text of the month's files, pages separated by form feeds, except the title-only kinds below) and `manifest-YYYY-MM.jsonl` (every file of the month with its SHA-256, size, link and source URL) |
 | `metadata/documents/<year>.jsonl` | One line per gazette: number, date, titles, upstream id, first and last seen, withdrawn date, and its files (language, SHA-256, bytes, pages, status, source URL and, once archived, the GitHub `url`, `release` and `asset`). Sorted by `doc_id`, so changes diff cleanly. |
 | `metadata/revisions/<year>.jsonl` | Every change the publisher made to a gazette's listing, when it was seen, and the record as it then stood |
 | `months/<YYYY-MM>.json` | The month's releases, asset counts, and the checksums of the text and manifest assets |
 | `.github/workflows/verify.yml` | A weekly check of every asset against the metadata (see below) |
+
+**Text of the title-only kinds is not published.** Land acquisition and land title settlement notices, designation lists and the weekly gazette's sections other than General and Provincial Councils carry personal data of private people. Their titles and metadata stay here, but their extracted text is not in the `text-YYYY-MM.tar.gz` tarballs, and the manifest lists those files without a text checksum. The text is kept in a private archive for the record and is never searched by body.
 
 A file's link has the form `https://github.com/lanka-data-layer/archive-gazettes/releases/download/<release>/<doc_id>_<lang>.pdf`. It redirects to a time-limited download URL; keep the stable link, not the one it redirects to.
 

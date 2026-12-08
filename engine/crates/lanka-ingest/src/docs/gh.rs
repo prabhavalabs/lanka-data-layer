@@ -115,6 +115,10 @@ pub trait Gh: Send + Sync {
         path: &Path,
     ) -> Result<Asset, GhError>;
     async fn delete_asset(&self, asset_id: u64) -> Result<(), GhError>;
+    /// Renames asset `asset_id` to `name` (`PATCH /repos/{repo}/releases/assets/{id}`).
+    /// The asset keeps its id, bytes and digest. [`GhError::AlreadyExists`]
+    /// when the release has an asset of that name.
+    async fn rename_asset(&self, asset_id: u64, name: &str) -> Result<Asset, GhError>;
     /// Deletes a release and its tag.
     async fn delete_release(&self, release_id: u64, tag: &str) -> Result<(), GhError>;
     /// Whether GitHub reports this repository as private (`GET /repos/{repo}`).
@@ -806,6 +810,15 @@ impl Gh for GhCli {
             Ok(_) | Err(GhError::NotFound) => Ok(()),
             Err(e) => Err(e),
         }
+    }
+
+    async fn rename_asset(&self, asset_id: u64, name: &str) -> Result<Asset, GhError> {
+        let ep = format!("repos/{}/releases/assets/{asset_id}", self.repo);
+        json(
+            &self
+                .call("PATCH", &ep, true, None, &[("name", name)])
+                .await?,
+        )
     }
 
     async fn delete_release(&self, release_id: u64, tag: &str) -> Result<(), GhError> {
