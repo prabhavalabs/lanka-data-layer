@@ -46,7 +46,9 @@ use super::prune::{self, PruneOptions, SweepOptions};
 use crate::pipeline::Env;
 use crate::srcarchive::extracts::{self, ProveOptions};
 use crate::srcarchive::mirror::{self as srcmirror, SourcesOptions};
-use crate::srcarchive::private::{ENV_PRIVATE_DIR, ENV_PRIVATE_REPO, PrivateRepoConfig};
+use crate::srcarchive::private::{
+    ENV_PRIVATE_DIR, ENV_PRIVATE_REPO, PrivateRepoConfig, validate_private_dir_disjoint,
+};
 use crate::srcarchive::prune as srcprune;
 
 pub const DEFAULT_COLLECTION: &str = lanka_core::health::DEFAULT_ARCHIVE_COLLECTION;
@@ -196,6 +198,30 @@ impl ArchiveConfig {
                 .filter(|v| !v.trim().is_empty())
                 .unwrap_or_else(|| "gh".to_owned()),
         })
+    }
+
+    /// Validates that the private archive repository and local clone directory
+    /// do not collide or overlap with any public archive (sources, gazettes, or
+    /// extra collections).
+    pub fn validate_private_archive(&self) -> Result<()> {
+        let Some(priv_repo) = self.private_repo.as_deref() else {
+            return Ok(());
+        };
+        let same_as_public = priv_repo == self.sources_repo
+            || priv_repo == self.repo
+            || self.extra.iter().any(|(_, r, _)| r == priv_repo);
+        anyhow::ensure!(
+            !same_as_public,
+            "refusing private archive {priv_repo}: matches a configured public archive repository"
+        );
+        let mut public_dirs: Vec<(&str, &Path)> = vec![
+            ("sources", self.sources_dir.as_path()),
+            ("gazettes", self.dir.as_path()),
+        ];
+        for (col, _, dir) in &self.extra {
+            public_dirs.push((col.as_str(), dir.as_path()));
+        }
+        validate_private_dir_disjoint(&self.private_dir, &public_dirs)
     }
 }
 
@@ -492,14 +518,8 @@ pub async fn run_job(
     let mut private_failed = 0usize;
     let mut private_errors: Vec<String> = Vec::new();
     if let Some(priv_cfg) = cfg.private_archive() {
-        let same_as_public = priv_cfg.repo == cfg.sources_repo
-            || priv_cfg.repo == cfg.repo
-            || cfg.extra.iter().any(|(_, r, _)| r == &priv_cfg.repo);
-        if same_as_public {
-            let msg = format!(
-                "refusing private archive {}: matches a configured public archive repository",
-                priv_cfg.repo
-            );
+        if let Err(e) = cfg.validate_private_archive() {
+            let msg = format!("{e:#}");
             out["sources_private"] = json!({ "error": msg });
             private_failed += 1;
             private_errors.push(msg);
@@ -718,5 +738,27 @@ mod tests {
         assert_eq!(p.repo, "lanka-data-layer/archive-private");
         assert_eq!(p.dir, PathBuf::from("/store/archive-private"));
         assert_eq!(p.token.as_deref(), Some("tok"));
+        cfg.validate_private_archive()
+            .expect("distinct private repo and dir");
+
+        // Pointing private_dir at sources_dir, inside it, above it, or at gazettes dir is refused.
+        for bad_dir in [
+            PathBuf::from("/store/archive-sources"),
+            PathBuf::from("/store/archive-sources/sub"),
+            PathBuf::from("/store"),
+            PathBuf::from("/store/archive-gazettes"),
+            PathBuf::from("/store/archive-gazettes/sub"),
+        ] {
+            let mut bad = cfg.clone();
+            bad.private_dir = bad_dir.clone();
+            let err = bad
+                .validate_private_archive()
+                .expect_err("overlapping private dir must be refused");
+            assert!(
+                format!("{err:#}").contains("overlaps"),
+                "dir {}: {err:#}",
+                bad_dir.display()
+            );
+        }
     }
 }

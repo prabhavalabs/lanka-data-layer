@@ -35,10 +35,11 @@ use crate::docs::files::blob_ref;
 use crate::docs::gh::{Gh, GhCli, GhStats};
 use crate::docs::mirror::{
     Ctx, DEFAULT_DB_RETRY_WAITS, db_unavailable, db_unavailable_err, git, human_bytes,
-    prepare_clone, put_verified, retry_db, sha_file, to_jsonl,
+    prepare_clone, push_pinned, put_verified, retry_db, sha_file, to_jsonl, verify_clone_origin,
 };
 
 const VERIFY_WORKFLOW: &str = include_str!("../../assets/sources/verify.yml");
+const VERIFY_WORKFLOW_PRIVATE: &str = include_str!("../../assets/sources/verify-private.yml");
 const VERIFY_SCRIPT: &str = include_str!("../../assets/sources/verify.py");
 
 /// Which archive repository a source mirror run targets.
@@ -543,7 +544,7 @@ fn render_readme_for(rows: &[Row], repo: &str, at: DateTime<Utc>, target: Target
              | Release `<source id>` | Denied-licence source artifacts, up to {MAX_ASSETS} assets per release |\n\
              | Release `inputs` | Hand-placed `inputs/` files and their `inputs.jsonl` manifest |\n\
              | Release `extracts` | Non-rebuildable Parquet extracts (`ops.extracts`) |\n\
-             | `metadata/*.jsonl` | Manifests checked weekly by `.github/workflows/verify.yml` |\n\n\
+             | `metadata/*.jsonl` | Manifests checked on demand via `.github/workflows/verify.yml` (`workflow_dispatch`) |\n\n\
              ## Statistics\n\n\
              Last mirrored: {}.\n\n{t}",
             at.format("%Y-%m-%d %H:%M UTC")
@@ -741,6 +742,9 @@ pub async fn run_with_record_pool(
     let mut source_ids: Vec<&str> = todo.iter().map(|r| r.source_id.as_str()).collect();
     source_ids.dedup();
     for sid in source_ids {
+        if opts.target == Target::Private && !opts.dry_run {
+            ensure_private_repo(gh, &opts.github_repo).await?;
+        }
         let items: Vec<&Row> = todo
             .iter()
             .copied()
@@ -798,7 +802,7 @@ pub async fn run_with_record_pool(
         report.would_upload += sr.would_upload;
         report.failed += sr.failed;
         if !opts.dry_run && sr.uploaded + sr.adopted > 0 {
-            match commit_source(record_pool, opts, sid).await {
+            match commit_source(record_pool, opts, gh, sid).await {
                 Ok(c) => sr.committed = c,
                 Err(e) => {
                     if let Some(u) = db_unavailable(&e) {
@@ -859,8 +863,17 @@ fn strip_stamp(s: &str) -> String {
 
 /// Rewrites the metadata of `source`, the README, NOTICE and workflow from the
 /// database, then commits and pushes. Returns whether a commit was made.
-async fn commit_source(pool: &PgPool, opts: &SourcesOptions, source: &str) -> Result<bool> {
+async fn commit_source(
+    pool: &PgPool,
+    opts: &SourcesOptions,
+    gh: &dyn Gh,
+    source: &str,
+) -> Result<bool> {
     let repo = &opts.repo_dir;
+    verify_clone_origin(repo, &opts.github_repo, opts.clone_url.as_deref())?;
+    if opts.target == Target::Private {
+        ensure_private_repo(gh, &opts.github_repo).await?;
+    }
     let (all_rows, _) = retry_db(&opts.db_retry_waits, "commit source load", || {
         load_sqlx(pool, &[])
     })
@@ -890,9 +903,13 @@ async fn commit_source(pool: &PgPool, opts: &SourcesOptions, source: &str) -> Re
         &repo.join("NOTICE.md"),
         render_notice_for(&rows, opts.target).as_bytes(),
     )?;
+    let verify_workflow = match opts.target {
+        Target::Public => VERIFY_WORKFLOW,
+        Target::Private => VERIFY_WORKFLOW_PRIVATE,
+    };
     write_if_changed(
         &repo.join(".github/workflows/verify.yml"),
-        VERIFY_WORKFLOW.as_bytes(),
+        verify_workflow.as_bytes(),
     )?;
     write_if_changed(
         &repo.join(".github/scripts/verify.py"),
@@ -910,12 +927,16 @@ async fn commit_source(pool: &PgPool, opts: &SourcesOptions, source: &str) -> Re
     {
         return Ok(false);
     }
+    verify_clone_origin(repo, &opts.github_repo, opts.clone_url.as_deref())?;
+    if opts.target == Target::Private {
+        ensure_private_repo(gh, &opts.github_repo).await?;
+    }
     git(
         repo,
         None,
         &["commit", "-m", &format!("data: mirror {source}")],
     )?;
-    git(repo, t, &["push"])?;
+    push_pinned(repo, &opts.github_repo, opts.clone_url.as_deref(), t)?;
     Ok(true)
 }
 

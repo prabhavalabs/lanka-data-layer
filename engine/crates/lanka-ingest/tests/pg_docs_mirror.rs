@@ -81,6 +81,7 @@ async fn archive(
 fn options(work: &Path, root: &Path) -> MirrorOptions {
     let mut o = MirrorOptions::new(work);
     o.github_repo = REPO.to_owned();
+    o.clone_url = Some(root.join("remote.git").to_string_lossy().into_owned());
     o.concurrency = 2;
     o.work_dir = Some(root.join("work"));
     o

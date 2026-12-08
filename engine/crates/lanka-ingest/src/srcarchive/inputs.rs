@@ -22,7 +22,8 @@ use super::private::{download_file_verified, ensure_private_repo};
 use super::{MAX_ASSETS, asset_url, release_tag};
 use crate::docs::gh::{Asset, Gh, GhCli, GhStats};
 use crate::docs::mirror::{
-    RelState, gh_err, git, human_bytes, prepare_clone, put_verified, sha_file, to_jsonl,
+    RelState, gh_err, git, human_bytes, prepare_clone, push_pinned, put_verified, sha_file,
+    to_jsonl, verify_clone_origin,
 };
 
 /// Release tag for hand-placed inputs in the private archive repository.
@@ -343,7 +344,18 @@ pub async fn mirror_inputs_with(
     let mut chunk_idx = 1usize;
     let mut chunk_count = 0usize;
 
-    for (rel_path, path, sha, bytes) in hashed {
+    if !opts.dry_run
+        && let Some(repo_dir) = &opts.repo_dir
+        && repo_dir.join(".git").exists()
+    {
+        verify_clone_origin(repo_dir, &opts.github_repo, opts.clone_url.as_deref())?;
+    }
+
+    const UPLOAD_BATCH: usize = 32;
+    for (idx, (rel_path, path, sha, bytes)) in hashed.into_iter().enumerate() {
+        if !opts.dry_run && idx % UPLOAD_BATCH == 0 {
+            ensure_private_repo(gh, &opts.github_repo).await?;
+        }
         let name = input_asset_name(&sha, &rel_path);
         let tag = if let Some((existing_tag, _)) = seen_assets.get(&name) {
             existing_tag.clone()
@@ -398,6 +410,7 @@ pub async fn mirror_inputs_with(
     }
 
     if !opts.dry_run && report.failed == 0 {
+        ensure_private_repo(gh, &opts.github_repo).await?;
         entries.sort_by(|a, b| a.path.cmp(&b.path));
         let manifest_bytes = to_jsonl(&entries)?;
         let tmp = std::env::temp_dir().join(format!(
@@ -424,6 +437,7 @@ pub async fn mirror_inputs_with(
                 opts.clone_url.as_deref(),
                 opts.token.as_deref(),
             )?;
+            ensure_private_repo(gh, &opts.github_repo).await?;
             let meta_path = repo_dir.join("metadata").join(INPUTS_MANIFEST);
             if std::fs::read(&meta_path).ok().as_deref() != Some(manifest_bytes.as_slice()) {
                 if let Some(parent) = meta_path.parent() {
@@ -436,8 +450,15 @@ pub async fn mirror_inputs_with(
                 .trim()
                 .is_empty()
             {
+                verify_clone_origin(repo_dir, &opts.github_repo, opts.clone_url.as_deref())?;
+                ensure_private_repo(gh, &opts.github_repo).await?;
                 git(repo_dir, None, &["commit", "-m", "data: mirror inputs"])?;
-                git(repo_dir, opts.token.as_deref(), &["push"])?;
+                push_pinned(
+                    repo_dir,
+                    &opts.github_repo,
+                    opts.clone_url.as_deref(),
+                    opts.token.as_deref(),
+                )?;
                 report.committed = true;
             }
         }
@@ -473,12 +494,110 @@ pub async fn fetch_inputs(opts: &FetchInputsOptions) -> Result<FetchInputsReport
     fetch_inputs_with(opts, &gh).await
 }
 
+fn is_valid_sha256_hex(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Checks that `dest_dir` itself (or its deepest existing ancestor when it does
+/// not exist yet) is not a symlink and is a directory.
+fn check_dest_root(dest_dir: &Path) -> Result<()> {
+    match std::fs::symlink_metadata(dest_dir) {
+        Ok(md) => {
+            ensure!(
+                !md.file_type().is_symlink(),
+                "{}: refusing to write inputs through symlink",
+                dest_dir.display()
+            );
+            ensure!(
+                md.file_type().is_dir(),
+                "{}: destination is not a directory",
+                dest_dir.display()
+            );
+            return Ok(());
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            return Err(e).with_context(|| format!("checking destination {}", dest_dir.display()));
+        }
+    }
+    for anc in dest_dir.ancestors().skip(1) {
+        if anc.as_os_str().is_empty() {
+            break;
+        }
+        match std::fs::symlink_metadata(anc) {
+            Ok(md) => {
+                ensure!(
+                    !md.file_type().is_symlink(),
+                    "{}: refusing to create destination under symlink {}",
+                    dest_dir.display(),
+                    anc.display()
+                );
+                ensure!(
+                    md.file_type().is_dir(),
+                    "{}: parent {} is not a directory",
+                    dest_dir.display(),
+                    anc.display()
+                );
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => {
+                return Err(e).with_context(|| format!("checking ancestor {}", anc.display()));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Checks every existing component of `dest_dir / rel_path` with
+/// `symlink_metadata`, refusing any symlink (live or dangling), non-directory
+/// intermediate component, or non-regular destination file. Returns `true` when
+/// the final destination already exists as a regular file.
+fn check_dest_entry(dest_dir: &Path, rel_path: &Path) -> Result<bool> {
+    check_dest_root(dest_dir)?;
+    let comps: Vec<_> = rel_path.components().collect();
+    let mut cur = dest_dir.to_path_buf();
+    for (idx, comp) in comps.iter().enumerate() {
+        let is_last = idx + 1 == comps.len();
+        cur.push(comp.as_os_str());
+        match std::fs::symlink_metadata(&cur) {
+            Ok(md) => {
+                ensure!(
+                    !md.file_type().is_symlink(),
+                    "{}: refusing to write through symlink",
+                    cur.display()
+                );
+                if is_last {
+                    ensure!(
+                        md.file_type().is_file(),
+                        "{}: destination exists and is not a regular file",
+                        cur.display()
+                    );
+                    return Ok(true);
+                }
+                ensure!(
+                    md.file_type().is_dir(),
+                    "{}: path component is not a directory",
+                    cur.display()
+                );
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => {
+                return Err(e).with_context(|| format!("checking {}", cur.display()));
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// [`fetch_inputs`] with the GitHub side supplied (tests use `FakeGh`).
+#[allow(clippy::too_many_lines)]
 pub async fn fetch_inputs_with(
     opts: &FetchInputsOptions,
     gh: &dyn Gh,
 ) -> Result<FetchInputsReport> {
     ensure_private_repo(gh, &opts.github_repo).await?;
+    check_dest_root(&opts.dest_dir)?;
 
     let rel = gh
         .release_by_tag(INPUTS_TAG)
@@ -501,10 +620,18 @@ pub async fn fetch_inputs_with(
         .get(INPUTS_MANIFEST)
         .with_context(|| format!("{INPUTS_MANIFEST} not found on release {INPUTS_TAG:?}"))?
         .clone();
+    let want_manifest_sha = manifest_asset
+        .digest
+        .as_deref()
+        .and_then(|d| d.strip_prefix("sha256:"))
+        .filter(|h| is_valid_sha256_hex(h))
+        .with_context(|| format!("{INPUTS_MANIFEST}: release asset has no valid sha256 digest"))?
+        .to_owned();
 
     tokio::fs::create_dir_all(&opts.dest_dir)
         .await
         .with_context(|| format!("creating {}", opts.dest_dir.display()))?;
+    check_dest_root(&opts.dest_dir)?;
 
     let tmp_manifest = opts.dest_dir.join(format!(
         ".lanka-inputs-manifest-{}-{}.tmp",
@@ -518,15 +645,10 @@ pub async fn fetch_inputs_with(
     }
     let p = tmp_manifest.clone();
     let (got_sha, got_len) = tokio::task::spawn_blocking(move || sha_file(&p)).await??;
-    if let Some(want_sha) = manifest_asset
-        .digest
-        .as_deref()
-        .and_then(|d| d.strip_prefix("sha256:"))
-        && (!got_sha.eq_ignore_ascii_case(want_sha) || got_len != manifest_asset.size)
-    {
+    if !got_sha.eq_ignore_ascii_case(&want_manifest_sha) || got_len != manifest_asset.size {
         let _ = tokio::fs::remove_file(&tmp_manifest).await;
         bail!(
-            "{INPUTS_MANIFEST}: downloaded sha256 {got_sha} / {got_len} bytes, expected {want_sha} / {} bytes: not adopted",
+            "{INPUTS_MANIFEST}: downloaded sha256 {got_sha} / {got_len} bytes, expected {want_manifest_sha} / {} bytes: not adopted",
             manifest_asset.size
         );
     }
@@ -543,6 +665,12 @@ pub async fn fetch_inputs_with(
         let entry: InputEntry = serde_json::from_str(trimmed)
             .with_context(|| format!("{INPUTS_MANIFEST} line {}: invalid JSON", idx + 1))?;
         validate_rel_path(&entry.path)?;
+        ensure!(
+            is_valid_sha256_hex(&entry.sha256),
+            "{INPUTS_MANIFEST} line {}: missing or invalid sha256 digest for {:?}",
+            idx + 1,
+            entry.path
+        );
         entries.push(entry);
     }
 
@@ -557,8 +685,9 @@ pub async fn fetch_inputs_with(
 
     for entry in entries {
         let rel_path = validate_rel_path(&entry.path)?;
-        let dest = opts.dest_dir.join(rel_path);
-        if dest.is_file() {
+        let exists = check_dest_entry(&opts.dest_dir, &rel_path)?;
+        let dest = opts.dest_dir.join(&rel_path);
+        if exists {
             let p = dest.clone();
             let (existing_sha, existing_len) =
                 tokio::task::spawn_blocking(move || sha_file(&p)).await??;
@@ -566,6 +695,12 @@ pub async fn fetch_inputs_with(
                 report.already_present += 1;
                 continue;
             }
+            bail!(
+                "{}: destination file already exists with different content (sha256 {existing_sha} / {existing_len} bytes, manifest expects {} / {} bytes): refusing to overwrite",
+                dest.display(),
+                entry.sha256,
+                entry.bytes
+            );
         }
         if !release_assets.contains_key(&entry.release) {
             let r = gh
@@ -595,6 +730,32 @@ pub async fn fetch_inputs_with(
                     entry.asset, entry.path, entry.release
                 )
             })?;
+        let asset_sha = asset
+            .digest
+            .as_deref()
+            .and_then(|d| d.strip_prefix("sha256:"))
+            .filter(|h| is_valid_sha256_hex(h))
+            .with_context(|| {
+                format!(
+                    "asset {:?} (for {}) on release {:?} has no valid sha256 digest",
+                    entry.asset, entry.path, entry.release
+                )
+            })?;
+        ensure!(
+            asset_sha.eq_ignore_ascii_case(&entry.sha256) && asset.size == entry.bytes,
+            "asset {:?} (for {}) on release {:?} reports sha256 {asset_sha} / {} bytes, manifest expects {} / {} bytes",
+            entry.asset,
+            entry.path,
+            entry.release,
+            asset.size,
+            entry.sha256,
+            entry.bytes
+        );
+        ensure!(
+            !check_dest_entry(&opts.dest_dir, &rel_path)?,
+            "{}: destination file appeared before download: refusing to overwrite",
+            dest.display()
+        );
         download_file_verified(gh, asset.id, &dest, &entry.sha256, entry.bytes).await?;
         report.downloaded += 1;
         report.bytes_downloaded += entry.bytes;

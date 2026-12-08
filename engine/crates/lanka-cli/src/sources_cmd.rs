@@ -2,16 +2,18 @@
 //! (ADR 0029, batch 2 T5): dataset source files on GitHub (public and private),
 //! hand-placed inputs and extracts.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use lanka_core::db::PoolRole;
 use lanka_ingest::Env;
+use lanka_ingest::docs::archive::parse_extra;
 use lanka_ingest::registry::Registry;
 use lanka_ingest::srcarchive::extracts::{self, ProveOptions};
 use lanka_ingest::srcarchive::inputs::{self, FetchInputsOptions, MirrorInputsOptions};
 use lanka_ingest::srcarchive::mirror::{self, SourcesOptions, Target};
+use lanka_ingest::srcarchive::private::validate_private_dir_disjoint;
 use lanka_ingest::srcarchive::{DEFAULT_REPO, prune};
 
 use crate::{Global, find_registry, load_profile, pool, print_json, store};
@@ -212,6 +214,7 @@ pub async fn run(g: &Global, cmd: SourcesCmd) -> Result<()> {
                             .map(PathBuf::from)
                     })
                     .unwrap_or_else(|| st.root().join("..").join("archive-private"));
+                validate_private_cli_dir(&rdir, Some(st.root()))?;
                 (Target::Private, repo, rdir)
             } else {
                 let repo = github_repo
@@ -267,6 +270,12 @@ pub async fn run(g: &Global, cmd: SourcesCmd) -> Result<()> {
             }
             let mut opts = MirrorInputsOptions::new(dir, github_repo.trim());
             opts.repo_dir = repo_dir.filter(|p| !p.as_os_str().is_empty());
+            if let Some(rdir) = opts.repo_dir.as_deref() {
+                let st_root = find_registry(g.registry.as_deref())
+                    .ok()
+                    .map(|reg_dir| store(g, &reg_dir).root().to_path_buf());
+                validate_private_cli_dir(rdir, st_root.as_deref())?;
+            }
             opts.dry_run = dry_run;
             opts.concurrency = concurrency;
             opts.per_minute = per_minute;
@@ -320,6 +329,9 @@ pub async fn run(g: &Global, cmd: SourcesCmd) -> Result<()> {
             let pool = pool(g, PoolRole::Ingest).await?;
             let mut opts = extracts::MirrorOptions::new(github_repo.trim());
             opts.repo_dir = repo_dir.filter(|p| !p.as_os_str().is_empty());
+            if let Some(rdir) = opts.repo_dir.as_deref() {
+                validate_private_cli_dir(rdir, Some(st.root()))?;
+            }
             opts.sources = source;
             opts.limit = limit;
             opts.dry_run = dry_run;
@@ -428,6 +440,42 @@ pub async fn run(g: &Global, cmd: SourcesCmd) -> Result<()> {
             print_json(&report)
         }
     }
+}
+
+fn validate_private_cli_dir(private_dir: &Path, store_root: Option<&Path>) -> Result<()> {
+    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+    let mut owned: Vec<(String, PathBuf)> = Vec::new();
+    if let Some(p) = var("LANKA_ARCHIVE_SOURCES_DIR") {
+        owned.push(("sources".to_owned(), PathBuf::from(p)));
+    } else if let Some(root) = store_root {
+        owned.push((
+            "sources".to_owned(),
+            root.join("..").join("archive-sources"),
+        ));
+    }
+    if let Some(p) = var("LANKA_ARCHIVE_DIR") {
+        owned.push(("gazettes".to_owned(), PathBuf::from(p)));
+    } else if let Some(root) = store_root {
+        owned.push((
+            "gazettes".to_owned(),
+            root.join("..").join("archive-gazettes"),
+        ));
+    }
+    if let Some(extra) = var("LANKA_ARCHIVE_EXTRA") {
+        let parent = var("LANKA_ARCHIVE_EXTRA_DIR")
+            .map(PathBuf::from)
+            .or_else(|| store_root.map(|r| r.join("..")));
+        if let Some(parent) = parent {
+            for (col, _, dir) in parse_extra(&extra, &parent) {
+                owned.push((col, dir));
+            }
+        }
+    }
+    let refs: Vec<(&str, &Path)> = owned
+        .iter()
+        .map(|(l, p)| (l.as_str(), p.as_path()))
+        .collect();
+    validate_private_dir_disjoint(private_dir, &refs)
 }
 
 async fn env_parts(

@@ -42,7 +42,7 @@ use crate::connector::{Connector, ExtractCtx, Fetched, connector_for};
 use crate::docs::gh::{Gh, GhCli, GhStats};
 use crate::docs::mirror::{
     Ctx, DEFAULT_DB_RETRY_WAITS, db_unavailable, db_unavailable_err, git, human_bytes,
-    prepare_clone, put_verified, retry_db, sha_file, to_jsonl,
+    prepare_clone, push_pinned, put_verified, retry_db, sha_file, to_jsonl, verify_clone_origin,
 };
 use crate::docs::prune::ABSENT_BATCH;
 use crate::pipeline::{Env, encode_extract};
@@ -828,50 +828,64 @@ pub async fn mirror_with(
         tags.insert(m.id, tag);
     }
 
+    if !opts.dry_run
+        && !todo.is_empty()
+        && let Some(repo_dir) = &opts.repo_dir
+        && repo_dir.join(".git").exists()
+    {
+        verify_clone_origin(repo_dir, &opts.github_repo, opts.clone_url.as_deref())?;
+    }
+
     let ctx = Ctx::new(pool, store, gh, &opts.github_repo, opts.dry_run)
         .with_db_retry_waits(&opts.db_retry_waits);
     let width = opts.concurrency.clamp(1, 4);
-    let mut queue = todo.iter();
-    let mut inflight = futures::stream::FuturesUnordered::new();
-    loop {
-        while inflight.len() < width {
-            let Some(m) = queue.next() else { break };
-            let tag = tags[&m.id].clone();
-            let ctx = &ctx;
-            inflight.push(async move { (m, mirror_one_extract(ctx, m, &tag).await) });
+    const UPLOAD_BATCH: usize = 32;
+    for batch in todo.chunks(UPLOAD_BATCH) {
+        if !opts.dry_run {
+            ensure_private_repo(gh, &opts.github_repo).await?;
         }
-        let Some((m, res)) = inflight.next().await else {
-            break;
-        };
-        match res {
-            Ok(ExtractOutcome::Uploaded) => {
-                report.uploaded += 1;
-                report.bytes_uploaded += u64::try_from(m.bytes).unwrap_or(0);
+        let mut queue = batch.iter();
+        let mut inflight = futures::stream::FuturesUnordered::new();
+        loop {
+            while inflight.len() < width {
+                let Some(m) = queue.next() else { break };
+                let tag = tags[&m.id].clone();
+                let ctx = &ctx;
+                inflight.push(async move { (m, mirror_one_extract(ctx, m, &tag).await) });
             }
-            Ok(ExtractOutcome::Adopted) => report.adopted += 1,
-            Ok(ExtractOutcome::WouldUpload) => report.would_upload += 1,
-            Ok(ExtractOutcome::WouldAdopt) => report.would_adopt += 1,
-            Err(e) => {
-                if let Some(u) = db_unavailable(&e) {
-                    drop(inflight);
-                    return Err(db_unavailable_err(&u.source, ctx.unrecorded()));
+            let Some((m, res)) = inflight.next().await else {
+                break;
+            };
+            match res {
+                Ok(ExtractOutcome::Uploaded) => {
+                    report.uploaded += 1;
+                    report.bytes_uploaded += u64::try_from(m.bytes).unwrap_or(0);
                 }
-                report.failed += 1;
-                let msg = format!("x{} ({}): {e:#}", m.id, m.source_id);
-                eprintln!("extracts: FAILED {msg}");
-                if report.errors.len() < 50 {
-                    report.errors.push(msg);
+                Ok(ExtractOutcome::Adopted) => report.adopted += 1,
+                Ok(ExtractOutcome::WouldUpload) => report.would_upload += 1,
+                Ok(ExtractOutcome::WouldAdopt) => report.would_adopt += 1,
+                Err(e) => {
+                    if let Some(u) = db_unavailable(&e) {
+                        drop(inflight);
+                        return Err(db_unavailable_err(&u.source, ctx.unrecorded()));
+                    }
+                    report.failed += 1;
+                    let msg = format!("x{} ({}): {e:#}", m.id, m.source_id);
+                    eprintln!("extracts: FAILED {msg}");
+                    if report.errors.len() < 50 {
+                        report.errors.push(msg);
+                    }
                 }
             }
         }
+        drop(inflight);
     }
-    drop(inflight);
 
     if !opts.dry_run
         && report.uploaded + report.adopted > 0
         && let Some(repo_dir) = &opts.repo_dir
     {
-        match commit_extracts_metadata(pool, opts, repo_dir).await {
+        match commit_extracts_metadata(pool, opts, gh, repo_dir).await {
             Ok(c) => report.committed = c,
             Err(e) => {
                 if let Some(u) = db_unavailable(&e) {
@@ -913,6 +927,7 @@ pub async fn mirror_with(
 async fn commit_extracts_metadata(
     pool: &PgPool,
     opts: &MirrorOptions,
+    gh: &dyn Gh,
     repo_dir: &Path,
 ) -> Result<bool> {
     let _ = prepare_clone(
@@ -921,6 +936,7 @@ async fn commit_extracts_metadata(
         opts.clone_url.as_deref(),
         opts.token.as_deref(),
     )?;
+    ensure_private_repo(gh, &opts.github_repo).await?;
     let sql = format!(
         "{META}
           WHERE e.mirror_verified_at IS NOT NULL
@@ -966,8 +982,15 @@ async fn commit_extracts_metadata(
     {
         return Ok(false);
     }
+    verify_clone_origin(repo_dir, &opts.github_repo, opts.clone_url.as_deref())?;
+    ensure_private_repo(gh, &opts.github_repo).await?;
     git(repo_dir, None, &["commit", "-m", "data: mirror extracts"])?;
-    git(repo_dir, opts.token.as_deref(), &["push"])?;
+    push_pinned(
+        repo_dir,
+        &opts.github_repo,
+        opts.clone_url.as_deref(),
+        opts.token.as_deref(),
+    )?;
     Ok(true)
 }
 

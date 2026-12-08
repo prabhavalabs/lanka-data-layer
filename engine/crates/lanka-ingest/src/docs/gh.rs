@@ -528,15 +528,20 @@ fn json<T: serde::de::DeserializeOwned>(r: &Reply) -> Result<T, GhError> {
 /// Resolves a GitHub token from an explicit value, `LANKA_ARCHIVE_GITHUB_TOKEN`,
 /// `GH_TOKEN`, or `gh auth token`. Never logs the token value.
 pub async fn resolve_token(explicit: Option<&str>, gh_bin: &str) -> Result<String, GhError> {
-    if let Some(t) = explicit.map(str::trim).filter(|t| !t.is_empty()) {
-        return Ok(t.to_owned());
-    }
-    for var in ["LANKA_ARCHIVE_GITHUB_TOKEN", "GH_TOKEN"] {
-        if let Ok(t) = std::env::var(var) {
-            let t = t.trim();
-            if !t.is_empty() {
-                return Ok(t.to_owned());
-            }
+    let env_lanka = std::env::var("LANKA_ARCHIVE_GITHUB_TOKEN").ok();
+    let env_gh = std::env::var("GH_TOKEN").ok();
+    resolve_token_from(explicit, env_lanka.as_deref(), env_gh.as_deref(), gh_bin).await
+}
+
+pub(crate) async fn resolve_token_from(
+    explicit: Option<&str>,
+    env_lanka: Option<&str>,
+    env_gh: Option<&str>,
+    gh_bin: &str,
+) -> Result<String, GhError> {
+    for candidate in [explicit, env_lanka, env_gh] {
+        if let Some(t) = candidate.map(str::trim).filter(|t| !t.is_empty()) {
+            return Ok(t.to_owned());
         }
     }
     let out = Command::new(gh_bin)
@@ -664,17 +669,19 @@ pub async fn download_asset_api(
         let target = resp
             .url()
             .join(loc)
-            .map_err(|e| GhError::Other(anyhow!("invalid redirect location {loc:?}: {e}")))?;
-        let r2 = http_plain
-            .get(target)
-            .send()
-            .await
-            .map_err(|e| GhError::Other(anyhow!(e).context("fetching redirected asset")))?;
+            .map_err(|e| GhError::Other(anyhow!("invalid redirect location for {url}: {e}")))?;
+        let r2 = http_plain.get(target).send().await.map_err(|e| {
+            GhError::Other(anyhow!(e.without_url()).context("fetching redirected asset"))
+        })?;
         let s2 = r2.status();
         if !s2.is_success() {
-            let h2 = r2.headers().clone();
-            let b2 = r2.text().await.unwrap_or_default();
-            return Err(map_http_error(s2.as_u16(), &h2, &b2));
+            // The storage error body can echo the signed query string
+            // (`SignatureDoesNotMatch` carries the string to sign), so only
+            // the status is reported.
+            return Err(GhError::Http {
+                status: s2.as_u16(),
+                message: format!("signed asset storage refused asset {asset_id} of {repo}"),
+            });
         }
         r2
     } else if status.is_success() {
@@ -693,7 +700,9 @@ pub async fn download_asset_api(
         let mut h = Sha256::new();
         let mut len = 0u64;
         while let Some(chunk) = stream.next().await {
-            let chunk = chunk.context("reading asset body")?;
+            let chunk = chunk
+                .map_err(reqwest::Error::without_url)
+                .context("reading asset body")?;
             h.update(&chunk);
             len += chunk.len() as u64;
             file.write_all(&chunk).await?;
@@ -1068,5 +1077,128 @@ mod tests {
         .await
         .unwrap_err();
         assert!(matches!(err, GhError::NotFound), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn download_asset_api_keeps_storage_error_bodies_out_of_errors() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let secret_sig = "SUPERSECRET_STRING_TO_SIGN_123";
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut s, _)) = listener.accept().await else {
+                    return;
+                };
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 4096];
+                    let n = s.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+                    let resp = if req.starts_with("GET /objects/") {
+                        let body = format!(
+                            "<Error><Code>SignatureDoesNotMatch</Code><StringToSign>X-Amz-Signature={secret_sig}</StringToSign></Error>"
+                        );
+                        format!(
+                            "HTTP/1.1 403 Forbidden\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                    } else {
+                        format!(
+                            "HTTP/1.1 302 Found\r\nLocation: http://{addr}/objects/7?X-Amz-Signature={secret_sig}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        )
+                    };
+                    let _ = s.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+
+        let (no_redir, plain) = asset_download_clients(Duration::from_secs(10)).unwrap();
+        let dest = std::env::temp_dir().join(format!(
+            "lanka-gh-dl-storage-err-{}.bin",
+            std::process::id()
+        ));
+        let err = download_asset_api(
+            &no_redir,
+            &plain,
+            &format!("http://{addr}"),
+            "org/priv",
+            7,
+            "test-secret-tok",
+            &dest,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, GhError::Http { status: 403, .. }), "{err:?}");
+        for text in [format!("{err:#}"), format!("{err:?}")] {
+            assert!(
+                !text.contains(secret_sig)
+                    && !text.contains("X-Amz-Signature")
+                    && !text.contains("test-secret-tok"),
+                "signed URL or token leaked into error: {text}"
+            );
+        }
+        assert!(!dest.exists());
+    }
+
+    #[tokio::test]
+    async fn download_asset_api_strips_signed_redirect_url_from_errors() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        // Bind then drop a port so the redirected fetch fails deterministically with connection refused.
+        let dead = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let dead_addr = dead.local_addr().unwrap();
+        drop(dead);
+
+        let secret_sig = "SUPERSECRET_AMZ_SIG_987654321";
+        let redirect_loc = format!(
+            "http://{dead_addr}/objects/42?X-Amz-Signature={secret_sig}&X-Amz-Credential=SECRET"
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut s, _)) = listener.accept().await else {
+                    return;
+                };
+                let loc = redirect_loc.clone();
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 4096];
+                    let _ = s.read(&mut buf).await;
+                    let resp = format!(
+                        "HTTP/1.1 302 Found\r\nLocation: {loc}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
+                    let _ = s.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+
+        let (no_redir, plain) = asset_download_clients(Duration::from_secs(10)).unwrap();
+        let dest =
+            std::env::temp_dir().join(format!("lanka-gh-dl-noleak-{}.bin", std::process::id()));
+        let base = format!("http://{addr}");
+        let err = download_asset_api(
+            &no_redir,
+            &plain,
+            &base,
+            "org/priv",
+            42,
+            "test-secret-tok",
+            &dest,
+        )
+        .await
+        .unwrap_err();
+        let display = format!("{err:#}");
+        let debug = format!("{err:?}");
+        assert!(
+            !display.contains(secret_sig)
+                && !debug.contains(secret_sig)
+                && !display.contains("X-Amz-Signature")
+                && !debug.contains("X-Amz-Signature"),
+            "signed URL leaked into error:\ndisplay={display}\ndebug={debug}"
+        );
+        assert!(!dest.exists());
     }
 }

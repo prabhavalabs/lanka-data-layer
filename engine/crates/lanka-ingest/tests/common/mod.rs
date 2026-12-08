@@ -21,6 +21,10 @@ pub struct FakeState {
     pub next_id: u64,
     /// Whether `repo_is_private` reports this repository as private (default: false = public).
     pub is_private: bool,
+    /// Number of times `repo_is_private` was invoked.
+    pub repo_is_private_calls: u64,
+    /// If set, once `repo_is_private_calls` exceeds this count, `repo_is_private` returns `false`.
+    pub flip_public_after_calls: Option<u64>,
     /// tag -> (release id, assets)
     pub releases: BTreeMap<String, (u64, Vec<Asset>)>,
     /// asset id -> stored bytes (for authenticated `download_asset`).
@@ -192,7 +196,14 @@ impl Gh for FakeGh {
     }
 
     async fn repo_is_private(&self) -> Result<bool, GhError> {
-        Ok(self.state().is_private)
+        let mut st = self.state();
+        st.repo_is_private_calls += 1;
+        if let Some(limit) = st.flip_public_after_calls
+            && st.repo_is_private_calls > limit
+        {
+            return Ok(false);
+        }
+        Ok(st.is_private)
     }
 
     async fn download_asset(&self, asset_id: u64, dest: &Path) -> Result<(), GhError> {

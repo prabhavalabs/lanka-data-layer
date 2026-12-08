@@ -124,6 +124,7 @@ async fn archived(
 fn mirror_opts(work: &std::path::Path, root: &std::path::Path) -> MirrorOptions {
     let mut o = MirrorOptions::new(work);
     o.github_repo = REPO.to_owned();
+    o.clone_url = Some(root.join("remote.git").to_string_lossy().into_owned());
     o.concurrency = 2;
     o.work_dir = Some(root.join("work"));
     o
@@ -791,6 +792,7 @@ async fn run_sources(url: String) {
     let (bare, work) = make_repo(&root);
     let mut opts = SourcesOptions::new(&work);
     opts.github_repo = SRC_REPO.to_owned();
+    opts.clone_url = Some(bare.to_string_lossy().into_owned());
     let gh = FakeGh::default();
 
     // dry run: reads GitHub, changes nothing
@@ -1002,9 +1004,10 @@ async fn run_source_chunks(url: String) {
     // the third blob is damaged on disk
     let r = lanka_ingest::docs::files::blob_ref(&ids[2].1, 0).expect("ref");
     std::fs::write(store.path(Ns::Raw, &r.key).expect("path"), b"damaged").expect("damage");
-    let (_bare, work) = make_repo(&root);
+    let (bare, work) = make_repo(&root);
     let mut opts = SourcesOptions::new(&work);
     opts.github_repo = SRC_REPO.to_owned();
+    opts.clone_url = Some(bare.to_string_lossy().into_owned());
     opts.max_assets = 2;
     let gh = FakeGh::default();
     let rep = srcmirror::run_with(&pool, &store, &opts, &gh)
@@ -1072,9 +1075,10 @@ async fn run_source_outage(url: String) {
     )
     .await;
 
-    let (_bare, work) = make_repo(&root);
+    let (bare, work) = make_repo(&root);
     let mut opts = SourcesOptions::new(&work);
     opts.github_repo = SRC_REPO.to_owned();
+    opts.clone_url = Some(bare.to_string_lossy().into_owned());
     opts.concurrency = 1;
     opts.db_retry_waits = vec![std::time::Duration::from_millis(5); 5];
     let gh = FakeGh::default();
