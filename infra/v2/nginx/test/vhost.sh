@@ -5,7 +5,8 @@
 #   1. `nginx -t` with stub TLS files standing in for certbot's;
 #   2. the shell: `/` and an unknown SPA route return index.html with the CSP,
 #      no-cache and the security headers; hashed assets are immutable; a
-#      missing asset is a 404, not the shell;
+#      missing asset is a 404, not the shell; the gazette pages (and only
+#      they) carry X-Robots-Tag: noindex, nofollow;
 #   3. /v1/ and /v1/tiles/ reach the v1 upstream, /v2/ and /mcp the v2 one,
 #      and /v2/ answers carry X-Robots-Tag: noindex;
 #   4. port 80 redirects to https.
@@ -97,6 +98,19 @@ asset="$(cd "$dist/assets" && ls -- *.js | head -1)"
 check "hashed assets are immutable" 'hdr "$(url "/assets/$asset")" | grep -qi "^cache-control: public, max-age=31536000, immutable"'
 check "a missing asset is 404, not the shell" '[ "$(curl -o /dev/null -w %{http_code} "$(url /assets/nope.js)")" = 404 ]'
 check "robots.txt is served" 'curl "$(url /robots.txt)" | grep -q "Disallow: /v2/"'
+
+echo "== noindex on the gazette pages"
+check "/gazettes is noindex" 'hdr "$(url /gazettes)" | grep -qi "^x-robots-tag: noindex, nofollow$"'
+check "/gazettes?doc= is noindex" 'hdr "$(url "/gazettes?doc=gze-2516-21")" | grep -qi "^x-robots-tag: noindex, nofollow$"'
+check "/gazettes/ is noindex" 'hdr "$(url /gazettes/)" | grep -qi "^x-robots-tag: noindex, nofollow$"'
+check "/gazettes keeps the CSP" 'hdr "$(url /gazettes)" | grep -qi "^content-security-policy:"'
+check "/gazettes keeps nosniff" 'hdr "$(url /gazettes)" | grep -qi "^x-content-type-options: nosniff"'
+check "/gazettes keeps no-cache" 'hdr "$(url /gazettes)" | grep -qi "^cache-control: no-cache"'
+check "/ is not noindex" '! hdr "$(url /)" | grep -qi "^x-robots-tag"'
+check "/data is not noindex" '! hdr "$(url /data)" | grep -qi "^x-robots-tag"'
+check "/area/LK11 is not noindex" '! hdr "$(url /area/LK11)" | grep -qi "^x-robots-tag"'
+check "/gazetteer is not noindex" '! hdr "$(url /gazetteer)" | grep -qi "^x-robots-tag"'
+check "robots.txt does not block /gazettes" '! curl "$(url /robots.txt)" | grep -qi "^disallow: /gazettes"'
 
 echo "== API routing"
 check "/v1/ reaches the v1 upstream" '[ "$(curl "$(url /v1/health)")" = "v1 /v1/health" ]'
