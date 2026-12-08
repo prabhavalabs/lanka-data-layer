@@ -83,6 +83,9 @@ export default function Gazettes() {
 
   return (
     <div className="mx-auto max-w-[1240px] px-5 pt-28 pb-24 sm:px-8 sm:pt-32">
+      {/* The gazettes name private individuals (land and title notices): keep this page out of
+          search-engine indexes. nginx sends the same as X-Robots-Tag; React 19 hoists this to <head>. */}
+      <meta name="robots" content="noindex, nofollow" />
       <header className="max-w-[78ch]">
         <Eyebrow>{t('hero.eyebrow')}</Eyebrow>
         <h1 className="t-h1 mt-5">
