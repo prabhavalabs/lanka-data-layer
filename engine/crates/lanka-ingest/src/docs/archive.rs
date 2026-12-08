@@ -29,6 +29,9 @@
 //! | `LANKA_ARCHIVE_SOURCES_DIR` | local clone of that repository (default `<store>/../archive-sources`) |
 //! | `LANKA_ARCHIVE_PRIVATE_REPO` | `owner/name` of the private archive repository for denied-licence sources, `inputs/` and non-rebuildable extracts (default: empty = off) |
 //! | `LANKA_ARCHIVE_PRIVATE_DIR` | local clone of the private archive repository (default `<store>/../archive-private`) |
+//! | `LANKA_ARCHIVE_SNAPSHOT_EVERY` | ISO 8601 interval of the database state snapshot in the private archive, e.g. `P7D` (default: empty = off); see [`crate::srcarchive::snapshot`] |
+//! | `LANKA_ARCHIVE_SNAPSHOT_KEEP` | complete `state-*` releases kept (default `4`) |
+//! | `LANKA_ARCHIVE_SNAPSHOT_DATABASE_URL` | database the snapshot dumps, as the read-only role `lanka_snapshot` (migration 0030; default `DATABASE_URL`) |
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -50,6 +53,7 @@ use crate::srcarchive::private::{
     ENV_PRIVATE_DIR, ENV_PRIVATE_REPO, PrivateRepoConfig, validate_private_dir_disjoint,
 };
 use crate::srcarchive::prune as srcprune;
+use crate::srcarchive::snapshot::{self, SnapshotOptions, SnapshotSettings};
 
 pub const DEFAULT_COLLECTION: &str = lanka_core::health::DEFAULT_ARCHIVE_COLLECTION;
 /// Default age before a verified local blob is evicted from the store cache.
@@ -59,7 +63,7 @@ pub const DEFAULT_CACHE_MAX_GB: f64 = 2.0;
 const SECS_PER_DAY: u64 = 86_400;
 const GIB_BYTES: f64 = 1_073_741_824.0;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ArchiveConfig {
     /// `None` = no GitHub mirror (and no prune): every other step still runs.
     pub token: Option<String>,
@@ -80,6 +84,30 @@ pub struct ArchiveConfig {
     /// and non-rebuildable extracts (`LANKA_ARCHIVE_PRIVATE_REPO`, empty = off).
     pub private_repo: Option<String>,
     pub private_dir: PathBuf,
+    /// The weekly database state snapshot (`LANKA_ARCHIVE_SNAPSHOT_*`, off by default).
+    pub snapshot: SnapshotSettings,
+}
+
+// by hand: the token and the snapshot's database URL (with its password)
+// must never reach a log through `{:?}`
+impl std::fmt::Debug for ArchiveConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ArchiveConfig")
+            .field("token", &self.token.as_ref().map(|_| "<redacted>"))
+            .field("repo", &self.repo)
+            .field("dir", &self.dir)
+            .field("collection", &self.collection)
+            .field("extra", &self.extra)
+            .field("autoprune", &self.autoprune)
+            .field("cache_age", &self.cache_age)
+            .field("cache_max_bytes", &self.cache_max_bytes)
+            .field("sources_repo", &self.sources_repo)
+            .field("sources_dir", &self.sources_dir)
+            .field("private_repo", &self.private_repo)
+            .field("private_dir", &self.private_dir)
+            .field("snapshot", &self.snapshot)
+            .finish()
+    }
 }
 
 fn truthy(v: &str) -> bool {
@@ -206,6 +234,7 @@ impl ArchiveConfig {
                 || store_root.join("..").join("archive-private"),
                 PathBuf::from,
             ),
+            snapshot: SnapshotSettings::from_env(),
         })
     }
 
@@ -512,6 +541,12 @@ pub async fn run_job(
     let Some(token) = cfg.token.as_ref() else {
         out["sources"] = json!({ "skipped": "no_token" });
         out["sweep"] = json!({ "skipped": "no_token" });
+        // the snapshot writes to GitHub too: reported, never run, without a token
+        out["snapshot"] = if cfg.snapshot.every.is_some() {
+            json!({ "skipped": "no_token" })
+        } else {
+            json!({ "skipped": "off" })
+        };
         anyhow::ensure!(
             m_failed == 0 && extra_errors.is_empty(),
             "extra collections: {}",
@@ -646,6 +681,17 @@ pub async fn run_job(
     } else {
         out["sweep"] = json!({ "skipped": "autoprune_off" });
     }
+    // the database state snapshot, last: after everything above has written its rows
+    match snapshot_step(pool, store, cfg, token).await {
+        Ok(v) => out["snapshot"] = v,
+        Err(e) => {
+            let msg = format!("{e:#}");
+            tracing::warn!(error = %msg, "database state snapshot failed");
+            out["snapshot"] = json!({ "error": msg });
+            private_failed += 1;
+            private_errors.push(format!("snapshot: {msg}"));
+        }
+    }
     anyhow::ensure!(
         m_failed == 0 && s.failed == 0 && private_failed == 0 && extra_errors.is_empty(),
         "mirror: {} PDFs, {} source files and {} private items failed ({}){}{}",
@@ -669,6 +715,58 @@ pub async fn run_job(
         }
     );
     Ok(out)
+}
+
+/// The snapshot step of the job: `{"skipped": "off"}` while
+/// `LANKA_ARCHIVE_SNAPSHOT_EVERY` is empty, `{"skipped": "no_private_repo"}`
+/// without `LANKA_ARCHIVE_PRIVATE_REPO`, otherwise the [`snapshot::SnapshotReport`]
+/// (which may itself say `not_due` or `insufficient_disk`). An error fails the job.
+pub async fn snapshot_step(
+    pool: &PgPool,
+    store: &dyn BlobStore,
+    cfg: &ArchiveConfig,
+    token: &str,
+) -> Result<Value> {
+    snapshot_step_with(pool, store, cfg, token, None).await
+}
+
+/// [`snapshot_step`] with the GitHub side supplied (tests use a double).
+pub async fn snapshot_step_with(
+    pool: &PgPool,
+    store: &dyn BlobStore,
+    cfg: &ArchiveConfig,
+    token: &str,
+    gh: Option<&dyn crate::docs::gh::Gh>,
+) -> Result<Value> {
+    let set = &cfg.snapshot;
+    if let Some(bad) = &set.invalid {
+        anyhow::bail!("{bad}");
+    }
+    let Some(every) = set.every else {
+        return Ok(json!({ "skipped": "off" }));
+    };
+    let Some(priv_cfg) = cfg.private_archive() else {
+        return Ok(json!({ "skipped": "no_private_repo" }));
+    };
+    cfg.validate_private_archive()?;
+    let db_url = set.db_url.as_deref().context(
+        "no database URL for the snapshot: set LANKA_ARCHIVE_SNAPSHOT_DATABASE_URL or DATABASE_URL",
+    )?;
+    let root = store
+        .local_root()
+        .context("the store is not local: no disk for the snapshot parts")?;
+    let mut opts = SnapshotOptions::new(db_url, &priv_cfg.repo, root);
+    opts.every = Some(every);
+    opts.keep = set.keep;
+    let rep = match gh {
+        Some(gh) => snapshot::snapshot_with(pool, gh, &opts).await?,
+        None => {
+            let mut p = priv_cfg.clone();
+            p.token = Some(token.to_owned());
+            snapshot::snapshot_with(pool, &p.gh(80, 500), &opts).await?
+        }
+    };
+    Ok(serde_json::to_value(&rep)?)
 }
 
 #[cfg(test)]
@@ -759,6 +857,7 @@ mod tests {
             sources_dir: PathBuf::from("/store/archive-sources"),
             private_repo: None,
             private_dir: PathBuf::from("/store/archive-private"),
+            snapshot: SnapshotSettings::default(),
         };
         assert!(cfg.private_archive().is_none());
 
@@ -789,6 +888,38 @@ mod tests {
                 bad_dir.display()
             );
         }
+    }
+
+    #[test]
+    fn debug_output_redacts_the_token_and_the_snapshot_password() {
+        let cfg = ArchiveConfig {
+            token: Some("ghp_SECRET_TOKEN".to_owned()),
+            repo: DEFAULT_REPO.to_owned(),
+            dir: PathBuf::from("/store/archive-gazettes"),
+            collection: DEFAULT_COLLECTION.to_owned(),
+            extra: Vec::new(),
+            autoprune: false,
+            cache_age: Duration::from_secs(2 * SECS_PER_DAY),
+            cache_max_bytes: 1,
+            sources_repo: crate::srcarchive::DEFAULT_REPO.to_owned(),
+            sources_dir: PathBuf::from("/store/archive-sources"),
+            private_repo: Some("o/archive-private".to_owned()),
+            private_dir: PathBuf::from("/store/archive-private"),
+            snapshot: SnapshotSettings::from_values(
+                Some("P7D"),
+                None,
+                Some("postgres://lanka_snapshot:s3cr3t-pw@db:5432/lanka?password=also-s3cr3t"),
+            ),
+        };
+        let d = format!("{cfg:?}");
+        for secret in ["ghp_SECRET_TOKEN", "s3cr3t-pw", "also-s3cr3t"] {
+            assert!(!d.contains(secret), "{secret} in {d}");
+        }
+        assert!(
+            d.contains("lanka_snapshot") && d.contains("db:5432/lanka"),
+            "{d}"
+        );
+        assert!(d.contains("o/archive-private"), "{d}");
     }
 
     #[test]

@@ -2321,6 +2321,7 @@ async fn run_archive_job_no_token(url: String) {
         sources_dir: root.join("archive-sources"),
         private_repo: None,
         private_dir: root.join("archive-private"),
+        snapshot: lanka_ingest::srcarchive::snapshot::SnapshotSettings::default(),
     };
 
     let out = archive::run_job(&pool, &store, &cfg, None)
@@ -2329,6 +2330,7 @@ async fn run_archive_job_no_token(url: String) {
     assert_eq!(out["mirror"], serde_json::json!({ "skipped": "no_token" }));
     assert_eq!(out["sources"], serde_json::json!({ "skipped": "no_token" }));
     assert_eq!(out["sweep"], serde_json::json!({ "skipped": "no_token" }));
+    assert_eq!(out["snapshot"], serde_json::json!({ "skipped": "off" }));
 
     let _ = server.await;
     let _ = std::fs::remove_dir_all(&root);

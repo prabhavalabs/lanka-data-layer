@@ -2,20 +2,24 @@
 //! (ADR 0028 and 0029, 07 §9.7, §9.11): moves the "verified on GitHub" state
 //! between databases, feeds clean-up scripts, and previews or runs the
 //! store-wide verified cache sweep.
+//! `lanka archive snapshot | restore-snapshot` (batch 2, T6): the database
+//! state in the private archive, and the way back.
 
 use std::fmt::Write as _;
 use std::io::BufWriter;
 use std::path::PathBuf;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::{Subcommand, ValueEnum};
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use lanka_core::db::PoolRole;
 use lanka_ingest::archive_state::{self, KeyKind, State};
 use lanka_ingest::docs::archive;
+use lanka_ingest::docs::gh::GhCli;
 use lanka_ingest::docs::mirror::human_bytes;
 use lanka_ingest::docs::prune::{self, SweepOptions, SweepReport};
+use lanka_ingest::srcarchive::snapshot::{self, RestoreOptions, SnapshotOptions};
 use serde::Serialize;
 
 use crate::{Global, find_registry, pool, print_json, store};
@@ -93,6 +97,71 @@ pub enum ArchiveCmd {
         /// Print JSON instead of the summary table.
         #[arg(long)]
         json: bool,
+    },
+    /// Dump this database (`pg_dump -Fc --no-owner`, without the rows of
+    /// `ops.run_events`) into release `state-YYYYMMDD` of the private archive,
+    /// verified part by part against GitHub's digest, then delete `state-*`
+    /// releases beyond the newest `--keep`. Runs now, whatever
+    /// `LANKA_ARCHIVE_SNAPSHOT_EVERY` says. Dumps through
+    /// `LANKA_ARCHIVE_SNAPSHOT_DATABASE_URL` when set (the read-only role
+    /// `lanka_snapshot`), else `DATABASE_URL`. Refuses a repository GitHub
+    /// does not report as private.
+    Snapshot {
+        /// Check the repository, the disk and the plan; dump and upload nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Private GitHub repository, `owner/name`.
+        #[arg(long, env = "LANKA_ARCHIVE_PRIVATE_REPO")]
+        github_repo: String,
+        /// Complete `state-*` releases to keep.
+        #[arg(long, env = "LANKA_ARCHIVE_SNAPSHOT_KEEP", default_value_t = snapshot::DEFAULT_KEEP)]
+        keep: usize,
+        #[arg(long)]
+        json: bool,
+        #[arg(long, env = "LANKA_GH_BIN", default_value = "gh")]
+        gh_bin: String,
+        #[arg(long, env = "LANKA_ARCHIVE_GITHUB_TOKEN", hide_env_values = true)]
+        token: Option<String>,
+    },
+    /// Download a state snapshot from the private archive, verify every part
+    /// and the whole dump against `state.json`, and restore it with
+    /// `pg_restore --no-owner --single-transaction`. Refuses `postgres`,
+    /// `template0` and `template1` always; a target URL with `?hostaddr=`,
+    /// `?service=` or several hosts, and any run with `PGHOSTADDR` or
+    /// `PGSERVICE` set, always; the live database (`DATABASE_URL`, compared
+    /// on the servers themselves) and any target named like it or like the
+    /// database the snapshot was taken from, on any host, unless
+    /// `--i-understand-this-drops` names it; a database that already has
+    /// tables unless `--replace` is given.
+    RestoreSnapshot {
+        /// The database to restore into (`?dbname=`, `?user=`, `?password=`
+        /// are read as libpq reads them).
+        #[arg(long)]
+        db_url: String,
+        /// Restore into the live database, or a database named like it or
+        /// like the one the snapshot was taken from, anyway: repeat the
+        /// target database's exact name.
+        #[arg(long, value_name = "DBNAME")]
+        i_understand_this_drops: Option<String>,
+        /// Release tag (default: the newest complete `state-*`).
+        #[arg(long)]
+        release: Option<String>,
+        /// Private GitHub repository, `owner/name`.
+        #[arg(long, env = "LANKA_ARCHIVE_PRIVATE_REPO")]
+        github_repo: String,
+        /// Where the parts are downloaded (default `<store>/tmp`); removed afterwards.
+        #[arg(long)]
+        work_dir: Option<PathBuf>,
+        /// Restore over a database that has tables: after every part has
+        /// verified, the database is dropped and created again (same owner).
+        #[arg(long)]
+        replace: bool,
+        #[arg(long)]
+        json: bool,
+        #[arg(long, env = "LANKA_GH_BIN", default_value = "gh")]
+        gh_bin: String,
+        #[arg(long, env = "LANKA_ARCHIVE_GITHUB_TOKEN", hide_env_values = true)]
+        token: Option<String>,
     },
 }
 
@@ -322,6 +391,86 @@ pub async fn run(g: &Global, cmd: ArchiveCmd) -> Result<()> {
             }
             anyhow::ensure!(errors == 0, "{errors} sweep deletion errors");
             Ok(())
+        }
+        ArchiveCmd::Snapshot {
+            dry_run,
+            github_repo,
+            keep,
+            json,
+            gh_bin,
+            token,
+        } => {
+            let repo = github_repo.trim();
+            if repo.is_empty() {
+                bail!("--github-repo (or LANKA_ARCHIVE_PRIVATE_REPO) must not be empty");
+            }
+            let dir = find_registry(g.registry.as_deref())?;
+            let st = store(g, &dir);
+            let pool = pool(g, PoolRole::Ingest).await?;
+            // the dump runs as the read-only role when it is configured, as the job does
+            let db_url = std::env::var(snapshot::ENV_DATABASE_URL)
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+                .unwrap_or_else(|| g.database_url.clone());
+            let mut opts = SnapshotOptions::new(&db_url, repo, st.root());
+            opts.keep = keep.max(1);
+            opts.dry_run = dry_run;
+            let gh = GhCli::new(
+                &gh_bin,
+                repo,
+                token.filter(|t| !t.trim().is_empty()),
+                80,
+                500,
+            );
+            let rep = snapshot::snapshot_with(&pool, &gh, &opts).await?;
+            if json {
+                print_json(&rep)?;
+            } else {
+                println!("{}", rep.message);
+            }
+            if rep.skipped.is_some() {
+                bail!("{}", rep.message);
+            }
+            Ok(())
+        }
+        ArchiveCmd::RestoreSnapshot {
+            db_url,
+            release,
+            github_repo,
+            work_dir,
+            replace,
+            i_understand_this_drops,
+            json,
+            gh_bin,
+            token,
+        } => {
+            let repo = github_repo.trim();
+            if repo.is_empty() {
+                bail!("--github-repo (or LANKA_ARCHIVE_PRIVATE_REPO) must not be empty");
+            }
+            let work_dir = match work_dir {
+                Some(d) => d,
+                None => {
+                    let dir = find_registry(g.registry.as_deref())?;
+                    store(g, &dir).root().join("tmp")
+                }
+            };
+            let mut opts = RestoreOptions::new(&db_url, repo, &work_dir);
+            opts.release = release.filter(|r| !r.trim().is_empty());
+            opts.replace = replace;
+            opts.live_db_url = Some(g.database_url.clone());
+            opts.confirm_drop = i_understand_this_drops;
+            let gh = GhCli::new(&gh_bin, repo, token.filter(|t| !t.trim().is_empty()), 0, 0);
+            let rep = snapshot::restore_with(&gh, &opts).await?;
+            if json {
+                print_json(&rep)
+            } else {
+                for w in &rep.warnings {
+                    eprintln!("warning: {w}");
+                }
+                println!("{}", rep.message);
+                Ok(())
+            }
         }
     }
 }

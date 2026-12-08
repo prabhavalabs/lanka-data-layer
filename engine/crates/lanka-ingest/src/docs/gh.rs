@@ -122,6 +122,13 @@ pub trait Gh: Send + Sync {
     /// Downloads release asset `asset_id` (authenticated via the GitHub API
     /// with `Accept: application/octet-stream`), streaming to `dest`.
     async fn download_asset(&self, asset_id: u64, dest: &Path) -> Result<(), GhError>;
+    /// Every release of the repository (all pages), newest first as GitHub
+    /// lists them. Used by the state snapshot's retention (T6).
+    async fn list_releases(&self) -> Result<Vec<Release>, GhError> {
+        Err(GhError::Other(anyhow!(
+            "listing releases is not supported by this GitHub client"
+        )))
+    }
     /// Counters for the run report.
     fn stats(&self) -> GhStats {
         GhStats::default()
@@ -848,6 +855,21 @@ impl Gh for GhCli {
             },
         )
         .await
+    }
+
+    async fn list_releases(&self) -> Result<Vec<Release>, GhError> {
+        let mut all = Vec::new();
+        for page in 1.. {
+            let ep = format!("repos/{}/releases?per_page=100&page={page}", self.repo);
+            let r = self.call("GET", &ep, false, None, &[]).await?;
+            let got: Vec<Release> = json(&r)?;
+            let n = got.len();
+            all.extend(got);
+            if n < 100 {
+                break;
+            }
+        }
+        Ok(all)
     }
 
     fn stats(&self) -> GhStats {
