@@ -1778,11 +1778,18 @@ pub(crate) async fn put_verified(
 /// replacing the asset deletes the old one first, and a failure between that
 /// deletion and the verified upload must never leave rows marked verified
 /// against a tarball that is gone (the cache sweep would evict their only
-/// local copy). Their text is in the store: building the new tarball read it
-/// through there. The caller records the new tarball once it is verified.
+/// local copy). Before the marks go, the text of every row they cover is put
+/// in the store, read back from the old tarball if the sweep had evicted it
+/// ([`keep_scope_texts`](super::textmirror::keep_scope_texts)): a member of
+/// the new tarball is there already (building it read it through the store),
+/// but one that leaves the tarball (a gazette reclassified into the other
+/// scope) would otherwise lose its only copy. `gh` is the client of the
+/// repository that holds the tarball. The caller records the new tarball once
+/// it is verified.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn put_verified_text_tar(
     pool: &PgPool,
+    store: &dyn BlobStore,
     gh: &dyn Gh,
     rel: &Arc<Mutex<RelState>>,
     month: &str,
@@ -1800,6 +1807,9 @@ pub(crate) async fn put_verified_text_tar(
         .get(&name)
         .is_some_and(|a| a.matches(sha, bytes));
     if !listed {
+        let src = crate::srcarchive::private::PrivateSource::Gh(gh);
+        let private = (scope == tm::Scope::Private).then_some(&src);
+        tm::keep_scope_texts(pool, store, month, scope, private).await?;
         tm::clear_scope_marks(pool, month, scope).await?;
     }
     put_verified(gh, rel, &name, path, sha, bytes).await
@@ -2334,6 +2344,7 @@ async fn publish_text(
     let tname = tm::tar_name(month);
     let (tasset, _) = put_verified_text_tar(
         ctx.pool,
+        ctx.store,
         ctx.gh,
         &rel,
         month,
@@ -2494,6 +2505,7 @@ async fn publish_private_text(
         let tname = tm::tar_name(month);
         let (tasset, _) = put_verified_text_tar(
             ctx.pool,
+            ctx.store,
             p.gh,
             &rel,
             month,

@@ -372,31 +372,12 @@ async fn stage_month(
     )
     .await?;
     // replacing a private tarball (a month split before whose title-only set
-    // changed since) unmarks its rows before the old asset goes, so their text
-    // must be readable without it. What building read through the store is
-    // there; what it took from the old public tarball (`have`: a full one,
-    // when the archive job recorded the private copy but failed to replace
-    // the public tarball) is put in the store first.
-    let replacing = prel
-        .lock()
-        .await
-        .assets
-        .get(&tar_name(month))
-        .is_some_and(|a| !a.matches(&private_built.sha256, private_built.bytes));
-    if replacing {
-        for m in &private_built.members {
-            if let Some(t) = have.get(&m.text_sha256) {
-                ctx.store
-                    .put_cas(lanka_store::Ns::Text, bytes::Bytes::from(t.clone()))
-                    .await
-                    .with_context(|| {
-                        format!("{month}: keeping {} {} in the store", m.doc_id, m.lang)
-                    })?;
-            }
-        }
-    }
+    // changed since) unmarks its rows before the old asset goes: the shared
+    // guard in `put_verified_text_tar` reads every such row's text into the
+    // store first, from the old private tarball while it still exists
     let (pt_asset, _) = put_verified_text_tar(
         ctx.pool,
+        ctx.store,
         p.gh,
         &prel,
         month,
