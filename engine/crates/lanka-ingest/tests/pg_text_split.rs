@@ -2165,3 +2165,60 @@ async fn run_unverified(url: String) {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+// ── the stage dry run counts every month's public text ─────────────────────
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_stage_dry_run_counts_public_text_of_clean_months_too() {
+    with_database("split_dry_totals", run_dry_totals).await;
+}
+
+async fn run_dry_totals(url: String) {
+    let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+    db::migrate(&pool).await.expect("migrate");
+    let root = scratch("dry-totals");
+    let store = FsStore::new(root.join("store"));
+    five(&pool, &store, true).await;
+    // a clean month: one public gazette in October
+    gazette(
+        &pool,
+        &store,
+        "gze-2901-01",
+        Some("appointments"),
+        "october text",
+    )
+    .await;
+    sqlx::query("UPDATE docs.documents SET issued_on = '2026-10-05' WHERE doc_id = 'gze-2901-01'")
+        .execute(&pool)
+        .await
+        .expect("october");
+    let (_bare, work) = make_repo(&root);
+    let pub_gh = FakeGh::default();
+    let rep = mirror::run_with(
+        &pool,
+        &store,
+        COLLECTION,
+        &mirror_opts(&work, &root, None),
+        &pub_gh,
+    )
+    .await
+    .expect("legacy mirror");
+    assert_eq!(rep.failed, 0, "{rep:?}");
+    classify(&pool).await;
+    let dry = textsplit::stage(&pool, &store, &pub_gh, REPO, None, &split_opts(&root, true))
+        .await
+        .expect("dry run");
+    let t = &dry.totals;
+    assert_eq!(
+        (
+            t.months,
+            t.months_to_stage,
+            t.months_clean,
+            t.private_members,
+            t.public_members
+        ),
+        (2, 1, 1, 4, 2),
+        "{dry:?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
