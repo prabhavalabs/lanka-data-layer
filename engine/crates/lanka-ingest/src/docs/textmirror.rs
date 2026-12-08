@@ -23,7 +23,19 @@
 //!   checking its text sha256 before it is cached;
 //! * [`prune`] deletes local text blobs only when every row using them is
 //!   verified.
+//!
+//! **Scopes (PDPA safeguard, migration 0031).** The text of the title-only
+//! kinds ([`lanka_core::docs_search::TITLE_ONLY_KINDS`], and every gazette
+//! whose kind is still unknown) is never public. Each month has up to two
+//! tarballs: the public one in the gazette archive, holding only the text of
+//! the other kinds, and a private one of the same name in `archive-private`
+//! (`LANKA_ARCHIVE_PRIVATE_REPO`), holding only the title-only text. A file
+//! counts as archived only when its text is verified in the tarball of the
+//! scope its kind requires ([`required_text_scope`]); the cache sweep evicts
+//! nothing else. Without a private archive the title-only text is kept in the
+//! store and never evicted.
 
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -44,6 +56,71 @@ use super::mirror::{
     write_tar_gz,
 };
 use super::readthrough::download_verified;
+use crate::srcarchive::private::{PrivateSource, download_blob_from_env, download_blob_verified};
+
+/// Where a file's text is archived: the public gazette archive or the
+/// private one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Scope {
+    Public,
+    Private,
+}
+
+impl Scope {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Public => "public",
+            Self::Private => "private",
+        }
+    }
+}
+
+/// The scope the text of a gazette of `kind` must be archived in: private for
+/// the title-only kinds and for a gazette not yet classified (`None`), public
+/// otherwise. The SQL twin is `docs.required_text_scope(kind)` (migration
+/// 0031); a test keeps the two equal.
+#[must_use]
+pub fn required_text_scope(kind: Option<&str>) -> Scope {
+    match kind {
+        Some(k) if !lanka_core::docs_search::TITLE_ONLY_KINDS.contains(&k) => Scope::Public,
+        _ => Scope::Private,
+    }
+}
+
+/// The asset name of a month's tarball.
+#[must_use]
+pub fn tar_name(month: &str) -> String {
+    format!("text-{month}.tar.gz")
+}
+
+/// The asset name of a month's manifest.
+#[must_use]
+pub fn manifest_name(month: &str) -> String {
+    format!("manifest-{month}.jsonl")
+}
+
+/// The temporary name a staged public tarball is uploaded under until the
+/// owner promotes it (`lanka docs text-split --promote`).
+#[must_use]
+pub fn next_tar_name(month: &str) -> String {
+    format!("text-{month}.next.tar.gz")
+}
+
+/// The temporary name of a staged public manifest.
+#[must_use]
+pub fn next_manifest_name(month: &str) -> String {
+    format!("manifest-{month}.next.jsonl")
+}
+
+/// The private archive the title-only text goes to: its repository and the
+/// GitHub client for it.
+#[derive(Clone, Copy)]
+pub struct PrivateTarget<'a> {
+    pub gh: &'a dyn Gh,
+    pub repo: &'a str,
+}
 
 /// One file's text inside a month's tarball.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,11 +155,15 @@ pub fn text_ref(sha_hex: &str) -> Result<BlobRef> {
 
 // ── building ───────────────────────────────────────────────────────────────
 
-/// The members a month's tarball holds: one per archived file with text.
+/// The members a month's tarball of `scope` holds: one per archived file with
+/// text whose gazette's kind requires that scope. This is the only place a
+/// tarball's members are chosen: a title-only file can never be a member of
+/// a public tarball.
 #[must_use]
-pub fn members_of(docs: &[DocRec]) -> Vec<(Member, NaiveDate)> {
+pub fn members_of(docs: &[DocRec], scope: Scope) -> Vec<(Member, NaiveDate)> {
     let mut v: Vec<(Member, NaiveDate)> = docs
         .iter()
+        .filter(|d| required_text_scope(d.kind.as_deref()) == scope)
         .flat_map(|d| {
             d.files
                 .iter()
@@ -104,33 +185,69 @@ pub fn members_of(docs: &[DocRec]) -> Vec<(Member, NaiveDate)> {
     v
 }
 
-/// Builds `text-<month>.tar.gz` in `work` from the text blobs of `docs`.
-/// `None` when the month has no text.
+/// Builds `text-<month>.tar.gz` of `scope` in `work/<scope>/` from the text
+/// blobs of `docs`. `None` when the month has no text of that scope.
 pub async fn build_archive(
     pool: &PgPool,
     store: &dyn BlobStore,
     docs: &[DocRec],
     month: &str,
     work: &Path,
+    scope: Scope,
 ) -> Result<Option<Built>> {
-    let members = members_of(docs);
-    if members.is_empty() {
+    build_from(
+        pool,
+        store,
+        docs,
+        month,
+        work,
+        scope,
+        &HashMap::new(),
+        false,
+    )
+    .await
+}
+
+/// [`build_archive`] taking the text of members whose sha256 is a key of
+/// `have` from there instead of the store (the text split reads a month's
+/// old tarball once). `allow_empty` builds a tarball without members when
+/// the month has none of that scope (a month whose text is all title-only
+/// still gets a public tarball, so the old full one is replaced).
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn build_from(
+    pool: &PgPool,
+    store: &dyn BlobStore,
+    docs: &[DocRec],
+    month: &str,
+    work: &Path,
+    scope: Scope,
+    have: &HashMap<String, Vec<u8>>,
+    allow_empty: bool,
+) -> Result<Option<Built>> {
+    let members = members_of(docs, scope);
+    if members.is_empty() && !allow_empty {
         return Ok(None);
     }
     let mut entries: Vec<(String, u64, Vec<u8>)> = Vec::with_capacity(members.len());
     for (m, issued) in &members {
-        let text = text_bytes(pool, store, &m.text_sha256)
-            .await
-            .with_context(|| {
-                format!(
-                    "{} {}: reading text blob {}",
-                    m.doc_id, m.lang, m.text_sha256
-                )
-            })?;
-        entries.push((m.name.clone(), mtime_of(*issued), text.to_vec()));
+        let text = if let Some(t) = have.get(&m.text_sha256) {
+            t.clone()
+        } else {
+            text_bytes(pool, store, &m.text_sha256)
+                .await
+                .with_context(|| {
+                    format!(
+                        "{} {}: reading text blob {}",
+                        m.doc_id, m.lang, m.text_sha256
+                    )
+                })?
+                .to_vec()
+        };
+        entries.push((m.name.clone(), mtime_of(*issued), text));
     }
-    std::fs::create_dir_all(work)?;
-    let path = work.join(format!("text-{month}.tar.gz"));
+    let dir = work.join(scope.as_str());
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join(tar_name(month));
     write_tar_gz(&path, &entries)?;
     let (sha256, bytes) = sha_file(&path)?;
     Ok(Some(Built {
@@ -141,9 +258,15 @@ pub async fn build_archive(
     }))
 }
 
-/// The manifest of a month: bytes and sha256.
-pub fn manifest_of(docs: &[DocRec]) -> Result<(Vec<u8>, String)> {
-    let manifest = to_jsonl(&manifest_lines(docs))?;
+/// The manifest of a month in `scope`: bytes and sha256. The public one lists
+/// every file but no text checksum of a title-only kind; the private one
+/// lists only the files of the title-only kinds.
+pub fn manifest_of(docs: &[DocRec], scope: Scope) -> Result<(Vec<u8>, String)> {
+    let lines = match scope {
+        Scope::Public => manifest_lines(docs),
+        Scope::Private => super::mirror::private_manifest_lines(docs),
+    };
+    let manifest = to_jsonl(&lines)?;
     let sha = sha_hex(&manifest);
     Ok((manifest, sha))
 }
@@ -159,12 +282,30 @@ pub struct Held {
     pub bytes: u64,
 }
 
-/// Records a verified tarball and its manifest, and marks exactly the members
-/// of the tarball as verified (every other file of the month is cleared).
+/// Records a verified tarball of `scope` and its manifest, and marks exactly
+/// the members of the tarball as verified in that scope (every other file of
+/// the month verified in that scope is cleared).
 pub async fn record(
     pool: &PgPool,
     repo: &str,
     month: &str,
+    scope: Scope,
+    built: &Built,
+    tar: &Held,
+    manifest: &Held,
+) -> Result<usize> {
+    let mut tx = pool.begin().await?;
+    let n = record_tx(&mut tx, repo, month, scope, built, tar, manifest).await?;
+    tx.commit().await?;
+    Ok(n)
+}
+
+/// [`record`] inside the caller's transaction.
+pub(crate) async fn record_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    repo: &str,
+    month: &str,
+    scope: Scope,
     built: &Built,
     tar: &Held,
     manifest: &Held,
@@ -174,13 +315,12 @@ pub async fn record(
         "{month}: refusing to record a tarball that is not the one built"
     );
     let tag = text_tag(month);
-    let mut tx = pool.begin().await?;
     sqlx::query(
         "INSERT INTO docs.text_archives
            (month, repo, tag, asset, asset_id, url, sha256, bytes, files,
-            manifest_asset, manifest_sha256, manifest_bytes, verified_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now())
-         ON CONFLICT (month) DO UPDATE SET
+            manifest_asset, manifest_sha256, manifest_bytes, verified_at, scope)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now(), $13)
+         ON CONFLICT (month, scope) DO UPDATE SET
             repo = EXCLUDED.repo, tag = EXCLUDED.tag, asset = EXCLUDED.asset,
             asset_id = EXCLUDED.asset_id, url = EXCLUDED.url, sha256 = EXCLUDED.sha256,
             bytes = EXCLUDED.bytes, files = EXCLUDED.files,
@@ -199,15 +339,17 @@ pub async fn record(
     .bind(&manifest.name)
     .bind(&manifest.sha256)
     .bind(i64::try_from(manifest.bytes)?)
-    .execute(&mut *tx)
+    .bind(scope.as_str())
+    .execute(&mut **tx)
     .await?;
     sqlx::query(
         "UPDATE docs.files SET text_mirror_month = NULL, text_mirror_sha256 = NULL,
-                text_mirror_verified_at = NULL
-          WHERE text_mirror_month = $1",
+                text_mirror_verified_at = NULL, text_mirror_scope = NULL
+          WHERE text_mirror_month = $1 AND text_mirror_scope = $2",
     )
     .bind(month)
-    .execute(&mut *tx)
+    .bind(scope.as_str())
+    .execute(&mut **tx)
     .await?;
     let docs: Vec<String> = built.members.iter().map(|m| m.doc_id.clone()).collect();
     let langs: Vec<String> = built.members.iter().map(|m| m.lang.clone()).collect();
@@ -218,7 +360,7 @@ pub async fn record(
         .collect();
     let n = sqlx::query(
         "UPDATE docs.files f SET text_mirror_month = $1, text_mirror_sha256 = m.sha,
-                text_mirror_verified_at = now()
+                text_mirror_verified_at = now(), text_mirror_scope = $5
            FROM unnest($2::text[], $3::text[], $4::text[]) AS m(doc_id, lang, sha)
           WHERE f.doc_id = m.doc_id AND f.lang = m.lang AND f.text_sha256 = m.sha",
     )
@@ -226,14 +368,15 @@ pub async fn record(
     .bind(&docs)
     .bind(&langs)
     .bind(&shas)
-    .execute(&mut *tx)
+    .bind(scope.as_str())
+    .execute(&mut **tx)
     .await?
     .rows_affected();
-    tx.commit().await?;
     Ok(usize::try_from(n).unwrap_or(usize::MAX))
 }
 
-/// Is any file of the month with text not (or no longer) verified on GitHub?
+/// Is any file of the month with text not (or no longer) verified on GitHub,
+/// or verified in a tarball of another scope than its kind requires?
 pub async fn needs_record(pool: &PgPool, collection: &str, month: &str) -> Result<bool> {
     let (from, to) = month_range(month)?;
     Ok(sqlx::query_scalar(
@@ -241,13 +384,62 @@ pub async fn needs_record(pool: &PgPool, collection: &str, month: &str) -> Resul
            SELECT 1 FROM docs.files f JOIN docs.documents d USING (doc_id)
             WHERE d.collection = $1 AND d.issued_on >= $2 AND d.issued_on < $3
               AND f.status = 'ok' AND f.text_sha256 IS NOT NULL
-              AND (f.text_mirror_verified_at IS NULL OR f.text_mirror_sha256 IS DISTINCT FROM f.text_sha256))",
+              AND (f.text_mirror_verified_at IS NULL OR f.text_mirror_sha256 IS DISTINCT FROM f.text_sha256
+                   OR f.text_mirror_scope IS DISTINCT FROM docs.required_text_scope(d.kind)))",
     )
     .bind(collection)
     .bind(from)
     .bind(to)
     .fetch_one(pool)
     .await?)
+}
+
+/// Makes sure the text of every title-only file of `docs` survives the
+/// replacement of the month's public tarball: a text that is not verified in
+/// the private archive is read into the store (through the read-through, from
+/// the tarball that still holds it), where the cache sweep never evicts it
+/// because it is not archived in its scope. Returns how many such texts are
+/// held. Fails, before anything public is replaced, when one cannot be read.
+pub(crate) async fn keep_title_only(
+    pool: &PgPool,
+    store: &dyn BlobStore,
+    docs: &[DocRec],
+) -> Result<usize> {
+    let members = members_of(docs, Scope::Private);
+    if members.is_empty() {
+        return Ok(0);
+    }
+    let names: Vec<String> = members.iter().map(|(m, _)| m.doc_id.clone()).collect();
+    let langs: Vec<String> = members.iter().map(|(m, _)| m.lang.clone()).collect();
+    let verified: Vec<(String, String)> = sqlx::query_as(
+        "SELECT f.doc_id, f.lang FROM docs.files f
+           JOIN docs.text_archives a ON a.month = f.text_mirror_month AND a.scope = f.text_mirror_scope
+           JOIN unnest($1::text[], $2::text[]) AS m(doc_id, lang) ON m.doc_id = f.doc_id AND m.lang = f.lang
+          WHERE f.text_mirror_scope = 'private' AND f.text_mirror_verified_at IS NOT NULL
+            AND f.text_mirror_sha256 = f.text_sha256",
+    )
+    .bind(&names)
+    .bind(&langs)
+    .fetch_all(pool)
+    .await?;
+    let verified: std::collections::HashSet<(String, String)> = verified.into_iter().collect();
+    let mut held = 0;
+    for (m, _) in &members {
+        if verified.contains(&(m.doc_id.clone(), m.lang.clone())) {
+            continue;
+        }
+        text_bytes(pool, store, &m.text_sha256)
+            .await
+            .with_context(|| {
+                format!(
+                    "{} {}: the title-only text is neither in the private archive nor readable; \
+                     refusing to replace the public tarball that may hold it",
+                    m.doc_id, m.lang
+                )
+            })?;
+        held += 1;
+    }
+    Ok(held)
 }
 
 // ── recognising what is already on GitHub ──────────────────────────────────
@@ -270,10 +462,12 @@ pub struct MonthCheck {
     pub detail: Option<String>,
 }
 
-/// Recognises the text release of `month`: builds our tarball and manifest and
-/// compares them with the assets GitHub holds. `record_rows` marks the files
-/// verified when both match; `upload` publishes what does not match (replacing
-/// a wrong asset). With neither, nothing is written anywhere.
+/// Recognises the public text release of `month`: builds our public tarball
+/// and manifest (no title-only text) and compares them with the assets GitHub
+/// holds. `record_rows` marks the files verified when both match; `upload`
+/// publishes what does not match (replacing a wrong asset, but only once every
+/// title-only text of the month is kept: verified in the private archive or
+/// held in the store). With neither, nothing is written anywhere.
 pub(crate) async fn check_month(
     ctx: &Ctx<'_>,
     collection: &str,
@@ -289,7 +483,19 @@ pub(crate) async fn check_month(
         month: month.to_owned(),
         ..MonthCheck::default()
     };
-    let built = match build_archive(ctx.pool, ctx.store, &docs, month, work).await {
+    let any_text = !members_of(&docs, Scope::Private).is_empty();
+    let built = match build_from(
+        ctx.pool,
+        ctx.store,
+        &docs,
+        month,
+        work,
+        Scope::Public,
+        &HashMap::new(),
+        any_text,
+    )
+    .await
+    {
         Ok(Some(b)) => b,
         Ok(None) => {
             "no_text".clone_into(&mut out.outcome);
@@ -304,10 +510,10 @@ pub(crate) async fn check_month(
     out.files_with_text = built.members.len();
     out.tarball_bytes = built.bytes;
     out.tarball_sha256.clone_from(&built.sha256);
-    let (manifest, manifest_sha) = manifest_of(&docs)?;
+    let (manifest, manifest_sha) = manifest_of(&docs, Scope::Public)?;
     let tag = text_tag(month);
-    let tname = format!("text-{month}.tar.gz");
-    let mname = format!("manifest-{month}.jsonl");
+    let tname = tar_name(month);
+    let mname = manifest_name(month);
 
     // looking must not create the release: only `upload` may
     let lookup = Ctx::new(
@@ -349,6 +555,9 @@ pub(crate) async fn check_month(
             "would_upload".clone_into(&mut out.outcome);
             return Ok(());
         } else {
+            // replacing the public tarball drops the title-only text it may
+            // still hold: keep that text first
+            keep_title_only(ctx.pool, ctx.store, &docs).await?;
             let mpath = work.join(&mname);
             std::fs::write(&mpath, &manifest)?;
             put_verified(
@@ -389,7 +598,8 @@ pub(crate) async fn check_month(
                 bytes: manifest.len() as u64,
             };
             drop(st);
-            out.recorded = record(ctx.pool, ctx.repo, month, &built, &tar, &man).await?;
+            out.recorded =
+                record(ctx.pool, ctx.repo, month, Scope::Public, &built, &tar, &man).await?;
         }
         Ok(())
     }
@@ -472,13 +682,26 @@ pub async fn check_months(
 // ── the read-through ───────────────────────────────────────────────────────
 
 /// The bytes of a text blob: from the store, or read back from the month's
-/// tarball on GitHub (verified) when the blob was pruned.
+/// tarball on GitHub (verified) when the blob was pruned. A text verified only
+/// in the private archive is downloaded through the GitHub API with the
+/// archive token (`LANKA_ARCHIVE_GITHUB_TOKEN`).
 pub async fn text_bytes(pool: &PgPool, store: &dyn BlobStore, sha_hex: &str) -> Result<Bytes> {
+    text_bytes_with(pool, store, sha_hex, None).await
+}
+
+/// [`text_bytes`] with an explicit source for private tarballs (tests pass a
+/// GitHub double).
+pub async fn text_bytes_with(
+    pool: &PgPool,
+    store: &dyn BlobStore,
+    sha_hex: &str,
+    private: Option<&PrivateSource<'_>>,
+) -> Result<Bytes> {
     let r = text_ref(sha_hex)?;
     if store.exists(Ns::Text, &r.key).await? {
         return store.get(&r).await;
     }
-    hydrate(pool, store, sha_hex).await?;
+    hydrate(pool, store, sha_hex, private).await?;
     store
         .get(&r)
         .await
@@ -488,6 +711,11 @@ pub async fn text_bytes(pool: &PgPool, store: &dyn BlobStore, sha_hex: &str) -> 
 #[derive(sqlx::FromRow)]
 struct ArchiveRow {
     month: String,
+    scope: String,
+    repo: String,
+    tag: String,
+    asset: String,
+    asset_id: Option<i64>,
     url: String,
     sha256: String,
     bytes: i64,
@@ -504,13 +732,21 @@ struct MemberRow {
 /// extracts every member that a verified row expects (each checked against its
 /// text sha256), caches them in the store and marks the rows local. Fails when
 /// no verified tarball holds the blob, or the requested member is wrong.
-async fn hydrate(pool: &PgPool, store: &dyn BlobStore, sha_hex: &str) -> Result<()> {
+async fn hydrate(
+    pool: &PgPool,
+    store: &dyn BlobStore,
+    sha_hex: &str,
+    private: Option<&PrivateSource<'_>>,
+) -> Result<()> {
+    // the archive row of the tarball that holds the text in the file's own
+    // scope; a public one first (no token needed) when both hold it
     let a: ArchiveRow = sqlx::query_as(
-        "SELECT a.month, a.url, a.sha256, a.bytes
-           FROM docs.files f JOIN docs.text_archives a ON a.month = f.text_mirror_month
+        "SELECT a.month, a.scope, a.repo, a.tag, a.asset, a.asset_id, a.url, a.sha256, a.bytes
+           FROM docs.files f
+           JOIN docs.text_archives a ON a.month = f.text_mirror_month AND a.scope = f.text_mirror_scope
           WHERE f.text_sha256 = $1 AND f.text_mirror_sha256 = $1
             AND f.text_mirror_verified_at IS NOT NULL
-          ORDER BY a.month LIMIT 1",
+          ORDER BY (a.scope = 'private'), a.month LIMIT 1",
     )
     .bind(sha_hex)
     .fetch_optional(pool)
@@ -518,15 +754,49 @@ async fn hydrate(pool: &PgPool, store: &dyn BlobStore, sha_hex: &str) -> Result<
     .with_context(|| {
         format!("text {sha_hex} is neither in the store nor in a verified GitHub tarball")
     })?;
-    tracing::info!(month = %a.month, url = %a.url, "text not in the store: reading the month's tarball from GitHub");
-    let http = super::client(Duration::from_secs(600))?;
-    let (tmp, _, _) = download_verified(store, &http, &a.url, &a.sha256, a.bytes).await?;
+    let tmp = if a.scope == Scope::Private.as_str() {
+        tracing::info!(month = %a.month, repo = %a.repo, "text not in the store: reading the month's private tarball");
+        let asset_id = a.asset_id.and_then(|id| u64::try_from(id).ok());
+        let (tmp, _, _) = match private {
+            Some(src) => {
+                let id = match (asset_id, src) {
+                    (Some(id), _) => id,
+                    (None, PrivateSource::Gh(gh)) => {
+                        crate::srcarchive::private::resolve_asset_id(*gh, &a.tag, &a.asset).await?
+                    }
+                    (None, PrivateSource::Api { .. }) => {
+                        bail!("{}: private text archive has no asset id", a.month)
+                    }
+                };
+                download_blob_verified(store, src, id, &a.sha256, a.bytes).await?
+            }
+            None => {
+                download_blob_from_env(
+                    store,
+                    &a.repo,
+                    Some(&a.tag),
+                    Some(&a.asset),
+                    asset_id,
+                    &a.sha256,
+                    a.bytes,
+                )
+                .await?
+            }
+        };
+        tmp
+    } else {
+        tracing::info!(month = %a.month, url = %a.url, "text not in the store: reading the month's tarball from GitHub");
+        let http = super::client(Duration::from_secs(600))?;
+        let (tmp, _, _) = download_verified(store, &http, &a.url, &a.sha256, a.bytes).await?;
+        tmp
+    };
     let rows: Vec<MemberRow> = sqlx::query_as(
         "SELECT doc_id, lang, text_sha256 FROM docs.files
-          WHERE text_mirror_month = $1 AND text_mirror_verified_at IS NOT NULL
-            AND text_mirror_sha256 = text_sha256",
+          WHERE text_mirror_month = $1 AND text_mirror_scope = $2
+            AND text_mirror_verified_at IS NOT NULL AND text_mirror_sha256 = text_sha256",
     )
     .bind(&a.month)
+    .bind(&a.scope)
     .fetch_all(pool)
     .await?;
     let wanted: std::collections::HashMap<String, String> = rows
@@ -557,6 +827,20 @@ async fn hydrate(pool: &PgPool, store: &dyn BlobStore, sha_hex: &str) -> Result<
         a.month
     );
     Ok(())
+}
+
+/// Every member of a tarball, keyed by the sha256 of its content.
+pub(crate) fn read_all_members(path: &Path) -> Result<HashMap<String, Vec<u8>>> {
+    let f = std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let mut ar = tar::Archive::new(flate2::read::GzDecoder::new(std::io::BufReader::new(f)));
+    let mut out = HashMap::new();
+    for e in ar.entries()? {
+        let mut e = e?;
+        let mut data = Vec::with_capacity(usize::try_from(e.size()).unwrap_or(0));
+        e.read_to_end(&mut data)?;
+        out.insert(hex::encode(Sha256::digest(&data)), data);
+    }
+    Ok(out)
 }
 
 /// Reads the tarball: the members named in `wanted` whose content hashes to
@@ -600,12 +884,14 @@ pub struct TextPruneReport {
     pub errors: Vec<String>,
 }
 
-pub(crate) struct TextCandidate {
+#[doc(hidden)]
+pub struct TextCandidate {
     pub sha: String,
     pub verified_at: DateTime<Utc>,
 }
 
-pub(crate) async fn load_text_candidates(
+#[doc(hidden)]
+pub async fn load_text_candidates(
     pool: &PgPool,
     collection: Option<&str>,
     months: &[String],
@@ -614,16 +900,20 @@ pub(crate) async fn load_text_candidates(
     let rows: Vec<(String, Option<DateTime<Utc>>)> = sqlx::query_as(
         "SELECT f.text_sha256, max(f.text_mirror_verified_at)
            FROM docs.files f JOIN docs.documents d USING (doc_id)
-           JOIN docs.text_archives a ON a.month = f.text_mirror_month
+           JOIN docs.text_archives a
+             ON a.month = f.text_mirror_month AND a.scope = f.text_mirror_scope
           WHERE ($1::text IS NULL OR d.collection = $1)
             AND f.text_sha256 IS NOT NULL AND f.text_local
             AND f.text_mirror_verified_at IS NOT NULL AND f.text_mirror_sha256 = f.text_sha256
+            AND f.text_mirror_scope = docs.required_text_scope(d.kind)
             AND (cardinality($2::text[]) = 0 OR to_char(d.issued_on, 'YYYY-MM') = ANY($2))
-            -- every file that uses this text must be verified too
-            AND NOT EXISTS (SELECT 1 FROM docs.files o
+            -- every file that uses this text must be verified too, in the
+            -- scope its own kind requires (title-only text: the private archive)
+            AND NOT EXISTS (SELECT 1 FROM docs.files o JOIN docs.documents od ON od.doc_id = o.doc_id
                              WHERE o.text_sha256 = f.text_sha256
                                AND NOT (o.text_mirror_verified_at IS NOT NULL
-                                        AND o.text_mirror_sha256 = o.text_sha256))
+                                        AND o.text_mirror_sha256 = o.text_sha256
+                                        AND o.text_mirror_scope = docs.required_text_scope(od.kind)))
           GROUP BY f.text_sha256
           ORDER BY min(d.issued_on), f.text_sha256
           LIMIT $3",
@@ -645,21 +935,26 @@ pub(crate) async fn load_text_candidates(
 /// Re-checks the text deletion guard for a single `text_sha256` immediately
 /// before deleting the blob, protecting against a concurrent ingest adding an
 /// unverified sibling row between load and delete.
-pub(crate) async fn text_blob_safe_to_delete(pool: &PgPool, sha: &str) -> Result<bool> {
+#[doc(hidden)]
+pub async fn text_blob_safe_to_delete(pool: &PgPool, sha: &str) -> Result<bool> {
     let ok: bool = sqlx::query_scalar(
         "SELECT EXISTS (
              SELECT 1 FROM docs.files f
-               JOIN docs.text_archives a ON a.month = f.text_mirror_month
+               JOIN docs.documents d ON d.doc_id = f.doc_id
+               JOIN docs.text_archives a
+                 ON a.month = f.text_mirror_month AND a.scope = f.text_mirror_scope
               WHERE f.text_sha256 = $1
                 AND f.text_local
                 AND f.text_mirror_verified_at IS NOT NULL
                 AND f.text_mirror_sha256 = f.text_sha256
+                AND f.text_mirror_scope = docs.required_text_scope(d.kind)
          )
          AND NOT EXISTS (
-             SELECT 1 FROM docs.files o
+             SELECT 1 FROM docs.files o JOIN docs.documents od ON od.doc_id = o.doc_id
               WHERE o.text_sha256 = $1
                 AND NOT (o.text_mirror_verified_at IS NOT NULL
-                         AND o.text_mirror_sha256 = o.text_sha256)
+                         AND o.text_mirror_sha256 = o.text_sha256
+                         AND o.text_mirror_scope = docs.required_text_scope(od.kind))
          )",
     )
     .bind(sha)
@@ -695,8 +990,9 @@ pub(crate) async fn clear_text_local_batch(pool: &PgPool, shas: &[String]) -> Re
 }
 
 /// Deletes local text blobs whose every row is verified in a GitHub tarball
-/// (`text_mirror_verified_at` set and `text_mirror_sha256` = the file's current
-/// `text_sha256`, tarball recorded in `docs.text_archives`). `months` filters
+/// of the scope its kind requires (`text_mirror_verified_at` set,
+/// `text_mirror_sha256` = the file's current `text_sha256`, tarball recorded in
+/// `docs.text_archives`, and title-only text only in the private archive). `months` filters
 /// by the issue month of the files; nothing else is touched.
 pub async fn prune(
     pool: &PgPool,

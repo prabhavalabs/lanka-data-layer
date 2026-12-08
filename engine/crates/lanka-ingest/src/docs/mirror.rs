@@ -67,6 +67,13 @@ pub const DEFAULT_DB_RETRY_WAITS: &[Duration] = &[
     Duration::from_secs(300),
 ];
 
+/// Why title-only text is held when no private archive is configured.
+pub const PRIVATE_NOT_CONFIGURED: &str = "private archive not configured";
+
+/// Why title-only text of a collection other than the default one is held.
+pub const PRIVATE_DEFAULT_COLLECTION_ONLY: &str =
+    "the private text archive takes only the default collection (text archives are keyed by month)";
+
 /// GitHub allows under 2 GiB per asset.
 const ASSET_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
 
@@ -109,6 +116,10 @@ pub struct MirrorOptions {
     pub work_dir: Option<PathBuf>,
     /// Waits between database retries when the database is unavailable.
     pub db_retry_waits: Vec<Duration>,
+    /// `owner/name` of the private archive that holds the text of the
+    /// title-only kinds. `None`: [`run`] reads `LANKA_ARCHIVE_PRIVATE_REPO`;
+    /// empty or unset there, that text is held in the store, not published.
+    pub private_repo: Option<String>,
 }
 
 impl MirrorOptions {
@@ -130,6 +141,7 @@ impl MirrorOptions {
             max_assets: MAX_ASSETS_PER_RELEASE,
             work_dir: None,
             db_retry_waits: DEFAULT_DB_RETRY_WAITS.to_vec(),
+            private_repo: None,
         }
     }
 }
@@ -171,6 +183,11 @@ pub struct DocRec {
     pub first_seen_at: DateTime<Utc>,
     pub last_seen_at: DateTime<Utc>,
     pub withdrawn_at: Option<DateTime<Utc>>,
+    /// The gazette's kind (`docs.documents.kind`); decides whether its text
+    /// is public or kept in the private archive ([`super::textmirror::required_text_scope`]).
+    /// Not published in the metadata lines.
+    #[serde(skip)]
+    pub kind: Option<String>,
     pub files: Vec<FileRec>,
 }
 
@@ -235,11 +252,41 @@ pub fn source_url(file_proxy: &str, upstream_path: &str) -> String {
     format!("{file_proxy}{}", percent_encode(upstream_path))
 }
 
-/// Manifest lines of a set of documents, sorted by `(doc_id, lang)`.
+/// Lines of the **public** manifest of a set of documents, sorted by
+/// `(doc_id, lang)`: every file, but the text checksum only for the files
+/// whose text is public. The text checksum of a title-only kind is never
+/// published (it is in the private manifest, [`private_manifest_lines`]).
 #[must_use]
 pub fn manifest_lines(docs: &[DocRec]) -> Vec<ManifestLine> {
-    let mut lines: Vec<ManifestLine> = docs
+    let mut lines = all_manifest_lines(docs.iter());
+    let private: std::collections::HashSet<&str> = docs
         .iter()
+        .filter(|d| {
+            super::textmirror::required_text_scope(d.kind.as_deref())
+                == super::textmirror::Scope::Private
+        })
+        .map(|d| d.doc_id.as_str())
+        .collect();
+    for l in &mut lines {
+        if private.contains(l.doc_id.as_str()) {
+            l.text_sha256 = None;
+        }
+    }
+    lines
+}
+
+/// Lines of the **private** manifest (`archive-private`): only the files of
+/// the title-only kinds, with their text checksums.
+#[must_use]
+pub fn private_manifest_lines(docs: &[DocRec]) -> Vec<ManifestLine> {
+    all_manifest_lines(docs.iter().filter(|d| {
+        super::textmirror::required_text_scope(d.kind.as_deref())
+            == super::textmirror::Scope::Private
+    }))
+}
+
+fn all_manifest_lines<'a>(docs: impl Iterator<Item = &'a DocRec>) -> Vec<ManifestLine> {
+    let mut lines: Vec<ManifestLine> = docs
         .flat_map(|d| {
             d.files.iter().map(|f| ManifestLine {
                 doc_id: d.doc_id.clone(),
@@ -443,7 +490,22 @@ pub fn text_release_notes(month: &str) -> String {
     format!(
         "Text and manifest of the extraordinary gazettes issued in {}.\n\n\
          `text-{month}.tar.gz` holds the UTF-8 text of each file (`<doc_id>_<lang>.txt`, pages separated by form \
-         feeds); `manifest-{month}.jsonl` lists every file of the month with its SHA-256, size, link and source URL.",
+         feeds); `manifest-{month}.jsonl` lists every file of the month with its SHA-256, size, link and source URL.\n\n\
+         The text of the title-only kinds (land acquisition, land title settlement, designation lists and the \
+         weekly sections other than General and Provincial Councils) is not published: those gazettes carry \
+         personal data of private people. The manifest lists their files without \
+         a text checksum.",
+        month_name(month).unwrap_or_else(|_| month.to_owned()),
+    )
+}
+
+/// Release notes of a month's release in the private archive.
+#[must_use]
+pub fn private_text_release_notes(month: &str) -> String {
+    format!(
+        "Private: the text of the title-only gazettes issued in {}, kept for the archive and never published.\n\n\
+         `text-{month}.tar.gz` holds their UTF-8 text (`<doc_id>_<lang>.txt`); `manifest-{month}.jsonl` lists \
+         those files with their text SHA-256.",
         month_name(month).unwrap_or_else(|_| month.to_owned()),
     )
 }
@@ -581,6 +643,7 @@ struct DocRow {
     first_seen_at: DateTime<Utc>,
     last_seen_at: DateTime<Utc>,
     withdrawn_at: Option<DateTime<Utc>>,
+    kind: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -619,7 +682,7 @@ async fn load_docs_sqlx(
 ) -> std::result::Result<Vec<DocRec>, sqlx::Error> {
     let docs: Vec<DocRow> = sqlx::query_as(
         "SELECT doc_id, number, sub_number, issued_on, title, keywords, upstream_id,
-                upstream_updated_at, first_seen_at, last_seen_at, withdrawn_at
+                upstream_updated_at, first_seen_at, last_seen_at, withdrawn_at, kind
            FROM docs.documents
           WHERE collection = $1 AND issued_on >= $2 AND issued_on < $3
           ORDER BY doc_id",
@@ -678,6 +741,7 @@ async fn load_docs_sqlx(
             first_seen_at: d.first_seen_at,
             last_seen_at: d.last_seen_at,
             withdrawn_at: d.withdrawn_at,
+            kind: d.kind,
         })
         .collect())
 }
@@ -1299,8 +1363,26 @@ pub struct MonthReport {
     pub failed: usize,
     pub releases: BTreeMap<String, usize>,
     pub text_published: bool,
+    /// Title-only texts of the month published to the private archive.
+    pub text_private: usize,
+    /// Title-only texts of the month held in the store: not in the private
+    /// archive (none configured, or it is not private). Never public.
+    pub text_held: usize,
     pub committed: bool,
     pub legacy_retired: bool,
+}
+
+/// The title-only text of the run (`text_private` of the job result).
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct TextPrivateReport {
+    /// The private archive used, if any.
+    pub repo: Option<String>,
+    /// Texts published to (or already verified in) the private archive.
+    pub published: usize,
+    /// Texts kept in the store because the private archive is unavailable.
+    pub held: usize,
+    /// Why texts are held.
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -1316,6 +1398,7 @@ pub struct MirrorReport {
     pub elapsed_secs: u64,
     pub files_per_minute: f64,
     pub github: GhStats,
+    pub text_private: TextPrivateReport,
     pub months: Vec<MonthReport>,
     pub errors: Vec<String>,
     pub message: String,
@@ -1399,6 +1482,10 @@ pub(crate) struct Ctx<'a> {
     pub(crate) repo: &'a str,
     pub(crate) dry_run: bool,
     pub(crate) db_retry_waits: &'a [Duration],
+    /// The private archive for the title-only text (`None`: held in the store).
+    pub(crate) private: Option<super::textmirror::PrivateTarget<'a>>,
+    /// Why there is no usable private archive (reported with held texts).
+    pub(crate) private_off: Option<String>,
     unrecorded: AtomicUsize,
     releases: Mutex<HashMap<String, Arc<Mutex<RelState>>>>,
     /// Dry run: tags known not to exist yet.
@@ -1420,6 +1507,8 @@ impl<'a> Ctx<'a> {
             repo,
             dry_run,
             db_retry_waits: DEFAULT_DB_RETRY_WAITS,
+            private: None,
+            private_off: Some(PRIVATE_NOT_CONFIGURED.to_owned()),
             unrecorded: AtomicUsize::new(0),
             releases: Mutex::new(HashMap::new()),
             absent: Mutex::new(std::collections::HashSet::new()),
@@ -1428,6 +1517,14 @@ impl<'a> Ctx<'a> {
 
     pub(crate) fn with_db_retry_waits(mut self, waits: &'a [Duration]) -> Self {
         self.db_retry_waits = waits;
+        self
+    }
+
+    pub(crate) fn with_private(mut self, p: Option<super::textmirror::PrivateTarget<'a>>) -> Self {
+        if p.is_some() {
+            self.private_off = None;
+        }
+        self.private = p;
         self
     }
 
@@ -1782,7 +1879,29 @@ pub async fn run(
         opts.per_minute,
         opts.per_hour,
     );
-    run_with(pool, store, collection, opts, &gh).await
+    let mut opts = opts.clone();
+    if opts.private_repo.is_none() {
+        opts.private_repo = crate::srcarchive::private::configured_private_repo();
+    }
+    let private_gh = opts.private_repo.as_deref().map(|r| {
+        GhCli::new(
+            &opts.gh_bin,
+            r,
+            opts.token.clone(),
+            opts.per_minute,
+            opts.per_hour,
+        )
+    });
+    run_with_private(
+        pool,
+        pool,
+        store,
+        collection,
+        &opts,
+        &gh,
+        private_gh.as_ref().map(|g| g as &dyn Gh),
+    )
+    .await
 }
 
 /// [`run`] with the GitHub side supplied (tests use an in-memory one).
@@ -1793,12 +1912,11 @@ pub async fn run_with(
     opts: &MirrorOptions,
     gh: &dyn Gh,
 ) -> Result<MirrorReport> {
-    run_with_record_pool(pool, pool, store, collection, opts, gh).await
+    run_with_private(pool, pool, store, collection, opts, gh, None).await
 }
 
 /// Like [`run_with`], using `record_pool` for recording verified files and checkpointing.
 #[doc(hidden)]
-#[allow(clippy::too_many_lines)]
 pub async fn run_with_record_pool(
     pool: &PgPool,
     record_pool: &PgPool,
@@ -1807,7 +1925,44 @@ pub async fn run_with_record_pool(
     opts: &MirrorOptions,
     gh: &dyn Gh,
 ) -> Result<MirrorReport> {
+    run_with_private(pool, record_pool, store, collection, opts, gh, None).await
+}
+
+/// [`run_with_record_pool`] with the GitHub side of the private archive
+/// (`opts.private_repo`) supplied: the title-only text goes there.
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
+pub async fn run_with_private(
+    pool: &PgPool,
+    record_pool: &PgPool,
+    store: &dyn BlobStore,
+    collection: &str,
+    opts: &MirrorOptions,
+    gh: &dyn Gh,
+    private_gh: Option<&dyn Gh>,
+) -> Result<MirrorReport> {
     let col = load_collection(pool, collection).await?;
+    let private_repo = opts
+        .private_repo
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| !r.is_empty());
+    if let Some(r) = private_repo {
+        ensure!(
+            r != opts.github_repo,
+            "refusing private archive {r}: it is the public archive repository"
+        );
+    }
+    // `docs.text_archives` is keyed by (month, scope), not by collection, and
+    // the private archive is one repository: only the default collection may
+    // write private tarballs, or two collections would replace each other's.
+    // The title-only text of another collection is held in the store.
+    let shared_key = collection != lanka_core::health::DEFAULT_ARCHIVE_COLLECTION;
+    let private = match (private_repo, private_gh) {
+        (Some(repo), Some(gh)) if !shared_key => {
+            Some(super::textmirror::PrivateTarget { gh, repo })
+        }
+        _ => None,
+    };
     let started = Instant::now();
     let mut report = MirrorReport {
         dry_run: opts.dry_run,
@@ -1872,7 +2027,17 @@ pub async fn run_with_record_pool(
     );
 
     let ctx = Ctx::new(record_pool, store, gh, &opts.github_repo, opts.dry_run)
-        .with_db_retry_waits(&opts.db_retry_waits);
+        .with_db_retry_waits(&opts.db_retry_waits)
+        .with_private(private);
+    let ctx = if shared_key && private_repo.is_some() {
+        Ctx {
+            private_off: Some(PRIVATE_DEFAULT_COLLECTION_ONLY.to_owned()),
+            ..ctx
+        }
+    } else {
+        ctx
+    };
+    report.text_private.repo = private.map(|p| p.repo.to_owned());
     let progress = Progress::new(todo.len(), total_bytes);
     let work = opts
         .work_dir
@@ -1953,6 +2118,13 @@ pub async fn run_with_record_pool(
             match checkpoint(record_pool, &col, &ctx, opts, month, &work, mr.failed == 0).await {
                 Ok(cp) => {
                     mr.text_published = cp.text_published;
+                    mr.text_private = cp.text_private;
+                    mr.text_held = cp.text_held;
+                    report.text_private.published += cp.text_private;
+                    report.text_private.held += cp.text_held;
+                    if cp.text_held > 0 && report.text_private.reason.is_none() {
+                        report.text_private.reason.clone_from(&cp.held_reason);
+                    }
                     mr.committed = cp.committed;
                     mr.legacy_retired = cp.legacy_retired;
                 }
@@ -2009,6 +2181,9 @@ pub async fn run_with_record_pool(
 
 struct Checkpoint {
     text_published: bool,
+    text_private: usize,
+    text_held: usize,
+    held_reason: Option<String>,
     committed: bool,
     legacy_retired: bool,
 }
@@ -2028,8 +2203,21 @@ fn write_if_changed(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Publishes the month's text and manifest when the manifest changed.
-/// Returns the `months/<m>.json` fragments for them.
+/// What [`publish_text`] did.
+struct Published {
+    text_json: Value,
+    manifest_json: Value,
+    /// Title-only texts verified in the private archive.
+    private: usize,
+    /// Title-only texts held in the store (no usable private archive).
+    held: usize,
+    held_reason: Option<String>,
+}
+
+/// Publishes the month's text: first the title-only text to the private
+/// archive (or, without one, keeps it in the store), then the public tarball
+/// and manifest, which never hold title-only text. Returns the
+/// `months/<m>.json` fragments of the public assets.
 async fn publish_text(
     ctx: &Ctx<'_>,
     opts: &MirrorOptions,
@@ -2038,7 +2226,46 @@ async fn publish_text(
     manifest: &[u8],
     manifest_sha: &str,
     work: &Path,
-) -> Result<(Value, Value)> {
+) -> Result<Published> {
+    use super::textmirror::{self as tm, Scope};
+    let mut out = Published {
+        text_json: Value::Null,
+        manifest_json: Value::Null,
+        private: 0,
+        held: 0,
+        held_reason: None,
+    };
+
+    // ── the title-only text: private archive first ──
+    let private_members = tm::members_of(docs, Scope::Private).len();
+    if private_members > 0 {
+        let private_ok = match ctx.private {
+            Some(p) => match crate::srcarchive::private::ensure_private_repo(p.gh, p.repo).await {
+                Ok(()) => Some(p),
+                Err(e) => {
+                    tracing::warn!(error = %format!("{e:#}"), "title-only text held: the private archive is not usable");
+                    out.held_reason = Some(format!("{e:#}"));
+                    None
+                }
+            },
+            None => {
+                out.held_reason.clone_from(&ctx.private_off);
+                None
+            }
+        };
+        if let Some(p) = private_ok {
+            out.private = publish_private_text(ctx, p, month, docs, work).await?;
+        }
+        // whatever is not verified in the private archive now stays in the
+        // store (read back from the tarball that still holds it, if need be)
+        // before the public tarball is replaced
+        out.held = tm::keep_title_only(ctx.pool, ctx.store, docs).await?;
+        if out.held == 0 {
+            out.held_reason = None;
+        }
+    }
+
+    // ── the public text and manifest ──
     let tag = text_tag(month);
     let rel = ctx
         .release(
@@ -2049,9 +2276,9 @@ async fn publish_text(
         .await?
         .context("release of the text archive")?;
 
-    let mpath = work.join(format!("manifest-{month}.jsonl"));
+    let mname = tm::manifest_name(month);
+    let mpath = work.join(&mname);
     std::fs::write(&mpath, manifest)?;
-    let mname = format!("manifest-{month}.jsonl");
     let (masset, _) = put_verified(
         ctx.gh,
         &rel,
@@ -2061,17 +2288,28 @@ async fn publish_text(
         manifest.len() as u64,
     )
     .await?;
-    let manifest_json = json!({
+    out.manifest_json = json!({
         "release": tag, "asset": mname, "bytes": manifest.len(), "sha256": manifest_sha,
         "url": asset_url(&opts.github_repo, &tag, &mname),
     });
 
-    let Some(built) =
-        super::textmirror::build_archive(ctx.pool, ctx.store, docs, month, work).await?
+    // a month whose text is all title-only still gets an (empty) public
+    // tarball, which replaces the old full one
+    let Some(built) = tm::build_from(
+        ctx.pool,
+        ctx.store,
+        docs,
+        month,
+        work,
+        Scope::Public,
+        &HashMap::new(),
+        private_members > 0,
+    )
+    .await?
     else {
-        return Ok((Value::Null, manifest_json));
+        return Ok(out);
     };
-    let tname = format!("text-{month}.tar.gz");
+    let tname = tm::tar_name(month);
     let (tasset, _) = put_verified(
         ctx.gh,
         &rel,
@@ -2082,18 +2320,19 @@ async fn publish_text(
     )
     .await?;
     // every member of the verified tarball is now provably on GitHub (ADR 0029)
-    super::textmirror::record(
+    tm::record(
         ctx.pool,
         &opts.github_repo,
         month,
+        Scope::Public,
         &built,
-        &super::textmirror::Held {
+        &tm::Held {
             name: tname.clone(),
             asset_id: tasset.id,
             sha256: built.sha256.clone(),
             bytes: built.bytes,
         },
-        &super::textmirror::Held {
+        &tm::Held {
             name: mname.clone(),
             asset_id: masset.id,
             sha256: manifest_sha.to_owned(),
@@ -2102,12 +2341,133 @@ async fn publish_text(
     )
     .await?;
     let _ = std::fs::remove_file(&built.path);
-    let text_json = json!({
+    out.text_json = json!({
         "release": tag, "asset": tname, "bytes": built.bytes, "sha256": built.sha256,
         "files": built.members.len(),
         "url": asset_url(&opts.github_repo, &tag, &tname),
     });
-    Ok((text_json, manifest_json))
+    Ok(out)
+}
+
+/// Uploads the month's title-only text and its private manifest to the
+/// private archive (verified against GitHub's digests) and records them.
+/// Returns the number of members.
+async fn publish_private_text(
+    ctx: &Ctx<'_>,
+    p: super::textmirror::PrivateTarget<'_>,
+    month: &str,
+    docs: &[DocRec],
+    work: &Path,
+) -> Result<usize> {
+    use super::textmirror::{self as tm, Scope};
+    let Some(built) =
+        tm::build_archive(ctx.pool, ctx.store, docs, month, work, Scope::Private).await?
+    else {
+        return Ok(0);
+    };
+    let pctx = Ctx::new(ctx.pool, ctx.store, p.gh, p.repo, ctx.dry_run);
+    let tag = text_tag(month);
+    let rel = pctx
+        .release(
+            &tag,
+            &format!("Private text and manifest, {}", month_name(month)?),
+            &private_text_release_notes(month),
+        )
+        .await?
+        .context("release of the private text archive")?;
+    let (manifest, manifest_sha) = tm::manifest_of(docs, Scope::Private)?;
+    let mname = tm::manifest_name(month);
+    let mdir = work.join(Scope::Private.as_str());
+    std::fs::create_dir_all(&mdir)?;
+    let mpath = mdir.join(&mname);
+    std::fs::write(&mpath, &manifest)?;
+    let result = async {
+        let (masset, _) = put_verified(
+            p.gh,
+            &rel,
+            &mname,
+            &mpath,
+            &manifest_sha,
+            manifest.len() as u64,
+        )
+        .await?;
+        let tname = tm::tar_name(month);
+        let (tasset, _) =
+            put_verified(p.gh, &rel, &tname, &built.path, &built.sha256, built.bytes).await?;
+        tm::record(
+            ctx.pool,
+            p.repo,
+            month,
+            Scope::Private,
+            &built,
+            &tm::Held {
+                name: tname,
+                asset_id: tasset.id,
+                sha256: built.sha256.clone(),
+                bytes: built.bytes,
+            },
+            &tm::Held {
+                name: mname.clone(),
+                asset_id: masset.id,
+                sha256: manifest_sha.clone(),
+                bytes: manifest.len() as u64,
+            },
+        )
+        .await
+    }
+    .await;
+    let _ = std::fs::remove_file(&built.path);
+    let _ = std::fs::remove_file(&mpath);
+    result.map(|_| built.members.len())
+}
+
+/// The `months/<m>.json` fragments of a month whose public text archive row
+/// already records exactly this manifest under the stable asset names (a
+/// promoted month): nothing needs publishing.
+async fn recorded_public_text(
+    pool: &PgPool,
+    month: &str,
+    manifest_sha: &str,
+) -> Result<Option<(Value, Value)>> {
+    #[derive(sqlx::FromRow)]
+    struct Row {
+        repo: String,
+        tag: String,
+        asset: String,
+        url: String,
+        sha256: String,
+        bytes: i64,
+        files: i32,
+        manifest_asset: String,
+        manifest_sha256: String,
+        manifest_bytes: i64,
+    }
+    let r: Option<Row> = sqlx::query_as(
+        "SELECT repo, tag, asset, url, sha256, bytes, files, manifest_asset, manifest_sha256,
+                manifest_bytes
+           FROM docs.text_archives WHERE month = $1 AND scope = 'public'",
+    )
+    .bind(month)
+    .fetch_optional(pool)
+    .await?;
+    let Some(r) = r else { return Ok(None) };
+    if r.manifest_sha256 != manifest_sha
+        || r.asset != super::textmirror::tar_name(month)
+        || r.manifest_asset != super::textmirror::manifest_name(month)
+    {
+        return Ok(None);
+    }
+    Ok(Some((
+        json!({
+            "release": r.tag, "asset": r.asset, "bytes": r.bytes, "sha256": r.sha256,
+            "files": r.files, "url": r.url,
+        }),
+        json!({
+            "release": r.tag, "asset": r.manifest_asset, "bytes": r.manifest_bytes,
+            "sha256": r.manifest_sha256,
+            "url": asset_url(&r.repo, &r.tag, &r.manifest_asset),
+        }),
+    )))
 }
 
 /// After a month's files: text and manifest, metadata, README, workflow,
@@ -2131,6 +2491,9 @@ async fn checkpoint(
     let stats = month_stats(&docs);
     let mut cp = Checkpoint {
         text_published: false,
+        text_private: 0,
+        text_held: 0,
+        held_reason: None,
         committed: false,
         legacy_retired: false,
     };
@@ -2149,13 +2512,25 @@ async fn checkpoint(
         text_json = p.get("text").cloned().unwrap_or(Value::Null);
         manifest_json = p.get("manifest").cloned().unwrap_or(Value::Null);
     }
+    let needs_record = super::textmirror::needs_record(pool, &col.id, month).await?;
     let unchanged = manifest_json.get("sha256").and_then(Value::as_str)
         == Some(manifest_sha.as_str())
-        && !super::textmirror::needs_record(pool, &col.id, month).await?;
-    if !unchanged && !lines.is_empty() {
-        (text_json, manifest_json) =
-            publish_text(ctx, opts, month, &docs, &manifest, &manifest_sha, work).await?;
+        && !needs_record;
+    let recorded = if unchanged || needs_record {
+        None
+    } else {
+        recorded_public_text(pool, month, &manifest_sha).await?
+    };
+    if let Some((t, m)) = recorded {
+        // promoted by `lanka docs text-split`: only the month file is behind
+        (text_json, manifest_json) = (t, m);
+    } else if !unchanged && !lines.is_empty() {
+        let p = publish_text(ctx, opts, month, &docs, &manifest, &manifest_sha, work).await?;
+        (text_json, manifest_json) = (p.text_json, p.manifest_json);
         cp.text_published = true;
+        cp.text_private = p.private;
+        cp.text_held = p.held;
+        cp.held_reason = p.held_reason;
     }
 
     // months/<m>.json: written only when something but the timestamp changed
@@ -2326,6 +2701,7 @@ mod tests {
             first_seen_at: DateTime::UNIX_EPOCH,
             last_seen_at: DateTime::UNIX_EPOCH,
             withdrawn_at: None,
+            kind: Some("appointments".to_owned()),
             files,
         }
     }
@@ -2391,6 +2767,41 @@ mod tests {
         assert_eq!(slots[0].tag.as_deref(), Some("gazettes-2022-03-en-2"));
         assert_eq!(slots[1].tag.as_deref(), Some("gazettes-2022-03-en"));
         assert!(!counts.contains_key("gazettes-2022-03-en-2"));
+    }
+
+    #[test]
+    fn title_only_text_checksums_stay_out_of_the_public_manifest() {
+        let mut land = doc("gze-3-01", vec![file("en", "ok", Some("aa"))]);
+        land.kind = Some("land_acquisition".to_owned());
+        let mut unknown = doc("gze-4-01", vec![file("si", "ok", Some("aa"))]);
+        unknown.kind = None;
+        let docs = vec![
+            doc("gze-1-01", vec![file("en", "ok", Some("aa"))]),
+            land,
+            unknown,
+        ];
+        let public = manifest_lines(&docs);
+        assert_eq!(public.len(), 3, "every file is listed");
+        let sums: Vec<(&str, Option<&str>)> = public
+            .iter()
+            .map(|l| (l.doc_id.as_str(), l.text_sha256.as_deref()))
+            .collect();
+        assert_eq!(
+            sums,
+            [
+                ("gze-1-01", Some("bb")),
+                ("gze-3-01", None),
+                ("gze-4-01", None)
+            ]
+        );
+        let text = String::from_utf8(to_jsonl(&public).unwrap()).unwrap();
+        assert_eq!(text.matches("\"text_sha256\":\"bb\"").count(), 1);
+        let private = private_manifest_lines(&docs);
+        let ids: Vec<(&str, Option<&str>)> = private
+            .iter()
+            .map(|l| (l.doc_id.as_str(), l.text_sha256.as_deref()))
+            .collect();
+        assert_eq!(ids, [("gze-3-01", Some("bb")), ("gze-4-01", Some("bb"))]);
     }
 
     #[test]

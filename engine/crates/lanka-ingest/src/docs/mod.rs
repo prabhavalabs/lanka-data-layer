@@ -34,6 +34,7 @@ pub mod readthrough;
 pub mod record;
 pub mod rsc;
 pub mod textmirror;
+pub mod textsplit;
 pub mod weekly;
 
 use std::time::Duration;

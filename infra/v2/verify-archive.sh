@@ -20,7 +20,11 @@
 #
 # Checks (each must run and be 0 for exit 0):
 #   1 pdf         docs.files ok but not verified on GitHub (mirror_verified_at, mirror_sha256 = sha256)
-#   2 text        docs.files with text (text_sha256) not verified in a month tarball
+#   2 text        docs.files with text (text_sha256) not verified in a month tarball of the scope
+#                 its kind requires (migration 0031): the text of a title-only kind (and of a
+#                 gazette not yet classified) counts only when verified in a private tarball of
+#                 archive-private; a copy in a public tarball does not count. Before 0031 no
+#                 title-only text can be verified ("apply 0031 and run docs text-split --stage").
 #                 (files without text_sha256, i.e. text_status none/empty/too_large, have no text to keep)
 #   3 artifacts   ops.artifacts (not purged) verified neither in archive-sources nor in archive-private
 #                 (a retired source's never-mirrored artifacts are not counted here: see `retired`)
@@ -156,12 +160,32 @@ count_check pdf \
   "SELECT count(*) FROM docs.files WHERE $PDF_BAD" \
   "SELECT doc_id || '/' || lang FROM docs.files WHERE $PDF_BAD ORDER BY 1 LIMIT 10"
 
-# 2 text (the rule of docs::textmirror::needs_record)
-TEXT_BAD="status = 'ok' AND text_sha256 IS NOT NULL
-   AND (text_mirror_verified_at IS NULL OR text_mirror_sha256 IS DISTINCT FROM text_sha256)"
+# 2 text (the rule of docs::textmirror::needs_record and the cache sweep's guards):
+# verified, current, and in the scope the kind requires; a title-only text only
+# through a private tarball recorded in $PRIVATE_REPO
+HAS_TSCOPE=$(qn "0031 probe" "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'docs'
+                 AND table_name = 'files' AND column_name = 'text_mirror_scope'")
+TITLE_ONLY="d.kind IS NULL OR d.kind IN ('land_acquisition', 'land_title_settlement', 'designation_lists',
+   'weekly_local', 'weekly_advertising', 'weekly_trade_marks', 'weekly_legal', 'weekly_lands', 'weekly_other')"
+if [[ $HAS_TSCOPE == 1 ]]; then
+  TEXT_BAD="f.status = 'ok' AND f.text_sha256 IS NOT NULL
+     AND NOT coalesce(f.text_mirror_verified_at IS NOT NULL AND f.text_mirror_sha256 = f.text_sha256
+       AND f.text_mirror_scope = CASE WHEN $TITLE_ONLY THEN 'private' ELSE 'public' END
+       AND EXISTS (SELECT 1 FROM docs.text_archives a
+                    WHERE a.month = f.text_mirror_month AND a.scope = f.text_mirror_scope
+                      AND (a.scope = 'public' OR a.repo = '$PRIVATE_REPO')), false)"
+  t_note=''
+else
+  TEXT_BAD="f.status = 'ok' AND f.text_sha256 IS NOT NULL
+     AND NOT coalesce(f.text_mirror_verified_at IS NOT NULL AND f.text_mirror_sha256 = f.text_sha256
+       AND NOT ($TITLE_ONLY), false)"
+  t_note="migration 0031 not applied: title-only text has no private copy, apply 0031 and run docs text-split --stage"
+fi
 count_check text \
-  "SELECT count(*) FROM docs.files WHERE $TEXT_BAD" \
-  "SELECT doc_id || '/' || lang FROM docs.files WHERE $TEXT_BAD ORDER BY 1 LIMIT 10"
+  "SELECT count(*) FROM docs.files f JOIN docs.documents d USING (doc_id) WHERE $TEXT_BAD" \
+  "SELECT f.doc_id || '/' || f.lang FROM docs.files f JOIN docs.documents d USING (doc_id)
+    WHERE $TEXT_BAD ORDER BY 1 LIMIT 10" \
+  "$t_note"
 
 # 3 source artifacts: verified in the public sources repo or the private one.
 # ART_OK is NULL-safe: a NULL anywhere means not verified.
