@@ -169,6 +169,9 @@ services:
       # dataset source files (ADR 0029): the clone must sit on the writable store, the root is read-only
       LANKA_ARCHIVE_SOURCES_REPO: ${LANKA_ARCHIVE_SOURCES_REPO:-}
       LANKA_ARCHIVE_SOURCES_DIR: /store/archive-sources
+      # private archive (denied-licence sources, inputs/, non-rebuildable extracts): empty = off
+      LANKA_ARCHIVE_PRIVATE_REPO: ${LANKA_ARCHIVE_PRIVATE_REPO:-}
+      LANKA_ARCHIVE_PRIVATE_DIR: /store/archive-private
       # the mirror commits to the archive clone; git needs an identity
       GIT_AUTHOR_NAME: ${LANKA_ARCHIVE_GIT_NAME:-Lanka Data Layer archive}
       GIT_AUTHOR_EMAIL: ${LANKA_ARCHIVE_GIT_EMAIL:-archive@lanka-data-layer.prabhavalabs.com}

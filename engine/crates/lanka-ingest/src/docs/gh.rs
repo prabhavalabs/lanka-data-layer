@@ -26,9 +26,15 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
 use async_trait::async_trait;
+use futures::StreamExt;
 use serde::Deserialize;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
+use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
+
+/// GitHub REST API base URL.
+pub const API_BASE: &str = "https://api.github.com";
 
 /// GitHub allows at most this many assets on one release; we stay below.
 pub const MAX_ASSETS_PER_RELEASE: usize = 950;
@@ -111,6 +117,11 @@ pub trait Gh: Send + Sync {
     async fn delete_asset(&self, asset_id: u64) -> Result<(), GhError>;
     /// Deletes a release and its tag.
     async fn delete_release(&self, release_id: u64, tag: &str) -> Result<(), GhError>;
+    /// Whether GitHub reports this repository as private (`GET /repos/{repo}`).
+    async fn repo_is_private(&self) -> Result<bool, GhError>;
+    /// Downloads release asset `asset_id` (authenticated via the GitHub API
+    /// with `Accept: application/octet-stream`), streaming to `dest`.
+    async fn download_asset(&self, asset_id: u64, dest: &Path) -> Result<(), GhError>;
     /// Counters for the run report.
     fn stats(&self) -> GhStats {
         GhStats::default()
@@ -354,6 +365,8 @@ pub struct GhCli {
     pub bin: String,
     pub repo: String,
     pub token: Option<String>,
+    /// GitHub REST API base URL used by authenticated asset downloads.
+    pub api_base: String,
     pub gate: Gate,
     /// Most rate-limit answers one request survives.
     pub tries: u32,
@@ -414,6 +427,7 @@ impl GhCli {
             bin: bin.to_owned(),
             repo: repo.to_owned(),
             token,
+            api_base: API_BASE.to_owned(),
             gate: Gate::new(per_minute, per_hour),
             tries: 8,
         }
@@ -511,6 +525,193 @@ fn json<T: serde::de::DeserializeOwned>(r: &Reply) -> Result<T, GhError> {
         .map_err(|e| GhError::Other(anyhow!("unexpected GitHub JSON: {e}")))
 }
 
+/// Resolves a GitHub token from an explicit value, `LANKA_ARCHIVE_GITHUB_TOKEN`,
+/// `GH_TOKEN`, or `gh auth token`. Never logs the token value.
+pub async fn resolve_token(explicit: Option<&str>, gh_bin: &str) -> Result<String, GhError> {
+    if let Some(t) = explicit.map(str::trim).filter(|t| !t.is_empty()) {
+        return Ok(t.to_owned());
+    }
+    for var in ["LANKA_ARCHIVE_GITHUB_TOKEN", "GH_TOKEN"] {
+        if let Ok(t) = std::env::var(var) {
+            let t = t.trim();
+            if !t.is_empty() {
+                return Ok(t.to_owned());
+            }
+        }
+    }
+    let out = Command::new(gh_bin)
+        .args(["auth", "token"])
+        .stdin(Stdio::null())
+        .output()
+        .await
+        .map_err(|e| {
+            GhError::Other(anyhow!(
+                "no GitHub token configured (set LANKA_ARCHIVE_GITHUB_TOKEN or log in with `{gh_bin} auth login`): {e}"
+            ))
+        })?;
+    if !out.status.success() {
+        return Err(GhError::Other(anyhow!(
+            "no GitHub token configured (set LANKA_ARCHIVE_GITHUB_TOKEN or log in with `{gh_bin} auth login`)"
+        )));
+    }
+    let tok = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    if tok.is_empty() {
+        return Err(GhError::Other(anyhow!(
+            "no GitHub token configured (`{gh_bin} auth token` returned empty)"
+        )));
+    }
+    Ok(tok)
+}
+
+/// Builds a pair of HTTP clients for authenticated GitHub release-asset
+/// downloads: `(no_redirect, plain)`. The first sends `Authorization` to the
+/// GitHub API and stops at the `302` redirect; the second streams the signed
+/// object URL without forwarding `Authorization`.
+pub fn asset_download_clients(timeout: Duration) -> Result<(reqwest::Client, reqwest::Client)> {
+    let no_redirect = reqwest::Client::builder()
+        .user_agent(super::USER_AGENT)
+        .connect_timeout(Duration::from_secs(20))
+        .timeout(timeout)
+        .tls_backend_rustls()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    let plain = super::client(timeout)?;
+    Ok((no_redirect, plain))
+}
+
+fn rate_limit_from_headers(
+    status: u16,
+    headers: &reqwest::header::HeaderMap,
+    body: &str,
+) -> Option<Option<Duration>> {
+    let retry_after = headers
+        .get("retry-after")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map(Duration::from_secs);
+    let reset_in = (headers
+        .get("x-ratelimit-remaining")
+        .and_then(|v| v.to_str().ok())
+        == Some("0"))
+    .then(|| {
+        headers
+            .get("x-ratelimit-reset")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            .and_then(|t| {
+                let now = chrono::Utc::now().timestamp();
+                u64::try_from(t - now).ok().map(Duration::from_secs)
+            })
+    })
+    .flatten();
+    classify_rate_limit(status, body, retry_after, reset_in)
+}
+
+fn map_http_error(status: u16, headers: &reqwest::header::HeaderMap, body: &str) -> GhError {
+    let message = serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| v.get("message").and_then(Value::as_str).map(str::to_owned))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| body.trim().to_owned());
+    if let Some(asked) = rate_limit_from_headers(status, headers, &message) {
+        return GhError::RateLimited(message, asked);
+    }
+    match status {
+        404 => GhError::NotFound,
+        s => GhError::Http { status: s, message },
+    }
+}
+
+/// Streams a private (or public) release asset through the GitHub REST API:
+/// `GET {api_base}/repos/{repo}/releases/assets/{asset_id}` with
+/// `Accept: application/octet-stream` and `Authorization: Bearer {token}`.
+///
+/// A `3xx` redirect to signed object storage is followed with `http_plain`
+/// **without** forwarding `Authorization`. Returns `(sha256, byte_len)`.
+pub async fn download_asset_api(
+    http_no_redirect: &reqwest::Client,
+    http_plain: &reqwest::Client,
+    api_base: &str,
+    repo: &str,
+    asset_id: u64,
+    token: &str,
+    dest: &Path,
+) -> Result<([u8; 32], u64), GhError> {
+    let url = format!(
+        "{}/repos/{repo}/releases/assets/{asset_id}",
+        api_base.trim_end_matches('/')
+    );
+    let resp = http_no_redirect
+        .get(&url)
+        .header(reqwest::header::ACCEPT, "application/octet-stream")
+        .header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"))
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .send()
+        .await
+        .map_err(|e| GhError::Other(anyhow!(e).context(format!("GET {url}"))))?;
+
+    let status = resp.status();
+    let stream_resp = if status.is_redirection() {
+        let loc = resp
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .ok_or_else(|| {
+                GhError::Other(anyhow!(
+                    "GitHub answered HTTP {status} for {url} without a Location header"
+                ))
+            })?;
+        let target = resp
+            .url()
+            .join(loc)
+            .map_err(|e| GhError::Other(anyhow!("invalid redirect location {loc:?}: {e}")))?;
+        let r2 = http_plain
+            .get(target)
+            .send()
+            .await
+            .map_err(|e| GhError::Other(anyhow!(e).context("fetching redirected asset")))?;
+        let s2 = r2.status();
+        if !s2.is_success() {
+            let h2 = r2.headers().clone();
+            let b2 = r2.text().await.unwrap_or_default();
+            return Err(map_http_error(s2.as_u16(), &h2, &b2));
+        }
+        r2
+    } else if status.is_success() {
+        resp
+    } else {
+        let h = resp.headers().clone();
+        let b = resp.text().await.unwrap_or_default();
+        return Err(map_http_error(status.as_u16(), &h, &b));
+    };
+
+    let streamed = async {
+        let mut file = tokio::fs::File::create(dest)
+            .await
+            .with_context(|| format!("creating {}", dest.display()))?;
+        let mut stream = stream_resp.bytes_stream();
+        let mut h = Sha256::new();
+        let mut len = 0u64;
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.context("reading asset body")?;
+            h.update(&chunk);
+            len += chunk.len() as u64;
+            file.write_all(&chunk).await?;
+        }
+        file.flush().await?;
+        anyhow::Ok((<[u8; 32]>::from(h.finalize()), len))
+    }
+    .await;
+
+    match streamed {
+        Ok(res) => Ok(res),
+        Err(e) => {
+            let _ = tokio::fs::remove_file(dest).await;
+            Err(GhError::Other(e))
+        }
+    }
+}
+
 #[async_trait]
 impl Gh for GhCli {
     async fn release_by_tag(&self, tag: &str) -> Result<Option<Release>, GhError> {
@@ -602,6 +803,42 @@ impl Gh for GhCli {
             Ok(_) | Err(GhError::NotFound | GhError::Http { status: 422, .. }) => Ok(()),
             Err(e) => Err(e),
         }
+    }
+
+    async fn repo_is_private(&self) -> Result<bool, GhError> {
+        #[derive(Deserialize)]
+        struct RepoVisibility {
+            private: bool,
+        }
+        let ep = format!("repos/{}", self.repo);
+        let info: RepoVisibility = json(&self.call("GET", &ep, false, None, &[]).await?)?;
+        Ok(info.private)
+    }
+
+    async fn download_asset(&self, asset_id: u64, dest: &Path) -> Result<(), GhError> {
+        let token = resolve_token(self.token.as_deref(), &self.bin).await?;
+        let (http_no_redirect, http_plain) =
+            asset_download_clients(Duration::from_secs(1800)).map_err(GhError::Other)?;
+        through_gate(
+            &self.gate,
+            false,
+            self.tries,
+            Duration::from_secs(5),
+            || async {
+                download_asset_api(
+                    &http_no_redirect,
+                    &http_plain,
+                    &self.api_base,
+                    &self.repo,
+                    asset_id,
+                    &token,
+                    dest,
+                )
+                .await
+                .map(|_| ())
+            },
+        )
+        .await
     }
 
     fn stats(&self) -> GhStats {
@@ -739,5 +976,97 @@ mod tests {
             })
             .await;
         assert!(matches!(r, Err(GhError::Http { status: 422, .. })));
+    }
+
+    #[tokio::test]
+    async fn download_asset_api_sends_auth_and_strips_it_on_redirect() {
+        use std::sync::{Arc, Mutex};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+        let seen_srv = Arc::clone(&seen);
+        let body: &'static [u8] = b"private asset payload bytes";
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut s, _)) = listener.accept().await else {
+                    return;
+                };
+                let seen_srv = Arc::clone(&seen_srv);
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 4096];
+                    let n = s.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+                    seen_srv.lock().unwrap().push(req.clone());
+                    let lower = req.to_ascii_lowercase();
+                    let resp = if req.starts_with("GET /repos/org/priv/releases/assets/42 ") {
+                        if !lower.contains("accept: application/octet-stream")
+                            || !lower.contains("authorization: bearer test-secret-tok")
+                        {
+                            b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 23\r\nConnection: close\r\n\r\n{\"message\":\"bad token\"}".to_vec()
+                        } else {
+                            b"HTTP/1.1 302 Found\r\nLocation: /signed/42\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()
+                        }
+                    } else if req.starts_with("GET /signed/42 ") {
+                        if lower.contains("authorization:") {
+                            b"HTTP/1.1 400 Bad Request\r\nContent-Length: 16\r\nConnection: close\r\n\r\nauth leaked here".to_vec()
+                        } else {
+                            let mut r = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                body.len()
+                            )
+                            .into_bytes();
+                            r.extend_from_slice(body);
+                            r
+                        }
+                    } else {
+                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            .to_vec()
+                    };
+                    let _ = s.write_all(&resp).await;
+                });
+            }
+        });
+
+        let (no_redir, plain) = asset_download_clients(Duration::from_secs(30)).unwrap();
+        let dest = std::env::temp_dir().join(format!("lanka-gh-dl-{}.bin", std::process::id()));
+        let base = format!("http://{addr}");
+        let (sha, len) = download_asset_api(
+            &no_redir,
+            &plain,
+            &base,
+            "org/priv",
+            42,
+            "test-secret-tok",
+            &dest,
+        )
+        .await
+        .unwrap();
+        assert_eq!(len, body.len() as u64);
+        assert_eq!(sha.as_slice(), Sha256::digest(body).as_slice());
+        assert_eq!(std::fs::read(&dest).unwrap(), body);
+        let _ = std::fs::remove_file(&dest);
+
+        // wrong token -> 401
+        let err = download_asset_api(&no_redir, &plain, &base, "org/priv", 42, "wrong", &dest)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, GhError::Http { status: 401, .. }), "{err:?}");
+
+        // missing asset -> 404 NotFound
+        let err = download_asset_api(
+            &no_redir,
+            &plain,
+            &base,
+            "org/priv",
+            999,
+            "test-secret-tok",
+            &dest,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, GhError::NotFound), "{err:?}");
     }
 }

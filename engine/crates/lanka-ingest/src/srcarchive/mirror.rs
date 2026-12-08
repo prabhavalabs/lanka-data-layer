@@ -26,6 +26,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
+use super::private::ensure_private_repo;
 use super::{
     BucketTotals, DEFAULT_REPO, Licence, MAX_ASSETS, Plan, Verdict, asset_name, asset_url,
     classify, release_tag,
@@ -40,17 +41,32 @@ use crate::docs::mirror::{
 const VERIFY_WORKFLOW: &str = include_str!("../../assets/sources/verify.yml");
 const VERIFY_SCRIPT: &str = include_str!("../../assets/sources/verify.py");
 
+/// Which archive repository a source mirror run targets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Target {
+    /// Public archive (`archive-sources`): ONLY artifacts whose licence
+    /// verdict is [`Verdict::Allowed`]. Denied files can never reach it.
+    #[default]
+    Public,
+    /// Private archive (`archive-private`): ONLY artifacts whose licence
+    /// verdict is [`Verdict::Denied`]. Refused unless GitHub confirms the
+    /// repository is `private: true`.
+    Private,
+}
+
 #[derive(Debug, Clone)]
 pub struct SourcesOptions {
-    /// Local clone of the archive-sources repository (cloned when missing).
+    /// Local clone of the archive repository (cloned when missing).
     pub repo_dir: PathBuf,
-    /// Only these source ids; empty = every source with something to publish.
+    /// Only these source ids; empty = every source matching [`Self::target`].
     pub sources: Vec<String>,
     /// Plan and check against GitHub (read-only); upload, record and commit nothing.
     pub dry_run: bool,
     /// At most this many artifacts in the run.
     pub limit: Option<usize>,
     pub github_repo: String,
+    /// Public (allowlisted licences only) or private (denied licences only).
+    pub target: Target,
     pub gh_bin: String,
     pub token: Option<String>,
     pub clone_url: Option<String>,
@@ -73,6 +89,7 @@ impl SourcesOptions {
             dry_run: false,
             limit: None,
             github_repo: DEFAULT_REPO.to_owned(),
+            target: Target::Public,
             gh_bin: "gh".to_owned(),
             token: None,
             clone_url: None,
@@ -81,6 +98,16 @@ impl SourcesOptions {
             per_hour: 500,
             max_assets: MAX_ASSETS,
             db_retry_waits: DEFAULT_DB_RETRY_WAITS.to_vec(),
+        }
+    }
+
+    /// Options targeting the private archive repository for denied-licence artifacts.
+    #[must_use]
+    pub fn private(repo_dir: impl Into<PathBuf>, github_repo: impl Into<String>) -> Self {
+        Self {
+            github_repo: github_repo.into(),
+            target: Target::Private,
+            ..Self::new(repo_dir)
         }
     }
 }
@@ -98,6 +125,7 @@ pub struct Row {
     pub fetched_at: DateTime<Utc>,
     pub media_type: Option<String>,
     pub edition: Option<String>,
+    pub mirror_repo: Option<String>,
     pub mirror_tag: Option<String>,
     pub mirror_asset: Option<String>,
     pub mirror_url: Option<String>,
@@ -141,6 +169,12 @@ impl Row {
                 .is_some_and(|m| m.eq_ignore_ascii_case(&self.sha256))
     }
 
+    /// Verified on GitHub specifically in `repo`.
+    #[must_use]
+    pub fn mirrored_in(&self, repo: &str) -> bool {
+        self.mirrored() && self.mirror_repo.as_deref() == Some(repo)
+    }
+
     #[must_use]
     pub fn bytes_u64(&self) -> u64 {
         u64::try_from(self.bytes).unwrap_or(0)
@@ -159,7 +193,7 @@ async fn load_sqlx(
 ) -> std::result::Result<(Vec<Row>, usize), sqlx::Error> {
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT a.id, a.source_id, encode(a.sha256, 'hex') AS sha256, a.bytes, a.url, a.fetched_at,
-                a.media_type, a.edition, a.mirror_tag, a.mirror_asset, a.mirror_url,
+                a.media_type, a.edition, a.mirror_repo, a.mirror_tag, a.mirror_asset, a.mirror_url,
                 a.mirror_sha256, a.mirror_verified_at, a.local,
                 s.licence_id, l.status::text AS licence_status, l.redistribution, l.non_commercial,
                 s.spec #>> '{licence,attribution}' AS attribution,
@@ -269,31 +303,63 @@ enum Outcome {
 
 // ── one artifact ───────────────────────────────────────────────────────────
 
-fn source_release_notes(r: &Row) -> String {
-    format!(
-        "Source files of {} ({}), as fetched by Lanka Data Layer and redistributed unchanged under {}{}.\n\n\
-         One asset per file, named `<first 12 hex of the SHA-256>-<original name>`. Each file's upstream URL, \
-         SHA-256, size, licence and link are in the repository's `metadata/{}.jsonl` (GitHub also computes a \
-         SHA-256 digest for every asset). Attribution and licence terms: NOTICE.md.",
-        r.title,
-        r.publisher,
-        r.licence_id,
-        r.attribution
-            .as_deref()
-            .map(|a| format!(" (attribution: {a})"))
-            .unwrap_or_default(),
-        super::sanitize_tag(&r.source_id),
-    )
+fn source_release_notes(r: &Row, target: Target) -> String {
+    match target {
+        Target::Public => format!(
+            "Source files of {} ({}), as fetched by Lanka Data Layer and redistributed unchanged under {}{}.\n\n\
+             One asset per file, named `<first 12 hex of the SHA-256>-<original name>`. Each file's upstream URL, \
+             SHA-256, size, licence and link are in the repository's `metadata/{}.jsonl` (GitHub also computes a \
+             SHA-256 digest for every asset). Attribution and licence terms: NOTICE.md.",
+            r.title,
+            r.publisher,
+            r.licence_id,
+            r.attribution
+                .as_deref()
+                .map(|a| format!(" (attribution: {a})"))
+                .unwrap_or_default(),
+            super::sanitize_tag(&r.source_id),
+        ),
+        Target::Private => format!(
+            "Private archive copy of source files for {} ({}, licence `{}`).\n\n\
+             Held privately because the licence does not clearly allow public redistribution. \
+             One asset per file, named `<first 12 hex of the SHA-256>-<original name>`, verified against \
+             GitHub's SHA-256 digest and listed in `metadata/{}.jsonl`.",
+            r.title,
+            r.publisher,
+            r.licence_id,
+            super::sanitize_tag(&r.source_id),
+        ),
+    }
 }
 
-async fn mirror_one(ctx: &Ctx<'_>, r: &Row, tag: &str) -> Result<Outcome> {
+async fn mirror_one(ctx: &Ctx<'_>, r: &Row, tag: &str, target: Target) -> Result<Outcome> {
+    // Defense in depth: never allow a denied-licence artifact to reach a public
+    // repository, and never send an open-licence artifact to the private one.
+    match target {
+        Target::Public => ensure!(
+            r.verdict().allowed(),
+            "refusing to upload denied-licence artifact #{} ({}, licence {}) to public repository {}",
+            r.id,
+            r.source_id,
+            r.licence_id,
+            ctx.repo
+        ),
+        Target::Private => ensure!(
+            !r.verdict().allowed(),
+            "refusing to upload allowlisted artifact #{} ({}, licence {}) to private repository {}",
+            r.id,
+            r.source_id,
+            r.licence_id,
+            ctx.repo
+        ),
+    }
     let name = asset_name(&r.sha256, &r.url, r.id, r.media_type.as_deref());
     let bytes = u64::try_from(r.bytes).context("negative byte count")?;
     let Some(rel) = ctx
         .release(
             tag,
             &format!("{} source files", r.title),
-            &source_release_notes(r),
+            &source_release_notes(r, target),
         )
         .await?
     else {
@@ -414,6 +480,11 @@ pub fn meta_lines(rows: &[&Row]) -> Vec<MetaLine> {
 /// The README of the repository, with the statistics of what is mirrored.
 #[must_use]
 pub fn render_readme(rows: &[Row], repo: &str, at: DateTime<Utc>) -> String {
+    render_readme_for(rows, repo, at, Target::Public)
+}
+
+#[must_use]
+fn render_readme_for(rows: &[Row], repo: &str, at: DateTime<Utc>, target: Target) -> String {
     let mut by: BTreeMap<&str, (usize, u64, &str)> = BTreeMap::new();
     for r in rows.iter().filter(|r| r.mirrored()) {
         let e = by.entry(&r.source_id).or_insert((0, 0, &r.licence_id));
@@ -434,49 +505,80 @@ pub fn render_readme(rows: &[Row], repo: &str, at: DateTime<Utc>) -> String {
         total.0,
         human_bytes(total.1)
     ));
-    format!(
-        "# archive-sources\n\n\
-         The raw source files behind the open datasets of [Lanka Data Layer](https://github.com/prabhavalabs/lanka-data-layer): \
-         the exact bytes fetched from each publisher, kept so that every number can be traced to its source and re-derived. \
-         It holds only files whose licence clearly allows redistribution (CC0, public domain, ODbL, CC BY and CC BY-SA, OGL, \
-         CDLA-Permissive, MIT, and Sri Lankan official texts excluded from copyright by the Intellectual Property Act s. 8(b)); \
-         files with unclear, restricted, non-commercial or no-derivatives terms are not published here.\n\n\
-         Maintained by `lanka sources mirror`. **The files are also kept on the Lanka Data Layer server until they are verified here**; \
-         after that the server may delete its copy and read it back from this repository.\n\n\
-         ## Layout\n\n\
-         | Path | What |\n|---|---|\n\
-         | Release `<source id>` | One asset per file, named `<first 12 hex of the SHA-256>-<original name>.<ext>`. A release never holds more than {MAX_ASSETS} assets; a larger source continues in `<source id>-2`, `-3`, … |\n\
-         | `metadata/<source id>.jsonl` | One line per file: the upstream URL, SHA-256, size, media type, edition, fetch time, licence, and the GitHub release, asset and `url` |\n\
-         | `NOTICE.md` | The licence, attribution and terms of every source |\n\
-         | `.github/workflows/verify.yml` | A weekly check of every asset against the metadata |\n\n\
-         A file's link has the form `https://github.com/{repo}/releases/download/<release>/<asset>`. It redirects to a time-limited download URL; keep the stable link.\n\n\
-         ## Verifying a file\n\n\
-         GitHub computes a SHA-256 `digest` for every release asset. `lanka sources mirror` records a file as archived only after that digest and the size matched its own checksum, and `verify.yml` repeats the comparison every week for every file; a mismatch or a missing asset fails the workflow.\n\n\
-         ```bash\n\
-         jq -c 'select(.source_id == \"geonames\") | {{sha256, url}}' metadata/geonames.jsonl\n\
-         curl -sL -o f.bin \"<url>\" && shasum -a 256 f.bin\n\
-         ```\n\n\
-         ## Statistics\n\n\
-         Last mirrored: {}.\n\n{t}",
-        at.format("%Y-%m-%d %H:%M UTC")
-    )
+    match target {
+        Target::Public => format!(
+            "# archive-sources\n\n\
+             The raw source files behind the open datasets of [Lanka Data Layer](https://github.com/prabhavalabs/lanka-data-layer): \
+             the exact bytes fetched from each publisher, kept so that every number can be traced to its source and re-derived. \
+             It holds only files whose licence clearly allows redistribution (CC0, public domain, ODbL, CC BY and CC BY-SA, OGL, \
+             CDLA-Permissive, MIT, and Sri Lankan official texts excluded from copyright by the Intellectual Property Act s. 8(b)); \
+             files with unclear, restricted, non-commercial or no-derivatives terms are not published here.\n\n\
+             Maintained by `lanka sources mirror`. **The files are also kept on the Lanka Data Layer server until they are verified here**; \
+             after that the server may delete its copy and read it back from this repository.\n\n\
+             ## Layout\n\n\
+             | Path | What |\n|---|---|\n\
+             | Release `<source id>` | One asset per file, named `<first 12 hex of the SHA-256>-<original name>.<ext>`. A release never holds more than {MAX_ASSETS} assets; a larger source continues in `<source id>-2`, `-3`, … |\n\
+             | `metadata/<source id>.jsonl` | One line per file: the upstream URL, SHA-256, size, media type, edition, fetch time, licence, and the GitHub release, asset and `url` |\n\
+             | `NOTICE.md` | The licence, attribution and terms of every source |\n\
+             | `.github/workflows/verify.yml` | A weekly check of every asset against the metadata |\n\n\
+             A file's link has the form `https://github.com/{repo}/releases/download/<release>/<asset>`. It redirects to a time-limited download URL; keep the stable link.\n\n\
+             ## Verifying a file\n\n\
+             GitHub computes a SHA-256 `digest` for every release asset. `lanka sources mirror` records a file as archived only after that digest and the size matched its own checksum, and `verify.yml` repeats the comparison every week for every file; a mismatch or a missing asset fails the workflow.\n\n\
+             ```bash\n\
+             jq -c 'select(.source_id == \"geonames\") | {{sha256, url}}' metadata/geonames.jsonl\n\
+             curl -sL -o f.bin \"<url>\" && shasum -a 256 f.bin\n\
+             ```\n\n\
+             ## Statistics\n\n\
+             Last mirrored: {}.\n\n{t}",
+            at.format("%Y-%m-%d %H:%M UTC")
+        ),
+        Target::Private => format!(
+            "# archive-private\n\n\
+             Private archive for [Lanka Data Layer](https://github.com/prabhavalabs/lanka-data-layer): \
+             holds raw source files whose licence does not clearly allow public redistribution, \
+             hand-placed raster/GeoPackage `inputs/`, and non-rebuildable extracts (OCR, LLM, manual, approved or corrected).\n\n\
+             **This repository must remain private.** The engine refuses to upload if GitHub reports it as public.\n\n\
+             ## Layout\n\n\
+             | Path | What |\n|---|---|\n\
+             | Release `<source id>` | Denied-licence source artifacts, up to {MAX_ASSETS} assets per release |\n\
+             | Release `inputs` | Hand-placed `inputs/` files and their `inputs.jsonl` manifest |\n\
+             | Release `extracts` | Non-rebuildable Parquet extracts (`ops.extracts`) |\n\
+             | `metadata/*.jsonl` | Manifests checked weekly by `.github/workflows/verify.yml` |\n\n\
+             ## Statistics\n\n\
+             Last mirrored: {}.\n\n{t}",
+            at.format("%Y-%m-%d %H:%M UTC")
+        ),
+    }
 }
 
 /// NOTICE.md: licence and attribution of every source that has files here.
 #[must_use]
 pub fn render_notice(rows: &[Row]) -> String {
+    render_notice_for(rows, Target::Public)
+}
+
+#[must_use]
+fn render_notice_for(rows: &[Row], target: Target) -> String {
     let mut by: BTreeMap<&str, &Row> = BTreeMap::new();
     for r in rows.iter().filter(|r| r.mirrored()) {
         by.entry(&r.source_id).or_insert(r);
     }
-    let mut out = String::from(
-        "# Notice\n\n\
-         These files are copies of data published by third parties, redistributed **unchanged** as fetched and under the \
-         licence their publisher chose. Lanka Data Layer claims no rights in them. Reuse them under the terms below and give \
-         the attribution shown. The metadata in this repository (`metadata/*.jsonl`, this notice, the README) is CC BY 4.0.\n\n\
-         A publisher who wants a file removed can write to the maintainers (see the Lanka Data Layer repository); it is deleted \
-         from the release and its metadata line removed.\n",
-    );
+    let mut out = match target {
+        Target::Public => String::from(
+            "# Notice\n\n\
+             These files are copies of data published by third parties, redistributed **unchanged** as fetched and under the \
+             licence their publisher chose. Lanka Data Layer claims no rights in them. Reuse them under the terms below and give \
+             the attribution shown. The metadata in this repository (`metadata/*.jsonl`, this notice, the README) is CC BY 4.0.\n\n\
+             A publisher who wants a file removed can write to the maintainers (see the Lanka Data Layer repository); it is deleted \
+             from the release and its metadata line removed.\n",
+        ),
+        Target::Private => String::from(
+            "# Notice (private archive)\n\n\
+             These files are private archival copies of third-party source files whose licence does not clearly allow public \
+             redistribution. They are retained solely for internal reproducibility and re-derivation by Lanka Data Layer and \
+             must not be made public.\n",
+        ),
+    };
     for (id, r) in by {
         out.push_str(&format!(
             "\n## {id}\n\n- **Publisher:** {}\n- **Dataset:** {}\n- **Homepage:** {}\n- **Licence:** `{}`{}\n- **Attribution:** {}\n",
@@ -542,6 +644,11 @@ pub async fn run_with_record_pool(
     gh: &dyn Gh,
 ) -> Result<SourcesReport> {
     let started = Instant::now();
+    // Safety guard: refuse to use a private target unless GitHub reports the
+    // repository as private, checked once before any clone, release or upload.
+    if opts.target == Target::Private {
+        ensure_private_repo(gh, &opts.github_repo).await?;
+    }
     let mut report = SourcesReport {
         dry_run: opts.dry_run,
         repo: opts.github_repo.clone(),
@@ -550,10 +657,11 @@ pub async fn run_with_record_pool(
     let (rows, excluded) = load(pool, &[]).await?;
     report.plan = plan(&rows, excluded);
 
-    // what to do: allowed, not yet verified, in the requested sources
+    // what to do: public = allowed only; private = denied only; never cross-wired
+    let want_allowed = opts.target == Target::Public;
     let mut todo: Vec<&Row> = rows
         .iter()
-        .filter(|r| r.verdict().allowed() && !r.mirrored())
+        .filter(|r| r.verdict().allowed() == want_allowed && !r.mirrored())
         .filter(|r| opts.sources.is_empty() || opts.sources.contains(&r.source_id))
         .collect();
     if let Some(l) = opts.limit {
@@ -566,16 +674,23 @@ pub async fn run_with_record_pool(
             rows.iter().any(|r| &r.source_id == s),
             "source {s:?} has no artifacts (or only gazette PDFs)"
         );
-        let denied = rows
+        let wrong_bucket = rows
             .iter()
             .find(|r| &r.source_id == s)
-            .filter(|r| !r.verdict().allowed());
-        if let Some(r) = denied {
-            eprintln!(
-                "sources: {s}: licence {} is not on the allowlist ({}); its files stay local",
-                r.licence_id,
-                r.verdict().bucket()
-            );
+            .filter(|r| r.verdict().allowed() != want_allowed);
+        if let Some(r) = wrong_bucket {
+            if want_allowed {
+                eprintln!(
+                    "sources: {s}: licence {} is not on the allowlist ({}); its files stay local (or go to the private archive)",
+                    r.licence_id,
+                    r.verdict().bucket()
+                );
+            } else {
+                eprintln!(
+                    "sources: {s}: licence {} is on the public allowlist; skipping private archive",
+                    r.licence_id
+                );
+            }
         }
     }
     eprintln!(
@@ -649,7 +764,8 @@ pub async fn run_with_record_pool(
                 let Some(r) = queue.next() else { break };
                 let tag = tags[&r.id].clone();
                 let ctx = &ctx;
-                inflight.push(async move { (r, mirror_one(ctx, r, &tag).await) });
+                let target = opts.target;
+                inflight.push(async move { (r, mirror_one(ctx, r, &tag, target).await) });
             }
             let Some((r, res)) = inflight.next().await else {
                 break;
@@ -745,10 +861,17 @@ fn strip_stamp(s: &str) -> String {
 /// database, then commits and pushes. Returns whether a commit was made.
 async fn commit_source(pool: &PgPool, opts: &SourcesOptions, source: &str) -> Result<bool> {
     let repo = &opts.repo_dir;
-    let (rows, _) = retry_db(&opts.db_retry_waits, "commit source load", || {
+    let (all_rows, _) = retry_db(&opts.db_retry_waits, "commit source load", || {
         load_sqlx(pool, &[])
     })
     .await?;
+    let want_allowed = opts.target == Target::Public;
+    // Keep each repository's metadata, README and NOTICE strictly scoped to
+    // artifacts verified in THAT repository (and matching its licence target).
+    let rows: Vec<Row> = all_rows
+        .into_iter()
+        .filter(|r| r.mirrored_in(&opts.github_repo) && r.verdict().allowed() == want_allowed)
+        .collect();
     let mine: Vec<&Row> = rows.iter().filter(|r| r.source_id == source).collect();
     write_if_changed(
         &repo
@@ -758,12 +881,15 @@ async fn commit_source(pool: &PgPool, opts: &SourcesOptions, source: &str) -> Re
     )?;
     let readme_path = repo.join("README.md");
     let old = std::fs::read_to_string(&readme_path).unwrap_or_default();
-    let mut readme = render_readme(&rows, &opts.github_repo, Utc::now());
+    let mut readme = render_readme_for(&rows, &opts.github_repo, Utc::now(), opts.target);
     if strip_stamp(&readme) == strip_stamp(&old) {
         readme = old;
     }
     write_if_changed(&readme_path, readme.as_bytes())?;
-    write_if_changed(&repo.join("NOTICE.md"), render_notice(&rows).as_bytes())?;
+    write_if_changed(
+        &repo.join("NOTICE.md"),
+        render_notice_for(&rows, opts.target).as_bytes(),
+    )?;
     write_if_changed(
         &repo.join(".github/workflows/verify.yml"),
         VERIFY_WORKFLOW.as_bytes(),
@@ -814,6 +940,7 @@ mod tests {
             fetched_at: DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
             media_type: Some("text/csv".to_owned()),
             edition: None,
+            mirror_repo: None,
             mirror_tag: None,
             mirror_asset: None,
             mirror_url: None,

@@ -865,6 +865,14 @@ impl Gh for RefusingGh {
     async fn delete_release(&self, _release_id: u64, _tag: &str) -> Result<(), GhError> {
         Err(self.refuse())
     }
+
+    async fn repo_is_private(&self) -> Result<bool, GhError> {
+        Ok(false)
+    }
+
+    async fn download_asset(&self, _asset_id: u64, _dest: &Path) -> Result<(), GhError> {
+        Err(GhError::NotFound)
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
