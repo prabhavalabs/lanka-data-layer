@@ -23,7 +23,7 @@ The basis is **Schedule I(f): legitimate interests**, "except where such interes
 
 - **Schedule I(e)** (a task carried out in the public interest, or under powers conferred by written law) was considered and not chosen. "Public interest" in Schedule I(g) is defined in terms of health and processing "by official authorities for achieving the purposes or objects laid down by law". The project is not an official authority and has no statutory mandate.
 - **Archiving and research are purposes, not the basis.** Section 6(2) provides that further processing for "archiving purposes in the public interest, scientific research, historical research or statistical purposes" is not incompatible with the original purpose, and the proviso to s.9 allows such data to be stored for longer [1]. Both are subject to the security duty in s.10. They support the purpose and retention of the archive; they do not by themselves make the processing lawful.
-- **Special categories.** The 59 designation lists may be data "relating to offences, criminal proceedings and convictions" (s.56 and Schedule II). The project has found no clear Schedule II condition for them: condition (d) does not apply, because the State published the data, not the data subject; conditions (f) and (h) require written law or the Schedule I(g) public interest. They are therefore reduced to metadata and an official link (M3) until counsel advises. This assessment covers ordinary personal data; it does not claim a basis for those lists.
+- **Special categories.** The 59 designation lists may be data "relating to offences, criminal proceedings and convictions" (s.56 and Schedule II). The project has found no clear Schedule II condition for them: condition (d) does not apply, because the State published the data, not the data subject; conditions (f) and (h) require written law or the Schedule I(g) public interest. They are therefore being reduced to metadata and an official link (M3, in progress; due before 1 January 2027) until counsel advises. This assessment covers ordinary personal data; it does not claim a basis for those lists.
 
 ## 3. Purpose test: is there a legitimate interest?
 
@@ -75,7 +75,7 @@ These points support the interest. They are not a defence on their own: the PDPA
 
 **Mitigations.** M1 to M9 together: no name search; no public text of title-only kinds; designation lists by title and official link only; `noindex` on the pages that render these gazettes; a private request channel with answers within one month (+2 with notice), free, with the reasons for any refusal recorded; a privacy notice; withdrawn gazettes marked.
 
-**Conclusion of the balancing test.** With M1 to M7 in place, the interests of the people named in land and title notices do not override the project's legitimate interest, because the processing then reproduces public notices without adding a way to find a person. Without M2, the balance is doubtful. For designation lists the balance is not attempted; they are restricted (M3).
+**Conclusion of the balancing test.** With M1 to M7 in place, the interests of the people named in land and title notices do not override the project's legitimate interest, because the processing then reproduces public notices without adding a way to find a person. Without M2, the balance is doubtful. For designation lists the balance is not attempted; they are to be restricted (M3, in progress; due before 1 January 2027).
 
 ## 6. Residual risks
 

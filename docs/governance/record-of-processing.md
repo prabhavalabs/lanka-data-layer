@@ -20,7 +20,7 @@ This record is part of the Data Protection Management Programme required by s.12
 | Item | Entry |
 |---|---|
 | Purposes | Transparency of state action, in particular on land; a durable historical record of the Gazette; accountability of public bodies. Archiving and historical research are purposes within s.6(2). |
-| Lawful basis | Schedule I(f), legitimate interests. See the [legitimate interest assessment](legitimate-interest-assessment.md). No Schedule II condition is relied on; designation lists are restricted (M3). |
+| Lawful basis | Schedule I(f), legitimate interests. See the [legitimate interest assessment](legitimate-interest-assessment.md). No Schedule II condition is relied on; designation lists are to be restricted (M3, in progress; due before 1 January 2027). |
 | Data subjects | Claimants, owners and other persons interested in land named in land acquisition and title-settlement notices; individuals named in designation and proscription lists and freezing orders; public officers appointed or removed; persons named in weekly-gazette court, probate, insolvency, change-of-name and examination notices. |
 | Categories of data | Names; parcel, lot and village details; official roles; for designation lists, data that may relate to offences (a special category under s.56). Children may be named incidentally in land notices. |
 | Volume (4 December 2026) | 39,576 gazettes in all; about 25,000 land acquisition and title-settlement notices (about 9,400 and 15,600); 59 designation lists (dated 2011-08-29 to 2026-11-25), with 168 PDFs. |
@@ -62,7 +62,7 @@ This record is part of the Data Protection Management Programme required by s.12
 - **Storage in Germany (Hetzner) and the United States (GitHub).** The data leaves Sri Lanka for processing in a third country, which appears to fall within the definition of a cross-border data flow in s.56 as amended [2] (memo question 8; to be confirmed by counsel).
 - **Publication worldwide.** Whether making files available on the open web is itself a cross-border data flow is unclear (memo question 8).
 - **The rule.** New s.26(1) allows a flow "only where such controller … ensures compliance with the provisions of Part I, Part II and sections 20, 21, 22, 23, 24 and 25", and s.26(2) requires the controller to adopt the instruments specified by directive of the Authority under s.33(c) [2]. That directive has not been issued under the new s.26. The draft directive of 2 October 2024 [12] was made under the old s.26, and Circular No. 01/2026 [11] still points to it.
-- **What the project does meanwhile.** It complies with Part I and the duties of Part III, puts processor terms in place or records their adequacy (M10), and tracks the Authority's directive.
+- **What the project does meanwhile.** It complies with Part I and the duties of Part III, is putting processor terms in place or recording their adequacy (M10, open), and tracks the Authority's directive.
 
 ## 5. Retention
 
@@ -85,7 +85,7 @@ This record is part of the Data Protection Management Programme required by s.12
 Part II (rights) is not yet in force, but s.12(1)(h) requires the management programme to facilitate the rights in ss.13 to 16 and 18 [1]. The project therefore handles requests now as if Part II applied.
 
 - **Channel:** the privacy email address (to be published) (M5).
-- **Deadline:** within one month of receipt, extendable by two further months with notice to the requester; free of charge (s.17(1), (1A) to (1C) and (6), as amended by Act No. 22 of 2025 [2]). This replaces the former "twenty-one working days" (M6).
+- **Deadline:** within one month of receipt, extendable by two further months with notice to the requester; free of charge (s.17(1), (1A) to (1C) and (6), as amended by Act No. 22 of 2025 [2]). This replaces the former "twenty-one working days" (M6); the Terms are still to be updated to say so (in progress).
 - **Refusals:** the reasons are recorded (s.17(3)). Grounds for refusal under s.17(2) include "the rights and freedoms of other persons under any written law" [1].
 - **Erasure:** under s.16, only where processing contravenes ss.5 to 11, consent is withdrawn, or written law or a court requires it [1].
 - **Objection:** under s.14(2), available against processing on Schedule I(e) or (f) [1]. Because the project relies on Schedule I(f), objections are assessed case by case against the legitimate interest assessment.

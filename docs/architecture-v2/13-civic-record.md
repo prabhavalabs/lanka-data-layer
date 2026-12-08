@@ -178,7 +178,7 @@ One query over the archived gazettes, behind `GET /v2/gazettes` (the page `/gaze
 |---|---|---|
 | `land_acquisition` | land acquisition notices (about 9,400) | no |
 | `land_title_settlement` | land title settlement notices (about 15,600; the Department's own typos, `Tittle`, `Tile`, `Settleemnt`, are covered) | no |
-| `designation_lists` | designation and proscription lists, consolidated lists, freezing orders (59 on 2026-12-08); also restricted: title and official link only (below) | no |
+| `designation_lists` | designation and proscription lists, consolidated lists, freezing orders (59 on 2026-12-08); also to be restricted to title and official link only (in progress; below) | no |
 | `elections`, `appointments`, `regulations`, `other` | everything else of the extraordinary gazettes | yes |
 | `act`, `bill` | Acts of Parliament and Bills: public law (§1.6) | yes |
 | `weekly_general`, `weekly_provincial` | the weekly gazette's Part I Section (I) General and Part IV(A) Provincial Councils (§1.6) | yes |

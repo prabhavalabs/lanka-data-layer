@@ -123,7 +123,7 @@ Prepared without legal advice; under review by counsel. This section states the 
 
 A change that weakens one of them needs a new ADR and a revised assessment.
 
-**Lawful basis.** Schedule I(f) of the Personal Data Protection Act, No. 9 of 2022: legitimate interests. Archiving and historical research are the *purposes* (s.6(2) and the proviso to s.9), not the basis. Schedule I(e) is not relied on, because the project is not an official authority (Schedule I(g)). No Schedule II condition is relied on for the designation lists, which is why they are reduced to title and link.
+**Lawful basis.** Schedule I(f) of the Personal Data Protection Act, No. 9 of 2022: legitimate interests. Archiving and historical research are the *purposes* (s.6(2) and the proviso to s.9), not the basis. Schedule I(e) is not relied on, because the project is not an official authority (Schedule I(g)). No Schedule II condition is relied on for the designation lists, which is why they are to be reduced to title and link (in progress).
 
 **Retention.** The archive is kept indefinitely, because the record's value is historical and the official source can withdraw items. Withdrawn gazettes are marked, not deleted. Where a request is upheld, presentation is restricted rather than the official text altered. The safeguards are reviewed once a year and whenever counsel advises.
 
