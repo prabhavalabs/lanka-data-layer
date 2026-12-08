@@ -3249,7 +3249,7 @@
   },
   {
    "name": "react-router",
-   "version": "7.18.2",
+   "version": "7.18.5",
    "license": "MIT",
    "homepage": "https://github.com/remix-run/react-router",
    "scope": "library"
