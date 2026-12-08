@@ -55,7 +55,6 @@ enrichment:
   - osm-rail-network
   - lk-gtfs-feeds
   - slr-timetable
-  - lk-metro-proposed-lines
   - worldpop-pop-grid
   - dcs-census-2024-gnd
   joins:

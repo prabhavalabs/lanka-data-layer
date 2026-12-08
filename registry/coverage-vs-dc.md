@@ -1,6 +1,6 @@
 # Coverage vs developing-country.org
 
-dc catalogue snapshot: 140 datasets (2026-10/11). **139 mapped to our datasets, 1 excluded with reason.** Re-checked live on 2026-11-21: sitemap still lists the same 140 `/data` slugs; the explore app's `/api/catalog` lists 160 layers, of which 14 have no `/data` page (see *Explore-only layers* below). Dataset-by-dataset parity costing: `docs/data/dc-parity.csv`. Many dc tables are merged into fewer, richer datasets of ours (e.g. 4 paddy tables -> `dcs-paddy-statistics`; 10 metro analyses -> `derived-transit-access`). We reuse dc's knowledge of upstream URLs, never their data.
+dc catalogue snapshot: 140 datasets (2026-10/11). **137 mapped to our datasets, 3 excluded with reason.** Re-checked live on 2026-11-21: sitemap still lists the same 140 `/data` slugs; the explore app's `/api/catalog` lists 160 layers, of which 14 have no `/data` page (see *Explore-only layers* below). Dataset-by-dataset parity costing: `docs/data/dc-parity.csv`. Many dc tables are merged into fewer, richer datasets of ours (e.g. 4 paddy tables -> `dcs-paddy-statistics`; 10 metro analyses -> `derived-transit-access`). We reuse dc's knowledge of upstream URLs, never their data.
 
 ## Mapping
 
@@ -84,8 +84,8 @@ dc catalogue snapshot: 140 datasets (2026-10/11). **139 mapped to our datasets, 
 | `metro-route-candidates` | Illustrative Metro Bus route candidates | `derived-transit-access` | `lanka-data-layer-derived` | permission_unclear |  |
 | `metro-route-scenarios` | Metro Bus coverage with candidate routes | `derived-transit-access` | `lanka-data-layer-derived` | permission_unclear |  |
 | `metro-stop-uniqueness` | Metro Bus stops by residents no other stop reaches | `derived-transit-access` | `lanka-data-layer-derived` | permission_unclear |  |
-| `metro` | Colombo Metro Bus | `lk-metro-proposed-lines` | `nuuuwan-lk-metro` | attribution | input only; dc's metro analyses are generalised island-wide in derived-transit-access |
-| `metro_catchment` | Walking access to Metro Bus | `lk-metro-proposed-lines` | `nuuuwan-lk-metro` | attribution |  |
+| `metro` | Colombo Metro Bus | excluded: the only source was nuuuwan/lk_metro (a community proposal); dropped by owner decision, no nuuuwan data. dc's metro analyses are generalised island-wide in derived-transit-access from GTFS and rail inputs. |  |  |  |
+| `metro_catchment` | Walking access to Metro Bus | excluded: catchments of the nuuuwan/lk_metro proposal; dropped with it (owner decision, no nuuuwan data). Walksheds of real stops come from derived-transit-access. |  |  |  |
 | `metro_walksheds` | Walking reach of Metro Bus stops | `derived-transit-access` | `lanka-data-layer-derived` | permission_unclear |  |
 | `minimum-wage-indices` | Minimum wage indices | `dcs-pocketbook-prices-wages` | `dcs-pocketbook` | permission_unclear |  |
 | `national-road-length` | National road network length | `dcs-abstract-transport` | `dcs-statistical-abstract` | permission_unclear |  |

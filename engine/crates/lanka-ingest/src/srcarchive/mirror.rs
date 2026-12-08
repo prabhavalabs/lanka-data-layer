@@ -184,7 +184,8 @@ impl Row {
 }
 
 /// Every artifact that is not a gazette PDF or a portrait, with its source's
-/// licence, oldest first. `sources` filters when non-empty.
+/// licence, oldest first. `sources` filters when non-empty. Artifacts of a
+/// retired source (gone from the registry) are neither planned nor mirrored.
 pub async fn load(pool: &PgPool, sources: &[String]) -> Result<(Vec<Row>, usize)> {
     Ok(load_sqlx(pool, sources).await?)
 }
@@ -205,6 +206,7 @@ async fn load_sqlx(
            JOIN catalog.sources s ON s.id = a.source_id
            JOIN catalog.licences l ON l.id = s.licence_id
           WHERE a.purged_at IS NULL
+            AND s.status <> 'retired'
             AND (cardinality($1::text[]) = 0 OR a.source_id = ANY($1))
             AND NOT EXISTS (SELECT 1 FROM docs.files f WHERE f.sha256 = encode(a.sha256, 'hex'))
             AND NOT EXISTS (SELECT 1 FROM civic.person_media m
