@@ -126,8 +126,11 @@ pub enum ArchiveCmd {
     /// Download a state snapshot from the private archive, verify every part
     /// and the whole dump against `state.json`, and restore it with
     /// `pg_restore --no-owner --single-transaction`. Refuses `postgres`,
-    /// `template0` and `template1` always; the live database (`DATABASE_URL`)
-    /// and the database the snapshot was taken from unless
+    /// `template0` and `template1` always; a target URL with `?hostaddr=`,
+    /// `?service=` or several hosts, and any run with `PGHOSTADDR` or
+    /// `PGSERVICE` set, always; the live database (`DATABASE_URL`, compared
+    /// on the servers themselves) and any target named like it or like the
+    /// database the snapshot was taken from, on any host, unless
     /// `--i-understand-this-drops` names it; a database that already has
     /// tables unless `--replace` is given.
     RestoreSnapshot {
@@ -135,8 +138,9 @@ pub enum ArchiveCmd {
         /// are read as libpq reads them).
         #[arg(long)]
         db_url: String,
-        /// Restore into the live database, or the one the snapshot was taken
-        /// from, anyway: repeat the target database's exact name.
+        /// Restore into the live database, or a database named like it or
+        /// like the one the snapshot was taken from, anyway: repeat the
+        /// target database's exact name.
         #[arg(long, value_name = "DBNAME")]
         i_understand_this_drops: Option<String>,
         /// Release tag (default: the newest complete `state-*`).
@@ -461,6 +465,9 @@ pub async fn run(g: &Global, cmd: ArchiveCmd) -> Result<()> {
             if json {
                 print_json(&rep)
             } else {
+                for w in &rep.warnings {
+                    eprintln!("warning: {w}");
+                }
                 println!("{}", rep.message);
                 Ok(())
             }

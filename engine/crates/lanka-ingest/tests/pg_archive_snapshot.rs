@@ -1234,6 +1234,43 @@ async fn a_digest_changed_after_upload_fails_the_run_before_retention() {
         .await
         .expect("backup row");
         assert!(!ok);
+        // the bad release lost its state.json again: it is incomplete, so a
+        // restore refuses it ...
+        let names = |tag: &str| -> Vec<String> {
+            gh.state().releases[tag]
+                .1
+                .iter()
+                .map(|a| a.name.clone())
+                .collect()
+        };
+        let left = names("state-20261208");
+        assert!(!left.iter().any(|n| n == MANIFEST), "{left:?}");
+        assert!(
+            left.iter().any(|n| n == &snapshot::part_name(0)),
+            "{left:?}"
+        );
+        let target = sibling_db(&url, "inc").await;
+        let mut r = RestoreOptions::new(&target, REPO, &root.join("work"));
+        r.release = Some("state-20261208".to_owned());
+        let err = snapshot::restore_with(&gh, &r)
+            .await
+            .expect_err("an incomplete release");
+        assert!(format!("{err:#}").contains("incomplete"), "{err:#}");
+        drop_db(&target).await;
+        // ... and the next run's retention deletes it
+        gh.state().tamper_listed.clear();
+        let mut o = options(&url, &root.join("store"));
+        o.now = Some(Utc.with_ymd_and_hms(2026, 12, 9, 1, 30, 0).unwrap());
+        let rep = snapshot::snapshot_with(&pool, &gh, &o)
+            .await
+            .expect("the next run");
+        assert_eq!(rep.release.as_deref(), Some("state-20261209"));
+        assert!(
+            rep.pruned.contains(&"state-20261208".to_owned()),
+            "{:?}",
+            rep.pruned
+        );
+        assert!(!gh.tags().contains(&"state-20261208".to_owned()));
         pool.close().await;
         let _ = std::fs::remove_dir_all(&root);
     })
@@ -1448,6 +1485,289 @@ async fn restore_guards_the_live_source_and_maintenance_databases() {
                 .await
                 .expect("source untouched");
         assert_eq!(n, 1);
+        pool.close().await;
+        let _ = std::fs::remove_dir_all(&root);
+    })
+    .await;
+}
+
+/// Review fix (mutant M1 survived): when the newest migration cannot be read,
+/// the run fails before anything is dumped or uploaded; `state.json` never
+/// records a missing migration.
+#[tokio::test]
+async fn a_failed_migration_read_stops_the_snapshot() {
+    with_database("snap_nomig", |url| async move {
+        let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+        db::migrate(&pool).await.expect("migrate");
+        if !client_tools_ok(&pool).await {
+            return;
+        }
+        sqlx::raw_sql("ALTER TABLE _sqlx_migrations RENAME TO _sqlx_migrations_gone")
+            .execute(&pool)
+            .await
+            .expect("rename");
+        let root = scratch("nomig");
+        let gh = DiskGh::new(&root.join("gh"), true);
+        let err = snapshot::snapshot_with(&pool, &gh, &options(&url, &root.join("store")))
+            .await
+            .expect_err("an unreadable migration must fail the run");
+        assert!(
+            format!("{err:#}").contains("reading the newest migration"),
+            "{err:#}"
+        );
+        assert!(gh.state().uploads.is_empty(), "{:?}", gh.state().uploads);
+        assert!(gh.state().created_releases.is_empty());
+        assert!(snapshot_dirs(&root.join("store")).is_empty());
+        let ok: bool = sqlx::query_scalar(
+            "SELECT ok FROM ops.backups WHERE kind = 'pg' ORDER BY id DESC LIMIT 1",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("backup row");
+        assert!(!ok);
+        sqlx::raw_sql("ALTER TABLE _sqlx_migrations_gone RENAME TO _sqlx_migrations")
+            .execute(&pool)
+            .await
+            .expect("rename back");
+        pool.close().await;
+        let _ = std::fs::remove_dir_all(&root);
+    })
+    .await;
+}
+
+/// `url` with its host (and optionally port) replaced; the rest, password
+/// included, kept.
+fn respell(url: &str, host: &str, port: Option<u16>) -> String {
+    let mut u = reqwest::Url::parse(url).expect("url");
+    u.set_host(Some(host)).expect("host");
+    if let Some(p) = port {
+        u.set_port(Some(p)).expect("port");
+    }
+    u.to_string()
+}
+
+async fn marker(url: &str) -> i64 {
+    let p = PgPool::connect(url).await.expect("connect");
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM keep_me")
+        .fetch_one(&p)
+        .await
+        .expect("keep_me is still there");
+    p.close().await;
+    n
+}
+
+/// Re-review blocker: with `--replace`, the live database written as another
+/// spelling of the same server (`?hostaddr=` behind a host that does not
+/// exist, `[::ffff:127.0.0.1]`) was dropped. Each guard is checked on its own:
+/// the URL form, the identity on the servers, and the name (live unreachable;
+/// and the snapshot's source name). A target with another name on the same
+/// server is still restored.
+#[tokio::test]
+async fn restore_refuses_other_spellings_of_the_live_server() {
+    with_database("snap_spell", |url| async move {
+        let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+        db::migrate(&pool).await.expect("migrate");
+        if !client_tools_ok(&pool).await {
+            return;
+        }
+        seed(&pool).await;
+        let root = scratch("spell");
+        let gh = DiskGh::new(&root.join("gh"), true);
+        let rep = snapshot::snapshot_with(&pool, &gh, &options(&url, &root.join("store")))
+            .await
+            .expect("snapshot");
+        let tag = rep.release.expect("tag");
+        let port = snapshot::parse_pg_url(&url).expect("url").port;
+
+        let live = sibling_db(&url, "live").await;
+        let live_name = live.rsplit_once('/').expect("db").1.to_owned();
+        let lp = PgPool::connect(&live).await.expect("live");
+        sqlx::raw_sql("CREATE TABLE keep_me (x int); INSERT INTO keep_me VALUES (1)")
+            .execute(&lp)
+            .await
+            .expect("marker");
+        lp.close().await;
+
+        let restore = |target: &str, live_url: Option<&str>| {
+            let mut r = RestoreOptions::new(target, REPO, &root.join("work"));
+            r.release = Some(tag.clone());
+            r.replace = true;
+            r.live_db_url = live_url.map(str::to_owned);
+            // a guard that lets a refused target through fails at the start
+            // of pg_restore, after --replace has dropped it (caught below)
+            r.pg_restore_bin = root.join("no-such-pg_restore").display().to_string();
+            r
+        };
+        let downloads = gh.state().downloads;
+
+        // 1. the URL form: ?hostaddr= behind a host that does not exist
+        let probe = format!(
+            "{}?hostaddr=127.0.0.1",
+            respell(&live, "not-live.invalid", Some(port))
+        );
+        for live_url in [Some(live.as_str()), None] {
+            let err = snapshot::restore_with(&gh, &restore(&probe, live_url))
+                .await
+                .expect_err("?hostaddr=");
+            let msg = format!("{err:#}");
+            assert!(msg.contains("?hostaddr="), "{msg}");
+            assert!(
+                !msg.contains("not-live.invalid"),
+                "the URL was echoed: {msg}"
+            );
+        }
+        assert_eq!(marker(&live).await, 1);
+
+        // 2. identity: [::ffff:127.0.0.1] is the live server
+        let mapped = respell(&live, "[::ffff:127.0.0.1]", None);
+        let err = snapshot::restore_with(&gh, &restore(&mapped, Some(&live)))
+            .await
+            .expect_err("the live database by another spelling");
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("the same running server")
+                && msg.contains(&format!("--i-understand-this-drops {live_name}")),
+            "{msg}"
+        );
+        assert_eq!(marker(&live).await, 1);
+        let a = snapshot::database_identity(&mapped).await.expect("id");
+        let b = snapshot::database_identity(&live).await.expect("id");
+        assert!(a.same_as(&b), "{a:?} vs {b:?}");
+        assert!(!a.same_as(&snapshot::database_identity(&url).await.expect("id")));
+
+        // 3. the name alone: the live URL cannot be reached
+        let unreachable = respell(&live, "127.0.0.1", Some(1));
+        let err = snapshot::restore_with(&gh, &restore(&mapped, Some(&unreachable)))
+            .await
+            .expect_err("the live database's name");
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("the live database's name")
+                && msg.contains(&format!("--i-understand-this-drops {live_name}")),
+            "{msg}"
+        );
+        assert_eq!(marker(&live).await, 1);
+
+        // 4. the name of the snapshot's source, on another spelling, no live URL
+        let src_mapped = respell(&url, "[::ffff:127.0.0.1]", None);
+        let err = snapshot::restore_with(&gh, &restore(&src_mapped, None))
+            .await
+            .expect_err("the source database's name");
+        let msg = format!("{err:#}");
+        assert!(msg.contains("taken from"), "{msg}");
+        let n: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM catalog.licences WHERE id = 'test-licence'")
+                .fetch_one(&pool)
+                .await
+                .expect("source untouched");
+        assert_eq!(n, 1);
+        assert_eq!(gh.state().downloads, downloads + 1, "only state.json");
+
+        // allowed: another name on the same server, live reachable, then
+        // again over it (--replace) with the live URL unreachable (a warning)
+        let other = sibling_db(&url, "other").await;
+        let other_mapped = respell(&other, "[::ffff:127.0.0.1]", None);
+        for (target, live_url) in [(&other, &live), (&other_mapped, &unreachable)] {
+            let mut r = restore(target, Some(live_url));
+            r.pg_restore_bin =
+                std::env::var(snapshot::ENV_PG_RESTORE).unwrap_or_else(|_| "pg_restore".to_owned());
+            let rep = snapshot::restore_with(&gh, &r)
+                .await
+                .expect("another database on the same server");
+            assert_eq!(
+                rep.warnings.is_empty(),
+                live_url == &live,
+                "{:?}",
+                rep.warnings
+            );
+        }
+        let op = PgPool::connect(&other).await.expect("other");
+        let n: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM catalog.licences WHERE id = 'test-licence'")
+                .fetch_one(&op)
+                .await
+                .expect("restored");
+        assert_eq!(n, 1);
+        op.close().await;
+        drop_db(&other).await;
+        assert_eq!(marker(&live).await, 1);
+        drop_db(&live).await;
+        pool.close().await;
+        let _ = std::fs::remove_dir_all(&root);
+    })
+    .await;
+}
+
+/// Review fix: `state.json`'s migration is read in the snapshot pg_dump
+/// imports. A wrapper commits a new `_sqlx_migrations` row after that read
+/// and right before the real pg_dump starts: the dump must not contain it,
+/// and the restored database's newest migration equals the recorded one.
+#[tokio::test]
+async fn a_migration_committed_during_the_run_is_neither_dumped_nor_recorded() {
+    with_database("snap_race", |url| async move {
+        let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+        db::migrate(&pool).await.expect("migrate");
+        if !client_tools_ok(&pool).await {
+            return;
+        }
+        let before: i64 =
+            sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations WHERE success")
+                .fetch_one(&pool)
+                .await
+                .expect("max migration");
+        let root = scratch("race");
+        std::fs::create_dir_all(root.join("bin")).expect("bin");
+        let real = std::env::var(snapshot::ENV_PG_DUMP).unwrap_or_else(|_| "pg_dump".to_owned());
+        let psql = Path::new(&real)
+            .parent()
+            .map_or_else(|| "psql".to_owned(), |d| d.join("psql").display().to_string());
+        let wrapper = root.join("bin").join("pg_dump");
+        std::fs::write(
+            &wrapper,
+            format!(
+                "#!/bin/sh\nfor a in \"$@\"; do if [ \"$prev\" = --dbname ]; then url=\"$a\"; fi; prev=\"$a\"; done\n\
+                 case \"$1\" in --version) exec '{real}' \"$@\";; esac\n\
+                 '{psql}' -X -q -v ON_ERROR_STOP=1 -d \"$url\" -c \"INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES ({late}, 'late', true, '\\\\x00', 0)\" || exit 3\n\
+                 exec '{real}' \"$@\"\n",
+                late = before + 1000
+            ),
+        )
+        .expect("wrapper");
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755))
+                .expect("chmod");
+        }
+        let gh = DiskGh::new(&root.join("gh"), true);
+        let mut o = options(&url, &root.join("store"));
+        o.pg_dump_bin = wrapper.display().to_string();
+        let rep = snapshot::snapshot_with(&pool, &gh, &o)
+            .await
+            .expect("snapshot");
+        let tag = rep.release.expect("tag");
+        // the row did commit on the source while the run was going
+        let now: i64 = sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations")
+            .fetch_one(&pool)
+            .await
+            .expect("max migration");
+        assert_eq!(now, before + 1000);
+        assert_eq!(
+            gh.manifest(&tag)["max_migration"],
+            serde_json::json!(before)
+        );
+
+        let target = sibling_db(&url, "race_target").await;
+        let mut r = RestoreOptions::new(&target, REPO, &root.join("work"));
+        r.release = Some(tag);
+        snapshot::restore_with(&gh, &r).await.expect("restore");
+        let tp = PgPool::connect(&target).await.expect("target");
+        let restored: i64 = sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations")
+            .fetch_one(&tp)
+            .await
+            .expect("restored max migration");
+        tp.close().await;
+        drop_db(&target).await;
+        assert_eq!(restored, before, "the dump holds a migration state.json does not record");
         pool.close().await;
         let _ = std::fs::remove_dir_all(&root);
     })

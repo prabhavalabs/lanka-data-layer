@@ -16,7 +16,12 @@
 //! - [`ensure_private_repo`] runs before any GitHub write. Every part goes up
 //!   with [`put_verified`] (GitHub's own SHA-256 digest must match), then the
 //!   manifest `state.json` (parts, SHA-256, bytes, engine version, newest
-//!   migration, `data_version`, excluded tables).
+//!   migration, `data_version`, excluded tables). The newest migration and
+//!   `data_version` are read in the transaction whose snapshot `pg_dump`
+//!   imports (`--snapshot`), so they describe exactly the dumped state.
+//! - If the release does not list back with every asset matching after the
+//!   upload, its `state.json` is deleted again: the release stays incomplete
+//!   and a later run's retention removes it.
 //! - Retention: only after the new release has been listed back and every
 //!   asset matched, `state-*` releases older than it are deleted beyond the
 //!   newest [`DEFAULT_KEEP`] complete ones (`LANKA_ARCHIVE_SNAPSHOT_KEEP`).
@@ -30,9 +35,15 @@
 //! again while streaming the parts into `pg_restore --no-owner
 //! --single-transaction`, before its input ends), and refuses:
 //! - a maintenance database (`postgres`, `template0`, `template1`), always;
-//! - the live database (`DATABASE_URL`: same host, port and database) and the
-//!   database the snapshot was taken from on its server, unless
-//!   `--i-understand-this-drops <dbname>` repeats the target's name;
+//! - a target URL whose server libpq could resolve differently from its host
+//!   (`?hostaddr=`, `?service=`, a list of hosts) and any restore while
+//!   `PGHOSTADDR` or `PGSERVICE` is set, always;
+//! - unless `--i-understand-this-drops <dbname>` repeats the target's name:
+//!   the live database (`DATABASE_URL`), identified on the servers themselves
+//!   (postmaster start time, the database's oid and name, the cluster's
+//!   system identifier when readable), not by how the URLs spell the host;
+//!   and any target whose database name is the live database's name or the
+//!   name of the database the snapshot was taken from, on whatever host;
 //! - a target database that already has tables, unless `replace` is set.
 //!
 //! The database name, user and password are read as libpq reads the URL
@@ -260,8 +271,9 @@ pub struct Manifest {
     pub data_version: Option<String>,
     pub database: String,
     /// Host and port the dump was taken from (as in the snapshot's URL,
-    /// normalised; no credentials): a restore into that database there needs
-    /// `--i-understand-this-drops`.
+    /// normalised; no credentials). Informational: a restore into a database
+    /// named [`Manifest::database`] needs `--i-understand-this-drops` on any
+    /// host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_host: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -486,17 +498,108 @@ impl std::fmt::Debug for PgUrl {
     }
 }
 
-impl PgUrl {
-    /// Same server (host and port) and same database.
-    #[must_use]
-    pub fn same_database(&self, other: &Self) -> bool {
-        self.same_server(&other.host, other.port) && self.dbname == other.dbname
+/// Refuses a restore target whose server is not simply its host: libpq (and
+/// sqlx) connect to `?hostaddr=` whatever the host says, `?service=` and
+/// `PGSERVICE` read host and port from a service file, `PGHOSTADDR` applies to
+/// every connection, and a list of hosts connects to whichever answers. The
+/// URL is never quoted (it may hold a password).
+pub fn check_target_url(url: &str, env: &dyn Fn(&str) -> Option<String>) -> Result<()> {
+    for k in ["PGHOSTADDR", "PGSERVICE"] {
+        ensure!(
+            env(k).is_none_or(|v| v.trim().is_empty()),
+            "refusing to restore while {k} is set in the environment: it can point the connection at another server than the target URL names; unset it"
+        );
     }
+    let u = reqwest::Url::parse(url)
+        .map_err(|e| anyhow!("the restore target is not a valid URL ({e})"))?;
+    ensure!(
+        !u.host_str().unwrap_or_default().contains(','),
+        "refusing to restore: the target URL lists several hosts; name exactly one"
+    );
+    for (k, v) in u.query_pairs() {
+        match &*k {
+            "hostaddr" | "service" => bail!(
+                "refusing to restore: the target URL sets ?{k}=, which can point the connection at another server than its host; name the server by host and port only"
+            ),
+            "host" | "port" if v.contains(',') => {
+                bail!("refusing to restore: the target URL lists several hosts; name exactly one");
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
 
+/// Who a connection really reached, as the server reports it: the same
+/// server and database give the same identity however the URL spells the
+/// host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DbIdentity {
+    /// `pg_postmaster_start_time()` as epoch seconds (exact text).
+    pub started: String,
+    /// The database's oid in `pg_database`.
+    pub oid: i64,
+    /// `current_database()`.
+    pub datname: String,
+    /// `pg_control_system().system_identifier`, when the role may read it.
+    pub system_identifier: Option<String>,
+}
+
+impl DbIdentity {
+    /// The same database of the same running server.
     #[must_use]
-    pub fn same_server(&self, host: &str, port: u16) -> bool {
-        self.host == normalise_host(host) && self.port == port
+    pub fn same_as(&self, other: &Self) -> bool {
+        self.started == other.started
+            && self.oid == other.oid
+            && self.datname == other.datname
+            && match (&self.system_identifier, &other.system_identifier) {
+                (Some(a), Some(b)) => a == b,
+                _ => true,
+            }
     }
+}
+
+/// The [`DbIdentity`] of the database `db_url` connects to.
+pub async fn database_identity(db_url: &str) -> Result<DbIdentity> {
+    let p = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(std::time::Duration::from_secs(15))
+        .connect(db_url)
+        .await
+        .context("connecting")?;
+    let id = identity_of(&p).await;
+    p.close().await;
+    id
+}
+
+async fn identity_of(p: &PgPool) -> Result<DbIdentity> {
+    let (started, oid, datname): (String, i64, String) = sqlx::query_as(
+        "SELECT extract(epoch FROM pg_postmaster_start_time())::text,
+                (SELECT oid::bigint FROM pg_database WHERE datname = current_database()),
+                current_database()::text",
+    )
+    .fetch_one(p)
+    .await
+    .context("reading the server's identity")?;
+    let readable: bool =
+        sqlx::query_scalar("SELECT has_function_privilege('pg_control_system()', 'EXECUTE')")
+            .fetch_one(p)
+            .await
+            .unwrap_or(false);
+    let system_identifier = if readable {
+        sqlx::query_scalar("SELECT system_identifier::text FROM pg_control_system()")
+            .fetch_one(p)
+            .await
+            .ok()
+    } else {
+        None
+    };
+    Ok(DbIdentity {
+        started,
+        oid,
+        datname,
+        system_identifier,
+    })
 }
 
 fn normalise_host(h: &str) -> String {
@@ -689,13 +792,16 @@ async fn read_tail(mut r: impl tokio::io::AsyncRead + Unpin) -> String {
 async fn dump_to_parts(
     bin: &str,
     db_url: &str,
+    snapshot: &str,
     dir: &Path,
     part_bytes: u64,
 ) -> Result<(Vec<PartEntry>, String, u64)> {
     ensure!(part_bytes > 0, "part size must be positive");
     let (conn, password) = split_password(db_url)?;
     let mut cmd = Command::new(bin);
-    cmd.arg("--format=custom").arg("--no-owner");
+    cmd.arg("--format=custom")
+        .arg("--no-owner")
+        .arg(format!("--snapshot={snapshot}"));
     for t in EXCLUDED_TABLE_DATA {
         cmd.arg(format!("--exclude-table-data={t}"));
     }
@@ -844,36 +950,76 @@ struct DumpedMeta {
     data_version: Option<String>,
 }
 
-/// What `state.json` says about the dumped database, read as the dump's role
-/// (the role [`check_dump_privileges`] has just cleared to read everything).
-async fn dumped_meta(db_url: &str) -> Result<DumpedMeta> {
-    let p = sqlx::postgres::PgPoolOptions::new()
-        .max_connections(1)
-        .connect(db_url)
-        .await
-        .context("connecting with the snapshot's database URL")?;
-    let database: String = sqlx::query_scalar("SELECT current_database()::text")
-        .fetch_one(&p)
-        .await?;
-    let max_migration: Option<i64> =
-        sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations WHERE success")
-            .fetch_one(&p)
+/// An open `REPEATABLE READ` transaction on the dump's connection whose
+/// snapshot `pg_dump --snapshot` imports, so what `state.json` says about the
+/// database is read from exactly the state that is dumped. It must stay open
+/// until `pg_dump` has finished.
+struct DumpSnapshot {
+    conn: sqlx::PgConnection,
+    id: String,
+}
+
+impl DumpSnapshot {
+    /// Opens the transaction as the dump's role (the role
+    /// [`check_dump_privileges`] has just cleared to read everything).
+    async fn open(db_url: &str) -> Result<Self> {
+        use sqlx::Connection;
+        let mut conn = sqlx::PgConnection::connect(db_url)
             .await
-            .context("reading the newest migration")?;
-    // optional: a database without a published release has no row
-    let data_version: Option<String> =
-        sqlx::query_scalar("SELECT data_version::text FROM data.current_release")
-            .fetch_optional(&p)
+            .context("connecting with the snapshot's database URL")?;
+        sqlx::raw_sql("BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            .execute(&mut conn)
             .await
-            .ok()
-            .flatten()
-            .flatten();
-    p.close().await;
-    Ok(DumpedMeta {
-        database,
-        max_migration,
-        data_version,
-    })
+            .context("starting the dump's transaction")?;
+        let id: String = sqlx::query_scalar("SELECT pg_export_snapshot()")
+            .fetch_one(&mut conn)
+            .await
+            .context("exporting the dump's snapshot")?;
+        Ok(Self { conn, id })
+    }
+
+    /// The database's name, newest migration and `data_version`, in the
+    /// exported snapshot. A failed read of the migration fails the run.
+    async fn meta(&mut self) -> Result<DumpedMeta> {
+        let c = &mut self.conn;
+        let database: String = sqlx::query_scalar("SELECT current_database()::text")
+            .fetch_one(&mut *c)
+            .await?;
+        let max_migration: Option<i64> =
+            sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations WHERE success")
+                .fetch_one(&mut *c)
+                .await
+                .context("reading the newest migration")?;
+        // optional: a database without a published release has no row; a
+        // failure must not abort the transaction the dump imports
+        sqlx::raw_sql("SAVEPOINT data_version")
+            .execute(&mut *c)
+            .await?;
+        let data_version: Option<String> =
+            match sqlx::query_scalar("SELECT data_version::text FROM data.current_release")
+                .fetch_optional(&mut *c)
+                .await
+            {
+                Ok(v) => v.flatten(),
+                Err(_) => {
+                    sqlx::raw_sql("ROLLBACK TO SAVEPOINT data_version")
+                        .execute(&mut *c)
+                        .await?;
+                    None
+                }
+            };
+        Ok(DumpedMeta {
+            database,
+            max_migration,
+            data_version,
+        })
+    }
+
+    async fn close(mut self) {
+        use sqlx::Connection;
+        let _ = sqlx::raw_sql("COMMIT").execute(&mut self.conn).await;
+        let _ = self.conn.close().await;
+    }
 }
 
 /// Records the run in `ops.backups` (best effort for failures).
@@ -1028,15 +1174,32 @@ pub async fn snapshot_with(
             .with_context(|| format!("creating {}", dir.display()))?;
         let guard = TempDir(dir.clone());
 
-        let (parts, whole_sha, total) =
-            dump_to_parts(&opts.pg_dump_bin, &opts.db_url, &dir, opts.part_bytes).await?;
+        // read through the dump's own connection (the worker's pool role,
+        // lanka_ingest, cannot read _sqlx_migrations; lanka_snapshot can) and
+        // in the snapshot pg_dump imports: a migration committed meanwhile is
+        // neither dumped nor recorded
+        let mut snap = DumpSnapshot::open(&opts.db_url).await?;
+        let meta = match snap.meta().await {
+            Ok(m) => m,
+            Err(e) => {
+                snap.close().await;
+                return Err(e);
+            }
+        };
+        let dumped = dump_to_parts(
+            &opts.pg_dump_bin,
+            &opts.db_url,
+            &snap.id,
+            &dir,
+            opts.part_bytes,
+        )
+        .await;
+        snap.close().await;
+        let (parts, whole_sha, total) = dumped?;
         rep.parts.clone_from(&parts);
         rep.bytes = total;
         tracing::info!(release = %tag, bytes = total, parts = parts.len(), "database dumped");
 
-        // read through the dump's own connection: the worker's pool role
-        // (lanka_ingest) cannot read _sqlx_migrations, lanka_snapshot can
-        let meta = dumped_meta(&opts.db_url).await?;
         let source = parse_pg_url(&opts.db_url)?;
         let manifest = Manifest {
             format: 1,
@@ -1112,13 +1275,25 @@ pub async fn snapshot_with(
 
         // listed back: every asset must match before anything older is deleted
         let listed = gh.list_assets(release.id).await.map_err(gh_err)?;
-        for (name, sha, bytes) in parts
+        let bad = parts
             .iter()
             .map(|p| (p.name.as_str(), p.sha256.as_str(), p.bytes))
             .chain(std::iter::once((MANIFEST, msha.as_str(), mlen)))
-        {
-            let ok = listed.iter().any(|a| a.name == name && a.matches(sha, bytes));
-            ensure!(ok, "{tag}/{name} does not verify on GitHub after the upload");
+            .find(|(name, sha, bytes)| {
+                !listed
+                    .iter()
+                    .any(|a| a.name == *name && a.matches(sha, *bytes))
+            });
+        if let Some((name, _, _)) = bad {
+            // the release must not look complete: without its state.json a
+            // restore refuses it and a later run's retention deletes it
+            let mut undo = String::new();
+            for a in listed.iter().filter(|a| a.name == MANIFEST) {
+                if let Err(e) = gh.delete_asset(a.id).await.map_err(gh_err) {
+                    undo = format!(" (and its {MANIFEST} could not be deleted: {e:#})");
+                }
+            }
+            bail!("{tag}/{name} does not verify on GitHub after the upload{undo}");
         }
         drop(guard);
 
@@ -1255,6 +1430,9 @@ pub struct RestoreReport {
     pub data_version: Option<String>,
     pub excluded_table_data: Vec<String>,
     pub replaced: bool,
+    /// Checks that could not run (the live database unreachable).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
     pub seconds: f64,
     pub message: String,
 }
@@ -1363,8 +1541,11 @@ async fn recreate_database(db_url: &str) -> Result<()> {
 #[allow(clippy::too_many_lines)]
 pub async fn restore_with(gh: &dyn Gh, opts: &RestoreOptions) -> Result<RestoreReport> {
     let started = Instant::now();
-    // the target first: never a maintenance database, never the live one
-    // unconfirmed, and a database with tables is never touched without --replace
+    // the target first: never a maintenance database, never a URL whose
+    // server is not simply its host, never the live database (by identity on
+    // the servers, and by name on any host) unconfirmed, and a database with
+    // tables is never touched without --replace
+    check_target_url(&opts.db_url, &|k| std::env::var(k).ok())?;
     let target_url = parse_pg_url(&opts.db_url).context("the restore target")?;
     let live_url = opts
         .live_db_url
@@ -1384,24 +1565,50 @@ pub async fn restore_with(gh: &dyn Gh, opts: &RestoreOptions) -> Result<RestoreR
         .connect(&opts.db_url)
         .await
         .context("connecting to the restore target")?;
-    let current: String = sqlx::query_scalar("SELECT current_database()::text")
-        .fetch_one(&target)
-        .await?;
-    let tables = user_tables(&target).await?;
+    let target_id = identity_of(&target).await;
+    let tables = user_tables(&target).await;
     target.close().await;
+    let target_id = target_id?;
+    let tables = tables?;
+    let current = target_id.datname.clone();
     for name in [&target_url.dbname, &current] {
         ensure!(
             !is_maintenance_db(name),
             "refusing to restore into the {name} database (a maintenance database, never a restore target)"
         );
     }
-    if let Some(live) = &live_url {
+    let mut warnings: Vec<String> = Vec::new();
+    if let (Some(live_raw), Some(live)) = (opts.live_db_url.as_deref(), &live_url) {
+        // 1. identity: the live server says who it is, however either URL
+        //    spells the host
+        match database_identity(live_raw).await {
+            Ok(live_id) => ensure!(
+                !target_id.same_as(&live_id) || confirmed(opts, &target_url),
+                "refusing to restore into {}: the target is the live database (DATABASE_URL): the same running server and database (oid {}); pass --i-understand-this-drops {} to do it anyway",
+                target_url.dbname,
+                live_id.oid,
+                target_url.dbname
+            ),
+            Err(e) => {
+                let w = format!(
+                    "the live database (DATABASE_URL) could not be reached to compare it with the target ({}); only the database names are compared",
+                    format!("{e:#}").lines().next().unwrap_or_default()
+                );
+                tracing::warn!("{w}");
+                warnings.push(w);
+            }
+        }
+        // 2. by name, on any host
+        let named_live = [&target_url.dbname, &current]
+            .into_iter()
+            .any(|n| *n == live.dbname);
         ensure!(
-            !target_url.same_database(live) || confirmed(opts, &target_url),
-            "refusing to restore into {} on {}:{}: it is the live database (DATABASE_URL); pass --i-understand-this-drops {} to do it anyway",
+            !named_live || confirmed(opts, &target_url),
+            "refusing to restore into {} on {}:{}: it has the live database's name ({}, DATABASE_URL), and on another spelling of the same server it is that database; pass --i-understand-this-drops {} to do it anyway",
             target_url.dbname,
             target_url.host,
             target_url.port,
+            live.dbname,
             target_url.dbname
         );
     }
@@ -1460,22 +1667,17 @@ pub async fn restore_with(gh: &dyn Gh, opts: &RestoreOptions) -> Result<RestoreR
         !manifest.parts.is_empty(),
         "{tag}/{MANIFEST} lists no parts"
     );
-    // the database the snapshot was taken from, on the server it was taken on
-    // (the live server when state.json does not say)
-    let source_server = match (&manifest.source_host, manifest.source_port) {
-        (Some(h), Some(p)) => Some((h.clone(), p)),
-        _ => live_url.as_ref().map(|l| (l.host.clone(), l.port)),
-    };
-    let from_source = manifest.database == target_url.dbname
-        && source_server
-            .as_ref()
-            .is_none_or(|(h, p)| target_url.same_server(h, *p));
+    // the database the snapshot was taken from, by name on any host
+    let from_source = [&target_url.dbname, &current]
+        .into_iter()
+        .any(|n| *n == manifest.database);
     ensure!(
         !from_source || confirmed(opts, &target_url),
-        "refusing to restore {tag} into {} on {}:{}: it is the database the snapshot was taken from; pass --i-understand-this-drops {} to do it anyway",
+        "refusing to restore {tag} into {} on {}:{}: it has the name of the database the snapshot was taken from ({}); pass --i-understand-this-drops {} to do it anyway",
         target_url.dbname,
         target_url.host,
         target_url.port,
+        manifest.database,
         target_url.dbname
     );
     let sum: u64 = manifest.parts.iter().map(|p| p.bytes).sum();
@@ -1603,6 +1805,7 @@ pub async fn restore_with(gh: &dyn Gh, opts: &RestoreOptions) -> Result<RestoreR
         data_version: manifest.data_version.clone(),
         excluded_table_data: manifest.excluded_table_data.clone(),
         replaced: opts.replace && tables > 0,
+        warnings,
         seconds,
         message: format!(
             "restored {tag} ({}, {} part(s), migration {}) in {seconds:.0}s; run `lanka db migrate` next. Rows of {} were not in the snapshot",
@@ -1747,17 +1950,82 @@ mod tests {
         // ?user= without a database: the user's name is the database
         let p = parse_pg_url("postgres://h:5432?user=lanka").unwrap();
         assert_eq!(p.dbname, "lanka");
-        // local aliases and default port compare equal
+        // local aliases and the default port read the same
         let a = parse_pg_url("postgres://u:x@127.0.0.1/lanka").unwrap();
         let b = parse_pg_url("postgresql://v@localhost:5432/lanka?sslmode=disable").unwrap();
-        assert!(a.same_database(&b));
-        let c = parse_pg_url("postgres://u@localhost:5432/other").unwrap();
-        assert!(!a.same_database(&c));
-        let d = parse_pg_url("postgres://u@localhost:55432/lanka").unwrap();
-        assert!(!a.same_database(&d));
+        assert_eq!((a.host, a.port), (b.host, b.port));
         // errors never quote the URL
         let e = parse_pg_url("postgres://u:topsecret@h:notaport/d").unwrap_err();
         assert!(!format!("{e:#}").contains("topsecret"), "{e:#}");
+    }
+
+    #[test]
+    fn target_urls_that_libpq_could_redirect_are_refused() {
+        let none = |_: &str| None;
+        let ok = "postgres://u:pw@db.example:5432/lanka_restore?sslmode=disable";
+        check_target_url(ok, &none).unwrap();
+        check_target_url("postgres://u:pw@db/x?host=db2&port=5433", &none).unwrap();
+        for (url, what) in [
+            (
+                "postgres://u:hunter2@not-live.invalid:5432/lanka?hostaddr=127.0.0.1",
+                "?hostaddr=",
+            ),
+            ("postgres://u:hunter2@h/lanka?service=prod", "?service="),
+            ("postgres://u:hunter2@h/lanka?host=a,b", "several hosts"),
+            (
+                "postgres://u:hunter2@h/lanka?host=a&port=1,2",
+                "several hosts",
+            ),
+            ("postgres://u:hunter2@a,b/lanka", "several hosts"),
+        ] {
+            let e = format!("{:#}", check_target_url(url, &none).unwrap_err());
+            assert!(e.contains(what), "{url}: {e}");
+            assert!(!e.contains("hunter2") && !e.contains("not-live"), "{e}");
+        }
+        for k in ["PGHOSTADDR", "PGSERVICE"] {
+            let env = |name: &str| (name == k).then(|| "127.0.0.1".to_owned());
+            let e = format!("{:#}", check_target_url(ok, &env).unwrap_err());
+            assert!(e.contains(k) && !e.contains("pw@"), "{e}");
+            // set but empty is unset, as for libpq
+            let empty = |name: &str| (name == k).then(String::new);
+            check_target_url(ok, &empty).unwrap();
+        }
+    }
+
+    #[test]
+    fn identities_compare_server_database_and_cluster() {
+        let a = DbIdentity {
+            started: "1765000000.123456".to_owned(),
+            oid: 16384,
+            datname: "lanka".to_owned(),
+            system_identifier: None,
+        };
+        assert!(a.same_as(&a.clone()));
+        let restarted = DbIdentity {
+            started: "1765000001.000001".to_owned(),
+            ..a.clone()
+        };
+        assert!(!a.same_as(&restarted));
+        let other_db = DbIdentity {
+            oid: 16385,
+            ..a.clone()
+        };
+        assert!(!a.same_as(&other_db));
+        let other_name = DbIdentity {
+            datname: "lanka2".to_owned(),
+            ..a.clone()
+        };
+        assert!(!a.same_as(&other_name));
+        let sys1 = DbIdentity {
+            system_identifier: Some("7400000000000000001".to_owned()),
+            ..a.clone()
+        };
+        let sys2 = DbIdentity {
+            system_identifier: Some("7400000000000000002".to_owned()),
+            ..a.clone()
+        };
+        assert!(sys1.same_as(&a) && sys1.same_as(&sys1.clone()));
+        assert!(!sys1.same_as(&sys2));
     }
 
     #[test]
