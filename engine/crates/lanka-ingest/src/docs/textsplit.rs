@@ -38,7 +38,7 @@ use super::gh::{Asset, Gh};
 use super::harvest::load_collection;
 use super::mirror::{
     Ctx, asset_url, gh_err, load_docs, month_name, month_range, private_text_release_notes,
-    put_verified, text_release_notes, text_tag,
+    put_verified, put_verified_text_tar, text_release_notes, text_tag,
 };
 use super::textmirror::{
     self as tm, Held, PrivateTarget, Scope, manifest_name, next_manifest_name, next_tar_name,
@@ -343,18 +343,7 @@ async fn stage_month(
     .await?
     .context("the public tarball")?;
     // a title-only member in a public tarball would be a bug: check the built set
-    let private_names: std::collections::HashSet<&str> = private_built
-        .members
-        .iter()
-        .map(|m| m.name.as_str())
-        .collect();
-    ensure!(
-        public_built
-            .members
-            .iter()
-            .all(|m| !private_names.contains(m.name.as_str())),
-        "{month}: a title-only member reached the public tarball; refusing"
-    );
+    tm::ensure_public_members(month, &public_built.members, &docs)?;
     let (pman, pman_sha) = tm::manifest_of(&docs, Scope::Private)?;
     let (man, man_sha) = tm::manifest_of(&docs, Scope::Public)?;
 
@@ -382,10 +371,36 @@ async fn stage_month(
         pman.len() as u64,
     )
     .await?;
-    let (pt_asset, _) = put_verified(
+    // replacing a private tarball (a month split before whose title-only set
+    // changed since) unmarks its rows before the old asset goes, so their text
+    // must be readable without it. What building read through the store is
+    // there; what it took from the old public tarball (`have`: a full one,
+    // when the archive job recorded the private copy but failed to replace
+    // the public tarball) is put in the store first.
+    let replacing = prel
+        .lock()
+        .await
+        .assets
+        .get(&tar_name(month))
+        .is_some_and(|a| !a.matches(&private_built.sha256, private_built.bytes));
+    if replacing {
+        for m in &private_built.members {
+            if let Some(t) = have.get(&m.text_sha256) {
+                ctx.store
+                    .put_cas(lanka_store::Ns::Text, bytes::Bytes::from(t.clone()))
+                    .await
+                    .with_context(|| {
+                        format!("{month}: keeping {} {} in the store", m.doc_id, m.lang)
+                    })?;
+            }
+        }
+    }
+    let (pt_asset, _) = put_verified_text_tar(
+        ctx.pool,
         p.gh,
         &prel,
-        &tar_name(month),
+        month,
+        Scope::Private,
         &private_built.path,
         &private_built.sha256,
         private_built.bytes,

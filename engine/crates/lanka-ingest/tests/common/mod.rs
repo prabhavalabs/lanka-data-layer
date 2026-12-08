@@ -41,6 +41,10 @@ pub struct FakeState {
     pub corrupt_once: HashSet<String>,
     /// uploads of these names fail (HTTP 500), every time
     pub fail_uploads: HashSet<String>,
+    /// `repo_is_private` fails (HTTP 502) instead of answering
+    pub private_check_fails: bool,
+    /// the next rename *to* one of these names fails (HTTP 500), once
+    pub fail_rename_once: HashSet<String>,
 }
 
 #[derive(Default)]
@@ -200,6 +204,12 @@ impl Gh for FakeGh {
 
     async fn rename_asset(&self, asset_id: u64, name: &str) -> Result<Asset, GhError> {
         let mut st = self.state();
+        if st.fail_rename_once.remove(name) {
+            return Err(GhError::Http {
+                status: 500,
+                message: "rename failed".into(),
+            });
+        }
         let rel = st
             .releases
             .values_mut()
@@ -229,6 +239,12 @@ impl Gh for FakeGh {
     async fn repo_is_private(&self) -> Result<bool, GhError> {
         let mut st = self.state();
         st.repo_is_private_calls += 1;
+        if st.private_check_fails {
+            return Err(GhError::Http {
+                status: 502,
+                message: "bad gateway".into(),
+            });
+        }
         if let Some(limit) = st.flip_public_after_calls
             && st.repo_is_private_calls > limit
         {

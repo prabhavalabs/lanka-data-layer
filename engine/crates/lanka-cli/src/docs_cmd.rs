@@ -147,8 +147,11 @@ pub enum DocsCmd {
     /// Recognise the `text-YYYY-MM` releases already on GitHub: build each
     /// month's text tarball and manifest from our blobs and compare them with
     /// the assets GitHub holds. A match marks every file's text verified
-    /// (`--record`); `--upload` publishes a month that does not match. Does
-    /// not touch git. Without `--record` and `--upload` it only reports.
+    /// (`--record`); `--upload` publishes a month that does not match, after
+    /// uploading the month's title-only text to the private archive
+    /// (`LANKA_ARCHIVE_PRIVATE_REPO`; without one that text is held in the
+    /// store). Does not touch git. Without `--record` and `--upload` it only
+    /// reports.
     TextVerify {
         /// Collection id (default `lk-gazette-extraordinary`).
         #[arg(default_value = "lk-gazette-extraordinary")]
@@ -168,6 +171,10 @@ pub enum DocsCmd {
         /// GitHub repository, `owner/name`.
         #[arg(long, env = "LANKA_ARCHIVE_REPO", default_value = mirror::DEFAULT_REPO)]
         github_repo: String,
+        /// The private archive for the title-only text, `owner/name` (must be
+        /// private on GitHub).
+        #[arg(long, env = "LANKA_ARCHIVE_PRIVATE_REPO")]
+        private_repo: Option<String>,
         /// The GitHub CLI binary.
         #[arg(long, env = "LANKA_GH_BIN", default_value = "gh")]
         gh_bin: String,
@@ -407,6 +414,7 @@ pub async fn run(g: &Global, cmd: DocsCmd) -> Result<()> {
             upload,
             dry_run,
             github_repo,
+            private_repo,
             gh_bin,
             token,
             work_dir,
@@ -414,22 +422,32 @@ pub async fn run(g: &Global, cmd: DocsCmd) -> Result<()> {
             let dir = find_registry(g.registry.as_deref())?;
             let st = store(g, &dir);
             let pool = pool(g, PoolRole::Ingest).await?;
-            let gh = lanka_ingest::docs::gh::GhCli::new(
-                &gh_bin,
-                &github_repo,
-                token.filter(|t| !t.trim().is_empty()),
-                80,
-                500,
-            );
+            let token = token.filter(|t| !t.trim().is_empty());
+            let gh =
+                lanka_ingest::docs::gh::GhCli::new(&gh_bin, &github_repo, token.clone(), 80, 500);
+            let private_repo = private_repo
+                .map(|r| r.trim().to_owned())
+                .filter(|r| !r.is_empty());
+            let private_gh = private_repo
+                .as_deref()
+                .map(|r| lanka_ingest::docs::gh::GhCli::new(&gh_bin, r, token.clone(), 80, 500));
+            let private = match (&private_repo, &private_gh) {
+                (Some(repo), Some(pgh)) => Some(textmirror::PrivateTarget {
+                    gh: pgh as &dyn lanka_ingest::docs::gh::Gh,
+                    repo: repo.as_str(),
+                }),
+                _ => None,
+            };
             let work = work_dir
                 .unwrap_or_else(std::env::temp_dir)
                 .join(format!("lanka-text-verify-{}", std::process::id()));
             std::fs::create_dir_all(&work)?;
-            let res = textmirror::check_months(
+            let res = textmirror::check_months_with_private(
                 &pool,
                 &st,
                 &gh,
                 &github_repo,
+                private,
                 &textmirror::CheckOptions {
                     collection,
                     months: month,
