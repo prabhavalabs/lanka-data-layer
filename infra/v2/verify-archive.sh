@@ -6,29 +6,42 @@
 # GitHub is only read (plus the dispatch of the two public `verify` workflows),
 # and the only thing it ever removes is its own mktemp directory.
 #
-#   infra/v2/verify-archive.sh                         # the Mac: local docker database
-#   infra/v2/verify-archive.sh --psql vps              # on the server, from the checkout
-#   infra/v2/verify-archive.sh --inputs ~/lanka-inputs --sample 500
+#   infra/v2/verify-archive.sh --inputs ~/lanka-inputs              # the Mac: local docker database
+#   infra/v2/verify-archive.sh --psql vps --inputs DIR              # on the server, from the checkout
+#   infra/v2/verify-archive.sh --inputs DIR --sample 500
 #
-# Checks (each must be 0 for exit 0; exit 1 when any is not, 2 on a usage error):
+# Only a FULL run that exits 0 permits removing anything local. Exit codes:
+#   0  every check ran and every count is 0: local removal may proceed
+#   1  at least one check failed: remove nothing
+#   2  error: usage, the database cannot be reached or is not read-only, a query
+#      failed, or anything else unexpected: remove nothing
+#   3  partial: no check failed, but at least one was skipped (--no-workflows,
+#      --sample 0, no --inputs): remove nothing. Skips are for diagnostics only.
+#
+# Checks (each must run and be 0 for exit 0):
 #   1 pdf         docs.files ok but not verified on GitHub (mirror_verified_at, mirror_sha256 = sha256)
 #   2 text        docs.files with text (text_sha256) not verified in a month tarball
 #                 (files without text_sha256, i.e. text_status none/empty/too_large, have no text to keep)
 #   3 artifacts   ops.artifacts (not purged) verified neither in archive-sources nor in archive-private
-#   4 extracts    ops.extracts neither proven (rebuild_verified_at) nor mirrored (mirror_verified_at,
-#                 migration 0028); skipped with a notice where that column does not exist yet
+#   4 extracts    ops.extracts neither mirrored (mirror_verified_at + mirror_url in archive-private,
+#                 migration 0028) nor proven (rebuild_verified_at with the current extractor_ver and
+#                 every linked artifact unpurged and verified on GitHub: the engine's prune rule,
+#                 with "verified on GitHub" required instead of "local"). Before 0028 only the
+#                 proven rule can hold, so unproven extracts fail ("apply 0028 to mirror them").
 #   5 inputs      --inputs DIR: files whose sha256 is missing from the private inputs.jsonl
 #   6 workflows   the `verify` workflow of archive-gazettes and archive-sources, dispatched and watched
-#   7 sample      --sample N verified PDFs downloaded from their public URL, plus up to 20 private assets
+#   7 sample      --sample N verified PDFs downloaded from their public URL, plus up to 20 private
+#                 assets; fails unless min(N, verified) PDFs and min(20, mirrored) assets all match
 #
-# Options: --psql local|vps, --inputs DIR, --sample N (default 200, 0 skips),
+# Options: --psql local|vps|url, --inputs DIR, --sample N (default 200; 0 skips),
 # --no-workflows, --json, -h/--help.
-# Environment: LANKA_DB_CONTAINER (lanka-v2-db), LANKA_DB (lanka),
+#   --psql url   psql "$DATABASE_URL" from this machine (tests and development only)
+# Environment: LANKA_DB_CONTAINER (lanka-v2-db), LANKA_DB (lanka), DATABASE_URL (--psql url),
 # LANKA_ARCHIVE_PRIVATE_REPO (lanka-data-layer/archive-private),
 # LANKA_ARCHIVE_REPO (lanka-data-layer/archive-gazettes),
 # LANKA_ARCHIVE_SOURCES_REPO (lanka-data-layer/archive-sources).
 # GitHub access is gh's own login (`gh auth status`); no token is read here.
-set -euo pipefail
+set -Eeuo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 MODE=local INPUTS='' SAMPLE=200 WORKFLOWS=1 JSON=0
@@ -37,13 +50,15 @@ SRC_REPO=${LANKA_ARCHIVE_SOURCES_REPO:-lanka-data-layer/archive-sources}
 PRIVATE_REPO=${LANKA_ARCHIVE_PRIVATE_REPO:-lanka-data-layer/archive-private}
 export PGOPTIONS='-c default_transaction_read_only=on'
 
-usage() { sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed -e '$d' -e 's/^# \{0,1\}//'; }
+usage() { sed -n '2,/^set -Eeuo/p' "${BASH_SOURCE[0]}" | sed -e '$d' -e 's/^# \{0,1\}//'; }
 die() { printf 'error: %s\n' "$*" >&2; exit 2; }
 say() { [[ $JSON == 1 ]] || printf '%s\n' "$*" >&2; }
+# Anything unexpected is an error (exit 2), never a pass or a partial.
+trap 'die "unexpected failure at line $LINENO"' ERR
 
 while [[ $# -gt 0 ]]; do
   case $1 in
-    --psql) MODE=${2:-}; shift 2 || die "--psql needs local or vps" ;;
+    --psql) MODE=${2:-}; shift 2 || die "--psql needs local, vps or url" ;;
     --inputs) INPUTS=${2:-}; shift 2 || die "--inputs needs a directory" ;;
     --sample) SAMPLE=${2:-}; shift 2 || die "--sample needs a number" ;;
     --no-workflows) WORKFLOWS=0; shift ;;
@@ -59,94 +74,128 @@ case $MODE in
                psql -X -U lanka -d "${LANKA_DB:-lanka}" -At -v ON_ERROR_STOP=1) ;;
   vps) PSQL=("$HERE/compose.sh" exec -T -e "PGOPTIONS=$PGOPTIONS" db
              psql -X -U lanka -d lanka -At -v ON_ERROR_STOP=1) ;;
-  *) die "--psql must be local or vps" ;;
+  url) [[ -n ${DATABASE_URL:-} ]] || die "--psql url needs DATABASE_URL"
+       command -v psql >/dev/null || die "psql is not installed"
+       PSQL=(psql "$DATABASE_URL" -X -At -v ON_ERROR_STOP=1) ;;
+  *) die "--psql must be local, vps or url" ;;
 esac
 command -v gh >/dev/null || die "gh is not installed"
 command -v curl >/dev/null || die "curl is not installed"
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/verify-archive.XXXXXX")
-cleanup() { rm -rf -- "$tmp"; }
-trap cleanup EXIT
+trap 'rm -rf -- "$tmp"' EXIT
 
+# q SQL: run one statement; a failure returns non-zero, which every caller
+# turns into exit 2 (results go to a variable or a file, never a process
+# substitution that would hide the failure).
 q() { printf '%s\n' "$1" | "${PSQL[@]}"; }
+# qf FILE WHAT SQL: the rows into FILE, or exit 2.
+qf() { q "$3" >"$1" || die "query failed: $2"; }
+# qn WHAT SQL: a single count, or exit 2.
+qn() {
+  local n
+  n=$(q "$2") || die "query failed: $1"
+  [[ $n =~ ^[0-9]+$ ]] || die "query returned no count: $1"
+  printf '%s\n' "$n"
+}
 sha256_of() {
   if command -v sha256sum >/dev/null; then sha256sum -- "$1" | cut -d' ' -f1
   else shasum -a 256 -- "$1" | cut -d' ' -f1; fi
 }
-
-# Results: one line per check in $tmp/results, "name<TAB>count<TAB>state<TAB>note".
-record() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "${4//$'\t'/ }" >>"$tmp/results"; }
-# count_check NAME COUNT_SQL DETAIL_SQL: a database count, with up to 10 examples.
-count_check() {
-  local n detail
-  n=$(q "$2")
-  if [[ $n == 0 ]]; then record "$1" 0 ok ""; return; fi
-  detail=$(q "$3" | paste -sd ';' -)
-  record "$1" "$n" fail "e.g. ${detail}"
+utc() {  # utc EPOCH: ISO 8601 UTC (GNU or BSD date)
+  date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ
 }
 
-# ── the database session must be read-only before anything else runs ────────
-[[ $(q "SHOW default_transaction_read_only") == on ]] \
-  || die "the database session is not read-only; refusing to run"
+# Results: one line per check in $tmp/results, "name<TAB>count<TAB>state<TAB>note".
+record() {
+  local note=${4//$'\t'/ }
+  printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "${note//$'\n'/ }" >>"$tmp/results"
+}
+# count_check NAME COUNT_SQL DETAIL_SQL [NOTE]: a database count, with up to 10 examples.
+count_check() {
+  local n detail
+  n=$(qn "$1" "$2")
+  if [[ $n == 0 ]]; then record "$1" 0 ok "${4:-}"; return; fi
+  detail=$(q "$3") || die "query failed: $1 examples"
+  record "$1" "$n" fail "${4:+$4; }e.g. $(printf '%s\n' "$detail" | paste -sd ';' -)"
+}
+
+# ── the database must be reachable, then the session read-only ─────────────
+if ! ro=$(q "SHOW default_transaction_read_only" 2>"$tmp/psql.err"); then
+  die "cannot reach database ($MODE): $(head -1 "$tmp/psql.err")"
+fi
+[[ $ro == on ]] || die "the database session is not read-only; refusing to run"
 say "database: read-only session ($MODE)"
 
 # 1 PDFs
+PDF_BAD="status = 'ok' AND (sha256 IS NULL OR mirror_verified_at IS NULL
+   OR mirror_sha256 IS DISTINCT FROM sha256)"
 count_check pdf \
-  "SELECT count(*) FROM docs.files WHERE status = 'ok'
-     AND (mirror_verified_at IS NULL OR mirror_sha256 IS DISTINCT FROM sha256)" \
-  "SELECT doc_id || '/' || lang FROM docs.files WHERE status = 'ok'
-     AND (mirror_verified_at IS NULL OR mirror_sha256 IS DISTINCT FROM sha256) ORDER BY 1 LIMIT 10"
+  "SELECT count(*) FROM docs.files WHERE $PDF_BAD" \
+  "SELECT doc_id || '/' || lang FROM docs.files WHERE $PDF_BAD ORDER BY 1 LIMIT 10"
 
 # 2 text (the rule of docs::textmirror::needs_record)
+TEXT_BAD="status = 'ok' AND text_sha256 IS NOT NULL
+   AND (text_mirror_verified_at IS NULL OR text_mirror_sha256 IS DISTINCT FROM text_sha256)"
 count_check text \
-  "SELECT count(*) FROM docs.files WHERE status = 'ok' AND text_sha256 IS NOT NULL
-     AND (text_mirror_verified_at IS NULL OR text_mirror_sha256 IS DISTINCT FROM text_sha256)" \
-  "SELECT doc_id || '/' || lang FROM docs.files WHERE status = 'ok' AND text_sha256 IS NOT NULL
-     AND (text_mirror_verified_at IS NULL OR text_mirror_sha256 IS DISTINCT FROM text_sha256)
-   ORDER BY 1 LIMIT 10"
+  "SELECT count(*) FROM docs.files WHERE $TEXT_BAD" \
+  "SELECT doc_id || '/' || lang FROM docs.files WHERE $TEXT_BAD ORDER BY 1 LIMIT 10"
 
-# 3 source artifacts: verified in the public sources repo or the private one
-ART_BAD="purged_at IS NULL AND NOT (mirror_verified_at IS NOT NULL
-   AND mirror_sha256 = encode(sha256, 'hex')
-   AND mirror_repo IN ('$SRC_REPO', '$PRIVATE_REPO'))"
+# 3 source artifacts: verified in the public sources repo or the private one.
+# ART_OK is NULL-safe: a NULL anywhere means not verified.
+art_ok() {
+  printf "coalesce(%smirror_verified_at IS NOT NULL AND %smirror_sha256 = encode(%ssha256, 'hex')
+     AND coalesce(%smirror_repo, '') IN ('%s', '%s'), false)" "$1" "$1" "$1" "$1" "$SRC_REPO" "$PRIVATE_REPO"
+}
+ART_BAD="purged_at IS NULL AND NOT $(art_ok '')"
 count_check artifacts \
   "SELECT count(*) FROM ops.artifacts WHERE $ART_BAD" \
   "SELECT source_id || ':' || count(*) FROM ops.artifacts WHERE $ART_BAD
     GROUP BY source_id ORDER BY count(*) DESC, source_id LIMIT 10"
 
-# 4 extracts
-HAS_XMIRROR=$(q "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'ops'
+# 4 extracts: lanka-ingest srcarchive::extracts (Meta::proven, Meta::is_mirrored, prune)
+HAS_XMIRROR=$(qn "0028 probe" "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'ops'
                    AND table_name = 'extracts' AND column_name = 'mirror_verified_at'")
+X_PROVEN="e.rebuild_verified_at IS NOT NULL AND e.rebuild_extractor_ver IS NOT NULL
+   AND e.rebuild_extractor_ver = e.extractor_ver
+   AND NOT EXISTS (SELECT 1 FROM ops.extract_artifacts x JOIN ops.artifacts a ON a.id = x.artifact_id
+                    WHERE x.extract_id = e.id AND (a.purged_at IS NOT NULL OR NOT $(art_ok a.)))"
 if [[ $HAS_XMIRROR == 1 ]]; then
-  count_check extracts \
-    "SELECT count(*) FROM ops.extracts WHERE rebuild_verified_at IS NULL AND mirror_verified_at IS NULL" \
-    "SELECT source_id || ':' || count(*) FROM ops.extracts
-      WHERE rebuild_verified_at IS NULL AND mirror_verified_at IS NULL
-      GROUP BY source_id ORDER BY count(*) DESC, source_id LIMIT 10"
+  X_MIRRORED="e.mirror_verified_at IS NOT NULL AND e.mirror_url IS NOT NULL
+     AND coalesce(e.mirror_repo, '') = '$PRIVATE_REPO'"
+  X_BAD="NOT coalesce(($X_MIRRORED) OR ($X_PROVEN), false)"
+  x_note=''
 else
-  record extracts - skip "ops.extracts.mirror_verified_at missing (migration 0028 not applied): not checked"
+  X_BAD="NOT coalesce(($X_PROVEN), false)"
+  x_note="migration 0028 not applied: only rebuild proofs count, apply 0028 to mirror them"
 fi
+count_check extracts \
+  "SELECT count(*) FROM ops.extracts e WHERE $X_BAD" \
+  "SELECT e.source_id || ':' || count(*) FROM ops.extracts e WHERE $X_BAD
+    GROUP BY e.source_id ORDER BY count(*) DESC, e.source_id LIMIT 10" \
+  "$x_note"
 
 # 5 source inputs against the private inputs.jsonl
 if [[ -n $INPUTS ]]; then
   mkdir -p "$tmp/inputs"
-  note=''
-  if gh release download inputs -R "$PRIVATE_REPO" -p inputs.jsonl -D "$tmp/inputs" >/dev/null 2>&1; then
-    grep -oE '"sha256"[[:space:]]*:[[:space:]]*"[0-9a-fA-F]{64}"' "$tmp/inputs/inputs.jsonl" \
+  find "$INPUTS" -type f ! -name .DS_Store -print0 >"$tmp/files" || die "cannot list --inputs $INPUTS"
+  total=$(tr -cd '\0' <"$tmp/files" | wc -c | tr -d ' ')
+  if gh release download inputs -R "$PRIVATE_REPO" -p inputs.jsonl -D "$tmp/inputs" >/dev/null 2>&1 \
+     && [[ -s $tmp/inputs/inputs.jsonl ]]; then
+    { grep -oE '"sha256"[[:space:]]*:[[:space:]]*"[0-9a-fA-F]{64}"' "$tmp/inputs/inputs.jsonl" || true; } \
       | grep -oE '[0-9a-fA-F]{64}' | tr 'A-F' 'a-f' | sort -u >"$tmp/known"
+    : >"$tmp/missing"
+    while IFS= read -r -d '' f; do
+      h=$(sha256_of "$f") || h=''
+      [[ $h =~ ^[0-9a-f]{64}$ ]] && grep -qxF -- "$h" "$tmp/known" \
+        || printf '%s\n' "${f#"$INPUTS"/}" >>"$tmp/missing"
+    done <"$tmp/files"
+    n=$(wc -l <"$tmp/missing" | tr -d ' ')
+    if [[ $n == 0 ]]; then record inputs 0 ok "$total file(s) all listed"
+    else record inputs "$n" fail "of $total file(s); e.g. $(head -10 "$tmp/missing" | paste -sd ';' -)"; fi
   else
-    : >"$tmp/known"; note="release inputs of $PRIVATE_REPO missing or unreadable; "
+    record inputs "$total" fail "release inputs of $PRIVATE_REPO missing or unreadable; $total file(s) unproven"
   fi
-  : >"$tmp/missing"
-  total=0
-  while IFS= read -r -d '' f; do
-    [[ $(basename -- "$f") == .DS_Store ]] && continue
-    total=$((total + 1))
-    grep -qxF -- "$(sha256_of "$f")" "$tmp/known" || printf '%s\n' "${f#"$INPUTS"/}" >>"$tmp/missing"
-  done < <(find "$INPUTS" -type f -print0)
-  n=$(wc -l <"$tmp/missing" | tr -d ' ')
-  if [[ $n == 0 ]]; then record inputs 0 ok "${note}$total file(s) all listed"
-  else record inputs "$n" fail "${note}of $total file(s); e.g. $(head -10 "$tmp/missing" | paste -sd ';' -)"; fi
 else
   record inputs - skip "no --inputs DIR given"
 fi
@@ -155,16 +204,21 @@ fi
 if [[ $WORKFLOWS == 1 ]]; then
   bad=0 notes=''
   for repo in "$GAZ_REPO" "$SRC_REPO"; do
-    since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-    out=$(gh workflow run verify.yml -R "$repo" 2>&1) || { bad=$((bad + 1)); notes+="$repo: dispatch failed; "; continue; }
-    id=$(printf '%s\n' "$out" | grep -oE '/actions/runs/[0-9]+' | grep -oE '[0-9]+' | head -1 || true)
-    tries=0
-    while [[ -z $id && $tries -lt 30 ]]; do  # older gh does not print the run URL
+    since=$(utc "$(($(date +%s) - 10))")  # small allowance for clock skew with GitHub
+    if ! gh workflow run verify.yml -R "$repo" >/dev/null 2>&1; then
+      bad=$((bad + 1)); notes+="$repo: dispatch failed; "; continue
+    fi
+    # the first dispatched run created after `since`; bounded, no waiting between tries
+    id='' tries=0
+    while [[ -z $id && $tries -lt 60 ]]; do
       tries=$((tries + 1))
-      id=$(gh run list -R "$repo" --workflow verify.yml --event workflow_dispatch --limit 5 \
-             --json databaseId,createdAt --jq "[.[] | select(.createdAt >= \"$since\")][-1].databaseId // empty" || true)
+      id=$(gh run list -R "$repo" --workflow verify.yml --event workflow_dispatch --limit 20 \
+             --json databaseId,createdAt,event,headBranch \
+             --jq "[.[] | select(.event == \"workflow_dispatch\" and .createdAt >= \"$since\")]
+                   | sort_by(.createdAt) | .[0].databaseId // empty" 2>/dev/null) || id=''
+      [[ $id =~ ^[0-9]+$ ]] || id=''
     done
-    if [[ -z $id ]]; then bad=$((bad + 1)); notes+="$repo: run not found; "; continue; fi
+    if [[ -z $id ]]; then bad=$((bad + 1)); notes+="$repo: run not found after $tries lookups; "; continue; fi
     say "watching $repo run $id"
     if gh run watch "$id" -R "$repo" --exit-status >"$tmp/watch.log" 2>&1; then notes+="$repo: run $id passed; "
     else bad=$((bad + 1)); notes+="$repo: run $id FAILED (gh run view $id -R $repo --log-failed); "; fi
@@ -177,46 +231,85 @@ fi
 # 7 spot check: download from GitHub and compare sha256 with the database
 if [[ $SAMPLE -gt 0 ]]; then
   bad=0 checked=0 bads=''
+  PDF_OK="status = 'ok' AND mirror_verified_at IS NOT NULL AND mirror_sha256 = sha256"
+  verified=$(qn "verified PDFs" "SELECT count(*) FROM docs.files WHERE $PDF_OK")
+  qf "$tmp/pdfs" "sample PDFs" "SELECT coalesce(mirror_url, '') || '|' || coalesce(mirror_sha256, '')
+     FROM docs.files WHERE $PDF_OK ORDER BY random() LIMIT $SAMPLE"
   while IFS='|' read -r url want; do
-    [[ -n $url ]] || continue
+    [[ -n $url && -n $want ]] || { bad=$((bad + 1)); bads+="PDF row without mirror_url;"; continue; }
     checked=$((checked + 1))
     if curl -sfL --retry 2 -o "$tmp/blob" "$url" && [[ $(sha256_of "$tmp/blob") == "$want" ]]; then :
     else bad=$((bad + 1)); bads+="$url;"; fi
-  done < <(q "SELECT mirror_url || '|' || mirror_sha256 FROM docs.files
-               WHERE status = 'ok' AND mirror_verified_at IS NOT NULL AND mirror_sha256 = sha256
-               ORDER BY random() LIMIT $SAMPLE")
-  private_sql="SELECT mirror_asset_id || '|' || encode(sha256, 'hex') FROM ops.artifacts
-                WHERE mirror_repo = '$PRIVATE_REPO' AND mirror_asset_id IS NOT NULL AND mirror_verified_at IS NOT NULL"
-  [[ $HAS_XMIRROR == 1 ]] && private_sql+=" UNION ALL SELECT mirror_asset_id || '|' || encode(sha256, 'hex') FROM ops.extracts
-                WHERE mirror_repo = '$PRIVATE_REPO' AND mirror_asset_id IS NOT NULL AND mirror_verified_at IS NOT NULL"
+  done <"$tmp/pdfs"
+  want_pdfs=$(( verified < SAMPLE ? verified : SAMPLE ))
+
+  private_where="coalesce(mirror_repo, '') = '$PRIVATE_REPO' AND mirror_asset_id IS NOT NULL AND mirror_verified_at IS NOT NULL"
+  private_sql="SELECT mirror_asset_id::text AS asset, encode(sha256, 'hex') AS sha FROM ops.artifacts WHERE $private_where"
+  if [[ $HAS_XMIRROR == 1 ]]; then
+    private_sql+=" UNION ALL SELECT mirror_asset_id::text, encode(sha256, 'hex') FROM ops.extracts WHERE $private_where"
+  fi
+  private_n=$(qn "private assets" "SELECT count(*) FROM ($private_sql) s")
+  qf "$tmp/private" "sample private assets" \
+    "SELECT asset || '|' || sha FROM ($private_sql) s ORDER BY random() LIMIT 20"
   pchecked=0
   while IFS='|' read -r asset want; do
-    [[ -n $asset ]] || continue
+    [[ -n $asset && -n $want ]] || { bad=$((bad + 1)); bads+="private row without asset;"; continue; }
     pchecked=$((pchecked + 1))
     if gh api -H 'Accept: application/octet-stream' "repos/$PRIVATE_REPO/releases/assets/$asset" >"$tmp/blob" 2>/dev/null \
        && [[ $(sha256_of "$tmp/blob") == "$want" ]]; then :
     else bad=$((bad + 1)); bads+="private asset $asset;"; fi
-  done < <(q "SELECT * FROM ($private_sql) s ORDER BY random() LIMIT 20")
-  note="$checked public PDF(s), $pchecked private asset(s)"
+  done <"$tmp/private"
+  want_private=$(( private_n < 20 ? private_n : 20 ))
+
+  if [[ $checked -lt $want_pdfs ]]; then
+    bad=$((bad + 1)); bads="only $checked of $want_pdfs PDF(s) checked;$bads"
+  fi
+  if [[ $pchecked -lt $want_private ]]; then
+    bad=$((bad + 1)); bads="only $pchecked of $want_private private asset(s) checked;$bads"
+  fi
+  note="$checked of $verified verified PDF(s), $pchecked of $private_n private asset(s)"
   if [[ $bad == 0 ]]; then record sample 0 ok "$note"
-  else record sample "$bad" fail "$note; mismatched or unreachable: $(printf '%s' "$bads" | cut -c1-600)"; fi
+  else record sample "$bad" fail "$note; $(printf '%s' "$bads" | cut -c1-600)"; fi
 else
   record sample - skip "--sample 0"
 fi
 
 # ── report ──────────────────────────────────────────────────────────────────
 fails=$(awk -F'\t' '$3 == "fail"' "$tmp/results" | wc -l | tr -d ' ')
+skips=$(awk -F'\t' '$3 == "skip" { print $1 }' "$tmp/results" | paste -sd ',' -)
+nskip=$(awk -F'\t' '$3 == "skip"' "$tmp/results" | wc -l | tr -d ' ')
+others=$(awk -F'\t' '$3 != "ok" && $3 != "fail" && $3 != "skip"' "$tmp/results" | wc -l | tr -d ' ')
+[[ $others == 0 ]] || die "internal: unknown check state"
+if [[ $fails != 0 ]]; then verdict=fail rc=1
+elif [[ $nskip != 0 ]]; then verdict=partial rc=3
+else verdict=pass rc=0; fi
+
 if [[ $JSON == 1 ]]; then
-  awk -F'\t' -v ok="$([[ $fails == 0 ]] && echo true || echo false)" '
-    function esc(s) { gsub(/\\/, "\\\\", s); gsub(/"/, "\\\"", s); return s }
-    BEGIN { printf "{\"ok\":%s,\"checks\":[", ok }
+  awk -F'\t' -v ok="$([[ $rc == 0 ]] && echo true || echo false)" -v verdict="$verdict" '
+    BEGIN { for (i = 1; i < 32; i++) ctl[sprintf("%c", i)] = sprintf("\\u%04x", i)
+            ctl["\t"] = "\\t"; ctl["\n"] = "\\n"; ctl["\r"] = "\\r"
+            printf "{\"ok\":%s,\"verdict\":\"%s\",\"checks\":[", ok, verdict }
+    function esc(s,   out, i, c) {
+      out = ""
+      for (i = 1; i <= length(s); i++) {
+        c = substr(s, i, 1)
+        if (c == "\\") out = out "\\\\"
+        else if (c == "\"") out = out "\\\""
+        else if (c in ctl) out = out ctl[c]
+        else out = out c
+      }
+      return out
+    }
     { printf "%s{\"check\":\"%s\",\"count\":%s,\"state\":\"%s\",\"note\":\"%s\"}",
-        (NR > 1 ? "," : ""), $1, ($2 == "-" ? "null" : $2), $3, esc($4) }
+        (NR > 1 ? "," : ""), esc($1), ($2 ~ /^[0-9]+$/ ? $2 : "null"), esc($3), esc($4) }
     END { print "]}" }' "$tmp/results"
 else
   printf '%-10s %8s  %-5s %s\n' CHECK COUNT STATE NOTE
   awk -F'\t' '{ printf "%-10s %8s  %-5s %s\n", $1, $2, $3, $4 }' "$tmp/results"
-  if [[ $fails == 0 ]]; then echo "verdict: archive verified, local removal may proceed"
-  else echo "verdict: $fails check(s) failed, do NOT remove anything local"; fi
+  case $verdict in
+    pass) echo "verdict: PASS: full run, archive verified, local removal may proceed" ;;
+    partial) echo "verdict: PARTIAL ($nskip skipped: $skips): do NOT remove anything local" ;;
+    fail) echo "verdict: FAIL: $fails check(s) failed, do NOT remove anything local" ;;
+  esac
 fi
-[[ $fails == 0 ]]
+exit "$rc"

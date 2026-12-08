@@ -22,7 +22,9 @@
 # (default /Volumes/externalSSD/lanka-data), --force (backfill still running).
 # Local environment as in finish-archive.sh (DATABASE_URL, LANKA_STORE_DIR,
 # LANKA_BIN; taken from a running archive-mirror or api process when unset).
-# Gate: run infra/v2/verify-archive.sh first and remove nothing unless it exits 0.
+# Gate: a FULL run of infra/v2/verify-archive.sh (--inputs DIR, workflows and
+# sample on) must exit 0 first. Exit 1 (failed), 2 (error) or 3 (partial: a
+# check was skipped) means remove nothing.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
