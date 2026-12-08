@@ -33,3 +33,4 @@ Status of all records: **proposed** (0001–0017: 2026-11-21; 0018–0026: 2026-
 | [0027](0027-data-organisation-on-github.md) | A separate GitHub organisation for data: captures, archives and release mirrors |
 | [0028](0028-github-sole-home-of-public-pdfs.md) | GitHub is the only home of the public gazette PDFs: one asset per PDF, verified by digest, pruned locally, read through |
 | [0029](0029-github-text-and-source-files.md) | GitHub also holds the gazette text (verified month tarballs) and the open-licence dataset source files; extracts are rebuilt on demand and proven by sha256 |
+| [0032](0032-pdpa-interim-safeguards.md) | The gazette archive under the PDPA: legitimate interests, a recorded exception to the "no named individuals" rule, and interim safeguards (no public text of title-only kinds, designation lists by link only, noindex, private requests) |

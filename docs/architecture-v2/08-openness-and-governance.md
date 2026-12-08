@@ -106,7 +106,28 @@ CREATE TABLE ops.takedowns (
 
 **Design consequences that make takedown cheap** (and are why it is designed now): one partition per dataset (delete = `DROP`/`TRUNCATE PARTITION`); distributions keyed by dataset/dsv (delete = remove a directory); licence tier computed through derivations (cascade is a graph walk); permission-unclear data never enters aggregate packs or npm bundles (nothing to recall from third-party mirrors beyond per-dataset files).
 
-**Personal data.** The platform publishes aggregates and public-facility features only. Registry rule: a dataset with any indicator below a minimum cell count (default 10 persons/households) at ADM4 must declare a suppression rule; sources containing named individuals (other than public office holders in their official role, e.g. `parliament-members`) are rejected at registration.
+**Personal data.** The platform publishes aggregates and public-facility features only. Registry rule: a dataset with any indicator below a minimum cell count (default 10 persons/households) at ADM4 must declare a suppression rule; sources containing named individuals (other than public office holders in their official role, e.g. `parliament-members`) are rejected at registration. The one recorded exception is the gazette archive (§6.1, ADR 0032).
+
+### 6.1 Personal data in the gazette archive
+
+Prepared without legal advice; under review by counsel. This section states the project's position; it is not a legal opinion.
+
+**The reasoned exception.** The gazette archive (13 §1) holds official texts that name private individuals: about 25,000 land acquisition and title-settlement notices name claimants and owners with parcel and village details, and 59 designation lists and freezing orders name individuals. The rule above would reject them. They are accepted because they are **statutory public notices**: the law requires them to be published in the Gazette so that affected people can object and claim (Land Acquisition Act ss.4 and 7; Registration of Title Act ss.12 and 14), and an archive of the Gazette that left them out would not be a record of the state's acts. The exception holds **only with these safeguards**, and it covers the gazette archive only, not any other source. Only the first and the last are in place today; the others are being built and are due before 1 January 2027 (see the [status table](../governance/README.md#the-safeguards-and-their-state)):
+
+- title, number, date and place search only for the title-only kinds; their body text is not searchable (13 §1.5);
+- no public text of title-only kinds: it is to be kept in the private archive (13 §1.4);
+- designation and freezing-order lists by title and the documents.gov.lk link only, with no copy of their PDFs in the public archive;
+- `noindex` on the website pages that render these gazettes;
+- a private request channel: requests about personal data go to the privacy email address (to be published), never to public issue forms, and are answered within one month, extendable by two further months with notice, free of charge, with the reasons for any refusal recorded (PDPA s.17(3), as amended by Act No. 22 of 2025);
+- person pages for public office holders in their official role only.
+
+A change that weakens one of them needs a new ADR and a revised assessment.
+
+**Lawful basis.** Schedule I(f) of the Personal Data Protection Act, No. 9 of 2022: legitimate interests. Archiving and historical research are the *purposes* (s.6(2) and the proviso to s.9), not the basis. Schedule I(e) is not relied on, because the project is not an official authority (Schedule I(g)). No Schedule II condition is relied on for the designation lists, which is why they are to be reduced to title and link (in progress).
+
+**Retention.** The archive is kept indefinitely, because the record's value is historical and the official source can withdraw items. Withdrawn gazettes are marked, not deleted. Where a request is upheld, presentation is restricted rather than the official text altered. The safeguards are reviewed once a year and whenever counsel advises.
+
+**Assessments.** A [legitimate interest assessment](../governance/legitimate-interest-assessment.md), a [record of processing](../governance/record-of-processing.md) (s.12) and a short [DPIA](../governance/dpia.md) exist and are public in [docs/governance](../governance/README.md). The decision is [ADR 0032](adr/0032-pdpa-interim-safeguards.md). Legal advice is pending.
 
 ## 7. Self-hosting and forking
 
