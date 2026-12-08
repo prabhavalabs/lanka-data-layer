@@ -12,9 +12,15 @@
 //! once its private copy is verified; the read-through reads it back from the
 //! private tarball and refuses a wrong one; `text-split --stage`, `--promote`
 //! and `--check`, including the promote's refusal without verified private
-//! copies and an interrupted stage that changes nothing; a reclassified
-//! gazette leaves the public tarball; export and import keep the scopes; the
-//! SQL, Rust and shell lists of title-only kinds agree.
+//! copies, an interrupted stage that changes nothing and an interrupted
+//! promote that the next run finishes; a reclassified gazette leaves the
+//! public tarball (the daily job revisits an already split month, `--check`
+//! and `--stage` catch it); `text-verify --upload` uploads the private copy
+//! before it replaces a public tarball, and refuses on a transient private
+//! error or a failed private upload; a text tarball replaced after its old
+//! asset was deleted leaves no row marked against it; the delete guard's
+//! scope rule; export and import keep the scopes; the SQL, Rust and shell
+//! lists of title-only kinds agree.
 
 mod common;
 
@@ -1082,7 +1088,71 @@ async fn run_promote(url: String) {
     );
     assert!(pub_gh.state().deleted_assets.is_empty());
 
-    // the promote
+    // an interrupted promote: stopped after the old stable tarball was
+    // deleted, before the rename; then after the tarball's rename, before the
+    // manifest's. The month always keeps a public tarball (the recorded asset
+    // id survives a rename), and the next run finishes the promote.
+    let recorded_tar = |pool: PgPool| async move {
+        let (id, sha): (i64, String) = sqlx::query_as(
+            "SELECT asset_id, sha256 FROM docs.text_archives WHERE scope = 'public'",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("public row");
+        (u64::try_from(id).expect("id"), sha)
+    };
+    let tar_on_github = |id: u64, sha: &str| {
+        pub_gh
+            .state()
+            .releases
+            .values()
+            .flat_map(|r| &r.1)
+            .any(|a| a.id == id && a.digest.as_deref() == Some(&format!("sha256:{sha}")))
+    };
+    for (stop_before, left) in [
+        (
+            "text-2026-11.tar.gz",
+            [
+                "manifest-2026-11.jsonl",
+                "manifest-2026-11.next.jsonl",
+                "text-2026-11.next.tar.gz",
+            ],
+        ),
+        (
+            "manifest-2026-11.jsonl",
+            ["manifest-2026-11.next.jsonl", "text-2026-11.tar.gz", ""],
+        ),
+    ] {
+        pub_gh
+            .state()
+            .fail_rename_once
+            .insert(stop_before.to_owned());
+        let pr = textsplit::promote(
+            &pool,
+            &pub_gh,
+            REPO,
+            Some(priv_target(&priv_gh)),
+            &split_opts(&root, false),
+        )
+        .await
+        .expect("interrupted promote report");
+        assert_eq!((pr.promoted, pr.failed), (0, 1), "{pr:?}");
+        let want: Vec<&str> = left.iter().copied().filter(|x| !x.is_empty()).collect();
+        assert_eq!(
+            pub_gh.assets(TAG),
+            want,
+            "stopped before renaming {stop_before}"
+        );
+        let (id, sha) = recorded_tar(pool.clone()).await;
+        assert!(
+            tar_on_github(id, &sha),
+            "the month lost its recorded public tarball"
+        );
+        // the old full tarball went first: no title-only text is left public
+        assert!(!public_text(&pub_gh).contains(SECRET));
+    }
+
+    // the promote finishes what the interrupted ones left
     let pr = textsplit::promote(
         &pool,
         &pub_gh,
@@ -1126,6 +1196,75 @@ async fn run_promote(url: String) {
     .await
     .expect("check");
     assert!(chk.ok, "{chk:?}");
+
+    // acceptance 7: a gazette reclassified into a title-only kind after its
+    // month was split is caught by --check and moved by --stage / --promote
+    sqlx::query(
+        "UPDATE docs.documents SET kind = 'designation_lists' WHERE doc_id = 'gze-3001-01'",
+    )
+    .execute(&pool)
+    .await
+    .expect("reclassify");
+    let chk = textsplit::check(
+        &pool,
+        Some((&pub_gh, REPO)),
+        Some(priv_target(&priv_gh)),
+        &split_opts(&root, false),
+        CheckScope {
+            public: true,
+            github: true,
+        },
+    )
+    .await
+    .expect("check after reclassify");
+    assert!(!chk.ok);
+    assert_eq!(
+        (
+            chk.title_only_files,
+            chk.title_only_not_private,
+            chk.title_only_in_public
+        ),
+        (5, 1, 1),
+        "{chk:?}"
+    );
+    let st = textsplit::stage(
+        &pool,
+        &store,
+        &pub_gh,
+        REPO,
+        Some(priv_target(&priv_gh)),
+        &split_opts(&root, false),
+    )
+    .await
+    .expect("re-stage");
+    assert_eq!(st.totals.months_staged, 1, "{st:?}");
+    assert_eq!(names(&blob(&priv_gh, TAG, "text-2026-11.tar.gz")).len(), 5);
+    assert!(names(&blob(&pub_gh, TAG, "text-2026-11.next.tar.gz")).is_empty());
+    let pr = textsplit::promote(
+        &pool,
+        &pub_gh,
+        REPO,
+        Some(priv_target(&priv_gh)),
+        &split_opts(&root, false),
+    )
+    .await
+    .expect("promote again");
+    assert_eq!((pr.promoted, pr.failed), (1, 0), "{pr:?}");
+    assert!(names(&blob(&pub_gh, TAG, "text-2026-11.tar.gz")).is_empty());
+    let chk = textsplit::check(
+        &pool,
+        Some((&pub_gh, REPO)),
+        Some(priv_target(&priv_gh)),
+        &split_opts(&root, false),
+        CheckScope {
+            public: true,
+            github: true,
+        },
+    )
+    .await
+    .expect("check after re-split");
+    assert!(chk.ok, "{chk:?}");
+    let (_, sha) = recorded_tar(pool.clone()).await;
 
     // the month file catches up without uploading the text again
     let text_uploads = |gh: &FakeGh| gh.state().uploads.iter().filter(|(t, _)| t == TAG).count();
@@ -1193,4 +1332,528 @@ async fn sql_rust_and_shell_agree_on_the_title_only_kinds() {
         assert_eq!(textmirror::required_text_scope(None), Scope::Private);
     })
     .await;
+}
+
+// ── review fixes: text-verify --upload, a flaky private archive, a private
+//    tarball replaced, a reclassification after the split ────────────────
+
+fn verify_opts(root: &Path) -> CheckOptions {
+    CheckOptions {
+        collection: COLLECTION.to_owned(),
+        months: vec![MONTH.to_owned()],
+        work: root.join("work"),
+        record_rows: true,
+        upload: true,
+        dry_run: false,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn text_verify_upload_puts_the_private_copy_first_or_replaces_nothing() {
+    with_database("split_verify", run_verify_upload).await;
+}
+
+#[allow(clippy::too_many_lines)]
+async fn run_verify_upload(url: String) {
+    let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+    db::migrate(&pool).await.expect("migrate");
+    let root = scratch("verify");
+    let store = FsStore::new(root.join("store"));
+    // pre-S1: everything verified in the one public tarball, then classified
+    let f = five(&pool, &store, true).await;
+    let (_bare, work) = make_repo(&root);
+    let pub_gh = FakeGh::default();
+    let rep = mirror::run_with(
+        &pool,
+        &store,
+        COLLECTION,
+        &mirror_opts(&work, &root, None),
+        &pub_gh,
+    )
+    .await
+    .expect("legacy mirror");
+    assert_eq!(rep.failed, 0);
+    classify(&pool).await;
+    let old_tar = pub_gh.asset(TAG, "text-2026-11.tar.gz");
+
+    // the scope rule of the sweep's last re-check: a title-only text verified
+    // only in the public tarball may not be deleted; the public text may
+    assert!(
+        !textmirror::text_blob_safe_to_delete(&pool, &f.land)
+            .await
+            .expect("guard"),
+        "title-only text verified only publicly passed the delete guard"
+    );
+    assert!(
+        textmirror::text_blob_safe_to_delete(&pool, &f.app)
+            .await
+            .expect("guard")
+    );
+    // the public text's blob shared by a title-only row verified only
+    // publicly: the row of the public kind alone would pass, the title-only
+    // row's scope keeps the blob
+    let share = |sha: String| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query(
+                "UPDATE docs.files SET text_sha256 = $1, text_mirror_sha256 = $1
+                  WHERE doc_id = 'gze-3002-01'",
+            )
+            .bind(sha)
+            .execute(&pool)
+            .await
+            .expect("share");
+        }
+    };
+    share(f.app.clone()).await;
+    assert!(
+        !textmirror::text_blob_safe_to_delete(&pool, &f.app)
+            .await
+            .expect("guard"),
+        "a blob a title-only row needs passed the delete guard"
+    );
+    share(f.land.clone()).await;
+
+    // a transient error confirming the private archive: the month fails, in
+    // text-verify and in the archive job, and nothing public is replaced
+    let priv_gh = FakeGh::private();
+    priv_gh.state().private_check_fails = true;
+    let err = textmirror::check_months_with_private(
+        &pool,
+        &store,
+        &pub_gh,
+        REPO,
+        Some(priv_target(&priv_gh)),
+        &verify_opts(&root),
+    )
+    .await
+    .expect_err("transient private check");
+    assert!(format!("{err:#}").contains("could not confirm"), "{err:#}");
+    let mut o = mirror_opts(&work, &root, Some(PRIV));
+    o.months = vec![MONTH.to_owned()];
+    let rep = mirror::run_with_private(
+        &pool,
+        &pool,
+        &store,
+        COLLECTION,
+        &o,
+        &pub_gh,
+        Some(&priv_gh),
+    )
+    .await
+    .expect("mirror report");
+    assert_eq!(rep.failed, 1, "{rep:?}");
+    assert_eq!(rep.text_private.held, 0, "held on a transient error");
+    assert_eq!(pub_gh.asset(TAG, "text-2026-11.tar.gz"), old_tar);
+    assert!(pub_gh.state().deleted_assets.is_empty());
+    assert!(priv_gh.state().uploads.is_empty());
+    priv_gh.state().private_check_fails = false;
+
+    // the private upload fails: the public tarball is not replaced
+    priv_gh
+        .state()
+        .fail_uploads
+        .insert("text-2026-11.tar.gz".to_owned());
+    textmirror::check_months_with_private(
+        &pool,
+        &store,
+        &pub_gh,
+        REPO,
+        Some(priv_target(&priv_gh)),
+        &verify_opts(&root),
+    )
+    .await
+    .expect_err("private upload fails");
+    assert_eq!(pub_gh.asset(TAG, "text-2026-11.tar.gz"), old_tar);
+    assert!(pub_gh.state().deleted_assets.is_empty());
+    priv_gh.state().fail_uploads.clear();
+
+    // the private copy is verified, then the new public tarball fails to
+    // upload after the old one was deleted: the public rows are unmarked
+    // first, so the sweep keeps their text
+    pub_gh
+        .state()
+        .fail_uploads
+        .insert("text-2026-11.tar.gz".to_owned());
+    textmirror::check_months_with_private(
+        &pool,
+        &store,
+        &pub_gh,
+        REPO,
+        Some(priv_target(&priv_gh)),
+        &verify_opts(&root),
+    )
+    .await
+    .expect_err("public upload fails");
+    assert!(
+        !pub_gh
+            .assets(TAG)
+            .contains(&"text-2026-11.tar.gz".to_owned())
+    );
+    assert_eq!(scopes(&pool).await[0], row("gze-3001-01", None, false));
+    assert!(
+        !textmirror::text_blob_safe_to_delete(&pool, &f.app)
+            .await
+            .expect("guard"),
+        "the public text's only tarball is gone, its blob may not be"
+    );
+    assert!(has_text(&store, &f.app).await);
+    pub_gh.state().fail_uploads.clear();
+
+    // the private copy is verified first, then the public tarball replaced
+    let checked = textmirror::check_months_with_private(
+        &pool,
+        &store,
+        &pub_gh,
+        REPO,
+        Some(priv_target(&priv_gh)),
+        &verify_opts(&root),
+    )
+    .await
+    .expect("text-verify --upload");
+    assert_eq!(checked[0].outcome, "uploaded", "{checked:?}");
+    assert_eq!(
+        (checked[0].title_only_private, checked[0].title_only_held),
+        (4, 0)
+    );
+    assert_eq!(
+        names(&blob(&pub_gh, TAG, "text-2026-11.tar.gz")),
+        ["gze-3001-01_en.txt"]
+    );
+    assert_eq!(names(&blob(&priv_gh, TAG, "text-2026-11.tar.gz")).len(), 4);
+    assert!(!public_text(&pub_gh).contains(SECRET));
+    assert_eq!(
+        scopes(&pool).await,
+        [
+            row("gze-3001-01", Some("public"), true),
+            row("gze-3002-01", Some("private"), true),
+            row("gze-3003-01", Some("private"), true),
+            row("gze-3004-01", Some("private"), true),
+            row("gze-3005-01", Some("private"), true),
+        ]
+    );
+    assert!(
+        textmirror::text_blob_safe_to_delete(&pool, &f.land)
+            .await
+            .expect("guard"),
+        "verified privately: may go"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn text_verify_upload_without_a_private_archive_reads_title_only_text_back_first() {
+    with_database("split_verify_held", run_verify_held).await;
+}
+
+async fn run_verify_held(url: String) {
+    let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+    db::migrate(&pool).await.expect("migrate");
+    let root = scratch("verify-held");
+    let store = FsStore::new(root.join("store"));
+    // pre-S1: everything public, verified, and pruned from the store
+    let f = five(&pool, &store, true).await;
+    let (_bare, work) = make_repo(&root);
+    let pub_gh = FakeGh::default();
+    let rep = mirror::run_with(
+        &pool,
+        &store,
+        COLLECTION,
+        &mirror_opts(&work, &root, None),
+        &pub_gh,
+    )
+    .await
+    .expect("legacy mirror");
+    assert_eq!(rep.failed, 0);
+    let pruned = textmirror::prune(&pool, &store, COLLECTION, &[], None, false)
+        .await
+        .expect("prune");
+    assert_eq!(pruned.pruned, 5);
+    store
+        .put_cas(Ns::Text, Bytes::from_static(b"appointment of a secretary"))
+        .await
+        .expect("public text");
+    classify(&pool).await;
+    // the old public tarball is the only copy of the title-only text
+    let routes: Arc<std::sync::Mutex<HashMap<String, Vec<u8>>>> = Arc::default();
+    let base = serve(Arc::clone(&routes)).await;
+    routes.lock().expect("routes").insert(
+        "/text-2026-11.tar.gz".to_owned(),
+        blob(&pub_gh, TAG, "text-2026-11.tar.gz"),
+    );
+    sqlx::query("UPDATE docs.text_archives SET url = $1")
+        .bind(format!("{base}/text-2026-11.tar.gz"))
+        .execute(&pool)
+        .await
+        .expect("url");
+
+    // the configured "private" archive is definitely public: the text is
+    // held (read back into the store first), never uploaded there
+    let not_private = FakeGh::default();
+    let checked = textmirror::check_months_with_private(
+        &pool,
+        &store,
+        &pub_gh,
+        REPO,
+        Some(PrivateTarget {
+            gh: &not_private as &dyn Gh,
+            repo: PRIV,
+        }),
+        &verify_opts(&root),
+    )
+    .await
+    .expect("text-verify --upload");
+    assert_eq!(checked[0].outcome, "uploaded", "{checked:?}");
+    assert_eq!(
+        (checked[0].title_only_private, checked[0].title_only_held),
+        (0, 4)
+    );
+    assert!(not_private.state().uploads.is_empty());
+    assert_eq!(
+        names(&blob(&pub_gh, TAG, "text-2026-11.tar.gz")),
+        ["gze-3001-01_en.txt"]
+    );
+    for sha in [&f.land, &f.designation, &f.weekly, &f.unknown] {
+        assert!(has_text(&store, sha).await, "{sha}: only copy lost");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reclassified_gazette_is_revisited_and_a_failed_private_replace_unmarks_first() {
+    with_database("split_replace", run_replace).await;
+}
+
+#[allow(clippy::too_many_lines)]
+async fn run_replace(url: String) {
+    let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+    db::migrate(&pool).await.expect("migrate");
+    let root = scratch("replace");
+    let store = FsStore::new(root.join("store"));
+    let f = five(&pool, &store, false).await;
+    let (_bare, work) = make_repo(&root);
+    let pub_gh = FakeGh::default();
+    let priv_gh = FakeGh::private();
+    let opts = mirror_opts(&work, &root, Some(PRIV));
+    let rep = mirror::run_with_private(
+        &pool,
+        &pool,
+        &store,
+        COLLECTION,
+        &opts,
+        &pub_gh,
+        Some(&priv_gh),
+    )
+    .await
+    .expect("mirror");
+    assert_eq!(rep.failed, 0, "{rep:?}");
+    assert!(
+        textmirror::months_to_resplit(&pool, COLLECTION, &[])
+            .await
+            .expect("resplit")
+            .is_empty()
+    );
+    let old_private = priv_gh.asset(TAG, "text-2026-11.tar.gz");
+
+    // the appointment is reclassified into land acquisition after its month
+    // was archived: the daily job (no --month) revisits the month
+    sqlx::query("UPDATE docs.documents SET kind = 'land_acquisition' WHERE doc_id = 'gze-3001-01'")
+        .execute(&pool)
+        .await
+        .expect("reclassify");
+    assert_eq!(
+        textmirror::months_to_resplit(&pool, COLLECTION, &[])
+            .await
+            .expect("resplit"),
+        [MONTH]
+    );
+    // … and the new private tarball fails to upload after the old one was
+    // deleted: no row stays marked verified against the deleted tarball
+    priv_gh
+        .state()
+        .fail_uploads
+        .insert("text-2026-11.tar.gz".to_owned());
+    let rep = mirror::run_with_private(
+        &pool,
+        &pool,
+        &store,
+        COLLECTION,
+        &opts,
+        &pub_gh,
+        Some(&priv_gh),
+    )
+    .await
+    .expect("mirror report");
+    assert_eq!(rep.failed, 1, "{rep:?}");
+    assert!(
+        priv_gh
+            .state()
+            .deleted_assets
+            .contains(&"text-2026-11.tar.gz".to_owned()),
+        "the old private tarball was replaced"
+    );
+    assert!(
+        !priv_gh
+            .assets(TAG)
+            .contains(&"text-2026-11.tar.gz".to_owned())
+    );
+    let private_marked: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM docs.files WHERE text_mirror_scope = 'private'
+            OR text_mirror_month IS NOT NULL AND text_mirror_scope IS NULL",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("marks");
+    assert_eq!(
+        private_marked, 0,
+        "rows still marked against a deleted tarball"
+    );
+    // the public tarball still holds the reclassified text: nothing public moved
+    assert_eq!(
+        names(&blob(&pub_gh, TAG, "text-2026-11.tar.gz")),
+        ["gze-3001-01_en.txt"]
+    );
+    // the sweep evicts none of the title-only texts
+    let pruned = textmirror::prune(&pool, &store, COLLECTION, &[], None, false)
+        .await
+        .expect("prune");
+    assert_eq!(pruned.pruned, 0, "{pruned:?}");
+    for sha in [&f.land, &f.designation, &f.weekly, &f.unknown, &f.app] {
+        assert!(has_text(&store, sha).await, "{sha}: evicted");
+    }
+
+    // the next daily run completes the move
+    priv_gh.state().fail_uploads.clear();
+    let rep = mirror::run_with_private(
+        &pool,
+        &pool,
+        &store,
+        COLLECTION,
+        &opts,
+        &pub_gh,
+        Some(&priv_gh),
+    )
+    .await
+    .expect("mirror again");
+    assert_eq!(rep.failed, 0, "{rep:?}");
+    assert_ne!(priv_gh.asset(TAG, "text-2026-11.tar.gz").id, old_private.id);
+    assert_eq!(names(&blob(&priv_gh, TAG, "text-2026-11.tar.gz")).len(), 5);
+    assert!(names(&blob(&pub_gh, TAG, "text-2026-11.tar.gz")).is_empty());
+    assert!(
+        scopes(&pool)
+            .await
+            .iter()
+            .all(|r| r.1.as_deref() == Some("private") && r.2)
+    );
+    assert!(
+        textmirror::months_to_resplit(&pool, COLLECTION, &[])
+            .await
+            .expect("resplit")
+            .is_empty()
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stage_that_replaces_a_private_tarball_keeps_the_text_it_unmarks() {
+    with_database("split_restage", run_restage).await;
+}
+
+async fn run_restage(url: String) {
+    let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+    db::migrate(&pool).await.expect("migrate");
+    let root = scratch("restage");
+    let store = FsStore::new(root.join("store"));
+    let f = five(&pool, &store, true).await;
+    let (_bare, work) = make_repo(&root);
+    let pub_gh = FakeGh::default();
+    let priv_gh = FakeGh::private();
+    mirror::run_with(
+        &pool,
+        &store,
+        COLLECTION,
+        &mirror_opts(&work, &root, None),
+        &pub_gh,
+    )
+    .await
+    .expect("legacy mirror");
+    classify(&pool).await;
+    // the archive job records the private copy, then fails on the public
+    // manifest: the full public tarball stays, recorded under the stable name
+    pub_gh
+        .state()
+        .fail_uploads
+        .insert("manifest-2026-11.jsonl".to_owned());
+    let mut o = mirror_opts(&work, &root, Some(PRIV));
+    o.months = vec![MONTH.to_owned()];
+    let rep = mirror::run_with_private(
+        &pool,
+        &pool,
+        &store,
+        COLLECTION,
+        &o,
+        &pub_gh,
+        Some(&priv_gh),
+    )
+    .await
+    .expect("mirror report");
+    assert_eq!(rep.failed, 1, "{rep:?}");
+    pub_gh.state().fail_uploads.clear();
+    // the sweep evicts the four texts verified privately (and the public one)
+    let pruned = textmirror::prune(&pool, &store, COLLECTION, &[], None, false)
+        .await
+        .expect("prune");
+    assert_eq!(pruned.pruned, 5, "{pruned:?}");
+    assert!(!has_text(&store, &f.land).await);
+    // the appointment is reclassified; the stage replaces the private tarball
+    // (four texts read from the old public tarball) and its upload fails
+    sqlx::query("UPDATE docs.documents SET kind = 'land_acquisition' WHERE doc_id = 'gze-3001-01'")
+        .execute(&pool)
+        .await
+        .expect("reclassify");
+    priv_gh
+        .state()
+        .fail_uploads
+        .insert("text-2026-11.tar.gz".to_owned());
+    let st = textsplit::stage(
+        &pool,
+        &store,
+        &pub_gh,
+        REPO,
+        Some(priv_target(&priv_gh)),
+        &split_opts(&root, false),
+    )
+    .await
+    .expect("stage report");
+    assert_eq!(st.totals.months_failed, 1, "{st:?}");
+    assert!(
+        !priv_gh
+            .assets(TAG)
+            .contains(&"text-2026-11.tar.gz".to_owned())
+    );
+    // the unmarked rows' text is in the store, not only in a deleted tarball
+    for sha in [&f.land, &f.designation, &f.weekly, &f.unknown] {
+        assert!(has_text(&store, sha).await, "{sha}: only copy lost");
+    }
+    let marked: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM docs.files WHERE text_mirror_scope = 'private'")
+            .fetch_one(&pool)
+            .await
+            .expect("marks");
+    assert_eq!(marked, 0);
+    // the next stage completes
+    priv_gh.state().fail_uploads.clear();
+    let st = textsplit::stage(
+        &pool,
+        &store,
+        &pub_gh,
+        REPO,
+        Some(priv_target(&priv_gh)),
+        &split_opts(&root, false),
+    )
+    .await
+    .expect("stage");
+    assert_eq!(st.totals.months_staged, 1, "{st:?}");
+    assert_eq!(names(&blob(&priv_gh, TAG, "text-2026-11.tar.gz")).len(), 5);
+    let _ = std::fs::remove_dir_all(&root);
 }

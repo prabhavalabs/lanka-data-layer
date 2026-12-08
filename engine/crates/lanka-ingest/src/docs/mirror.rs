@@ -1772,6 +1772,39 @@ pub(crate) async fn put_verified(
     bail!("{name}: {last}")
 }
 
+/// [`put_verified`] for a month's text tarball of `scope`. Unless GitHub
+/// already lists exactly this tarball, the month's verification marks in that
+/// scope are cleared (committed) before anything is deleted or uploaded:
+/// replacing the asset deletes the old one first, and a failure between that
+/// deletion and the verified upload must never leave rows marked verified
+/// against a tarball that is gone (the cache sweep would evict their only
+/// local copy). Their text is in the store: building the new tarball read it
+/// through there. The caller records the new tarball once it is verified.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn put_verified_text_tar(
+    pool: &PgPool,
+    gh: &dyn Gh,
+    rel: &Arc<Mutex<RelState>>,
+    month: &str,
+    scope: super::textmirror::Scope,
+    path: &Path,
+    sha: &str,
+    bytes: u64,
+) -> Result<(Asset, bool)> {
+    use super::textmirror as tm;
+    let name = tm::tar_name(month);
+    let listed = rel
+        .lock()
+        .await
+        .assets
+        .get(&name)
+        .is_some_and(|a| a.matches(sha, bytes));
+    if !listed {
+        tm::clear_scope_marks(pool, month, scope).await?;
+    }
+    put_verified(gh, rel, &name, path, sha, bytes).await
+}
+
 /// Mirrors one PDF.
 async fn mirror_one(ctx: &Ctx<'_>, t: &Todo, tag: &str) -> Result<Outcome> {
     let name = pdf_name(&t.doc_id, &t.lang);
@@ -2013,6 +2046,16 @@ pub async fn run_with_private(
             months.push(stem.to_owned());
         }
     }
+    // a month already split whose title-only set changed since (a gazette
+    // reclassified into, or out of, a title-only kind after the month was
+    // archived): revisited, so its text moves to the scope its kind requires
+    if !shared_key {
+        for m in super::textmirror::months_to_resplit(pool, &col.id, &opts.months).await? {
+            if !months.contains(&m) {
+                months.push(m);
+            }
+        }
+    }
     months.sort();
     let total_bytes = todo
         .iter()
@@ -2238,32 +2281,10 @@ async fn publish_text(
 
     // ── the title-only text: private archive first ──
     let private_members = tm::members_of(docs, Scope::Private).len();
-    if private_members > 0 {
-        let private_ok = match ctx.private {
-            Some(p) => match crate::srcarchive::private::ensure_private_repo(p.gh, p.repo).await {
-                Ok(()) => Some(p),
-                Err(e) => {
-                    tracing::warn!(error = %format!("{e:#}"), "title-only text held: the private archive is not usable");
-                    out.held_reason = Some(format!("{e:#}"));
-                    None
-                }
-            },
-            None => {
-                out.held_reason.clone_from(&ctx.private_off);
-                None
-            }
-        };
-        if let Some(p) = private_ok {
-            out.private = publish_private_text(ctx, p, month, docs, work).await?;
-        }
-        // whatever is not verified in the private archive now stays in the
-        // store (read back from the tarball that still holds it, if need be)
-        // before the public tarball is replaced
-        out.held = tm::keep_title_only(ctx.pool, ctx.store, docs).await?;
-        if out.held == 0 {
-            out.held_reason = None;
-        }
-    }
+    let kept = secure_title_only(ctx, month, docs, work).await?;
+    out.private = kept.private;
+    out.held = kept.held;
+    out.held_reason = kept.held_reason;
 
     // ── the public text and manifest ──
     let tag = text_tag(month);
@@ -2309,11 +2330,14 @@ async fn publish_text(
     else {
         return Ok(out);
     };
+    tm::ensure_public_members(month, &built.members, docs)?;
     let tname = tm::tar_name(month);
-    let (tasset, _) = put_verified(
+    let (tasset, _) = put_verified_text_tar(
+        ctx.pool,
         ctx.gh,
         &rel,
-        &tname,
+        month,
+        Scope::Public,
         &built.path,
         &built.sha256,
         built.bytes,
@@ -2346,6 +2370,82 @@ async fn publish_text(
         "files": built.members.len(),
         "url": asset_url(&opts.github_repo, &tag, &tname),
     });
+    Ok(out)
+}
+
+/// What [`secure_title_only`] did with a month's title-only text.
+#[derive(Debug, Default)]
+pub(crate) struct TitleOnlyKept {
+    /// Verified in the private archive by this call.
+    pub(crate) private: usize,
+    /// Held in the store (no usable private archive).
+    pub(crate) held: usize,
+    pub(crate) held_reason: Option<String>,
+}
+
+/// Makes the month's title-only text safe before its public tarball is
+/// replaced: with a private archive, the private tarball is uploaded and
+/// verified first and every title-only text of the month must then be
+/// verified there, or this fails. The text is held in the store instead only
+/// when no private archive is configured or GitHub answers that the
+/// configured one is not private; any other failure to confirm it (a
+/// transient GitHub error) fails the month, so nothing public is replaced.
+pub(crate) async fn secure_title_only(
+    ctx: &Ctx<'_>,
+    month: &str,
+    docs: &[DocRec],
+    work: &Path,
+) -> Result<TitleOnlyKept> {
+    use super::textmirror as tm;
+    let mut out = TitleOnlyKept::default();
+    if tm::members_of(docs, tm::Scope::Private).is_empty() {
+        return Ok(out);
+    }
+    let target = match ctx.private {
+        Some(p) => match p.gh.repo_is_private().await {
+            Ok(true) => Some(p),
+            Ok(false) => {
+                let why = format!(
+                    "refusing to use {} as a private archive: GitHub reports it is public (not private)",
+                    p.repo
+                );
+                tracing::warn!(reason = %why, "title-only text held");
+                out.held_reason = Some(why);
+                None
+            }
+            // not a definite answer: the month fails (as text only, so a 401
+            // or 403 of the private archive is not taken for a refusal of
+            // the public one, which would stop the whole run)
+            Err(e) => bail!(
+                "{month}: could not confirm that the private archive {} is private ({e}); \
+                 refusing to replace the public tarball",
+                p.repo
+            ),
+        },
+        None => {
+            out.held_reason.clone_from(&ctx.private_off);
+            None
+        }
+    };
+    if let Some(p) = target {
+        out.private = publish_private_text(ctx, p, month, docs, work).await?;
+    }
+    // whatever is not verified in the private archive now stays in the store
+    // (read back from the tarball that still holds it, if need be) before the
+    // public tarball is replaced
+    out.held = tm::keep_title_only(ctx.pool, ctx.store, docs).await?;
+    if let Some(p) = target {
+        ensure!(
+            out.held == 0,
+            "{month}: {} title-only text(s) are not verified in the private archive {}; \
+             refusing to replace the public tarball",
+            out.held,
+            p.repo
+        );
+    }
+    if out.held == 0 {
+        out.held_reason = None;
+    }
     Ok(out)
 }
 
@@ -2392,8 +2492,17 @@ async fn publish_private_text(
         )
         .await?;
         let tname = tm::tar_name(month);
-        let (tasset, _) =
-            put_verified(p.gh, &rel, &tname, &built.path, &built.sha256, built.bytes).await?;
+        let (tasset, _) = put_verified_text_tar(
+            ctx.pool,
+            p.gh,
+            &rel,
+            month,
+            Scope::Private,
+            &built.path,
+            &built.sha256,
+            built.bytes,
+        )
+        .await?;
         tm::record(
             ctx.pool,
             p.repo,
@@ -2704,6 +2813,39 @@ mod tests {
             kind: Some("appointments".to_owned()),
             files,
         }
+    }
+
+    #[test]
+    fn a_title_only_member_never_passes_the_public_set_check() {
+        use crate::docs::textmirror::{Member, ensure_public_members};
+        let member = |doc: &str| Member {
+            name: text_name(doc, "en"),
+            doc_id: doc.to_owned(),
+            lang: "en".to_owned(),
+            text_sha256: "bb".to_owned(),
+        };
+        let mut land = doc("gze-2", vec![file("en", "ok", Some("aa"))]);
+        land.kind = Some("land_acquisition".to_owned());
+        let mut unknown = doc("gze-3", vec![file("en", "ok", Some("aa"))]);
+        unknown.kind = None;
+        let docs = vec![
+            doc("gze-1", vec![file("en", "ok", Some("aa"))]),
+            land,
+            unknown,
+        ];
+        ensure_public_members("2026-11", &[member("gze-1")], &docs).unwrap();
+        ensure_public_members("2026-11", &[], &docs).unwrap();
+        for bad in ["gze-2", "gze-3"] {
+            let e = ensure_public_members("2026-11", &[member("gze-1"), member(bad)], &docs)
+                .unwrap_err();
+            assert!(format!("{e:#}").contains("title-only member"), "{e:#}");
+        }
+        // a member that is not a gazette of the month is refused too
+        let e = ensure_public_members("2026-11", &[member("gze-9")], &docs).unwrap_err();
+        assert!(
+            format!("{e:#}").contains("not a gazette of the month"),
+            "{e:#}"
+        );
     }
 
     #[test]

@@ -185,6 +185,35 @@ pub fn members_of(docs: &[DocRec], scope: Scope) -> Vec<(Member, NaiveDate)> {
     v
 }
 
+/// The last check before a public tarball is uploaded: every member must be a
+/// file of a gazette of `docs` whose kind requires the public scope. Checked
+/// against the documents' kinds, not against the partition that chose the
+/// members ([`members_of`]), so a bug there cannot publish title-only text.
+pub(crate) fn ensure_public_members(
+    month: &str,
+    members: &[Member],
+    docs: &[DocRec],
+) -> Result<()> {
+    let kinds: HashMap<&str, Option<&str>> = docs
+        .iter()
+        .map(|d| (d.doc_id.as_str(), d.kind.as_deref()))
+        .collect();
+    for m in members {
+        let kind = kinds.get(m.doc_id.as_str()).with_context(|| {
+            format!(
+                "{month}: public member {} is not a gazette of the month; refusing",
+                m.name
+            )
+        })?;
+        ensure!(
+            required_text_scope(*kind) == Scope::Public,
+            "{month}: the title-only member {} reached the public tarball; refusing",
+            m.name
+        );
+    }
+    Ok(())
+}
+
 /// Builds `text-<month>.tar.gz` of `scope` in `work/<scope>/` from the text
 /// blobs of `docs`. `None` when the month has no text of that scope.
 pub async fn build_archive(
@@ -375,6 +404,21 @@ pub(crate) async fn record_tx(
     Ok(usize::try_from(n).unwrap_or(usize::MAX))
 }
 
+/// Clears the verification of every file recorded in the month's tarball of
+/// `scope` (before that tarball is replaced).
+pub(crate) async fn clear_scope_marks(pool: &PgPool, month: &str, scope: Scope) -> Result<u64> {
+    Ok(sqlx::query(
+        "UPDATE docs.files SET text_mirror_month = NULL, text_mirror_sha256 = NULL,
+                text_mirror_verified_at = NULL, text_mirror_scope = NULL
+          WHERE text_mirror_month = $1 AND text_mirror_scope = $2",
+    )
+    .bind(month)
+    .bind(scope.as_str())
+    .execute(pool)
+    .await?
+    .rows_affected())
+}
+
 /// Is any file of the month with text not (or no longer) verified on GitHub,
 /// or verified in a tarball of another scope than its kind requires?
 pub async fn needs_record(pool: &PgPool, collection: &str, month: &str) -> Result<bool> {
@@ -391,6 +435,41 @@ pub async fn needs_record(pool: &PgPool, collection: &str, month: &str) -> Resul
     .bind(from)
     .bind(to)
     .fetch_one(pool)
+    .await?)
+}
+
+/// Months already split (the private archive holds a tarball of the month)
+/// in which a text is not where its kind now requires it: a title-only text
+/// not verified in the private archive, or a verified text recorded in the
+/// other scope. This is what a gazette reclassified after its month was
+/// archived leaves behind; the daily archive job revisits these months. A
+/// month whose public tarball is staged but not promoted (`.next`) is left
+/// to `lanka docs text-split --stage`, so the job never takes the owner's
+/// promote step. `months` filters when non-empty.
+pub async fn months_to_resplit(
+    pool: &PgPool,
+    collection: &str,
+    months: &[String],
+) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT DISTINCT m FROM (
+           SELECT to_char(d.issued_on, 'YYYY-MM') AS m, docs.required_text_scope(d.kind) AS need,
+                  f.text_mirror_scope AS scope,
+                  coalesce(f.text_mirror_verified_at IS NOT NULL
+                           AND f.text_mirror_sha256 = f.text_sha256, false) AS verified
+             FROM docs.files f JOIN docs.documents d USING (doc_id)
+            WHERE d.collection = $1 AND f.status = 'ok' AND f.text_sha256 IS NOT NULL) x
+          WHERE ((need = 'private' AND NOT (verified AND scope = 'private'))
+                 OR (verified AND scope IS DISTINCT FROM need))
+            AND EXISTS (SELECT 1 FROM docs.text_archives a WHERE a.month = x.m AND a.scope = 'private')
+            AND NOT EXISTS (SELECT 1 FROM docs.text_archives a
+                             WHERE a.month = x.m AND a.scope = 'public' AND a.asset LIKE '%.next.tar.gz')
+            AND (cardinality($2::text[]) = 0 OR x.m = ANY($2))
+          ORDER BY m",
+    )
+    .bind(collection)
+    .bind(months)
+    .fetch_all(pool)
     .await?)
 }
 
@@ -456,6 +535,10 @@ pub struct MonthCheck {
     pub manifest_matches: bool,
     /// Rows marked verified by this run (0 in a dry run).
     pub recorded: usize,
+    /// With `upload`: title-only texts verified in the private archive by
+    /// this run, and those held in the store instead (no private archive).
+    pub title_only_private: usize,
+    pub title_only_held: usize,
     /// `recognised`, `uploaded`, `would_record`, `would_upload`, `mismatch`,
     /// `no_release`, `no_text` or `unreadable`.
     pub outcome: String,
@@ -507,6 +590,10 @@ pub(crate) async fn check_month(
             return Ok(out);
         }
     };
+    if let Err(e) = ensure_public_members(month, &built.members, &docs) {
+        let _ = std::fs::remove_file(&built.path);
+        return Err(e);
+    }
     out.files_with_text = built.members.len();
     out.tarball_bytes = built.bytes;
     out.tarball_sha256.clone_from(&built.sha256);
@@ -556,8 +643,12 @@ pub(crate) async fn check_month(
             return Ok(());
         } else {
             // replacing the public tarball drops the title-only text it may
-            // still hold: keep that text first
-            keep_title_only(ctx.pool, ctx.store, &docs).await?;
+            // still hold: with a private archive, upload and verify the
+            // private copy first (refusing when a title-only text of the month
+            // is not verified there); without one, hold that text in the store
+            let kept = super::mirror::secure_title_only(ctx, month, &docs, work).await?;
+            out.title_only_private = kept.private;
+            out.title_only_held = kept.held;
             let mpath = work.join(&mname);
             std::fs::write(&mpath, &manifest)?;
             put_verified(
@@ -569,10 +660,12 @@ pub(crate) async fn check_month(
                 manifest.len() as u64,
             )
             .await?;
-            put_verified(
+            super::mirror::put_verified_text_tar(
+                ctx.pool,
                 ctx.gh,
                 &rel,
-                &tname,
+                month,
+                Scope::Public,
                 &built.path,
                 &built.sha256,
                 built.bytes,
@@ -648,7 +741,7 @@ pub struct CheckOptions {
 }
 
 /// `lanka docs text-verify`: [`check_month`] over several months with a real
-/// GitHub (or a fake one in tests).
+/// GitHub (or a fake one in tests), without a private archive.
 pub async fn check_months(
     pool: &PgPool,
     store: &dyn BlobStore,
@@ -656,15 +749,42 @@ pub async fn check_months(
     repo: &str,
     o: &CheckOptions,
 ) -> Result<Vec<MonthCheck>> {
+    check_months_with_private(pool, store, gh, repo, None, o).await
+}
+
+/// [`check_months`] with the private archive (`LANKA_ARCHIVE_PRIVATE_REPO`):
+/// `--upload` puts a month's title-only text there before it replaces the
+/// public tarball. Only the default collection writes private tarballs (see
+/// [`super::mirror::run_with_private`]).
+pub async fn check_months_with_private(
+    pool: &PgPool,
+    store: &dyn BlobStore,
+    gh: &dyn Gh,
+    repo: &str,
+    private: Option<PrivateTarget<'_>>,
+    o: &CheckOptions,
+) -> Result<Vec<MonthCheck>> {
     for m in &o.months {
         month_range(m)?;
+    }
+    if let Some(p) = private {
+        ensure!(
+            p.repo != repo,
+            "refusing private archive {}: it is the public archive repository",
+            p.repo
+        );
     }
     let list = if o.months.is_empty() {
         months_with_text(pool, &o.collection, &[], false).await?
     } else {
         o.months.clone()
     };
-    let ctx = Ctx::new(pool, store, gh, repo, o.dry_run);
+    let default_collection = o.collection == lanka_core::health::DEFAULT_ARCHIVE_COLLECTION;
+    let mut ctx = Ctx::new(pool, store, gh, repo, o.dry_run)
+        .with_private(private.filter(|_| default_collection));
+    if private.is_some() && !default_collection {
+        ctx.private_off = Some(super::mirror::PRIVATE_DEFAULT_COLLECTION_ONLY.to_owned());
+    }
     let mut out = Vec::new();
     for m in &list {
         let c = check_month(&ctx, &o.collection, m, &o.work, o.record_rows, o.upload).await?;
