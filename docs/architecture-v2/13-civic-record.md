@@ -145,6 +145,8 @@ The extracted text (`Ns::Text`, about 3 GB) is read only by the civic jobs and t
 - **Read-through.** `docs::textmirror::text_bytes(pool, store, sha)` is the only way engine code reads `Ns::Text` for documents (`civic discover`, `extract`, `persons`, the mirror's own rebuild). Missing blob → download the month's tarball from `docs.text_archives.url`, check sha256 and size, extract every member that a verified row expects, check each member's text sha256, cache them, mark `text_local = true`. A bad tarball or member is refused; a text no verified tarball holds is an error. `lanka docs text <doc_id> --lang en` prints a file's text through it.
 - **Prune.** `lanka docs prune-local --text [--no-pdf] [--month …] [--dry-run]` deletes a text blob only when every `docs.files` row that uses it has `text_mirror_verified_at` set with `text_mirror_sha256 = text_sha256` and its month's tarball is recorded. The daily job does it for the months it just verified when `LANKA_ARCHIVE_AUTOPRUNE=1`.
 
+**Title-only kinds stay private (ADR 0032).** The text of the title-only kinds of §1.5 (and of a gazette whose kind is not set yet) is not published: it goes to the private repository `lanka-data-layer/archive-private`, release `text-YYYY-MM`, with the same asset names as the public ones, recorded in `docs.text_archives` with `scope = 'private'` (migration 0030). The public tarball and manifest of a month hold only the members of the other kinds, and the public metadata lines omit the text checksum of title-only kinds. A title-only text is evicted from the server only once it is verified in a private tarball, and read back through the authenticated API. Without a configured private repository it is kept on the server and uploaded nowhere. The PDFs of the restricted kinds (designation lists) likewise go to private releases `gazettes-restricted-YYYY` of the same repository, and their public metadata lines carry no `url`, `release` or `asset`.
+
 #### Dataset source files on GitHub (ADR 0029)
 
 The raw artifacts of the other datasets (`ops.artifacts`; not gazette PDFs, not portraits) go to the public repository `lanka-data-layer/archive-sources`, only for sources whose licence is on the allowlist (ADR 0029 §5). `lanka sources plan` prints the counts and bytes per licence bucket.
@@ -176,7 +178,7 @@ One query over the archived gazettes, behind `GET /v2/gazettes` (the page `/gaze
 |---|---|---|
 | `land_acquisition` | land acquisition notices (about 9,400) | no |
 | `land_title_settlement` | land title settlement notices (about 15,600; the Department's own typos, `Tittle`, `Tile`, `Settleemnt`, are covered) | no |
-| `designation_lists` | designation and proscription lists, consolidated lists, freezing orders (about 60) | no |
+| `designation_lists` | designation and proscription lists, consolidated lists, freezing orders (59 on 2026-12-08); also restricted: title and official link only (below) | no |
 | `elections`, `appointments`, `regulations`, `other` | everything else of the extraordinary gazettes | yes |
 | `act`, `bill` | Acts of Parliament and Bills: public law (§1.6) | yes |
 | `weekly_general`, `weekly_provincial` | the weekly gazette's Part I Section (I) General and Part IV(A) Provincial Councils (§1.6) | yes |
@@ -188,6 +190,13 @@ The rule is enforced in four places, so a mistake in one does not break the prom
 2. The body text of a title-only gazette is **not in the search index**: `lanka docs excerpts` deletes its `docs.search` rows, and `index_text` does not insert them. It has no `search_excerpt` either (the excerpt stays NULL, and the text is not even read).
 3. `docs.documents.body_searchable` is false for those kinds and for anything not classified yet (the column defaults to false, so a gap is closed on the safe side). A check constraint makes `body_searchable = true` impossible for them.
 4. The search query reads the body index and the excerpts only `WHERE d.body_searchable`, and a title-only gazette gets no snippet. The feeds apply the same rules, and so does the single-gazette read (`GET /v2/gazettes/{doc_id}`), which returns an excerpt only `WHERE d.body_searchable` and, as a second check in code, never for a `restricted` gazette.
+
+**Beyond search (ADR 0032).** From 1 January 2027 the Personal Data Protection Act applies, and the promise above must hold outside the search too (08 §6.1):
+
+- **No public text.** The text of a title-only kind, or of a gazette whose kind is not set yet, is never in a public text tarball, manifest or metadata line, and its text checksum is not published. It is kept in the private archive (§1.4).
+- **Restricted kinds.** `RESTRICTED_KINDS = ["designation_lists"]`, a subset of the title-only kinds. Their PDFs are never in the public archive; the site and the API show their metadata and the documents.gov.lk link (`files[].host = "publisher"`), and `GET /v2/documents/{doc_id}/{lang}.pdf` redirects to the publisher instead of serving a copy.
+- **Search engines.** The `/gazettes` pages carry `noindex, nofollow` (`X-Robots-Tag` from nginx and a robots meta tag). `robots.txt` does not block them, so crawlers see the noindex.
+- **Requests** about personal data are private, by email, answered within one month (+2 with notice), free of charge; the public forms are for corrections only.
 
 **Data (`lanka docs excerpts [--all] [--limit N] [--dry-run]`).** For every file `docs.files.search_excerpt` holds about the first 1,500 cleaned characters of its text (whitespace collapsed, control characters dropped, the gazette heading up to `(Published by Authority)` skipped), so serving never reads a text blob while the text moves to GitHub (ADR 0029). `excerpt_sha256` records the `text_sha256` the excerpt came from, which makes the command idempotent (a file is done when the two are equal, a gazette when `kind` and `place_codes` are set) and lets it notice re-extracted text; `--all` recomputes everything after the rules changed. The text is read through `textmirror::text_bytes`, so the command works while the text is on the server and after it moved to GitHub; run it **before** `prune-local --text`. The daily `docs_archive` job runs it right after the text step and before the mirror and the prune, and a failure there never stops the archive (the next run catches up).
 
