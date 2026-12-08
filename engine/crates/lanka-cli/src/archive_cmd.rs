@@ -102,8 +102,10 @@ pub enum ArchiveCmd {
     /// `ops.run_events`) into release `state-YYYYMMDD` of the private archive,
     /// verified part by part against GitHub's digest, then delete `state-*`
     /// releases beyond the newest `--keep`. Runs now, whatever
-    /// `LANKA_ARCHIVE_SNAPSHOT_EVERY` says. Refuses a repository GitHub does
-    /// not report as private.
+    /// `LANKA_ARCHIVE_SNAPSHOT_EVERY` says. Dumps through
+    /// `LANKA_ARCHIVE_SNAPSHOT_DATABASE_URL` when set (the read-only role
+    /// `lanka_snapshot`), else `DATABASE_URL`. Refuses a repository GitHub
+    /// does not report as private.
     Snapshot {
         /// Check the repository, the disk and the plan; dump and upload nothing.
         #[arg(long)]
@@ -122,13 +124,21 @@ pub enum ArchiveCmd {
         token: Option<String>,
     },
     /// Download a state snapshot from the private archive, verify every part
-    /// against `state.json`, and restore it with `pg_restore --no-owner
-    /// --single-transaction`. Refuses a database that already has tables
-    /// unless `--replace` is given.
+    /// and the whole dump against `state.json`, and restore it with
+    /// `pg_restore --no-owner --single-transaction`. Refuses `postgres`,
+    /// `template0` and `template1` always; the live database (`DATABASE_URL`)
+    /// and the database the snapshot was taken from unless
+    /// `--i-understand-this-drops` names it; a database that already has
+    /// tables unless `--replace` is given.
     RestoreSnapshot {
-        /// The database to restore into.
+        /// The database to restore into (`?dbname=`, `?user=`, `?password=`
+        /// are read as libpq reads them).
         #[arg(long)]
         db_url: String,
+        /// Restore into the live database, or the one the snapshot was taken
+        /// from, anyway: repeat the target database's exact name.
+        #[arg(long, value_name = "DBNAME")]
+        i_understand_this_drops: Option<String>,
         /// Release tag (default: the newest complete `state-*`).
         #[arg(long)]
         release: Option<String>,
@@ -393,7 +403,12 @@ pub async fn run(g: &Global, cmd: ArchiveCmd) -> Result<()> {
             let dir = find_registry(g.registry.as_deref())?;
             let st = store(g, &dir);
             let pool = pool(g, PoolRole::Ingest).await?;
-            let mut opts = SnapshotOptions::new(&g.database_url, repo, st.root());
+            // the dump runs as the read-only role when it is configured, as the job does
+            let db_url = std::env::var(snapshot::ENV_DATABASE_URL)
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+                .unwrap_or_else(|| g.database_url.clone());
+            let mut opts = SnapshotOptions::new(&db_url, repo, st.root());
             opts.keep = keep.max(1);
             opts.dry_run = dry_run;
             let gh = GhCli::new(
@@ -420,6 +435,7 @@ pub async fn run(g: &Global, cmd: ArchiveCmd) -> Result<()> {
             github_repo,
             work_dir,
             replace,
+            i_understand_this_drops,
             json,
             gh_bin,
             token,
@@ -438,6 +454,8 @@ pub async fn run(g: &Global, cmd: ArchiveCmd) -> Result<()> {
             let mut opts = RestoreOptions::new(&db_url, repo, &work_dir);
             opts.release = release.filter(|r| !r.trim().is_empty());
             opts.replace = replace;
+            opts.live_db_url = Some(g.database_url.clone());
+            opts.confirm_drop = i_understand_this_drops;
             let gh = GhCli::new(&gh_bin, repo, token.filter(|t| !t.trim().is_empty()), 0, 0);
             let rep = snapshot::restore_with(&gh, &opts).await?;
             if json {

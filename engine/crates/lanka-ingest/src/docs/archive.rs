@@ -63,7 +63,7 @@ pub const DEFAULT_CACHE_MAX_GB: f64 = 2.0;
 const SECS_PER_DAY: u64 = 86_400;
 const GIB_BYTES: f64 = 1_073_741_824.0;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ArchiveConfig {
     /// `None` = no GitHub mirror (and no prune): every other step still runs.
     pub token: Option<String>,
@@ -86,6 +86,28 @@ pub struct ArchiveConfig {
     pub private_dir: PathBuf,
     /// The weekly database state snapshot (`LANKA_ARCHIVE_SNAPSHOT_*`, off by default).
     pub snapshot: SnapshotSettings,
+}
+
+// by hand: the token and the snapshot's database URL (with its password)
+// must never reach a log through `{:?}`
+impl std::fmt::Debug for ArchiveConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ArchiveConfig")
+            .field("token", &self.token.as_ref().map(|_| "<redacted>"))
+            .field("repo", &self.repo)
+            .field("dir", &self.dir)
+            .field("collection", &self.collection)
+            .field("extra", &self.extra)
+            .field("autoprune", &self.autoprune)
+            .field("cache_age", &self.cache_age)
+            .field("cache_max_bytes", &self.cache_max_bytes)
+            .field("sources_repo", &self.sources_repo)
+            .field("sources_dir", &self.sources_dir)
+            .field("private_repo", &self.private_repo)
+            .field("private_dir", &self.private_dir)
+            .field("snapshot", &self.snapshot)
+            .finish()
+    }
 }
 
 fn truthy(v: &str) -> bool {
@@ -866,6 +888,38 @@ mod tests {
                 bad_dir.display()
             );
         }
+    }
+
+    #[test]
+    fn debug_output_redacts_the_token_and_the_snapshot_password() {
+        let cfg = ArchiveConfig {
+            token: Some("ghp_SECRET_TOKEN".to_owned()),
+            repo: DEFAULT_REPO.to_owned(),
+            dir: PathBuf::from("/store/archive-gazettes"),
+            collection: DEFAULT_COLLECTION.to_owned(),
+            extra: Vec::new(),
+            autoprune: false,
+            cache_age: Duration::from_secs(2 * SECS_PER_DAY),
+            cache_max_bytes: 1,
+            sources_repo: crate::srcarchive::DEFAULT_REPO.to_owned(),
+            sources_dir: PathBuf::from("/store/archive-sources"),
+            private_repo: Some("o/archive-private".to_owned()),
+            private_dir: PathBuf::from("/store/archive-private"),
+            snapshot: SnapshotSettings::from_values(
+                Some("P7D"),
+                None,
+                Some("postgres://lanka_snapshot:s3cr3t-pw@db:5432/lanka?password=also-s3cr3t"),
+            ),
+        };
+        let d = format!("{cfg:?}");
+        for secret in ["ghp_SECRET_TOKEN", "s3cr3t-pw", "also-s3cr3t"] {
+            assert!(!d.contains(secret), "{secret} in {d}");
+        }
+        assert!(
+            d.contains("lanka_snapshot") && d.contains("db:5432/lanka"),
+            "{d}"
+        );
+        assert!(d.contains("o/archive-private"), "{d}");
     }
 
     #[test]

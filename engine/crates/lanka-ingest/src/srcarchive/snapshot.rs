@@ -26,9 +26,18 @@
 //!
 //! [`restore_with`] is the way back: it downloads every part with
 //! [`download_file_verified`] (SHA-256 and size from `state.json`), checks the
-//! whole dump's SHA-256 while streaming the parts into
-//! `pg_restore --no-owner --single-transaction`, and refuses a target database
-//! that already has tables unless `replace` is set.
+//! whole dump's SHA-256 before anything is dropped or `pg_restore` starts (and
+//! again while streaming the parts into `pg_restore --no-owner
+//! --single-transaction`, before its input ends), and refuses:
+//! - a maintenance database (`postgres`, `template0`, `template1`), always;
+//! - the live database (`DATABASE_URL`: same host, port and database) and the
+//!   database the snapshot was taken from on its server, unless
+//!   `--i-understand-this-drops <dbname>` repeats the target's name;
+//! - a target database that already has tables, unless `replace` is set.
+//!
+//! The database name, user and password are read as libpq reads the URL
+//! (`?dbname=`, `?user=`, `?password=` override the URL's parts); a password
+//! goes to `pg_dump`/`pg_restore` as `PGPASSWORD`, never in their arguments.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -143,7 +152,7 @@ pub fn parse_keep(v: Option<&str>) -> usize {
 }
 
 /// The snapshot settings of the archive job.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct SnapshotSettings {
     /// `None` = off.
     pub every: Option<chrono::Duration>,
@@ -151,6 +160,17 @@ pub struct SnapshotSettings {
     pub invalid: Option<String>,
     pub keep: usize,
     pub db_url: Option<String>,
+}
+
+impl std::fmt::Debug for SnapshotSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SnapshotSettings")
+            .field("every", &self.every)
+            .field("invalid", &self.invalid)
+            .field("keep", &self.keep)
+            .field("db_url", &self.db_url.as_deref().map(redact_url))
+            .finish()
+    }
 }
 
 impl SnapshotSettings {
@@ -239,6 +259,13 @@ pub struct Manifest {
     pub max_migration: Option<i64>,
     pub data_version: Option<String>,
     pub database: String,
+    /// Host and port the dump was taken from (as in the snapshot's URL,
+    /// normalised; no credentials): a restore into that database there needs
+    /// `--i-understand-this-drops`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_port: Option<u16>,
     pub database_bytes: i64,
     pub pg_dump: String,
     pub server_version: String,
@@ -324,7 +351,7 @@ pub fn retention_plan(
 
 // ── options and report ─────────────────────────────────────────────────────
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct SnapshotOptions {
     /// The database to dump (its password goes to `pg_dump` as `PGPASSWORD`,
     /// never on the command line).
@@ -344,6 +371,23 @@ pub struct SnapshotOptions {
     pub free_bytes: Option<u64>,
     /// The time the run counts as (tests); default now.
     pub now: Option<DateTime<Utc>>,
+}
+
+impl std::fmt::Debug for SnapshotOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SnapshotOptions")
+            .field("db_url", &redact_url(&self.db_url))
+            .field("repo", &self.repo)
+            .field("store_root", &self.store_root)
+            .field("keep", &self.keep)
+            .field("dry_run", &self.dry_run)
+            .field("every", &self.every)
+            .field("part_bytes", &self.part_bytes)
+            .field("pg_dump_bin", &self.pg_dump_bin)
+            .field("free_bytes", &self.free_bytes)
+            .field("now", &self.now)
+            .finish()
+    }
 }
 
 impl SnapshotOptions {
@@ -412,20 +456,170 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Splits the password out of a `postgres://` URL: the URL without it (for
-/// the command line) and the decoded password (for `PGPASSWORD`).
-pub fn split_password(url: &str) -> Result<(String, Option<String>)> {
-    let mut u = reqwest::Url::parse(url).context("the database URL is not a valid URL")?;
+/// A `postgres://` URL as libpq (and sqlx) read it: the query parameters
+/// `dbname`, `user`, `password`, `host` and `port` override the parts of the
+/// URL itself.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PgUrl {
+    /// The URL without any password (neither in the user info nor as
+    /// `?password=`): safe for a command line and a log.
+    pub conn: String,
+    /// The decoded password, for `PGPASSWORD`.
+    pub password: Option<String>,
+    /// Lower case; `127.0.0.1`, `::1`, an empty host and a socket directory
+    /// all read as `localhost`.
+    pub host: String,
+    pub port: u16,
+    /// The database the connection opens.
+    pub dbname: String,
+}
+
+impl std::fmt::Debug for PgUrl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PgUrl")
+            .field("conn", &self.conn)
+            .field("password", &self.password.as_ref().map(|_| "<redacted>"))
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("dbname", &self.dbname)
+            .finish()
+    }
+}
+
+impl PgUrl {
+    /// Same server (host and port) and same database.
+    #[must_use]
+    pub fn same_database(&self, other: &Self) -> bool {
+        self.same_server(&other.host, other.port) && self.dbname == other.dbname
+    }
+
+    #[must_use]
+    pub fn same_server(&self, host: &str, port: u16) -> bool {
+        self.host == normalise_host(host) && self.port == port
+    }
+}
+
+fn normalise_host(h: &str) -> String {
+    let h = h.trim().trim_start_matches('[').trim_end_matches(']');
+    let h = h.to_ascii_lowercase();
+    if h.is_empty() || h.starts_with('/') || matches!(h.as_str(), "localhost" | "127.0.0.1" | "::1")
+    {
+        "localhost".to_owned()
+    } else {
+        h
+    }
+}
+
+/// Reads a `postgres://` URL the way libpq does (see [`PgUrl`]). Errors never
+/// quote the URL, which may hold a password.
+pub fn parse_pg_url(url: &str) -> Result<PgUrl> {
+    let mut u = reqwest::Url::parse(url)
+        .map_err(|e| anyhow!("the database URL is not a valid URL ({e})"))?;
     ensure!(
         matches!(u.scheme(), "postgres" | "postgresql"),
         "the database URL must start with postgres://"
     );
-    let pw = u.password().map(percent_decode);
-    if pw.is_some() {
+    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let mut password = u.password().map(percent_decode);
+    let mut user = Some(u.username())
+        .filter(|s| !s.is_empty())
+        .map(percent_decode);
+    let mut host = u.host_str().map(percent_decode);
+    let mut port = u.port();
+    let path = u.path().trim_start_matches('/');
+    let mut dbname = Some(path).filter(|s| !s.is_empty()).map(percent_decode);
+    let mut kept: Vec<(String, String)> = Vec::new();
+    let mut had_query_password = false;
+    for (k, v) in u.query_pairs() {
+        match &*k {
+            "password" => {
+                password = Some(v.into_owned());
+                had_query_password = true;
+                continue;
+            }
+            "dbname" => dbname = Some(v.to_string()),
+            "user" => user = Some(v.to_string()),
+            "host" => host = Some(v.to_string()),
+            "port" => {
+                port = Some(
+                    v.parse()
+                        .map_err(|_| anyhow!("the database URL has a bad ?port="))?,
+                );
+            }
+            _ => {}
+        }
+        kept.push((k.into_owned(), v.into_owned()));
+    }
+    if u.password().is_some() {
         u.set_password(None)
             .map_err(|()| anyhow!("cannot remove the password from the database URL"))?;
     }
-    Ok((u.to_string(), pw))
+    if had_query_password {
+        if kept.is_empty() {
+            u.set_query(None);
+        } else {
+            u.query_pairs_mut().clear().extend_pairs(&kept);
+        }
+    }
+    let host = normalise_host(
+        &host
+            .or_else(|| env("PGHOST"))
+            .unwrap_or_else(|| "localhost".to_owned()),
+    );
+    let port = match port {
+        Some(p) => p,
+        None => env("PGPORT").and_then(|p| p.parse().ok()).unwrap_or(5432),
+    };
+    let dbname = dbname
+        .or_else(|| env("PGDATABASE"))
+        .or(user)
+        .or_else(|| env("PGUSER"))
+        .context("the database URL names no database")?;
+    ensure!(
+        !dbname.contains('/'),
+        "the database URL names no single database"
+    );
+    Ok(PgUrl {
+        conn: u.to_string(),
+        password,
+        host,
+        port,
+        dbname,
+    })
+}
+
+/// Splits the password out of a `postgres://` URL: the URL without it (for
+/// the command line; also without `?password=`) and the decoded password (for
+/// `PGPASSWORD`).
+pub fn split_password(url: &str) -> Result<(String, Option<String>)> {
+    let p = parse_pg_url(url)?;
+    Ok((p.conn, p.password))
+}
+
+/// The URL with any password replaced by `<redacted>`, for `Debug` output.
+#[must_use]
+pub fn redact_url(url: &str) -> String {
+    let Ok(mut u) = reqwest::Url::parse(url) else {
+        return "<unparsed database URL>".to_owned();
+    };
+    if u.password().is_some() && u.set_password(Some("redacted")).is_err() {
+        return "<unparsed database URL>".to_owned();
+    }
+    if u.query_pairs().any(|(k, _)| k == "password") {
+        let pairs: Vec<(String, String)> = u
+            .query_pairs()
+            .map(|(k, v)| {
+                let v = if k == "password" {
+                    "redacted".to_owned()
+                } else {
+                    v.into_owned()
+                };
+                (k.into_owned(), v)
+            })
+            .collect();
+        u.query_pairs_mut().clear().extend_pairs(&pairs);
+    }
+    u.to_string()
 }
 
 /// Free bytes on the filesystem holding `path` (or its nearest existing ancestor).
@@ -644,6 +838,44 @@ pub async fn check_dump_privileges(db_url: &str) -> Result<()> {
     Ok(())
 }
 
+struct DumpedMeta {
+    database: String,
+    max_migration: Option<i64>,
+    data_version: Option<String>,
+}
+
+/// What `state.json` says about the dumped database, read as the dump's role
+/// (the role [`check_dump_privileges`] has just cleared to read everything).
+async fn dumped_meta(db_url: &str) -> Result<DumpedMeta> {
+    let p = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect(db_url)
+        .await
+        .context("connecting with the snapshot's database URL")?;
+    let database: String = sqlx::query_scalar("SELECT current_database()::text")
+        .fetch_one(&p)
+        .await?;
+    let max_migration: Option<i64> =
+        sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations WHERE success")
+            .fetch_one(&p)
+            .await
+            .context("reading the newest migration")?;
+    // optional: a database without a published release has no row
+    let data_version: Option<String> =
+        sqlx::query_scalar("SELECT data_version::text FROM data.current_release")
+            .fetch_optional(&p)
+            .await
+            .ok()
+            .flatten()
+            .flatten();
+    p.close().await;
+    Ok(DumpedMeta {
+        database,
+        max_migration,
+        data_version,
+    })
+}
+
 /// Records the run in `ops.backups` (best effort for failures).
 async fn record_backup(pool: &PgPool, ok: bool, detail: serde_json::Value) -> Result<()> {
     sqlx::query("INSERT INTO ops.backups (kind, ok, detail) VALUES ('pg', $1, $2)")
@@ -802,27 +1034,20 @@ pub async fn snapshot_with(
         rep.bytes = total;
         tracing::info!(release = %tag, bytes = total, parts = parts.len(), "database dumped");
 
-        let max_migration: Option<i64> =
-            sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations WHERE success")
-                .fetch_one(pool)
-                .await
-                .ok()
-                .flatten();
-        let data_version: Option<String> =
-            sqlx::query_scalar("SELECT data_version::text FROM data.current_release")
-                .fetch_optional(pool)
-                .await
-                .ok()
-                .flatten()
-                .flatten();
+        // read through the dump's own connection: the worker's pool role
+        // (lanka_ingest) cannot read _sqlx_migrations, lanka_snapshot can
+        let meta = dumped_meta(&opts.db_url).await?;
+        let source = parse_pg_url(&opts.db_url)?;
         let manifest = Manifest {
             format: 1,
             release: tag.clone(),
             created_at: now,
             engine_version: lanka_core::ENGINE_VERSION.to_owned(),
-            max_migration,
-            data_version,
-            database: db_name.clone(),
+            max_migration: meta.max_migration,
+            data_version: meta.data_version,
+            database: meta.database,
+            source_host: Some(source.host),
+            source_port: Some(source.port),
             database_bytes: db_bytes,
             pg_dump: pg_dump_version.clone(),
             server_version: server_version.clone(),
@@ -965,9 +1190,15 @@ fn human(b: u64) -> String {
 
 // ── restore ────────────────────────────────────────────────────────────────
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct RestoreOptions {
     pub db_url: String,
+    /// The live database (`DATABASE_URL` of the CLI): restoring into it, or
+    /// into the database the snapshot was taken from on that server, is
+    /// refused unless `confirm_drop` repeats its name.
+    pub live_db_url: Option<String>,
+    /// `--i-understand-this-drops <dbname>`: must equal the target's name.
+    pub confirm_drop: Option<String>,
     pub repo: String,
     /// `None` = the newest complete `state-*` release.
     pub release: Option<String>,
@@ -979,11 +1210,28 @@ pub struct RestoreOptions {
     pub pg_restore_bin: String,
 }
 
+impl std::fmt::Debug for RestoreOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RestoreOptions")
+            .field("db_url", &redact_url(&self.db_url))
+            .field("live_db_url", &self.live_db_url.as_deref().map(redact_url))
+            .field("confirm_drop", &self.confirm_drop)
+            .field("repo", &self.repo)
+            .field("release", &self.release)
+            .field("work_dir", &self.work_dir)
+            .field("replace", &self.replace)
+            .field("pg_restore_bin", &self.pg_restore_bin)
+            .finish()
+    }
+}
+
 impl RestoreOptions {
     #[must_use]
     pub fn new(db_url: &str, repo: &str, work_dir: &Path) -> Self {
         Self {
             db_url: db_url.to_owned(),
+            live_db_url: None,
+            confirm_drop: None,
             repo: repo.to_owned(),
             release: None,
             work_dir: work_dir.to_path_buf(),
@@ -1011,6 +1259,32 @@ pub struct RestoreReport {
     pub message: String,
 }
 
+fn is_maintenance_db(name: &str) -> bool {
+    matches!(name, "postgres" | "template0" | "template1")
+}
+
+fn confirmed(opts: &RestoreOptions, target: &PgUrl) -> bool {
+    opts.confirm_drop.as_deref() == Some(target.dbname.as_str())
+}
+
+/// SHA-256 of the files concatenated in order.
+fn sha_concat(paths: &[PathBuf]) -> Result<String> {
+    use std::io::Read;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    for p in paths {
+        let mut f = std::fs::File::open(p).with_context(|| format!("opening {}", p.display()))?;
+        loop {
+            let n = f.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            h.update(&buf[..n]);
+        }
+    }
+    Ok(hex::encode(h.finalize()))
+}
+
 /// User tables in the target database (extension-owned ones, such as
 /// PostGIS's `spatial_ref_sys`, do not count).
 pub async fn user_tables(pool: &PgPool) -> Result<i64> {
@@ -1029,18 +1303,29 @@ pub async fn user_tables(pool: &PgPool) -> Result<i64> {
 /// through the server's `postgres` database. (`pg_restore --clean` cannot drop
 /// the constraints of partitioned tables in order.)
 async fn recreate_database(db_url: &str) -> Result<()> {
-    let mut u = reqwest::Url::parse(db_url).context("the database URL is not a valid URL")?;
-    let name = u.path().trim_start_matches('/').to_owned();
+    let target = parse_pg_url(db_url)?;
+    let name = target.dbname.clone();
     ensure!(
-        !name.is_empty() && !name.contains('/'),
-        "the database URL names no database"
-    );
-    let name = percent_decode(&name);
-    ensure!(
-        !matches!(name.as_str(), "postgres" | "template0" | "template1"),
+        !is_maintenance_db(&name),
         "refusing to replace the {name} database"
     );
+    // the server's postgres database, whether the name is in the path or in ?dbname=
+    let mut u = reqwest::Url::parse(db_url).context("the database URL is not a valid URL")?;
     u.set_path("/postgres");
+    if u.query_pairs().any(|(k, _)| k == "dbname") {
+        let pairs: Vec<(String, String)> = u
+            .query_pairs()
+            .map(|(k, v)| {
+                let v = if k == "dbname" {
+                    "postgres".to_owned()
+                } else {
+                    v.into_owned()
+                };
+                (k.into_owned(), v)
+            })
+            .collect();
+        u.query_pairs_mut().clear().extend_pairs(&pairs);
+    }
     let admin = sqlx::postgres::PgPoolOptions::new()
         .max_connections(1)
         .connect(u.as_str())
@@ -1078,14 +1363,48 @@ async fn recreate_database(db_url: &str) -> Result<()> {
 #[allow(clippy::too_many_lines)]
 pub async fn restore_with(gh: &dyn Gh, opts: &RestoreOptions) -> Result<RestoreReport> {
     let started = Instant::now();
-    // the target first: a database with tables is never touched without --replace
+    // the target first: never a maintenance database, never the live one
+    // unconfirmed, and a database with tables is never touched without --replace
+    let target_url = parse_pg_url(&opts.db_url).context("the restore target")?;
+    let live_url = opts
+        .live_db_url
+        .as_deref()
+        .map(parse_pg_url)
+        .transpose()
+        .context("the live database URL (DATABASE_URL)")?;
+    if let Some(c) = &opts.confirm_drop {
+        ensure!(
+            *c == target_url.dbname,
+            "--i-understand-this-drops names {c:?}, but the target database is {:?}",
+            target_url.dbname
+        );
+    }
     let target = sqlx::postgres::PgPoolOptions::new()
         .max_connections(1)
         .connect(&opts.db_url)
         .await
         .context("connecting to the restore target")?;
+    let current: String = sqlx::query_scalar("SELECT current_database()::text")
+        .fetch_one(&target)
+        .await?;
     let tables = user_tables(&target).await?;
     target.close().await;
+    for name in [&target_url.dbname, &current] {
+        ensure!(
+            !is_maintenance_db(name),
+            "refusing to restore into the {name} database (a maintenance database, never a restore target)"
+        );
+    }
+    if let Some(live) = &live_url {
+        ensure!(
+            !target_url.same_database(live) || confirmed(opts, &target_url),
+            "refusing to restore into {} on {}:{}: it is the live database (DATABASE_URL); pass --i-understand-this-drops {} to do it anyway",
+            target_url.dbname,
+            target_url.host,
+            target_url.port,
+            target_url.dbname
+        );
+    }
     ensure!(
         tables == 0 || opts.replace,
         "refusing to restore: the target database already has {tables} table(s); pass --replace to restore over it"
@@ -1141,6 +1460,24 @@ pub async fn restore_with(gh: &dyn Gh, opts: &RestoreOptions) -> Result<RestoreR
         !manifest.parts.is_empty(),
         "{tag}/{MANIFEST} lists no parts"
     );
+    // the database the snapshot was taken from, on the server it was taken on
+    // (the live server when state.json does not say)
+    let source_server = match (&manifest.source_host, manifest.source_port) {
+        (Some(h), Some(p)) => Some((h.clone(), p)),
+        _ => live_url.as_ref().map(|l| (l.host.clone(), l.port)),
+    };
+    let from_source = manifest.database == target_url.dbname
+        && source_server
+            .as_ref()
+            .is_none_or(|(h, p)| target_url.same_server(h, *p));
+    ensure!(
+        !from_source || confirmed(opts, &target_url),
+        "refusing to restore {tag} into {} on {}:{}: it is the database the snapshot was taken from; pass --i-understand-this-drops {} to do it anyway",
+        target_url.dbname,
+        target_url.host,
+        target_url.port,
+        target_url.dbname
+    );
     let sum: u64 = manifest.parts.iter().map(|p| p.bytes).sum();
     ensure!(
         sum == manifest.bytes,
@@ -1172,6 +1509,16 @@ pub async fn restore_with(gh: &dyn Gh, opts: &RestoreOptions) -> Result<RestoreR
             .await
             .with_context(|| format!("{tag}/{}", p.name))?;
     }
+
+    // every part is here and matches state.json; the whole dump must too,
+    // before anything is dropped or pg_restore starts
+    let paths: Vec<PathBuf> = manifest.parts.iter().map(|p| dir.join(&p.name)).collect();
+    let whole = tokio::task::spawn_blocking(move || sha_concat(&paths)).await??;
+    ensure!(
+        whole.eq_ignore_ascii_case(&manifest.sha256),
+        "the concatenated parts are sha256 {whole}, {tag}/{MANIFEST} says {}: restore refused, the target is untouched",
+        manifest.sha256
+    );
 
     // every part is here and verified: only now may --replace empty the target
     if opts.replace && tables > 0 {
@@ -1220,25 +1567,22 @@ pub async fn restore_with(gh: &dyn Gh, opts: &RestoreOptions) -> Result<RestoreR
             drop(f);
             let _ = tokio::fs::remove_file(&path).await;
         }
+        // checked before end of input: pg_restore commits only after EOF,
+        // so a mismatch here is killed with nothing committed
+        let h = hex::encode(whole.finalize());
+        ensure!(
+            h.eq_ignore_ascii_case(&manifest.sha256),
+            "the parts changed on disk: sha256 {h}, {MANIFEST} says {}: restore aborted",
+            manifest.sha256
+        );
         stdin.shutdown().await.ok();
         drop(stdin);
-        Ok(hex::encode(whole.finalize()))
+        Ok(h)
     }
     .await;
-    let fed = match fed {
-        Ok(h) if h.eq_ignore_ascii_case(&manifest.sha256) => Ok(h),
-        Ok(h) => {
-            let _ = child.kill().await;
-            Err(anyhow!(
-                "the concatenated parts are sha256 {h}, {MANIFEST} says {}: restore aborted",
-                manifest.sha256
-            ))
-        }
-        Err(e) => {
-            let _ = child.kill().await;
-            Err(e)
-        }
-    };
+    if fed.is_err() {
+        let _ = child.kill().await;
+    }
     let status = child.wait().await.context("waiting for pg_restore")?;
     let err_tail = err_task.await.unwrap_or_default();
     let sha = fed?;
@@ -1373,6 +1717,66 @@ mod tests {
         let (u, p) = split_password("postgresql://db/x").unwrap();
         assert_eq!((u.as_str(), p), ("postgresql://db/x", None));
         assert!(split_password("mysql://a@b/c").is_err());
+    }
+
+    #[test]
+    fn query_parameters_are_read_as_libpq_reads_them() {
+        // ?dbname= overrides the path, ?password= leaves the URL too
+        let p = parse_pg_url(
+            "postgres://lanka@DB.example:5433/scratch?dbname=lanka&password=p%26w&sslmode=require",
+        )
+        .unwrap();
+        assert_eq!(p.dbname, "lanka");
+        assert_eq!((p.host.as_str(), p.port), ("db.example", 5433));
+        assert_eq!(p.password.as_deref(), Some("p&w"));
+        assert!(
+            !p.conn.contains("p%26w") && !p.conn.contains("password"),
+            "{}",
+            p.conn
+        );
+        assert_eq!(
+            p.conn,
+            "postgres://lanka@DB.example:5433/scratch?dbname=lanka&sslmode=require"
+        );
+        // both forms of password: the query one wins, neither stays
+        let (u, pw) = split_password("postgres://u:one@h/d?password=two").unwrap();
+        assert_eq!(
+            (u.as_str(), pw.as_deref()),
+            ("postgres://u@h/d", Some("two"))
+        );
+        // ?user= without a database: the user's name is the database
+        let p = parse_pg_url("postgres://h:5432?user=lanka").unwrap();
+        assert_eq!(p.dbname, "lanka");
+        // local aliases and default port compare equal
+        let a = parse_pg_url("postgres://u:x@127.0.0.1/lanka").unwrap();
+        let b = parse_pg_url("postgresql://v@localhost:5432/lanka?sslmode=disable").unwrap();
+        assert!(a.same_database(&b));
+        let c = parse_pg_url("postgres://u@localhost:5432/other").unwrap();
+        assert!(!a.same_database(&c));
+        let d = parse_pg_url("postgres://u@localhost:55432/lanka").unwrap();
+        assert!(!a.same_database(&d));
+        // errors never quote the URL
+        let e = parse_pg_url("postgres://u:topsecret@h:notaport/d").unwrap_err();
+        assert!(!format!("{e:#}").contains("topsecret"), "{e:#}");
+    }
+
+    #[test]
+    fn debug_output_never_shows_a_password() {
+        let url = "postgres://lanka_snapshot:hunter2@db:5432/lanka?password=hunter3";
+        let mut o = SnapshotOptions::new(url, "o/archive-private", Path::new("/store"));
+        o.keep = 2;
+        let d = format!("{o:?}");
+        assert!(!d.contains("hunter2") && !d.contains("hunter3"), "{d}");
+        assert!(d.contains("lanka_snapshot:redacted@db"), "{d}");
+        let mut r = RestoreOptions::new(url, "o/archive-private", Path::new("/w"));
+        r.live_db_url = Some("postgres://lanka:hunter4@db/lanka".to_owned());
+        let d = format!("{r:?}");
+        assert!(!d.contains("hunter"), "{d}");
+        let s = SnapshotSettings::from_values(Some("P7D"), None, Some(url));
+        assert!(!format!("{s:?}").contains("hunter"));
+        let p = parse_pg_url(url).unwrap();
+        assert!(!format!("{p:?}").contains("hunter"));
+        assert_eq!(redact_url("not a url hunter2"), "<unparsed database URL>");
     }
 
     #[test]

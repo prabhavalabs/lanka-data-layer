@@ -48,6 +48,9 @@ struct DiskState {
     files: BTreeMap<u64, PathBuf>,
     /// every upload of these names is reported with a wrong digest
     corrupt_always: HashSet<String>,
+    /// once `state.json` is up, these names are listed back with a wrong
+    /// digest (GitHub's copy changed after the upload)
+    tamper_listed: HashSet<String>,
     repo_is_private_calls: u64,
     created_releases: Vec<String>,
     deleted_releases: Vec<String>,
@@ -112,6 +115,41 @@ impl DiskGh {
     fn tags(&self) -> Vec<String> {
         self.state().releases.keys().cloned().collect()
     }
+
+    /// The `state.json` of a release, parsed.
+    fn manifest(&self, tag: &str) -> serde_json::Value {
+        let st = self.state();
+        let a = st.releases[tag]
+            .1
+            .iter()
+            .find(|a| a.name == MANIFEST)
+            .expect("manifest asset")
+            .clone();
+        serde_json::from_slice(&std::fs::read(&st.files[&a.id]).expect("read manifest"))
+            .expect("manifest json")
+    }
+
+    /// Replaces the `state.json` of a release (GitHub's digest and size follow,
+    /// as they would for a re-uploaded file).
+    fn rewrite_manifest(&self, tag: &str, f: impl FnOnce(&mut serde_json::Value)) {
+        let mut m = self.manifest(tag);
+        f(&mut m);
+        let bytes = serde_json::to_vec_pretty(&m).expect("json");
+        let mut st = self.state();
+        let rel = st.releases.get_mut(tag).expect("release");
+        let a = rel
+            .1
+            .iter_mut()
+            .find(|a| a.name == MANIFEST)
+            .expect("manifest asset");
+        a.size = bytes.len() as u64;
+        a.digest = Some(format!("sha256:{}", hex::encode(Sha256::digest(&bytes))));
+        let id = a.id;
+        // a fresh file: the old one may be a hard link of the run's scratch copy
+        let p = self.dir.join(format!("rewritten-{id}"));
+        std::fs::write(&p, &bytes).expect("write manifest");
+        st.files.insert(id, p);
+    }
 }
 
 fn hash_file(p: &Path) -> (String, u64) {
@@ -153,12 +191,23 @@ impl Gh for DiskGh {
     }
 
     async fn list_assets(&self, release_id: u64) -> Result<Vec<Asset>, GhError> {
-        Ok(self
-            .state()
+        let st = self.state();
+        let tamper = st.uploads.iter().any(|u| u == MANIFEST);
+        Ok(st
             .releases
             .values()
             .find(|r| r.0 == release_id)
-            .map(|r| r.1.clone())
+            .map(|r| {
+                r.1.iter()
+                    .cloned()
+                    .map(|mut a| {
+                        if tamper && st.tamper_listed.contains(&a.name) {
+                            a.digest = Some(format!("sha256:{}", "f".repeat(64)));
+                        }
+                        a
+                    })
+                    .collect()
+            })
             .unwrap_or_default())
     }
 
@@ -1044,6 +1093,363 @@ async fn the_snapshot_role_reads_everything_and_writes_nothing() {
             let _ = std::fs::remove_dir_all(&root);
         }
         pool.close().await;
+    })
+    .await;
+}
+
+fn pct(s: &str) -> String {
+    s.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
+}
+
+/// `url` with its password moved into `?password=` (libpq and sqlx accept both).
+fn password_in_query(url: &str) -> (String, String) {
+    let mut u = reqwest::Url::parse(url).expect("url");
+    let pw = snapshot::parse_pg_url(url)
+        .expect("url")
+        .password
+        .expect("the test URL has a password");
+    u.set_password(None).expect("no password");
+    let sep = if u.query().is_some() { '&' } else { '?' };
+    (format!("{u}{sep}password={}", pct(&pw)), pw)
+}
+
+/// A wrapper around a PostgreSQL client tool that appends its arguments, and
+/// whether PGPASSWORD was set, to `log`, then runs the real tool.
+fn logging_wrapper(dir: &Path, name: &str, real: &str, log: &Path) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let p = dir.join(name);
+    std::fs::write(
+        &p,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{log}'\nif [ -n \"$PGPASSWORD\" ]; then echo PGPASSWORD-set >> '{log}'; fi\nexec '{real}' \"$@\"\n",
+            log = log.display()
+        ),
+    )
+    .expect("wrapper");
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    p.display().to_string()
+}
+
+/// Review fix: `state.json` must record the newest migration even when the
+/// worker's pool role (lanka_ingest) cannot read `_sqlx_migrations`: it is
+/// read through the snapshot's own URL (lanka_snapshot).
+#[tokio::test]
+async fn state_json_records_the_migration_the_worker_role_cannot_read() {
+    with_database("snap_mig", |url| async move {
+        let owner = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+        db::migrate(&owner).await.expect("migrate");
+        if !client_tools_ok(&owner).await {
+            return;
+        }
+        let real: i64 =
+            sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations WHERE success")
+                .fetch_one(&owner)
+                .await
+                .expect("max migration");
+        let worker = db::connect(
+            &format!("{url}?options=-c%20role%3Dlanka_ingest"),
+            PoolRole::Worker,
+        )
+        .await
+        .expect("worker pool");
+        // the precondition of the bug: the worker's role cannot read it
+        let denied =
+            sqlx::query_scalar::<_, Option<i64>>("SELECT max(version) FROM _sqlx_migrations")
+                .fetch_one(&worker)
+                .await
+                .expect_err("lanka_ingest must not read _sqlx_migrations");
+        assert!(
+            format!("{denied}").contains("permission denied"),
+            "{denied}"
+        );
+
+        let root = scratch("mig");
+        let gh = DiskGh::new(&root.join("gh"), true);
+        let as_snap = format!("{url}?options=-c%20role%3Dlanka_snapshot");
+        let rep = snapshot::snapshot_with(&worker, &gh, &options(&as_snap, &root.join("store")))
+            .await
+            .expect("snapshot through the worker pool");
+        assert_eq!(rep.status, "done", "{rep:?}");
+        let m = gh.manifest("state-20261208");
+        assert_eq!(m["max_migration"], serde_json::json!(real), "{m}");
+        let db_name = url.rsplit_once('/').expect("db").1;
+        assert_eq!(m["database"], db_name);
+        assert_eq!(m["source_host"], "localhost");
+        assert_eq!(
+            m["source_port"],
+            snapshot::parse_pg_url(&url).expect("url").port
+        );
+        worker.close().await;
+        owner.close().await;
+        let _ = std::fs::remove_dir_all(&root);
+    })
+    .await;
+}
+
+/// Review fix (uncaught mutation): GitHub's digest of an uploaded part
+/// changes before the release is listed back. The run fails and retention
+/// deletes nothing.
+#[tokio::test]
+async fn a_digest_changed_after_upload_fails_the_run_before_retention() {
+    with_database("snap_tamper", |url| async move {
+        let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+        db::migrate(&pool).await.expect("migrate");
+        if !client_tools_ok(&pool).await {
+            return;
+        }
+        let root = scratch("tamper");
+        let gh = DiskGh::new(&root.join("gh"), true);
+        for t in [
+            "state-20261101",
+            "state-20261108",
+            "state-20261115",
+            "state-20261122",
+            "state-20261129",
+        ] {
+            gh.preseed(t, true);
+        }
+        gh.state().tamper_listed.insert(snapshot::part_name(0));
+        let err = snapshot::snapshot_with(&pool, &gh, &options(&url, &root.join("store")))
+            .await
+            .expect_err("a changed digest must fail the run");
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("lanka-state.dump.000 does not verify on GitHub after the upload"),
+            "{msg}"
+        );
+        assert!(gh.state().deleted_releases.is_empty(), "retention ran");
+        assert!(gh.tags().contains(&"state-20261101".to_owned()));
+        let ok: bool = sqlx::query_scalar(
+            "SELECT ok FROM ops.backups WHERE kind = 'pg' ORDER BY id DESC LIMIT 1",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("backup row");
+        assert!(!ok);
+        pool.close().await;
+        let _ = std::fs::remove_dir_all(&root);
+    })
+    .await;
+}
+
+/// Review fix (uncaught mutation): `state.json`'s whole-dump SHA-256 does
+/// not match the parts. The restore refuses before `pg_restore` starts and
+/// before `--replace` drops anything.
+#[tokio::test]
+async fn a_changed_whole_dump_checksum_refuses_before_pg_restore() {
+    with_database("snap_sha", |url| async move {
+        let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+        db::migrate(&pool).await.expect("migrate");
+        if !client_tools_ok(&pool).await {
+            return;
+        }
+        seed(&pool).await;
+        let root = scratch("sha");
+        let gh = DiskGh::new(&root.join("gh"), true);
+        let rep = snapshot::snapshot_with(&pool, &gh, &options(&url, &root.join("store")))
+            .await
+            .expect("snapshot");
+        let tag = rep.release.expect("tag");
+        gh.rewrite_manifest(&tag, |m| m["sha256"] = serde_json::json!("0".repeat(64)));
+
+        let target = sibling_db(&url, "sha_target").await;
+        let tpool = PgPool::connect(&target).await.expect("target");
+        sqlx::raw_sql("CREATE TABLE keep_me (x int); INSERT INTO keep_me VALUES (1)")
+            .execute(&tpool)
+            .await
+            .expect("marker");
+        tpool.close().await;
+        let mut ropts = RestoreOptions::new(&target, REPO, &root.join("work"));
+        ropts.release = Some(tag.clone());
+        ropts.replace = true;
+        // any start of pg_restore would fail with "starting …"
+        ropts.pg_restore_bin = root.join("no-such-pg_restore").display().to_string();
+        let err = snapshot::restore_with(&gh, &ropts)
+            .await
+            .expect_err("a wrong whole-dump checksum must be refused");
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("restore refused") && msg.contains(&"0".repeat(64)),
+            "{msg}"
+        );
+        let tpool = PgPool::connect(&target).await.expect("target");
+        let n: i64 = sqlx::query_scalar("SELECT count(*) FROM keep_me")
+            .fetch_one(&tpool)
+            .await
+            .expect("the target was not dropped");
+        assert_eq!(n, 1);
+        tpool.close().await;
+        drop_db(&target).await;
+        assert!(
+            std::fs::read_dir(root.join("work"))
+                .expect("work")
+                .next()
+                .is_none(),
+            "restore scratch left behind"
+        );
+        pool.close().await;
+        let _ = std::fs::remove_dir_all(&root);
+    })
+    .await;
+}
+
+/// Review fix: the restore never lands on a maintenance database, the live
+/// database (`DATABASE_URL`) or the database the snapshot came from, unless
+/// `--i-understand-this-drops` repeats the name; `?dbname=` is the name that
+/// counts; a password in `?password=` never reaches pg_dump's or
+/// pg_restore's arguments.
+#[tokio::test]
+async fn restore_guards_the_live_source_and_maintenance_databases() {
+    with_database("snap_guard", |url| async move {
+        let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+        db::migrate(&pool).await.expect("migrate");
+        if !client_tools_ok(&pool).await {
+            return;
+        }
+        seed(&pool).await;
+        let root = scratch("guard");
+        std::fs::create_dir_all(root.join("bin")).expect("bin");
+        let gh = DiskGh::new(&root.join("gh"), true);
+        let (base, src_name) = url.rsplit_once('/').expect("db url");
+
+        // the dump with the password in ?password=: never in pg_dump's arguments
+        let dump_log = root.join("pg_dump.log");
+        let (q_url, pw) = password_in_query(&url);
+        let mut o = options(&q_url, &root.join("store"));
+        o.pg_dump_bin = logging_wrapper(
+            &root.join("bin"),
+            "pg_dump",
+            &std::env::var(snapshot::ENV_PG_DUMP).unwrap_or_else(|_| "pg_dump".to_owned()),
+            &dump_log,
+        );
+        let rep = snapshot::snapshot_with(&pool, &gh, &o)
+            .await
+            .expect("snapshot");
+        let tag = rep.release.expect("tag");
+        let logged = std::fs::read_to_string(&dump_log).expect("pg_dump log");
+        assert!(logged.contains("PGPASSWORD-set"), "{logged}");
+        assert!(logged.contains("--dbname"), "{logged}");
+        assert!(
+            !logged.contains(&pw) && !logged.contains(&pct(&pw)),
+            "password in pg_dump argv"
+        );
+        assert!(!logged.contains("password="), "{logged}");
+
+        let restore = |target: &str| {
+            let mut r = RestoreOptions::new(target, REPO, &root.join("work"));
+            r.release = Some(tag.clone());
+            // a guard that lets a refused target through fails at the start of
+            // pg_restore, before anything is written there
+            r.pg_restore_bin = root.join("no-such-pg_restore").display().to_string();
+            r
+        };
+
+        // maintenance databases: refused even when empty and without --replace,
+        // also when the name only comes from ?dbname=
+        let downloads = gh.state().downloads;
+        for target in [
+            format!("{base}/postgres"),
+            format!("{base}/{src_name}?dbname=postgres"),
+        ] {
+            let err = snapshot::restore_with(&gh, &restore(&target))
+                .await
+                .expect_err("maintenance database");
+            assert!(
+                format!("{err:#}").contains("maintenance database"),
+                "{err:#}"
+            );
+        }
+
+        // the live database, written another way (localhost for 127.0.0.1,
+        // the name in ?dbname=): refused before anything is downloaded
+        let live = sibling_db(&url, "live").await;
+        let live_name = live.rsplit_once('/').expect("db").1.to_owned();
+        let live_alias = format!(
+            "{}/postgres?dbname={live_name}",
+            base.replace("127.0.0.1", "localhost")
+        );
+        let mut r = restore(&live_alias);
+        r.live_db_url = Some(live.clone());
+        let err = snapshot::restore_with(&gh, &r)
+            .await
+            .expect_err("the live database");
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("live database")
+                && msg.contains(&format!("--i-understand-this-drops {live_name}")),
+            "{msg}"
+        );
+        // a wrong name is no confirmation
+        r.confirm_drop = Some("lanka".to_owned());
+        let err = snapshot::restore_with(&gh, &r)
+            .await
+            .expect_err("wrong name");
+        assert!(
+            format!("{err:#}").contains("--i-understand-this-drops names"),
+            "{err:#}"
+        );
+        assert_eq!(gh.state().downloads, downloads, "nothing was downloaded");
+
+        // confirmed: it restores (the password from ?password=, never in pg_restore's arguments)
+        let restore_log = root.join("pg_restore.log");
+        let (live_q, _) = password_in_query(&live_alias);
+        let mut r = restore(&live_q);
+        r.live_db_url = Some(live.clone());
+        r.confirm_drop = Some(live_name.clone());
+        r.pg_restore_bin = logging_wrapper(
+            &root.join("bin"),
+            "pg_restore",
+            &std::env::var(snapshot::ENV_PG_RESTORE).unwrap_or_else(|_| "pg_restore".to_owned()),
+            &restore_log,
+        );
+        snapshot::restore_with(&gh, &r)
+            .await
+            .expect("confirmed restore");
+        let logged = std::fs::read_to_string(&restore_log).expect("pg_restore log");
+        assert!(logged.contains("PGPASSWORD-set"), "{logged}");
+        assert!(
+            !logged.contains(&pw) && !logged.contains(&pct(&pw)),
+            "password in pg_restore argv"
+        );
+        assert!(!logged.contains("password="), "{logged}");
+        let lpool = PgPool::connect(&live).await.expect("live");
+        let n: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM catalog.licences WHERE id = 'test-licence'")
+                .fetch_one(&lpool)
+                .await
+                .expect("restored");
+        assert_eq!(n, 1);
+        lpool.close().await;
+        drop_db(&live).await;
+
+        // the database the snapshot was taken from (state.json's name and
+        // server), even with --replace and no live URL: refused, untouched
+        let mut r = restore(&url);
+        r.replace = true;
+        let err = snapshot::restore_with(&gh, &r)
+            .await
+            .expect_err("the source database");
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("taken from") && msg.contains("--i-understand-this-drops"),
+            "{msg}"
+        );
+        let n: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM catalog.licences WHERE id = 'test-licence'")
+                .fetch_one(&pool)
+                .await
+                .expect("source untouched");
+        assert_eq!(n, 1);
+        pool.close().await;
+        let _ = std::fs::remove_dir_all(&root);
     })
     .await;
 }
