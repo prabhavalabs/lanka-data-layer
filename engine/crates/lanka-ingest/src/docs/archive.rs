@@ -31,7 +31,7 @@
 //! | `LANKA_ARCHIVE_PRIVATE_DIR` | local clone of the private archive repository (default `<store>/../archive-private`) |
 //! | `LANKA_ARCHIVE_SNAPSHOT_EVERY` | ISO 8601 interval of the database state snapshot in the private archive, e.g. `P7D` (default: empty = off); see [`crate::srcarchive::snapshot`] |
 //! | `LANKA_ARCHIVE_SNAPSHOT_KEEP` | complete `state-*` releases kept (default `4`) |
-//! | `LANKA_ARCHIVE_SNAPSHOT_DATABASE_URL` | database the snapshot dumps (default `DATABASE_URL`) |
+//! | `LANKA_ARCHIVE_SNAPSHOT_DATABASE_URL` | database the snapshot dumps, as the read-only role `lanka_snapshot` (migration 0030; default `DATABASE_URL`) |
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -519,6 +519,12 @@ pub async fn run_job(
     let Some(token) = cfg.token.as_ref() else {
         out["sources"] = json!({ "skipped": "no_token" });
         out["sweep"] = json!({ "skipped": "no_token" });
+        // the snapshot writes to GitHub too: reported, never run, without a token
+        out["snapshot"] = if cfg.snapshot.every.is_some() {
+            json!({ "skipped": "no_token" })
+        } else {
+            json!({ "skipped": "off" })
+        };
         anyhow::ensure!(
             m_failed == 0 && extra_errors.is_empty(),
             "extra collections: {}",

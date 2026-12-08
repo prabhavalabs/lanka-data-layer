@@ -12,6 +12,9 @@
 //! `snapshot_round_trip_of_a_real_database` runs only when
 //! `LANKA_SNAPSHOT_SOURCE_URL` (a copy of a real database, never the original)
 //! and `LANKA_SNAPSHOT_RESTORE_URL` (an empty throwaway database) are set.
+//! With `LANKA_SNAPSHOT_POOL_URL` the dump runs as the source URL's role (e.g.
+//! `lanka_snapshot`) while the run's own rows go through that pool, as in the
+//! worker.
 
 mod common;
 
@@ -787,8 +790,14 @@ async fn snapshot_round_trip_of_a_real_database() {
         eprintln!("skipping: LANKA_SNAPSHOT_SOURCE_URL / LANKA_SNAPSHOT_RESTORE_URL not set");
         return;
     };
-    let pool = db::connect(&src, PoolRole::Ingest).await.expect("source");
+    let pool_url = std::env::var("LANKA_SNAPSHOT_POOL_URL").unwrap_or_else(|_| src.clone());
+    let pool = db::connect(&pool_url, PoolRole::Ingest)
+        .await
+        .expect("source");
     assert!(client_tools_ok(&pool).await, "client tools");
+    snapshot::check_dump_privileges(&src)
+        .await
+        .expect("the source URL's role can read everything");
     let root =
         std::env::var("LANKA_SNAPSHOT_WORK_DIR").map_or_else(|_| scratch("real"), PathBuf::from);
     let store_root = root.join("store");
@@ -868,4 +877,173 @@ async fn snapshot_round_trip_of_a_real_database() {
     tpool.close().await;
     pool.close().await;
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The read-only role of migration 0030: `lanka_snapshot` passes the
+/// privilege check and dumps the whole database (also objects created after
+/// the migrations, by the migrating role and by `lanka_owner`), and cannot
+/// write, create or truncate anywhere, even in a read-write transaction.
+#[tokio::test]
+async fn the_snapshot_role_reads_everything_and_writes_nothing() {
+    with_database("snap_ro", |url| async move {
+        let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+        db::migrate(&pool).await.expect("migrate");
+        let role: Option<(bool, bool)> = sqlx::query_as(
+            "SELECT rolcanlogin, pg_has_role('lanka_snapshot', 'pg_read_all_data', 'MEMBER')
+               FROM pg_roles WHERE rolname = 'lanka_snapshot'",
+        )
+        .fetch_optional(&pool)
+        .await
+        .expect("role");
+        assert_eq!(role, Some((true, true)), "lanka_snapshot after 0030");
+        seed(&pool).await;
+
+        // (c) a later migration and a run-time table, without re-running any grant function
+        sqlx::raw_sql(
+            "CREATE SCHEMA later_plane;
+             CREATE TABLE later_plane.things (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, v text);
+             INSERT INTO later_plane.things (v) VALUES ('one');
+             SET ROLE lanka_owner;
+             CREATE TABLE data.later_owned (k text PRIMARY KEY);
+             INSERT INTO data.later_owned VALUES ('two');
+             RESET ROLE;",
+        )
+        .execute(&pool)
+        .await
+        .expect("later objects");
+
+        let as_snap = format!("{url}?options=-c%20role%3Dlanka_snapshot");
+        snapshot::check_dump_privileges(&as_snap)
+            .await
+            .expect("lanka_snapshot can read everything the dump needs");
+
+        let snap = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .connect(&as_snap)
+            .await
+            .expect("connect as lanka_snapshot");
+        let who: String = sqlx::query_scalar("SELECT current_user::text")
+            .fetch_one(&snap)
+            .await
+            .expect("who");
+        assert_eq!(who, "lanka_snapshot");
+        // applied at login (a SET ROLE session like this one does not get it)
+        let read_only: bool = sqlx::query_scalar(
+            "SELECT 'default_transaction_read_only=on' = ANY (rolconfig) FROM pg_roles WHERE rolname = 'lanka_snapshot'",
+        )
+        .fetch_one(&snap)
+        .await
+        .expect("rolconfig");
+        assert!(read_only, "lanka_snapshot defaults to read-only transactions");
+        for q in [
+            "SELECT v FROM later_plane.things",
+            "SELECT k FROM data.later_owned",
+        ] {
+            let v: String = sqlx::query_scalar(q).fetch_one(&snap).await.expect(q);
+            assert!(!v.is_empty(), "{q}");
+        }
+
+        // (b) no write privilege of any kind, on anything
+        let writable: Vec<String> = sqlx::query_scalar(
+            "SELECT n.nspname || '.' || c.relname || ' ' || p.priv
+               FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+              CROSS JOIN unnest(ARRAY['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) AS p(priv)
+              WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
+                AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%'
+                AND has_table_privilege(c.oid, p.priv)
+             UNION ALL
+             SELECT n.nspname || '.' || c.relname || ' ' || p.priv
+               FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+              CROSS JOIN unnest(ARRAY['USAGE', 'UPDATE']) AS p(priv)
+              WHERE c.relkind = 'S' AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+                AND has_sequence_privilege(c.oid, p.priv)
+             UNION ALL
+             SELECT 'schema ' || nspname || ' CREATE' FROM pg_namespace
+              WHERE nspname NOT IN ('pg_catalog', 'information_schema') AND nspname NOT LIKE 'pg_toast%'
+                AND nspname NOT LIKE 'pg_temp%' AND has_schema_privilege(oid, 'CREATE')
+             UNION ALL
+             SELECT 'database CREATE' WHERE has_database_privilege(current_database(), 'CREATE')
+             UNION ALL
+             SELECT 'SECURITY DEFINER ' || p.oid::regprocedure::text
+               FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+              WHERE p.prosecdef AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+                AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass
+                                  AND d.objid = p.oid AND d.deptype = 'e')
+                AND has_function_privilege(p.oid, 'EXECUTE')
+             ORDER BY 1",
+        )
+        .fetch_all(&snap)
+        .await
+        .expect("privileges");
+        assert!(writable.is_empty(), "lanka_snapshot may write: {writable:?}");
+
+        // and the server agrees: every attempt is refused for want of privilege
+        let mut conn = snap.acquire().await.expect("conn");
+        for stmt in [
+            "INSERT INTO catalog.licences (id, status, redistribution, non_commercial) VALUES ('x', 'open', 'bulk', false)",
+            "UPDATE catalog.licences SET non_commercial = true",
+            "DELETE FROM catalog.licences",
+            "TRUNCATE ops.run_events",
+            "INSERT INTO later_plane.things (v) VALUES ('x')",
+            "DELETE FROM data.later_owned",
+            "SELECT nextval(pg_get_serial_sequence('later_plane.things', 'id'))",
+            "CREATE TABLE public.snap_was_here (x int)",
+            "CREATE TABLE ops.snap_was_here (x int)",
+            "CREATE SCHEMA snap_was_here",
+            "SELECT ops.emit('info', 'job', 'snapshot', 'should not be written')",
+        ] {
+            sqlx::raw_sql("BEGIN READ WRITE")
+                .execute(&mut *conn)
+                .await
+                .expect("begin");
+            let err = sqlx::raw_sql(sqlx::AssertSqlSafe(stmt))
+                .execute(&mut *conn)
+                .await
+                .expect_err(stmt);
+            let code = err
+                .as_database_error()
+                .and_then(|e| e.code())
+                .map(|c| c.into_owned());
+            assert_eq!(code.as_deref(), Some("42501"), "{stmt}: {err}");
+            sqlx::raw_sql("ROLLBACK")
+                .execute(&mut *conn)
+                .await
+                .expect("rollback");
+        }
+        drop(conn);
+        snap.close().await;
+
+        // (a) the dump itself, as lanka_snapshot
+        if client_tools_ok(&pool).await {
+            let root = scratch("ro");
+            let store_root = root.join("store");
+            let gh = DiskGh::new(&root.join("gh"), true);
+            let rep = snapshot::snapshot_with(&pool, &gh, &options(&as_snap, &store_root))
+                .await
+                .expect("snapshot as lanka_snapshot");
+            assert_eq!(rep.status, "done", "{rep:?}");
+            assert!(rep.bytes > 0 && !rep.parts.is_empty(), "{rep:?}");
+
+            let dst = sibling_db(&url, "ro_restore").await;
+            snapshot::restore_with(&gh, &RestoreOptions::new(&dst, REPO, &root.join("work")))
+                .await
+                .expect("restore");
+            let tpool = PgPool::connect(&dst).await.expect("target");
+            let n: i64 = sqlx::query_scalar("SELECT count(*) FROM later_plane.things")
+                .fetch_one(&tpool)
+                .await
+                .expect("later table restored");
+            assert_eq!(n, 1);
+            let n: i64 = sqlx::query_scalar("SELECT count(*) FROM data.later_owned")
+                .fetch_one(&tpool)
+                .await
+                .expect("owner table restored");
+            assert_eq!(n, 1);
+            tpool.close().await;
+            drop_db(&dst).await;
+            let _ = std::fs::remove_dir_all(&root);
+        }
+        pool.close().await;
+    })
+    .await;
 }

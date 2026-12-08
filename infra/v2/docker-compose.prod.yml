@@ -42,7 +42,8 @@ services:
       LANKA_BACKUPS_ENABLED: ${LANKA_BACKUPS_ENABLED:-0}
       # evict verified blobs after LANKA_STORE_CACHE_DAYS / LANKA_STORE_CACHE_MAX_GB (still skipped without a token)
       LANKA_ARCHIVE_AUTOPRUNE: ${LANKA_ARCHIVE_AUTOPRUNE:-1}
-      # weekly database state snapshot to the private archive: off until the owner sets P7D
+      # weekly database state snapshot to the private archive: off until the owner sets P7D and
+      # LANKA_ARCHIVE_SNAPSHOT_DATABASE_URL to the read-only role lanka_snapshot (migration 0030)
       LANKA_ARCHIVE_SNAPSHOT_EVERY: ${LANKA_ARCHIVE_SNAPSHOT_EVERY:-}
     deploy:
       resources:

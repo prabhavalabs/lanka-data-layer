@@ -53,7 +53,8 @@ use crate::docs::mirror::{RelState, gh_err, put_verified, sha_file};
 pub const ENV_EVERY: &str = "LANKA_ARCHIVE_SNAPSHOT_EVERY";
 /// How many complete `state-*` releases to keep (default [`DEFAULT_KEEP`]).
 pub const ENV_KEEP: &str = "LANKA_ARCHIVE_SNAPSHOT_KEEP";
-/// Database the archive job dumps (default: `DATABASE_URL`).
+/// Database the archive job dumps (default: `DATABASE_URL`), as the read-only
+/// role `lanka_snapshot` (migration 0030; the owner sets its password).
 pub const ENV_DATABASE_URL: &str = "LANKA_ARCHIVE_SNAPSHOT_DATABASE_URL";
 /// The `pg_dump` and `pg_restore` binaries (defaults `pg_dump`, `pg_restore`).
 pub const ENV_PG_DUMP: &str = "LANKA_PG_DUMP_BIN";
@@ -600,7 +601,7 @@ pub async fn check_dump_privileges(db_url: &str) -> Result<()> {
         .connect(db_url)
         .await
         .context("connecting with the snapshot's database URL")?;
-    let missing: Vec<String> = sqlx::query_scalar(
+    let mut missing: Vec<String> = sqlx::query_scalar(
         "SELECT n.nspname || '.' || c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
           WHERE c.relkind IN ('r', 'p', 'S', 'm')
             AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%'
@@ -610,13 +611,27 @@ pub async fn check_dump_privileges(db_url: &str) -> Result<()> {
     .fetch_all(&p)
     .await
     .context("checking the dump role's privileges")?;
+    // pg_read_all_data (migration 0030) does not cover large objects; the
+    // schema has none, but one would fail pg_dump half-way, so it is refused
+    // here too (has_largeobject_privilege exists from PostgreSQL 17)
+    let unreadable_lobs: i64 = sqlx::query_scalar(
+        "SELECT CASE WHEN to_regprocedure('pg_catalog.has_largeobject_privilege(oid, text)') IS NULL THEN 0
+                ELSE (SELECT count(*) FROM pg_largeobject_metadata m
+                       WHERE NOT has_largeobject_privilege(m.oid, 'SELECT')) END",
+    )
+    .fetch_one(&p)
+    .await
+    .context("checking the dump role's large object privileges")?;
+    if unreadable_lobs > 0 {
+        missing.push(format!("{unreadable_lobs} large object(s)"));
+    }
     let who: String = sqlx::query_scalar("SELECT current_user::text")
         .fetch_one(&p)
         .await?;
     p.close().await;
     ensure!(
         missing.is_empty(),
-        "the role {who} cannot read {} relation(s) the dump needs ({}{}); set {ENV_DATABASE_URL} to a role that can read the whole database (e.g. the database owner)",
+        "the role {who} cannot read {} object(s) the dump needs ({}{}); set {ENV_DATABASE_URL} to the read-only role lanka_snapshot (migration 0030)",
         missing.len(),
         missing
             .iter()

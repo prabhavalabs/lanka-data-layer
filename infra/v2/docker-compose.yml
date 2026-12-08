@@ -175,7 +175,9 @@ services:
       # database state snapshot to the private archive (pg_dump in 1.9 GiB parts under /store/tmp, never /tmp): empty = off
       LANKA_ARCHIVE_SNAPSHOT_EVERY: ${LANKA_ARCHIVE_SNAPSHOT_EVERY:-}
       LANKA_ARCHIVE_SNAPSHOT_KEEP: ${LANKA_ARCHIVE_SNAPSHOT_KEEP:-4}
-      # pg_dump must read every table: lanka_ingest (DATABASE_URL above) cannot, so the operator sets a reading role here
+      # pg_dump must read every table: lanka_ingest (DATABASE_URL above) cannot. Use the read-only role lanka_snapshot
+      # (migration 0030): postgres://lanka_snapshot:<password>@db:5432/lanka, after the owner has run
+      # ALTER ROLE lanka_snapshot WITH LOGIN PASSWORD '...'
       LANKA_ARCHIVE_SNAPSHOT_DATABASE_URL: ${LANKA_ARCHIVE_SNAPSHOT_DATABASE_URL:-}
       # the mirror commits to the archive clone; git needs an identity
       GIT_AUTHOR_NAME: ${LANKA_ARCHIVE_GIT_NAME:-Lanka Data Layer archive}
