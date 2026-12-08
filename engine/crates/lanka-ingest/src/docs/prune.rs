@@ -23,6 +23,7 @@ use sqlx::PgPool;
 use super::files::blob_ref;
 use super::mirror::{human_bytes, month_range};
 use super::textmirror::{self, TextPruneReport, text_ref};
+use crate::srcarchive::extracts;
 use crate::srcarchive::prune as srcprune;
 
 /// Batch size for updating `local = false` on already-absent blobs so large
@@ -93,6 +94,7 @@ pub struct SweepReport {
     pub pdfs: PruneReport,
     pub text: TextPruneReport,
     pub sources: srcprune::PruneReport,
+    pub extracts: srcprune::PruneReport,
 }
 
 /// File length and cache timestamp (`max(verified_at, mtime)`) of a store blob,
@@ -401,6 +403,7 @@ enum BoundedItem {
     Pdf { sha: String, key: String },
     Text { sha: String, key: String },
     Source { id: i64, sha: String, key: String },
+    Extract { id: i64, sha: String, key: String },
 }
 
 impl BoundedItem {
@@ -408,12 +411,16 @@ impl BoundedItem {
         match self {
             Self::Pdf { .. } | Self::Source { .. } => Ns::Raw,
             Self::Text { .. } => Ns::Text,
+            Self::Extract { .. } => Ns::Extract,
         }
     }
 
     fn key(&self) -> &str {
         match self {
-            Self::Pdf { key, .. } | Self::Text { key, .. } | Self::Source { key, .. } => key,
+            Self::Pdf { key, .. }
+            | Self::Text { key, .. }
+            | Self::Source { key, .. }
+            | Self::Extract { key, .. } => key,
         }
     }
 
@@ -422,6 +429,7 @@ impl BoundedItem {
             Self::Pdf { sha, .. } => ("pdf", sha),
             Self::Text { sha, .. } => ("text", sha),
             Self::Source { sha, .. } => ("source", sha),
+            Self::Extract { sha, .. } => ("extract", sha),
         }
     }
 }
@@ -527,6 +535,9 @@ async fn prune_pdfs_and_text_bounded(
                 BoundedItem::Source { id, sha, .. } => {
                     srcprune::source_blob_safe_to_delete(pool, *id, sha).await?
                 }
+                BoundedItem::Extract { id, sha, .. } => {
+                    extracts::extract_blob_safe_to_delete(pool, *id, sha).await?
+                }
             };
             if !safe {
                 tracing::info!(
@@ -540,14 +551,14 @@ async fn prune_pdfs_and_text_bounded(
                 match &item {
                     BoundedItem::Pdf { sha, .. } => rep.errors.push(format!("{sha}: {e:#}")),
                     BoundedItem::Text { sha, .. } => trep.errors.push(format!("{sha}: {e:#}")),
-                    BoundedItem::Source { .. } => {}
+                    BoundedItem::Source { .. } | BoundedItem::Extract { .. } => {}
                 }
                 continue;
             }
             match &item {
                 BoundedItem::Pdf { sha, .. } => clear_pdf_local(pool, sha).await?,
                 BoundedItem::Text { sha, .. } => textmirror::clear_text_local(pool, sha).await?,
-                BoundedItem::Source { .. } => {}
+                BoundedItem::Source { .. } | BoundedItem::Extract { .. } => {}
             }
         }
         remaining_bytes = remaining_bytes.saturating_sub(size);
@@ -561,7 +572,7 @@ async fn prune_pdfs_and_text_bounded(
                 trep.pruned += 1;
                 trep.bytes_freed += size;
             }
-            BoundedItem::Source { .. } => {}
+            BoundedItem::Source { .. } | BoundedItem::Extract { .. } => {}
         }
     }
     rep.freed = human_bytes(rep.bytes_freed);
@@ -590,6 +601,7 @@ pub async fn sweep(
     let pdf_cands = load_pdf_candidates(pool, None, &[], None).await?;
     let text_cands = textmirror::load_text_candidates(pool, None, &[], None).await?;
     let src_cands = srcprune::load_source_candidates(pool, &[], None).await?;
+    let ext_cands = extracts::load_mirrored_extract_candidates(pool).await?;
 
     let mut pdfs = PruneReport {
         dry_run: opts.dry_run,
@@ -605,21 +617,34 @@ pub async fn sweep(
         candidates: src_cands.len(),
         ..srcprune::PruneReport::default()
     };
+    let mut mirrored_extracts = srcprune::PruneReport {
+        dry_run: opts.dry_run,
+        candidates: ext_cands.len(),
+        ..srcprune::PruneReport::default()
+    };
 
-    if (!pdf_cands.is_empty() || !text_cands.is_empty() || !src_cands.is_empty())
+    if (!pdf_cands.is_empty()
+        || !text_cands.is_empty()
+        || !src_cands.is_empty()
+        || !ext_cands.is_empty())
         && !store_root_ready_for_repair(store)
     {
         pdfs.freed = human_bytes(0);
         text.freed = human_bytes(0);
         sources.freed = human_bytes(0);
+        mirrored_extracts.freed = human_bytes(0);
         return Ok(SweepReport {
             dry_run: opts.dry_run,
-            candidates: pdfs.candidates + text.candidates + sources.candidates,
+            candidates: pdfs.candidates
+                + text.candidates
+                + sources.candidates
+                + mirrored_extracts.candidates,
             freed: human_bytes(0),
             remaining: human_bytes(0),
             pdfs,
             text,
             sources,
+            extracts: mirrored_extracts,
             ..SweepReport::default()
         });
     }
@@ -627,6 +652,7 @@ pub async fn sweep(
     let mut absent_pdfs: Vec<String> = Vec::new();
     let mut absent_text: Vec<String> = Vec::new();
     let mut absent_sources: Vec<i64> = Vec::new();
+    let mut absent_extracts: Vec<i64> = Vec::new();
     let mut present: Vec<(SystemTime, u64, BoundedItem)> = Vec::new();
 
     for c in pdf_cands {
@@ -684,6 +710,31 @@ pub async fn sweep(
         }
     }
 
+    for c in ext_cands {
+        if store.exists(Ns::Extract, &c.store_key).await? {
+            let fallback_bytes = u64::try_from(c.bytes).unwrap_or(0);
+            let (size, mtime) = file_meta(
+                store,
+                Ns::Extract,
+                &c.store_key,
+                fallback_bytes,
+                c.verified_at,
+            );
+            present.push((
+                mtime,
+                size,
+                BoundedItem::Extract {
+                    id: c.id,
+                    sha: c.sha,
+                    key: c.store_key,
+                },
+            ));
+        } else {
+            mirrored_extracts.already_absent += 1;
+            absent_extracts.push(c.id);
+        }
+    }
+
     if !opts.dry_run {
         if !absent_pdfs.is_empty() {
             clear_pdf_local_batch(pool, &absent_pdfs).await?;
@@ -693,6 +744,9 @@ pub async fn sweep(
         }
         if !absent_sources.is_empty() {
             srcprune::clear_source_local_batch(pool, &absent_sources).await?;
+        }
+        if !absent_extracts.is_empty() {
+            extracts::clear_extract_local_batch(pool, &absent_extracts).await?;
         }
     }
 
@@ -723,6 +777,9 @@ pub async fn sweep(
                 BoundedItem::Source { id, sha, .. } => {
                     srcprune::source_blob_safe_to_delete(pool, *id, sha).await?
                 }
+                BoundedItem::Extract { id, sha, .. } => {
+                    extracts::extract_blob_safe_to_delete(pool, *id, sha).await?
+                }
             };
             if !safe {
                 tracing::info!(
@@ -749,6 +806,11 @@ pub async fn sweep(
                         sources.errors.push(m.clone());
                         m
                     }
+                    BoundedItem::Extract { sha, .. } => {
+                        let m = format!("{sha}: {e:#}");
+                        mirrored_extracts.errors.push(m.clone());
+                        m
+                    }
                 };
                 errors.push(msg);
                 continue;
@@ -757,6 +819,9 @@ pub async fn sweep(
                 BoundedItem::Pdf { sha, .. } => clear_pdf_local(pool, sha).await?,
                 BoundedItem::Text { sha, .. } => textmirror::clear_text_local(pool, sha).await?,
                 BoundedItem::Source { id, .. } => srcprune::clear_source_local(pool, *id).await?,
+                BoundedItem::Extract { id, .. } => {
+                    extracts::clear_extract_local(pool, *id).await?;
+                }
             }
         }
         remaining_bytes = remaining_bytes.saturating_sub(size);
@@ -773,18 +838,30 @@ pub async fn sweep(
                 sources.pruned += 1;
                 sources.bytes_freed += size;
             }
+            BoundedItem::Extract { .. } => {
+                mirrored_extracts.pruned += 1;
+                mirrored_extracts.bytes_freed += size;
+            }
         }
     }
 
     pdfs.freed = human_bytes(pdfs.bytes_freed);
     text.freed = human_bytes(text.bytes_freed);
     sources.freed = human_bytes(sources.bytes_freed);
-    let bytes_freed = pdfs.bytes_freed + text.bytes_freed + sources.bytes_freed;
+    mirrored_extracts.freed = human_bytes(mirrored_extracts.bytes_freed);
+    let bytes_freed =
+        pdfs.bytes_freed + text.bytes_freed + sources.bytes_freed + mirrored_extracts.bytes_freed;
     Ok(SweepReport {
         dry_run: opts.dry_run,
-        candidates: pdfs.candidates + text.candidates + sources.candidates,
-        pruned: pdfs.pruned + text.pruned + sources.pruned,
-        already_absent: pdfs.already_absent + text.already_absent + sources.already_absent,
+        candidates: pdfs.candidates
+            + text.candidates
+            + sources.candidates
+            + mirrored_extracts.candidates,
+        pruned: pdfs.pruned + text.pruned + sources.pruned + mirrored_extracts.pruned,
+        already_absent: pdfs.already_absent
+            + text.already_absent
+            + sources.already_absent
+            + mirrored_extracts.already_absent,
         bytes_freed,
         freed: human_bytes(bytes_freed),
         remaining_bytes,
@@ -793,6 +870,7 @@ pub async fn sweep(
         pdfs,
         text,
         sources,
+        extracts: mirrored_extracts,
     })
 }
 

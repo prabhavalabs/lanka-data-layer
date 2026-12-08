@@ -19,8 +19,18 @@ pub const COLLECTION: &str = "lk-gazette-extraordinary";
 #[derive(Default)]
 pub struct FakeState {
     pub next_id: u64,
+    /// Whether `repo_is_private` reports this repository as private (default: false = public).
+    pub is_private: bool,
+    /// Number of times `repo_is_private` was invoked.
+    pub repo_is_private_calls: u64,
+    /// If set, once `repo_is_private_calls` exceeds this count, `repo_is_private` returns `false`.
+    pub flip_public_after_calls: Option<u64>,
     /// tag -> (release id, assets)
     pub releases: BTreeMap<String, (u64, Vec<Asset>)>,
+    /// asset id -> stored bytes (for authenticated `download_asset`).
+    pub blobs: BTreeMap<u64, Vec<u8>>,
+    /// asset id -> corrupted bytes returned by `download_asset` (for mismatch tests).
+    pub download_override: BTreeMap<u64, Vec<u8>>,
     pub uploads: Vec<(String, String)>,
     pub deleted_assets: Vec<String>,
     pub deleted_releases: Vec<String>,
@@ -33,6 +43,13 @@ pub struct FakeState {
 pub struct FakeGh(pub Mutex<FakeState>);
 
 impl FakeGh {
+    /// A fake GitHub repository reported as `private: true`.
+    pub fn private() -> Self {
+        let g = Self::default();
+        g.state().is_private = true;
+        g
+    }
+
     pub fn state(&self) -> std::sync::MutexGuard<'_, FakeState> {
         self.0.lock().expect("fake state")
     }
@@ -149,6 +166,7 @@ impl Gh for FakeGh {
         };
         rel.1.push(asset.clone());
         let tag = tag.clone();
+        st.blobs.insert(id, data);
         st.uploads.push((tag, name.to_owned()));
         Ok(asset)
     }
@@ -174,6 +192,30 @@ impl Gh for FakeGh {
         let mut st = self.state();
         st.releases.retain(|_, r| r.0 != release_id);
         st.deleted_releases.push(tag.to_owned());
+        Ok(())
+    }
+
+    async fn repo_is_private(&self) -> Result<bool, GhError> {
+        let mut st = self.state();
+        st.repo_is_private_calls += 1;
+        if let Some(limit) = st.flip_public_after_calls
+            && st.repo_is_private_calls > limit
+        {
+            return Ok(false);
+        }
+        Ok(st.is_private)
+    }
+
+    async fn download_asset(&self, asset_id: u64, dest: &Path) -> Result<(), GhError> {
+        let bytes = {
+            let st = self.state();
+            st.download_override
+                .get(&asset_id)
+                .or_else(|| st.blobs.get(&asset_id))
+                .cloned()
+                .ok_or(GhError::NotFound)?
+        };
+        std::fs::write(dest, bytes).map_err(|e| GhError::Other(e.into()))?;
         Ok(())
     }
 }

@@ -27,6 +27,8 @@
 //! | `LANKA_ARCHIVE_EXTRA_DIR` | parent directory of the clones of the extra repositories (default `<store>/..`; a clone is `<parent>/<repository name>`) |
 //! | `LANKA_ARCHIVE_SOURCES_REPO` | `owner/name` of the dataset source files (default [`crate::srcarchive::DEFAULT_REPO`]) |
 //! | `LANKA_ARCHIVE_SOURCES_DIR` | local clone of that repository (default `<store>/../archive-sources`) |
+//! | `LANKA_ARCHIVE_PRIVATE_REPO` | `owner/name` of the private archive repository for denied-licence sources, `inputs/` and non-rebuildable extracts (default: empty = off) |
+//! | `LANKA_ARCHIVE_PRIVATE_DIR` | local clone of the private archive repository (default `<store>/../archive-private`) |
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -44,6 +46,9 @@ use super::prune::{self, PruneOptions, SweepOptions};
 use crate::pipeline::Env;
 use crate::srcarchive::extracts::{self, ProveOptions};
 use crate::srcarchive::mirror::{self as srcmirror, SourcesOptions};
+use crate::srcarchive::private::{
+    ENV_PRIVATE_DIR, ENV_PRIVATE_REPO, PrivateRepoConfig, validate_private_dir_disjoint,
+};
 use crate::srcarchive::prune as srcprune;
 
 pub const DEFAULT_COLLECTION: &str = lanka_core::health::DEFAULT_ARCHIVE_COLLECTION;
@@ -71,6 +76,10 @@ pub struct ArchiveConfig {
     /// The repository of the dataset source files and its local clone.
     pub sources_repo: String,
     pub sources_dir: PathBuf,
+    /// Private archive repository for denied-licence source files, `inputs/`
+    /// and non-rebuildable extracts (`LANKA_ARCHIVE_PRIVATE_REPO`, empty = off).
+    pub private_repo: Option<String>,
+    pub private_dir: PathBuf,
 }
 
 fn truthy(v: &str) -> bool {
@@ -168,7 +177,51 @@ impl ArchiveConfig {
                 || store_root.join("..").join("archive-sources"),
                 PathBuf::from,
             ),
+            private_repo: var(ENV_PRIVATE_REPO).map(|r| r.trim().to_owned()),
+            private_dir: var(ENV_PRIVATE_DIR).map_or_else(
+                || store_root.join("..").join("archive-private"),
+                PathBuf::from,
+            ),
         })
+    }
+
+    /// Reusable private-archive config for T5 and T6, or `None` when
+    /// `LANKA_ARCHIVE_PRIVATE_REPO` is unset/empty.
+    #[must_use]
+    pub fn private_archive(&self) -> Option<PrivateRepoConfig> {
+        self.private_repo.as_ref().map(|repo| PrivateRepoConfig {
+            repo: repo.clone(),
+            dir: self.private_dir.clone(),
+            token: self.token.clone(),
+            gh_bin: std::env::var("LANKA_GH_BIN")
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+                .unwrap_or_else(|| "gh".to_owned()),
+        })
+    }
+
+    /// Validates that the private archive repository and local clone directory
+    /// do not collide or overlap with any public archive (sources, gazettes, or
+    /// extra collections).
+    pub fn validate_private_archive(&self) -> Result<()> {
+        let Some(priv_repo) = self.private_repo.as_deref() else {
+            return Ok(());
+        };
+        let same_as_public = priv_repo == self.sources_repo
+            || priv_repo == self.repo
+            || self.extra.iter().any(|(_, r, _)| r == priv_repo);
+        anyhow::ensure!(
+            !same_as_public,
+            "refusing private archive {priv_repo}: matches a configured public archive repository"
+        );
+        let mut public_dirs: Vec<(&str, &Path)> = vec![
+            ("sources", self.sources_dir.as_path()),
+            ("gazettes", self.dir.as_path()),
+        ];
+        for (col, _, dir) in &self.extra {
+            public_dirs.push((col.as_str(), dir.as_path()));
+        }
+        validate_private_dir_disjoint(&self.private_dir, &public_dirs)
     }
 }
 
@@ -462,6 +515,60 @@ pub async fn run_job(
         "selected": s.selected, "uploaded": s.uploaded, "adopted": s.adopted,
         "failed": s.failed, "message": s.message,
     });
+    let mut private_failed = 0usize;
+    let mut private_errors: Vec<String> = Vec::new();
+    if let Some(priv_cfg) = cfg.private_archive() {
+        if let Err(e) = cfg.validate_private_archive() {
+            let msg = format!("{e:#}");
+            out["sources_private"] = json!({ "error": msg });
+            private_failed += 1;
+            private_errors.push(msg);
+        } else {
+            let mut popts = SourcesOptions::private(&priv_cfg.dir, &priv_cfg.repo);
+            popts.gh_bin.clone_from(&priv_cfg.gh_bin);
+            popts.token = Some(token.clone());
+            match srcmirror::run(pool, store, &popts).await {
+                Ok(ps) => {
+                    private_failed += ps.failed;
+                    if let Some(err) = ps.errors.first() {
+                        private_errors.push(format!("sources_private: {err}"));
+                    }
+                    out["sources_private"] = json!({
+                        "selected": ps.selected, "uploaded": ps.uploaded, "adopted": ps.adopted,
+                        "failed": ps.failed, "message": ps.message,
+                    });
+                }
+                Err(e) => {
+                    let msg = format!("{e:#}");
+                    tracing::warn!(error = %msg, repo = %priv_cfg.repo, "private sources mirror failed");
+                    out["sources_private"] = json!({ "error": msg });
+                    private_failed += 1;
+                    private_errors.push(format!("sources_private: {msg}"));
+                }
+            }
+
+            let mut eopts = extracts::MirrorOptions::new(&priv_cfg.repo);
+            eopts.repo_dir = Some(priv_cfg.dir.clone());
+            eopts.gh_bin.clone_from(&priv_cfg.gh_bin);
+            eopts.token = Some(token.clone());
+            match extracts::mirror(pool, store, &eopts).await {
+                Ok(pe) => {
+                    private_failed += pe.failed;
+                    if let Some(err) = pe.errors.first() {
+                        private_errors.push(format!("extracts_private: {err}"));
+                    }
+                    out["extracts_private"] = serde_json::to_value(&pe)?;
+                }
+                Err(e) => {
+                    let msg = format!("{e:#}");
+                    tracing::warn!(error = %msg, repo = %priv_cfg.repo, "private extracts mirror failed");
+                    out["extracts_private"] = json!({ "error": msg });
+                    private_failed += 1;
+                    private_errors.push(format!("extracts_private: {msg}"));
+                }
+            }
+        }
+    }
     if cfg.autoprune {
         let p = srcprune::run(
             pool,
@@ -511,18 +618,25 @@ pub async fn run_job(
         }
     }
     anyhow::ensure!(
-        m_failed == 0 && s.failed == 0 && extra_errors.is_empty(),
-        "mirror: {} PDFs and {} source files failed ({}){}",
+        m_failed == 0 && s.failed == 0 && private_failed == 0 && extra_errors.is_empty(),
+        "mirror: {} PDFs, {} source files and {} private items failed ({}){}{}",
         m_failed + extra_failed,
         s.failed,
+        private_failed,
         m_first_error
             .as_deref()
             .or(s.errors.first().map(String::as_str))
+            .or(private_errors.first().map(String::as_str))
             .unwrap_or(""),
         if extra_errors.is_empty() {
             String::new()
         } else {
             format!("; extra collections: {}", extra_errors.join("; "))
+        },
+        if private_errors.is_empty() {
+            String::new()
+        } else {
+            format!("; private archive: {}", private_errors.join("; "))
         }
     );
     Ok(out)
@@ -599,5 +713,52 @@ mod tests {
         assert_eq!(parse_cache_max_bytes(Some("0.5")), 512 * 1024 * 1024);
         assert_eq!(parse_cache_max_bytes(Some("-2")), two_gib);
         assert_eq!(parse_cache_max_bytes(Some("NaN")), two_gib);
+    }
+
+    #[test]
+    fn private_archive_is_none_when_repo_unset() {
+        let mut cfg = ArchiveConfig {
+            token: Some("tok".to_owned()),
+            repo: DEFAULT_REPO.to_owned(),
+            dir: PathBuf::from("/store/archive-gazettes"),
+            collection: DEFAULT_COLLECTION.to_owned(),
+            extra: Vec::new(),
+            autoprune: false,
+            cache_age: Duration::from_secs(2 * SECS_PER_DAY),
+            cache_max_bytes: 2 * 1024 * 1024 * 1024,
+            sources_repo: crate::srcarchive::DEFAULT_REPO.to_owned(),
+            sources_dir: PathBuf::from("/store/archive-sources"),
+            private_repo: None,
+            private_dir: PathBuf::from("/store/archive-private"),
+        };
+        assert!(cfg.private_archive().is_none());
+
+        cfg.private_repo = Some("lanka-data-layer/archive-private".to_owned());
+        let p = cfg.private_archive().expect("private config");
+        assert_eq!(p.repo, "lanka-data-layer/archive-private");
+        assert_eq!(p.dir, PathBuf::from("/store/archive-private"));
+        assert_eq!(p.token.as_deref(), Some("tok"));
+        cfg.validate_private_archive()
+            .expect("distinct private repo and dir");
+
+        // Pointing private_dir at sources_dir, inside it, above it, or at gazettes dir is refused.
+        for bad_dir in [
+            PathBuf::from("/store/archive-sources"),
+            PathBuf::from("/store/archive-sources/sub"),
+            PathBuf::from("/store"),
+            PathBuf::from("/store/archive-gazettes"),
+            PathBuf::from("/store/archive-gazettes/sub"),
+        ] {
+            let mut bad = cfg.clone();
+            bad.private_dir = bad_dir.clone();
+            let err = bad
+                .validate_private_archive()
+                .expect_err("overlapping private dir must be refused");
+            assert!(
+                format!("{err:#}").contains("overlaps"),
+                "dir {}: {err:#}",
+                bad_dir.display()
+            );
+        }
     }
 }

@@ -16,7 +16,9 @@
 //! | [`mirror`] | `lanka sources mirror`: upload, verify, record, commit the metadata |
 //! | [`readthrough`] | fetch a pruned artifact back from GitHub, verified |
 //! | [`prune`] | `lanka sources prune-local`: free the store's copy of verified artifacts |
-//! | [`extracts`] | rebuild an extract from its artifacts, prove it, prune provable ones |
+//! | [`extracts`] | rebuild an extract from its artifacts, prove it, prune provable ones, or mirror non-rebuildable ones to the private archive |
+//! | [`inputs`] | `lanka sources mirror-inputs` / `fetch-inputs`: hand-placed inputs in the private archive |
+//! | [`private`] | shared private-archive configuration, visibility guard and authenticated asset download |
 //!
 //! **Layout.** One release per source (tag = the source id; a source with more
 //! than [`MAX_ASSETS`] artifacts continues in `<id>-2`, `-3`, …), one asset per
@@ -26,7 +28,9 @@
 //! NOTICE with the licence and attribution of every source.
 
 pub mod extracts;
+pub mod inputs;
 pub mod mirror;
+pub mod private;
 pub mod prune;
 pub mod readthrough;
 

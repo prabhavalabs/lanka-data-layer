@@ -871,6 +871,252 @@ fn prepare_repo(opts: &MirrorOptions) -> Result<Vec<String>> {
     )
 }
 
+fn valid_github_repo(repo: &str) -> bool {
+    let Some((owner, name)) = repo.split_once('/') else {
+        return false;
+    };
+    !owner.is_empty()
+        && !name.is_empty()
+        && !name.contains('/')
+        && owner != "."
+        && owner != ".."
+        && name != "."
+        && name != ".."
+        && owner
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// Returns `true` iff `origin_url` names exactly `github.com/{github_repo}` in
+/// either HTTPS (`https://github.com/O/R(.git)`) or SSH
+/// (`git@github.com:O/R(.git)`) form, and nothing else.
+#[must_use]
+pub fn origin_matches_github_repo(origin_url: &str, github_repo: &str) -> bool {
+    if !valid_github_repo(github_repo) {
+        return false;
+    }
+    let url = origin_url.trim();
+    let tail = url
+        .strip_prefix("https://github.com/")
+        .or_else(|| url.strip_prefix("git@github.com:"));
+    let Some(tail) = tail else {
+        return false;
+    };
+    tail == github_repo || tail.strip_suffix(".git") == Some(github_repo)
+}
+
+fn remote_url_matches_expected(actual: &str, expected: &str) -> bool {
+    let actual = actual.trim();
+    let expected = expected.trim();
+    if actual == expected {
+        return true;
+    }
+    if let (Ok(a), Ok(e)) = (
+        std::fs::canonicalize(actual),
+        std::fs::canonicalize(expected),
+    ) {
+        return a == e;
+    }
+    false
+}
+
+/// Verifies that the local git clone at `dir` has its `origin` fetch and push
+/// URLs pinned to `github.com/{github_repo}` (or to `clone_url` when an
+/// explicit local bare-repo remote is supplied by tests). Refuses before any
+/// fetch, reset, commit, or push if `origin` points anywhere else.
+pub(crate) fn verify_clone_origin(
+    dir: &Path,
+    github_repo: &str,
+    clone_url: Option<&str>,
+) -> Result<()> {
+    let fetch_url = git(dir, None, &["remote", "get-url", "origin"])
+        .with_context(|| format!("{}: reading git remote `origin` URL", dir.display()))?;
+    let fetch_url = fetch_url.trim();
+    let push_urls_raw = git(
+        dir,
+        None,
+        &["remote", "get-url", "--all", "--push", "origin"],
+    )
+    .with_context(|| format!("{}: reading git remote `origin` push URL", dir.display()))?;
+    let push_urls: Vec<&str> = push_urls_raw
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    ensure!(
+        !push_urls.is_empty(),
+        "refusing clone at {}: git remote `origin` has no push URL",
+        dir.display()
+    );
+
+    if let Some(expected) = clone_url {
+        let expected = expected.trim();
+        if expected.contains("://") || expected.starts_with("git@") {
+            ensure!(
+                origin_matches_github_repo(expected, github_repo),
+                "refusing clone at {}: clone_url {expected:?} does not name github.com/{github_repo}",
+                dir.display()
+            );
+        }
+        ensure!(
+            remote_url_matches_expected(fetch_url, expected),
+            "refusing clone at {}: origin URL {fetch_url:?} does not match expected remote {expected:?} for {github_repo}",
+            dir.display()
+        );
+        for push_url in push_urls {
+            ensure!(
+                remote_url_matches_expected(push_url, expected),
+                "refusing clone at {}: origin push URL {push_url:?} does not match expected remote {expected:?} for {github_repo}",
+                dir.display()
+            );
+        }
+    } else {
+        ensure!(
+            origin_matches_github_repo(fetch_url, github_repo),
+            "refusing clone at {}: origin URL {fetch_url:?} does not name github.com/{github_repo}",
+            dir.display()
+        );
+        for push_url in push_urls {
+            ensure!(
+                origin_matches_github_repo(push_url, github_repo),
+                "refusing clone at {}: origin push URL {push_url:?} does not name github.com/{github_repo}",
+                dir.display()
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The URL a clone of `github_repo` must push to: `clone_url` when one is
+/// given (tests use a local bare repository), otherwise
+/// `https://github.com/{github_repo}.git`.
+fn pinned_remote_url(github_repo: &str, clone_url: Option<&str>) -> Result<String> {
+    match clone_url.map(str::trim) {
+        Some(u) => {
+            if u.contains("://") || u.starts_with("git@") {
+                ensure!(
+                    origin_matches_github_repo(u, github_repo),
+                    "clone_url {u:?} does not name github.com/{github_repo}"
+                );
+            }
+            Ok(u.to_owned())
+        }
+        None => {
+            ensure!(
+                valid_github_repo(github_repo),
+                "invalid GitHub repository {github_repo:?}"
+            );
+            Ok(format!("https://github.com/{github_repo}.git"))
+        }
+    }
+}
+
+/// Refuses when a `url.<base>.insteadOf` or `url.<base>.pushInsteadOf` rule in
+/// any git config scope would rewrite `url` to a different repository.
+fn ensure_no_foreign_url_rewrite(
+    dir: &Path,
+    url: &str,
+    github_repo: &str,
+    clone_url: Option<&str>,
+) -> Result<()> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args([
+            "config",
+            "--null",
+            "--get-regexp",
+            r"^url\..*\.(push)?insteadof$",
+        ])
+        .output()
+        .context("running git config")?;
+    // exit status 1 means no matching keys
+    if !config_found(&out)? {
+        return Ok(());
+    }
+    for entry in out.stdout.split(|b| *b == 0) {
+        let entry = String::from_utf8_lossy(entry);
+        let Some((key, prefix)) = entry.split_once('\n') else {
+            continue;
+        };
+        let Some(base) = key.strip_prefix("url.").and_then(|k| {
+            k.strip_suffix(".pushinsteadof")
+                .or_else(|| k.strip_suffix(".insteadof"))
+        }) else {
+            continue;
+        };
+        if prefix.is_empty() || !url.starts_with(prefix) {
+            continue;
+        }
+        let rewritten = format!("{base}{}", &url[prefix.len()..]);
+        let same = rewritten == url
+            || origin_matches_github_repo(&rewritten, github_repo)
+            || clone_url.is_some_and(|c| remote_url_matches_expected(&rewritten, c));
+        ensure!(
+            same,
+            "refusing to push from {}: git config {key} rewrites {url:?} to {rewritten:?}, not {github_repo}",
+            dir.display()
+        );
+    }
+    Ok(())
+}
+
+fn config_found(o: &std::process::Output) -> Result<bool> {
+    match o.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => bail!(
+            "git config failed: {}",
+            String::from_utf8_lossy(&o.stderr).trim()
+        ),
+    }
+}
+
+/// Pushes the current branch of the clone at `dir` to `github_repo` and only
+/// there. The destination is the explicit URL of that repository (or
+/// `clone_url`), never whatever `origin`, `remote.pushDefault` or
+/// `branch.<name>.pushRemote` happen to name, and the clone's `origin` is
+/// checked again first so a clone directory that belongs to another
+/// repository is refused before anything leaves the machine.
+pub(crate) fn push_pinned(
+    dir: &Path,
+    github_repo: &str,
+    clone_url: Option<&str>,
+    token: Option<&str>,
+) -> Result<()> {
+    verify_clone_origin(dir, github_repo, clone_url)?;
+    let url = pinned_remote_url(github_repo, clone_url)
+        .with_context(|| format!("refusing to push from {}", dir.display()))?;
+    ensure_no_foreign_url_rewrite(dir, &url, github_repo, clone_url)?;
+    let branch = git(dir, None, &["symbolic-ref", "--quiet", "--short", "HEAD"])
+        .with_context(|| format!("refusing to push from {}: HEAD is detached", dir.display()))?;
+    let branch = branch.trim();
+    ensure!(
+        !branch.is_empty() && !branch.starts_with('-'),
+        "refusing to push from {}: no current branch",
+        dir.display()
+    );
+    git(
+        dir,
+        token,
+        &["push", "--", &url, &format!("HEAD:refs/heads/{branch}")],
+    )?;
+    // keep the remote-tracking ref in step, as a plain `git push` would
+    git(
+        dir,
+        None,
+        &[
+            "update-ref",
+            &format!("refs/remotes/origin/{branch}"),
+            "HEAD",
+        ],
+    )?;
+    Ok(())
+}
+
 /// [`prepare_repo`] for any repository: the local clone is a cache that is
 /// cloned when missing and reset (`git reset --hard`) to origin before every
 /// run. Returns the paths changed on the local side (discarded local commits
@@ -882,10 +1128,27 @@ pub(crate) fn prepare_clone(
     token: Option<&str>,
 ) -> Result<Vec<String>> {
     if !dir.join(".git").exists() {
-        let url = clone_url.map_or_else(
-            || format!("https://github.com/{github_repo}.git"),
-            str::to_owned,
-        );
+        let url = match clone_url {
+            Some(u) => {
+                let u = u.trim();
+                if u.contains("://") || u.starts_with("git@") {
+                    ensure!(
+                        origin_matches_github_repo(u, github_repo),
+                        "refusing to clone into {}: clone_url {u:?} does not name github.com/{github_repo}",
+                        dir.display()
+                    );
+                }
+                u.to_owned()
+            }
+            None => {
+                ensure!(
+                    valid_github_repo(github_repo),
+                    "refusing to clone into {}: invalid GitHub repository {github_repo:?}",
+                    dir.display()
+                );
+                format!("https://github.com/{github_repo}.git")
+            }
+        };
         if let Some(p) = dir.parent() {
             std::fs::create_dir_all(p)?;
         }
@@ -925,6 +1188,7 @@ pub(crate) fn prepare_clone(
         "refusing to reset: {} is not the top of a git work tree",
         dir.display()
     );
+    verify_clone_origin(dir, github_repo, clone_url)?;
     git(dir, token, &["fetch", "--prune", "origin"])?;
     let upstream = git(dir, None, &["rev-parse", "@{u}"])?;
     let upstream = upstream.trim();
@@ -1966,12 +2230,13 @@ async fn checkpoint(
         .trim()
         .is_empty()
     {
+        verify_clone_origin(repo, &opts.github_repo, opts.clone_url.as_deref())?;
         git(
             repo,
             None,
             &["commit", "-m", &format!("data: mirror {month}")],
         )?;
-        git(repo, token, &["push"])?;
+        push_pinned(repo, &opts.github_repo, opts.clone_url.as_deref(), token)?;
         cp.committed = true;
     }
 
@@ -2380,7 +2645,7 @@ mod tests {
 
     #[test]
     fn prepare_clone_refuses_empty_git_dir_inside_parent_repo() {
-        let (root, _bare, parent) = setup_clone_pair("empty-git");
+        let (root, bare, parent) = setup_clone_pair("empty-git");
         commit_file(&parent, "months/2026-08.json", "{\"v\":2}\n", "local");
         std::fs::write(parent.join("months/2026-09.json"), "{\"dirty\":true}\n").unwrap();
         let parent_head = git(&parent, None, &["rev-parse", "HEAD"]).unwrap();
@@ -2388,7 +2653,8 @@ mod tests {
         let sub = parent.join("nested-clone");
         std::fs::create_dir_all(sub.join(".git")).unwrap();
 
-        let err = prepare_clone(&sub, "org/archive", None, None).unwrap_err();
+        let err =
+            prepare_clone(&sub, "org/archive", Some(bare.to_str().unwrap()), None).unwrap_err();
         let msg = format!("{err:#}");
         assert!(
             msg.contains("refusing to reset:") && msg.contains("is not the top of a git work tree"),
@@ -2406,6 +2672,198 @@ mod tests {
     }
 
     #[test]
+    fn push_pinned_goes_to_the_pinned_url_only() {
+        let (root, bare, work) = setup_clone_pair("push-pinned");
+        let other = root.join("other.git");
+        assert!(
+            Command::new("git")
+                .args(["init", "--bare", "-b", "main"])
+                .arg(&other)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        let bare_s = bare.to_str().unwrap();
+        let other_s = other.to_str().unwrap();
+        git(&work, None, &["remote", "add", "elsewhere", other_s]).unwrap();
+        git(&work, None, &["config", "remote.pushDefault", "elsewhere"]).unwrap();
+        git(
+            &work,
+            None,
+            &["config", "branch.main.pushRemote", "elsewhere"],
+        )
+        .unwrap();
+        commit_file(&work, "months/2026-08.json", "{\"v\":3}\n", "pinned");
+        push_pinned(&work, "org/archive", Some(bare_s), None).unwrap();
+        let head = git(&work, None, &["rev-parse", "HEAD"]).unwrap();
+        let pushed = git(&bare, None, &["rev-parse", "main"]).unwrap();
+        assert_eq!(head.trim(), pushed.trim());
+        let other_refs = git(&other, None, &["for-each-ref"]).unwrap();
+        assert!(other_refs.trim().is_empty(), "{other_refs}");
+        let tracking = git(&work, None, &["rev-parse", "origin/main"]).unwrap();
+        assert_eq!(tracking.trim(), head.trim());
+
+        // a rewrite of the pinned URL to another repository is refused
+        git(
+            &work,
+            None,
+            &["config", &format!("url.{other_s}.pushInsteadOf"), bare_s],
+        )
+        .unwrap();
+        commit_file(&work, "months/2026-09.json", "{\"v\":4}\n", "rewritten");
+        let err = push_pinned(&work, "org/archive", Some(bare_s), None).unwrap_err();
+        assert!(format!("{err:#}").contains("refusing"), "{err:#}");
+        assert!(
+            git(&other, None, &["for-each-ref"])
+                .unwrap()
+                .trim()
+                .is_empty()
+        );
+        assert_eq!(
+            git(&bare, None, &["rev-parse", "main"]).unwrap().trim(),
+            pushed.trim()
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn url_rewrite_to_the_same_github_repo_is_allowed() {
+        let (root, _bare, work) = setup_clone_pair("rewrite-same");
+        let url = "https://github.com/org/archive.git";
+        git(
+            &work,
+            None,
+            &[
+                "config",
+                "url.git@github.com:.pushInsteadOf",
+                "https://github.com/",
+            ],
+        )
+        .unwrap();
+        ensure_no_foreign_url_rewrite(&work, url, "org/archive", None).unwrap();
+        git(
+            &work,
+            None,
+            &[
+                "config",
+                "url.https://github.com/org/archive-sources.git.insteadOf",
+                url,
+            ],
+        )
+        .unwrap();
+        let err = ensure_no_foreign_url_rewrite(&work, url, "org/archive", None).unwrap_err();
+        assert!(format!("{err:#}").contains("rewrites"), "{err:#}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn origin_matches_github_repo_accepts_only_https_and_ssh_forms() {
+        for ok in [
+            "https://github.com/lanka-data-layer/archive-private",
+            "https://github.com/lanka-data-layer/archive-private.git",
+            "git@github.com:lanka-data-layer/archive-private",
+            "git@github.com:lanka-data-layer/archive-private.git",
+        ] {
+            assert!(
+                origin_matches_github_repo(ok, "lanka-data-layer/archive-private"),
+                "{ok} must match"
+            );
+        }
+        for bad in [
+            "https://github.com/lanka-data-layer/archive-sources",
+            "https://github.com/lanka-data-layer/archive-sources.git",
+            "git@github.com:lanka-data-layer/archive-sources.git",
+            "https://github.com/lanka-data-layer/archive-private/",
+            "https://github.com/lanka-data-layer/archive-private.git.git",
+            "http://github.com/lanka-data-layer/archive-private.git",
+            "https://user:pass@github.com/lanka-data-layer/archive-private.git",
+            "https://github.com.evil.example/lanka-data-layer/archive-private.git",
+            "ssh://git@github.com/lanka-data-layer/archive-private.git",
+            "/store/archive-private",
+            "file:///store/archive-private.git",
+            "",
+        ] {
+            assert!(
+                !origin_matches_github_repo(bad, "lanka-data-layer/archive-private"),
+                "{bad} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn verify_clone_origin_refuses_wrong_fetch_or_push_url() {
+        let (root, bare, work) = setup_clone_pair("origin-check");
+        // Production default (clone_url = None) refuses local bare path origin.
+        let err = verify_clone_origin(&work, "lanka-data-layer/archive-private", None).unwrap_err();
+        assert!(
+            format!("{err:#}")
+                .contains("does not name github.com/lanka-data-layer/archive-private"),
+            "{err:#}"
+        );
+        // Matching local clone_url succeeds.
+        verify_clone_origin(
+            &work,
+            "lanka-data-layer/archive-private",
+            Some(bare.to_str().unwrap()),
+        )
+        .unwrap();
+        // Tampered pushurl is refused even when fetch URL matches.
+        let other_bare = root.join("other.git");
+        git(
+            &work,
+            None,
+            &[
+                "remote",
+                "set-url",
+                "--push",
+                "origin",
+                other_bare.to_str().unwrap(),
+            ],
+        )
+        .unwrap();
+        let err = verify_clone_origin(
+            &work,
+            "lanka-data-layer/archive-private",
+            Some(bare.to_str().unwrap()),
+        )
+        .unwrap_err();
+        assert!(format!("{err:#}").contains("origin push URL"), "{err:#}");
+        // GitHub URL matching exact repo passes; wrong GitHub repo fails.
+        git(
+            &work,
+            None,
+            &[
+                "remote",
+                "set-url",
+                "--push",
+                "origin",
+                "https://github.com/lanka-data-layer/archive-private.git",
+            ],
+        )
+        .unwrap();
+        git(
+            &work,
+            None,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "https://github.com/lanka-data-layer/archive-private.git",
+            ],
+        )
+        .unwrap();
+        verify_clone_origin(&work, "lanka-data-layer/archive-private", None).unwrap();
+        let err = verify_clone_origin(&work, "lanka-data-layer/archive-sources", None).unwrap_err();
+        assert!(
+            format!("{err:#}")
+                .contains("does not name github.com/lanka-data-layer/archive-sources"),
+            "{err:#}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn prepare_clone_returns_only_local_changes_and_uncommitted_months() {
         let (root, bare, work) = setup_clone_pair("diff-and-status");
         let other = root.join("other");
@@ -2414,7 +2872,8 @@ mod tests {
         git(&other, None, &["push", "origin", "main"]).unwrap();
         commit_file(&work, "months/2026-09.json", "{\"v\":99}\n", "local 09");
 
-        let discarded = prepare_clone(&work, "org/archive", None, None).unwrap();
+        let bare_url = bare.to_str().unwrap();
+        let discarded = prepare_clone(&work, "org/archive", Some(bare_url), None).unwrap();
         assert_eq!(discarded, ["months/2026-09.json"]);
         assert_eq!(
             std::fs::read_to_string(work.join("months/2026-08.json")).unwrap(),
@@ -2423,7 +2882,7 @@ mod tests {
 
         // not ahead of origin: an uncommitted edit of months/2026-10.json is returned
         std::fs::write(work.join("months/2026-10.json"), "{\"dirty\":true}\n").unwrap();
-        let discarded = prepare_clone(&work, "org/archive", None, None).unwrap();
+        let discarded = prepare_clone(&work, "org/archive", Some(bare_url), None).unwrap();
         assert_eq!(discarded, ["months/2026-10.json"]);
         assert_eq!(
             std::fs::read_to_string(work.join("months/2026-10.json")).unwrap(),
@@ -2453,7 +2912,7 @@ mod tests {
         // a local branch named `origin/main` must not shadow the upstream commit id
         git(&work, None, &["branch", "origin/main", &old_head]).unwrap();
         assert!(
-            prepare_clone(&work, "org/archive", None, None)
+            prepare_clone(&work, "org/archive", Some(bare.to_str().unwrap()), None)
                 .unwrap()
                 .is_empty()
         );

@@ -81,6 +81,7 @@ async fn archive(
 fn options(work: &Path, root: &Path) -> MirrorOptions {
     let mut o = MirrorOptions::new(work);
     o.github_repo = REPO.to_owned();
+    o.clone_url = Some(root.join("remote.git").to_string_lossy().into_owned());
     o.concurrency = 2;
     o.work_dir = Some(root.join("work"));
     o
@@ -864,6 +865,14 @@ impl Gh for RefusingGh {
 
     async fn delete_release(&self, _release_id: u64, _tag: &str) -> Result<(), GhError> {
         Err(self.refuse())
+    }
+
+    async fn repo_is_private(&self) -> Result<bool, GhError> {
+        Ok(false)
+    }
+
+    async fn download_asset(&self, _asset_id: u64, _dest: &Path) -> Result<(), GhError> {
+        Err(GhError::NotFound)
     }
 }
 
