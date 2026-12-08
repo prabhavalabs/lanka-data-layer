@@ -651,6 +651,8 @@ fn extracts_release_notes(tag: &str) -> String {
     )
 }
 
+/// Non-rebuildable extracts not yet mirrored, of sources that are not
+/// retired (no new uploads for a source dropped from the registry).
 async fn load_non_rebuildable_unmirrored(
     pool: &PgPool,
     sources: &[String],
@@ -660,6 +662,10 @@ async fn load_non_rebuildable_unmirrored(
         "{META}
           WHERE e.mirror_verified_at IS NULL
             AND (cardinality($1::text[]) = 0 OR e.source_id = ANY($1))
+            -- a retired source (dropped from the registry) gets no new
+            -- uploads; extracts mirrored before it was retired stay
+            AND NOT EXISTS (SELECT 1 FROM catalog.sources s
+                             WHERE s.id = e.source_id AND s.status = 'retired')
             AND (
               e.approved_at IS NOT NULL
               OR e.parent_id IS NOT NULL

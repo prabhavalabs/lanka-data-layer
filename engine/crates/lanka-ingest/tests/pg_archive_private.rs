@@ -734,6 +734,41 @@ async fn run_private_extracts(url: String) {
     let (x_det, blob_det) =
         insert_extract(deterministic_bytes.clone(), Some("calamine"), false).await;
 
+    // A retired source (dropped from the registry): its manual extract is
+    // never newly uploaded to the private repository.
+    seed_source(
+        &pool,
+        "gone-src",
+        "lk-gov-unstated",
+        "permission_unclear",
+        "api",
+        false,
+    )
+    .await;
+    let (b_gone, _) = store
+        .put_cas(
+            Ns::Extract,
+            Bytes::from_static(b"PAR1-retired-source-manual-extract-PAR1"),
+        )
+        .await
+        .expect("put retired extract");
+    let x_gone: i64 = sqlx::query_scalar(
+        "INSERT INTO ops.extracts
+           (sha256, source_id, shape, extractor, extractor_ver, rows, bytes, store_key, reader)
+         VALUES ($1, 'gone-src', 'records', 'manual_ext', '1.0.0', 1, $2, $3, 'manual')
+         RETURNING id",
+    )
+    .bind(b_gone.sha256.as_slice())
+    .bind(i64::try_from(b_gone.bytes).expect("bytes"))
+    .bind(&b_gone.key)
+    .fetch_one(&pool)
+    .await
+    .expect("insert retired extract");
+    sqlx::query("UPDATE catalog.sources SET status = 'retired' WHERE id = 'gone-src'")
+        .execute(&pool)
+        .await
+        .expect("retire gone-src");
+
     // ── Before verification: #95's sweep MUST NOT touch any of them ──
     let sw_before = prune::sweep(
         &pool,
@@ -805,6 +840,37 @@ async fn run_private_extracts(url: String) {
     assert!(m_manual.is_mirrored() && m_approved.is_mirrored() && !m_det.is_mirrored());
     assert_eq!(m_manual.mirror_repo.as_deref(), Some(PRIV_REPO));
     assert_eq!(m_manual.mirror_tag.as_deref(), Some(extracts::EXTRACTS_TAG));
+    let m_gone = extracts::meta(&pool, x_gone).await.expect("meta retired");
+    assert!(
+        !m_gone.is_mirrored(),
+        "a retired source's extract is not uploaded to the private repo"
+    );
+
+    // Retiring a source keeps the extracts it already has in the private repo,
+    // and a later run uploads nothing for it (nor for the other retired one).
+    sqlx::query("UPDATE catalog.sources SET status = 'retired' WHERE id = 'manual-src'")
+        .execute(&pool)
+        .await
+        .expect("retire manual-src");
+    let rep_retired = extracts::mirror_with(&pool, &store, &eopts, &gh)
+        .await
+        .expect("mirror extracts after retiring");
+    assert_eq!(
+        (rep_retired.selected, rep_retired.uploaded),
+        (0, 0),
+        "{rep_retired:?}"
+    );
+    assert_eq!(gh.assets(extracts::EXTRACTS_TAG).len(), 2);
+    assert!(
+        extracts::meta(&pool, x_manual)
+            .await
+            .expect("meta manual after retiring")
+            .is_mirrored()
+    );
+    sqlx::query("UPDATE catalog.sources SET status = 'active' WHERE id = 'manual-src'")
+        .execute(&pool)
+        .await
+        .expect("restore manual-src");
 
     // ── #95 sweep respects max(verified_at, mtime): an old file mtime with a fresh
     //    mirror_verified_at still stays for the full cache window ──
