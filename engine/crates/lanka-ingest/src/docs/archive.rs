@@ -86,7 +86,8 @@ fn truthy(v: &str) -> bool {
     matches!(v.trim(), "1" | "true" | "yes" | "on")
 }
 
-fn parse_cache_days(v: Option<&str>) -> Duration {
+#[must_use]
+pub fn parse_cache_days(v: Option<&str>) -> Duration {
     let days = match v {
         None => DEFAULT_CACHE_DAYS,
         Some(s) => match s.trim().parse::<u64>() {
@@ -104,8 +105,9 @@ fn parse_cache_days(v: Option<&str>) -> Duration {
     Duration::from_secs(days.saturating_mul(SECS_PER_DAY))
 }
 
+#[must_use]
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn parse_cache_max_bytes(v: Option<&str>) -> u64 {
+pub fn parse_cache_max_bytes(v: Option<&str>) -> u64 {
     let gb = match v {
         None => DEFAULT_CACHE_MAX_GB,
         Some(s) => match s.trim().parse::<f64>() {
@@ -127,6 +129,28 @@ fn parse_cache_max_bytes(v: Option<&str>) -> u64 {
         u64::MAX
     } else {
         bytes as u64
+    }
+}
+
+/// Reads `LANKA_STORE_CACHE_DAYS` and `LANKA_STORE_CACHE_MAX_GB` with the same
+/// defaults and fallback rules as [`ArchiveConfig::from_env`].
+#[must_use]
+pub fn cache_policy_from_env() -> (Duration, u64) {
+    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+    (
+        parse_cache_days(var("LANKA_STORE_CACHE_DAYS").as_deref()),
+        parse_cache_max_bytes(var("LANKA_STORE_CACHE_MAX_GB").as_deref()),
+    )
+}
+
+/// Formats a cache sweep outcome for the `docs_archive` job result:
+/// `{"skipped": "<reason>"}` when skipped (e.g. root guard tripped), otherwise
+/// the full [`prune::SweepReport`].
+pub fn sweep_result_json(sw: &prune::SweepReport) -> Result<Value> {
+    if let Some(reason) = sw.skipped.as_deref() {
+        Ok(json!({ "skipped": reason }))
+    } else {
+        Ok(serde_json::to_value(sw)?)
     }
 }
 
@@ -487,6 +511,7 @@ pub async fn run_job(
     // dataset source files after the ingests, only where the licence allows it
     let Some(token) = cfg.token.as_ref() else {
         out["sources"] = json!({ "skipped": "no_token" });
+        out["sweep"] = json!({ "skipped": "no_token" });
         anyhow::ensure!(
             m_failed == 0 && extra_errors.is_empty(),
             "extra collections: {}",
@@ -600,8 +625,10 @@ pub async fn run_job(
                 "cache sweep had deletion errors"
             );
         }
-        out["sweep"] = serde_json::to_value(&sw)?;
-        if let Some(env) = env {
+        out["sweep"] = sweep_result_json(&sw)?;
+        if sw.skipped.is_none()
+            && let Some(env) = env
+        {
             let pr = extracts::prove(
                 env,
                 &ProveOptions {
@@ -616,6 +643,8 @@ pub async fn run_job(
                 .context("prune extracts")?;
             out["extracts"] = json!({ "prove": pr, "prune": xp });
         }
+    } else {
+        out["sweep"] = json!({ "skipped": "autoprune_off" });
     }
     anyhow::ensure!(
         m_failed == 0 && s.failed == 0 && private_failed == 0 && extra_errors.is_empty(),
@@ -760,5 +789,27 @@ mod tests {
                 bad_dir.display()
             );
         }
+    }
+
+    #[test]
+    fn sweep_result_json_reports_skipped_reason_or_full_report() {
+        let skipped = prune::SweepReport {
+            skipped: Some(prune::SKIP_STORE_NOT_READY.to_owned()),
+            ..prune::SweepReport::default()
+        };
+        assert_eq!(
+            sweep_result_json(&skipped).expect("json"),
+            json!({ "skipped": "store_not_ready" })
+        );
+
+        let ran = prune::SweepReport {
+            candidates: 4,
+            pruned: 2,
+            ..prune::SweepReport::default()
+        };
+        let v = sweep_result_json(&ran).expect("json");
+        assert!(v.get("skipped").is_none());
+        assert_eq!(v["pruned"], 2);
+        assert_eq!(v["candidates"], 4);
     }
 }

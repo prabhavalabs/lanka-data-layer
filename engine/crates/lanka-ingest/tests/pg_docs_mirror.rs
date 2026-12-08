@@ -1636,6 +1636,36 @@ async fn run_cache_sweep(url: String) {
     set_age(Ns::Raw, &b_portrait_deriv.key, 10 * day);
     set_age(Ns::Raw, &b_src_old.key, 4 * day);
 
+    // Dry run first: reports candidate counts, candidate bytes, and what would be evicted without
+    // deleting files or changing DB flags.
+    let dry = prune::sweep(
+        &pool,
+        &store,
+        &SweepOptions {
+            dry_run: true,
+            older_than: Some(2 * day),
+            keep_bytes: Some(2 * 1024 * 1024 * 1024),
+        },
+    )
+    .await
+    .expect("dry sweep");
+    assert_eq!(dry.skipped, None);
+    assert_eq!(dry.pdfs.candidates, 4, "{dry:?}");
+    assert_eq!(dry.pdfs.candidate_bytes, 300, "{dry:?}");
+    assert_eq!(dry.pdfs.pruned, 1, "{dry:?}");
+    assert_eq!(dry.pdfs.already_absent, 1, "{dry:?}");
+    assert_eq!(dry.sources.candidates, 2, "{dry:?}");
+    assert_eq!(dry.sources.candidate_bytes, 120, "{dry:?}");
+    assert_eq!(dry.sources.pruned, 1, "{dry:?}");
+    assert_eq!(dry.candidate_bytes, 420, "{dry:?}");
+    assert!(store.exists(Ns::Raw, &b_old.key).await.expect("dry kept"));
+    assert!(
+        store
+            .exists(Ns::Raw, &b_src_old.key)
+            .await
+            .expect("dry kept")
+    );
+
     // First sweep with approved defaults (2 days, 2 GiB):
     // - deletes b_old (PDF, 3d old) and b_src_old (source, 4d old)
     // - repairs already_absent flags for b_absent (PDF), b_text_absent (text), b_src_absent (source)
@@ -1651,6 +1681,7 @@ async fn run_cache_sweep(url: String) {
     )
     .await
     .expect("default sweep");
+    assert_eq!(rep.skipped, None);
     assert_eq!(rep.errors, Vec::<String>::new());
     assert_eq!(rep.pdfs.pruned, 1, "{rep:?}");
     assert_eq!(rep.pdfs.already_absent, 1, "{rep:?}");
@@ -2092,7 +2123,7 @@ async fn run_cache_sweep_guards(url: String) {
             .expect("set_modified");
     }
 
-    // 1. Missing store root: flag repair must do nothing and keep all local flags true.
+    // 1. Missing store root: flag repair must do nothing, report skipped, and keep all local flags true.
     let missing_store = FsStore::new(root.join("does-not-exist"));
     let rep_missing = prune::sweep(
         &pool,
@@ -2105,6 +2136,7 @@ async fn run_cache_sweep_guards(url: String) {
     )
     .await
     .expect("missing root sweep");
+    assert_eq!(rep_missing.skipped.as_deref(), Some("store_not_ready"));
     assert_eq!(rep_missing.already_absent, 0, "{rep_missing:?}");
     assert_eq!(rep_missing.pruned, 0, "{rep_missing:?}");
 
@@ -2123,8 +2155,52 @@ async fn run_cache_sweep_guards(url: String) {
     )
     .await
     .expect("empty root sweep");
+    assert_eq!(rep_empty.skipped.as_deref(), Some("store_not_ready"));
     assert_eq!(rep_empty.already_absent, 0, "{rep_empty:?}");
     assert_eq!(rep_empty.pruned, 0, "{rep_empty:?}");
+
+    // 2b. Store root populated only with archive git clones (missing raw/ and text/):
+    //     must still trip the guard and report sweep: {"skipped": "store_not_ready"}.
+    let clones_root = root.join("clones-only-mount");
+    std::fs::create_dir_all(clones_root.join("archive-gazettes")).expect("mkdir clone1");
+    std::fs::create_dir_all(clones_root.join("archive-sources")).expect("mkdir clone2");
+    let clones_store = FsStore::new(&clones_root);
+    let rep_clones = prune::sweep(
+        &pool,
+        &clones_store,
+        &SweepOptions {
+            dry_run: false,
+            older_than: Some(2 * day),
+            keep_bytes: None,
+        },
+    )
+    .await
+    .expect("clones-only root sweep");
+    assert_eq!(rep_clones.skipped.as_deref(), Some("store_not_ready"));
+    assert_eq!(rep_clones.already_absent, 0, "{rep_clones:?}");
+    assert_eq!(rep_clones.pruned, 0, "{rep_clones:?}");
+    assert_eq!(
+        lanka_ingest::docs::archive::sweep_result_json(&rep_clones).expect("sweep json"),
+        serde_json::json!({ "skipped": "store_not_ready" })
+    );
+
+    // 2c. Store root with non-empty raw/ but empty text/: must still trip the guard.
+    std::fs::create_dir_all(clones_root.join("raw/aa")).expect("mkdir raw/aa");
+    std::fs::create_dir_all(clones_root.join("text")).expect("mkdir empty text");
+    let rep_half = prune::sweep(
+        &pool,
+        &clones_store,
+        &SweepOptions {
+            dry_run: false,
+            older_than: Some(2 * day),
+            keep_bytes: None,
+        },
+    )
+    .await
+    .expect("half-ready root sweep");
+    assert_eq!(rep_half.skipped.as_deref(), Some("store_not_ready"));
+    assert_eq!(rep_half.already_absent, 0, "{rep_half:?}");
+    assert_eq!(rep_half.pruned, 0, "{rep_half:?}");
 
     let (pdf_local, txt_local): (bool, bool) =
         sqlx::query_as("SELECT local, text_local FROM docs.files WHERE doc_id = 'gze-8201-01'")
@@ -2179,5 +2255,81 @@ async fn run_cache_sweep_guards(url: String) {
             .expect("src flag after race");
     assert!(pdf_local2 && txt_local2 && src_local2);
 
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn archive_job_records_skipped_sweep_when_token_is_missing() {
+    with_database("archive_job_notok", run_archive_job_no_token).await;
+}
+
+async fn run_archive_job_no_token(url: String) {
+    use lanka_ingest::docs::archive::{self, ArchiveConfig};
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+    db::migrate(&pool).await.expect("migrate");
+
+    // Minimal local HTTP server returning an empty RSC listing for incremental harvest.
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let server = tokio::spawn(async move {
+        if let Ok((mut sock, _)) = listener.accept().await {
+            let mut buf = [0u8; 4096];
+            let _ = sock.read(&mut buf).await;
+            let body = "1:{\"data\":[],\"pagination\":{\"page\":1,\"limit\":200,\"total\":0,\"totalPages\":0}}\n";
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/x-component\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = sock.write_all(resp.as_bytes()).await;
+        }
+    });
+
+    sqlx::query(
+        "UPDATE docs.collections
+            SET harvest = jsonb_set(
+                    jsonb_set(harvest, '{pageUrl}', to_jsonb($1::text)),
+                    '{actionId}', to_jsonb('deadbeef'::text)
+                )
+          WHERE id = $2",
+    )
+    .bind(format!("http://{addr}/listing"))
+    .bind(COLLECTION)
+    .execute(&pool)
+    .await
+    .expect("point collection at local server");
+
+    let root = std::env::temp_dir().join(format!("lanka-job-notok-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("root");
+    let store = FsStore::new(root.join("store"));
+
+    let cfg = ArchiveConfig {
+        token: None,
+        repo: REPO.to_owned(),
+        dir: root.join("archive-gazettes"),
+        collection: COLLECTION.to_owned(),
+        extra: Vec::new(),
+        autoprune: true,
+        cache_age: Duration::from_secs(2 * 86_400),
+        cache_max_bytes: 2 * 1024 * 1024 * 1024,
+        sources_repo: "test-org/archive-sources".to_owned(),
+        sources_dir: root.join("archive-sources"),
+        private_repo: None,
+        private_dir: root.join("archive-private"),
+    };
+
+    let out = archive::run_job(&pool, &store, &cfg, None)
+        .await
+        .expect("run_job without token");
+    assert_eq!(out["mirror"], serde_json::json!({ "skipped": "no_token" }));
+    assert_eq!(out["sources"], serde_json::json!({ "skipped": "no_token" }));
+    assert_eq!(out["sweep"], serde_json::json!({ "skipped": "no_token" }));
+
+    let _ = server.await;
     let _ = std::fs::remove_dir_all(&root);
 }
