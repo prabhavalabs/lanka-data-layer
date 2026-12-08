@@ -1,0 +1,198 @@
+#!/usr/bin/env bash
+# Tests infra/v2/verify-archive.sh against a throwaway PostgreSQL (Docker,
+# pinned image, published on a random 127.0.0.1 port, removed afterwards)
+# holding only the tables and columns the gate reads. `gh` and `curl` are
+# stubs on PATH, so nothing reaches GitHub or the network.
+#
+# Asserts: a fully verified archive exits 0; every way the gate used to pass
+# wrongly now exits non-zero (a failing sample query, an unproven extract
+# before migration 0028, a stale extractor version, a proof that rests on a
+# purged unmirrored artifact, NULL mirror columns, a skipped check, an
+# unreachable database).
+#
+#   infra/v2/test/verify-archive-test.sh
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+gate="$here/../verify-archive.sh"
+image="${PG_IMAGE:-postgres:18.4-alpine}"
+name="lanka-verify-archive-test-$$"
+work="$(mktemp -d)"
+trap 'docker rm -f "$name" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
+
+PRIVATE=lanka-data-layer/archive-private
+SRC=lanka-data-layer/archive-sources
+
+docker run -d --name "$name" -e POSTGRES_USER=lanka -e POSTGRES_DB=lanka \
+  -e POSTGRES_PASSWORD=test -p 127.0.0.1::5432 "$image" >/dev/null
+# TCP only answers once the final server is up (the init server is socket-only);
+# a bounded number of immediate re-checks, no fixed pauses
+tries=0
+until docker exec "$name" pg_isready -q -h 127.0.0.1 -U lanka -t 5; do
+  tries=$((tries + 1))
+  [[ $tries -lt 600 ]] || { echo "postgres did not start" >&2; docker logs "$name" >&2; exit 1; }
+done
+port=$(docker port "$name" 5432/tcp | head -1 | sed 's/.*://')
+P() { docker exec -i "$name" psql -X -q -U lanka -d lanka -v ON_ERROR_STOP=1 >/dev/null; }
+
+# ── stubs: gh and curl serve files from $work/blobs ─────────────────────────
+mkdir -p "$work/bin" "$work/blobs" "$work/inputs"
+cat >"$work/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+# gh stub for verify-archive-test.sh
+blobs=${STUB_BLOBS:?}
+case "$1 $2" in
+  "release download")
+    dir=''; while [[ $# -gt 0 ]]; do [[ $1 == -D ]] && dir=$2; shift; done
+    [[ ${STUB_NO_INPUTS:-0} == 1 ]] && exit 1
+    cp "$blobs/inputs.jsonl" "$dir/inputs.jsonl" ;;
+  "workflow run") exit "${STUB_DISPATCH_RC:-0}" ;;
+  "run list") echo 4242 ;;
+  "run watch") exit "${STUB_WATCH_RC:-0}" ;;
+  api*) for a in "$@"; do last=$a; done; cat "$blobs/asset-${last##*/}" ;;
+  *) echo "gh stub: unexpected $*" >&2; exit 1 ;;
+esac
+EOF
+cat >"$work/bin/curl" <<'EOF'
+#!/usr/bin/env bash
+# curl stub for verify-archive-test.sh: -o FILE URL, URL ends in a blob name
+out=''; url=''
+while [[ $# -gt 0 ]]; do
+  case $1 in -o) out=$2; shift 2 ;; --retry) shift 2 ;; -*) shift ;; *) url=$1; shift ;; esac
+done
+cp "${STUB_BLOBS:?}/${url##*/}" "$out"
+EOF
+chmod +x "$work/bin/gh" "$work/bin/curl"
+
+sha() { if command -v sha256sum >/dev/null; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi; }
+printf 'pdf one' >"$work/blobs/d1-en.pdf";        PDF1=$(sha <"$work/blobs/d1-en.pdf")
+printf 'artifact one' >"$work/blobs/a1";          A1=$(sha <"$work/blobs/a1")
+printf 'artifact two' >"$work/blobs/asset-77";    A2=$(sha <"$work/blobs/asset-77")
+printf 'extract two' >"$work/blobs/asset-78";     X2=$(sha <"$work/blobs/asset-78")
+printf 'extract one' >"$work/blobs/x1";           X1=$(sha <"$work/blobs/x1")
+printf 'an input' >"$work/inputs/source.xlsx";    IN1=$(sha <"$work/inputs/source.xlsx")
+printf '{"path":"source.xlsx","sha256":"%s"}\n' "$IN1" >"$work/blobs/inputs.jsonl"
+
+# A fully verified archive: one PDF with text, artifact 1 public, artifact 2
+# private, extract 1 proven by a rebuild on artifact 1, extract 2 (OCR, never
+# rebuildable) mirrored privately.
+reset() {
+  P <<SQL
+SET client_min_messages = warning;
+DROP SCHEMA IF EXISTS docs CASCADE; DROP SCHEMA IF EXISTS ops CASCADE;
+CREATE SCHEMA docs; CREATE SCHEMA ops;
+CREATE TABLE docs.files (doc_id text, lang text, status text, sha256 text,
+  mirror_url text, mirror_sha256 text, mirror_verified_at timestamptz,
+  text_sha256 text, text_mirror_sha256 text, text_mirror_verified_at timestamptz);
+CREATE TABLE ops.artifacts (id bigint PRIMARY KEY, source_id text, sha256 bytea, purged_at timestamptz,
+  mirror_repo text, mirror_sha256 text, mirror_asset_id bigint, mirror_verified_at timestamptz);
+CREATE TABLE ops.extracts (id bigint PRIMARY KEY, source_id text, sha256 bytea, extractor_ver text,
+  rebuild_verified_at timestamptz, rebuild_extractor_ver text,
+  mirror_repo text, mirror_url text, mirror_asset_id bigint, mirror_verified_at timestamptz);
+CREATE TABLE ops.extract_artifacts (extract_id bigint, idx int, artifact_id bigint);
+INSERT INTO docs.files VALUES ('d1', 'en', 'ok', '$PDF1', 'https://example.invalid/d1-en.pdf', '$PDF1', now(),
+  'tt', 'tt', now()), ('d2', 'si', 'missing', NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+INSERT INTO ops.artifacts VALUES
+  (1, 'cbsl', decode('$A1', 'hex'), NULL, '$SRC', '$A1', 11, now()),
+  (2, 'cbsl', decode('$A2', 'hex'), NULL, '$PRIVATE', '$A2', 77, now());
+INSERT INTO ops.extracts VALUES
+  (1, 'cbsl', decode('$X1', 'hex'), '1.0', now(), '1.0', NULL, NULL, NULL, NULL),
+  (2, 'ocr', decode('$X2', 'hex'), '1.0', NULL, NULL, '$PRIVATE', 'https://example.invalid/x2', 78, now());
+INSERT INTO ops.extract_artifacts VALUES (1, 0, 1), (2, 0, 2);
+SQL
+}
+
+pass=0 failed=0
+# expect RC DESCRIPTION [SQL] -- GATE ARGS: reset, apply SQL, run the gate, compare its exit code.
+expect() {
+  local want=$1 what=$2 sql=$3; shift 4
+  reset
+  [[ -z $sql ]] || printf '%s\n' "$sql" | P
+  local rc=0
+  env PATH="$work/bin:$PATH" STUB_BLOBS="$work/blobs" LANKA_DB_CONTAINER="${TEST_CONTAINER:-$name}" \
+    "$gate" "$@" >"$work/out" 2>&1 || rc=$?
+  if [[ $rc == "$want" ]]; then pass=$((pass + 1)); printf 'ok    %-62s exit %s\n' "$what" "$rc"
+  else failed=$((failed + 1)); printf 'FAIL  %-62s exit %s, want %s\n' "$what" "$rc" "$want"; sed 's/^/      /' "$work/out"; fi
+}
+FULL=(--inputs "$work/inputs" --sample 5)
+
+expect 0 "fully verified, full run" "" -- "${FULL[@]}"
+expect 0 "fully verified, pre-0028, every extract proven" \
+  "ALTER TABLE ops.extracts DROP COLUMN mirror_repo, DROP COLUMN mirror_url, DROP COLUMN mirror_asset_id, DROP COLUMN mirror_verified_at;
+   DELETE FROM ops.extracts WHERE id = 2;" -- "${FULL[@]}"
+
+# B1: query failures must not read as zero
+expect 2 "sample query SQL error (mirror_url renamed)" \
+  "ALTER TABLE docs.files RENAME mirror_url TO mirror_url_x" -- "${FULL[@]}"
+expect 2 "private sample query SQL error (mirror_asset_id renamed)" \
+  "ALTER TABLE ops.artifacts RENAME mirror_asset_id TO mirror_asset_x" -- "${FULL[@]}"
+expect 1 "sample: verified PDFs exist but none checkable" \
+  "UPDATE docs.files SET mirror_url = NULL" -- "${FULL[@]}"
+expect 1 "sample: downloaded PDF does not match" \
+  "UPDATE docs.files SET sha256 = repeat('0', 64), mirror_sha256 = repeat('0', 64)" -- "${FULL[@]}"
+expect 2 "count query SQL error (status renamed)" \
+  "ALTER TABLE docs.files RENAME status TO status_x" -- "${FULL[@]}"
+
+# B2: no migration 0028 is not a skip
+expect 1 "pre-0028 with an unproven extract" \
+  "ALTER TABLE ops.extracts DROP COLUMN mirror_repo, DROP COLUMN mirror_url, DROP COLUMN mirror_asset_id, DROP COLUMN mirror_verified_at;
+   UPDATE ops.extracts SET rebuild_verified_at = NULL WHERE id = 1; DELETE FROM ops.extracts WHERE id = 2;" -- "${FULL[@]}"
+expect 1 "pre-0028, the OCR extract (only mirrorable) is unproven" \
+  "ALTER TABLE ops.extracts DROP COLUMN mirror_repo, DROP COLUMN mirror_url, DROP COLUMN mirror_asset_id, DROP COLUMN mirror_verified_at" \
+  -- "${FULL[@]}"
+
+# B3: the engine's proof rule
+expect 1 "stale extractor version" "UPDATE ops.extracts SET extractor_ver = '2.0' WHERE id = 1" -- "${FULL[@]}"
+expect 1 "rebuild_extractor_ver NULL" "UPDATE ops.extracts SET rebuild_extractor_ver = NULL WHERE id = 1" -- "${FULL[@]}"
+expect 1 "proven from a purged, unmirrored artifact" \
+  "UPDATE ops.artifacts SET purged_at = now(), mirror_verified_at = NULL WHERE id = 1" -- "${FULL[@]}"
+expect 1 "proven from an artifact verified only in another repo" \
+  "UPDATE ops.artifacts SET mirror_repo = 'lanka-data-layer/archive-gazettes' WHERE id = 1" -- "${FULL[@]}"
+expect 1 "extract mirrored in some other repo" \
+  "UPDATE ops.extracts SET mirror_repo = 'someone/else' WHERE id = 2" -- "${FULL[@]}"
+expect 1 "extract mirror_verified_at without mirror_url" \
+  "UPDATE ops.extracts SET mirror_url = NULL WHERE id = 2" -- "${FULL[@]}"
+expect 1 "artifact mirror_repo NULL" "UPDATE ops.artifacts SET mirror_repo = NULL WHERE id = 1" -- "${FULL[@]}"
+expect 1 "artifact mirror_sha256 NULL" "UPDATE ops.artifacts SET mirror_sha256 = NULL WHERE id = 1" -- "${FULL[@]}"
+expect 1 "pdf ok with sha256 NULL" "UPDATE docs.files SET sha256 = NULL, mirror_sha256 = NULL WHERE doc_id = 'd1'" -- "${FULL[@]}"
+expect 1 "text not in a tarball" "UPDATE docs.files SET text_mirror_sha256 = 'zz'" -- "${FULL[@]}"
+
+# other checks
+expect 1 "input file not in inputs.jsonl" "" -- --inputs "$here" --sample 5
+STUB_NO_INPUTS=1 expect 1 "inputs.jsonl unreadable" "" -- "${FULL[@]}"
+STUB_WATCH_RC=1 expect 1 "verify workflow failed" "" -- "${FULL[@]}"
+STUB_DISPATCH_RC=1 expect 1 "verify workflow dispatch failed" "" -- "${FULL[@]}"
+
+# skipped checks are never a pass
+expect 3 "--no-workflows" "" -- "${FULL[@]}" --no-workflows
+expect 3 "--sample 0" "" -- --inputs "$work/inputs" --sample 0
+expect 3 "no --inputs" "" -- --sample 5
+expect 1 "skip plus a failure is a failure" \
+  "UPDATE ops.extracts SET extractor_ver = '2.0' WHERE id = 1" -- --no-workflows --sample 0
+
+# database access
+TEST_CONTAINER=lanka-no-such-container-$$ expect 2 "wrong container: cannot reach database" "" -- "${FULL[@]}"
+if grep -q 'cannot reach database' "$work/out"; then pass=$((pass + 1)); echo "ok    wrong container says \"cannot reach database\""
+else failed=$((failed + 1)); echo "FAIL  wrong container message:"; cat "$work/out"; fi
+if command -v psql >/dev/null; then
+  DATABASE_URL="postgresql://lanka:test@127.0.0.1:$port/lanka" expect 0 "--psql url, fully verified" "" -- --psql url "${FULL[@]}"
+  DATABASE_URL="postgresql://lanka:test@127.0.0.1:$port/lanka?options=-c%20default_transaction_read_only%3Doff" \
+    expect 2 "--psql url with read-only overridden" "" -- --psql url "${FULL[@]}"
+else
+  echo "skip  --psql url cases (psql not installed)"
+fi
+
+# JSON stays valid with control characters in a note
+printf 'x' >"$work/inputs/$(printf 'bad\001name')"
+reset
+rc=0
+env PATH="$work/bin:$PATH" STUB_BLOBS="$work/blobs" LANKA_DB_CONTAINER="$name" \
+  "$gate" "${FULL[@]}" --json >"$work/json" 2>/dev/null || rc=$?
+if [[ $rc == 1 ]] && python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["ok"] is False and d["verdict"] == "fail"' <"$work/json"; then
+  pass=$((pass + 1)); echo "ok    --json with a control character in a note is valid JSON"
+else
+  failed=$((failed + 1)); echo "FAIL  --json output (exit $rc)"; cat "$work/json"
+fi
+
+echo "$pass passed, $failed failed"
+[[ $failed == 0 ]]

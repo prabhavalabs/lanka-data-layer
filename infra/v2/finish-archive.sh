@@ -41,6 +41,9 @@
 #
 # Needs on the server: the lanka-worker image that knows `lanka archive`
 # (deploy the merge of this change first).
+# Gate: a FULL run of infra/v2/verify-archive.sh (--inputs DIR, workflows and
+# sample on) must exit 0 first. Exit 1 (failed), 2 (error) or 3 (partial: a
+# check was skipped) means remove nothing.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
