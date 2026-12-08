@@ -222,6 +222,49 @@ async fn run_private_sources(url: String) {
     )
     .await;
 
+    // Sources dropped from the registry (registry sync marks them retired):
+    // their files go to neither the public nor the private archive.
+    seed_source(
+        &pool,
+        "gone-open",
+        "cc-by-4.0",
+        "attribution",
+        "bulk",
+        false,
+    )
+    .await;
+    seed_source(
+        &pool,
+        "gone-gov",
+        "lk-gov-unstated",
+        "permission_unclear",
+        "api",
+        false,
+    )
+    .await;
+    seed_artifact(
+        &pool,
+        &store,
+        "gone-open",
+        "https://example.org/gone.csv",
+        b"retired,open\n1,2\n",
+    )
+    .await;
+    seed_artifact(
+        &pool,
+        &store,
+        "gone-gov",
+        "https://gov.example.lk/gone.csv",
+        b"retired,denied\n3,4\n",
+    )
+    .await;
+    sqlx::query(
+        "UPDATE catalog.sources SET status = 'retired' WHERE id IN ('gone-open', 'gone-gov')",
+    )
+    .execute(&pool)
+    .await
+    .expect("retire sources");
+
     let (pub_bare, pub_work) = make_repo(&root.join("pub"));
     let (priv_bare, priv_work) = make_repo(&root.join("priv"));
 
@@ -246,6 +289,10 @@ async fn run_private_sources(url: String) {
     assert!(
         gh_pub.assets("gov-unstated").is_empty(),
         "denied-licence file must never reach public repo"
+    );
+    assert!(
+        gh_pub.assets("gone-open").is_empty(),
+        "a retired source is not mirrored to the public repo"
     );
     let gov_verified: Option<chrono::DateTime<chrono::Utc>> =
         sqlx::query_scalar("SELECT mirror_verified_at FROM ops.artifacts WHERE id = $1")
@@ -292,6 +339,10 @@ async fn run_private_sources(url: String) {
     assert!(
         gh_priv.assets("open-src").is_empty(),
         "open-licence artifact must not be uploaded to private repo"
+    );
+    assert!(
+        gh_priv.assets("gone-gov").is_empty() && gh_priv.assets("gone-open").is_empty(),
+        "a retired source is not mirrored to the private repo"
     );
 
     // Database records distinct mirror_repo values.
