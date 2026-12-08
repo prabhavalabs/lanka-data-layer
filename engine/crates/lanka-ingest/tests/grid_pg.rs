@@ -537,16 +537,18 @@ async fn withdrawn_grid_is_not_served(pool: &sqlx::PgPool, root: &std::path::Pat
         format!("/v2/radius?lat={lat}&lon={lon}&km=5&layer=it.pop&period=2025"),
         format!("/v2/point?lat={lat}&lon={lon}&layers=it.pop"),
     ];
+    // y is a layer of another dataset (grid-lookups), so each refusal comes
+    // from x alone
     let analyses = [
         json!({"spec": "ldl-analysis/1", "method": "relate", "pin": "latest",
                "support": {"kind": "admin", "level": 2},
-               "variables": {"x": {"grid": "it.pop"}, "y": {"indicator": "it.density"}}}),
+               "variables": {"x": {"grid": "it.pop"}, "y": {"grid": "grid.land_mask"}}}),
         json!({"spec": "ldl-analysis/1", "method": "relate", "pin": "latest",
                "support": {"kind": "admin", "level": 2},
-               "variables": {"x": {"indicator": "it.pop"}, "y": {"indicator": "it.density"}}}),
+               "variables": {"x": {"indicator": "it.pop"}, "y": {"grid": "grid.land_mask"}}}),
         json!({"spec": "ldl-analysis/1", "method": "relate", "pin": "latest",
                "support": {"kind": "admin", "level": 2},
-               "variables": {"x": {"dataset": "it-pop"}, "y": {"indicator": "it.density"}}}),
+               "variables": {"x": {"dataset": "it-pop"}, "y": {"grid": "grid.land_mask"}}}),
     ];
     let listed = |body: &str| -> Vec<String> {
         let v: serde_json::Value = serde_json::from_str(body).expect("json");

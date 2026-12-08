@@ -1281,6 +1281,51 @@ async fn run_withdraw(url: &str) {
         format!("{e:#}").contains("ft-feat withdrawn while the tileset was built"),
         "{e:#}"
     );
+    // the whole build: planned while live, withdrawn before it publishes →
+    // refused, and no file or tileset row is written
+    sqlx::query(
+        "UPDATE catalog.datasets SET withdrawn_at = NULL, withdrawn_by = NULL, withdrawn_reason = NULL
+          WHERE id = 'ft-feat'",
+    )
+    .execute(&pool)
+    .await
+    .expect("undo the simulated withdrawal");
+    let plan = lanka_export::tiles::plans(&pool, &Registry::load(&dir).expect("r"), &profile)
+        .await
+        .expect("plans")
+        .into_iter()
+        .find(|p| p.id == "ft-feat")
+        .expect("ft-feat plan");
+    sqlx::query(
+        "UPDATE catalog.datasets SET withdrawn_at = now(), withdrawn_by = 't', withdrawn_reason = 'race'
+          WHERE id = 'ft-feat'",
+    )
+    .execute(&pool)
+    .await
+    .expect("withdraw while building");
+    let builds_before: i64 = sqlx::query_scalar("SELECT count(*) FROM geo.tilesets")
+        .fetch_one(&pool)
+        .await
+        .expect("count");
+    let files_before = published_files();
+    if lanka_export::tippecanoe::version().is_ok() {
+        let fs = lanka_store::FsStore::new(&root);
+        let e = lanka_export::tiles::build(&pool, &fs, &profile, &plan, true)
+            .await
+            .expect_err("a build of a withdrawn dataset is not published");
+        assert!(
+            format!("{e:#}").contains("ft-feat withdrawn while the tileset was built"),
+            "{e:#}"
+        );
+        let builds_after: i64 = sqlx::query_scalar("SELECT count(*) FROM geo.tilesets")
+            .fetch_one(&pool)
+            .await
+            .expect("count");
+        assert_eq!(builds_after, builds_before, "no tileset row");
+        assert_eq!(published_files(), files_before, "no tile file");
+    } else {
+        eprintln!("skipping the tile build check: no tippecanoe");
+    }
     sqlx::query(
         "UPDATE catalog.datasets SET withdrawn_at = NULL, withdrawn_by = NULL, withdrawn_reason = NULL
           WHERE id = 'ft-feat'",
@@ -1637,7 +1682,21 @@ async fn run_withdraw(url: &str) {
         r.warnings
     );
     set_geo(false).await;
-    // with nothing else withdrawn, a restore warns about nothing
+    // a restore that brings back only old builds warns about nothing, even
+    // when the (unmoved) current build carries another withdrawn dataset:
+    // trio's old build had ft-feat, its current build only ft-geo
+    sqlx::query(
+        "INSERT INTO geo.tilesets (id, sha16, path, bytes, minzoom, maxzoom, layers, dataset_ids, input_hash, tool, built_at)
+         VALUES ('trio', '5555555555555555', 'tiles/trio/5555555555555555.pmtiles', 1, 0, 12, '[]',
+                 '{ft-feat}', '\\x00', 'test', now() - interval '1 day'),
+                ('trio', '6666666666666666', 'tiles/trio/6666666666666666.pmtiles', 1, 0, 12, '[]',
+                 '{ft-geo}', '\\x00', 'test', now())",
+    )
+    .execute(&pool)
+    .await
+    .expect("trio");
+    put("tiles/trio/5555555555555555.pmtiles");
+    put("tiles/trio/6666666666666666.pmtiles");
     let w = withdraw::withdraw(&pool, &root, "ft-feat", "Again", "tester", false)
         .await
         .expect("withdraw");
@@ -1645,14 +1704,24 @@ async fn run_withdraw(url: &str) {
         w.files.iter().all(|m| m.from != "tiles/pair"),
         "pair is shared with live ft-geo"
     );
+    assert!(
+        w.files
+            .iter()
+            .any(|m| m.from == "tiles/trio/5555555555555555.pmtiles"),
+        "{:?}",
+        w.files
+    );
+    set_geo(true).await;
     let r = withdraw::restore(&pool, &root, "ft-feat", None, "tester", false)
         .await
         .expect("restore");
+    assert!(on_disk("tiles/trio/5555555555555555.pmtiles"));
     assert!(
         r.warnings.is_empty() && r.shared_tilesets.is_empty(),
         "{:?}",
         r.warnings
     );
+    set_geo(false).await;
 
     // ── --no-files: the catalogue only, whatever store is given ──
     let opts = withdraw::Options {

@@ -1135,6 +1135,78 @@ mod tests {
         assert_eq!(round_to_scale(36.117_694, 1.0), 36.117_694);
     }
 
+    fn info(id: &str, period: &str, dataset: &str) -> GridLayerInfo {
+        GridLayerInfo {
+            id: id.to_owned(),
+            period: period.to_owned(),
+            dataset_id: dataset.to_owned(),
+            indicator_id: None,
+            dims: String::new(),
+            dtype: "u8".to_owned(),
+            scale: 1.0,
+            offset: 0.0,
+            nodata: None,
+            unit: "1".to_owned(),
+            zonal: "sum".to_owned(),
+            overview: "mean".to_owned(),
+            serve: true,
+            source_res_m: 100.0,
+            resampling: None,
+            stats: None,
+            style: None,
+            cog_path: None,
+            bin_path: String::new(),
+            sha256: String::new(),
+            bytes: None,
+            cog_bytes: None,
+        }
+    }
+
+    #[test]
+    fn a_withdrawn_layer_is_gone_and_a_live_period_is_not() {
+        let w = || Withdrawal {
+            at: chrono::Utc::now(),
+            reason: "Licence ended".to_owned(),
+        };
+        // layer x: period 2024 live (another dataset), 2023 withdrawn;
+        // layer y: withdrawn in every period
+        let gs = GridSet {
+            layers: vec![info("x", "2024", "live-ds")],
+            withheld: HashMap::from([
+                (
+                    ("x".to_owned(), "2023".to_owned()),
+                    ("old-ds".to_owned(), w()),
+                ),
+                (
+                    ("y".to_owned(), "2025".to_owned()),
+                    ("old-ds".to_owned(), w()),
+                ),
+            ]),
+            ..GridSet::default()
+        };
+        let gone = |r: Result<(), CoreError>| match r {
+            Err(CoreError::Gone(m)) => m.into_owned(),
+            other => panic!("expected Gone, got {other:?}"),
+        };
+        assert!(gs.check_layer("x", None).is_ok(), "x has a live period");
+        assert!(gs.check_layer("x", Some("2024")).is_ok());
+        let m = gone(gs.check_layer("x", Some("2023")));
+        assert!(
+            m.contains("grid layer \"x\"") && m.contains("old-ds") && m.contains("Licence ended"),
+            "{m}"
+        );
+        assert!(gone(gs.check_layer("y", None)).contains("old-ds"));
+        assert!(gone(gs.check_layer("y", Some("2025"))).contains("old-ds"));
+        assert!(
+            gs.check_layer("y", Some("2020")).is_ok(),
+            "unknown period: 404 later"
+        );
+        assert!(
+            gs.check_layer("z", None).is_ok(),
+            "unknown layer: 404 later"
+        );
+    }
+
     #[test]
     fn haversine_is_sane() {
         // Colombo Fort → Kandy ≈ 94 km.
