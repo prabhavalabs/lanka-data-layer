@@ -9,7 +9,7 @@
 //! recognised (and a different one is not); text prune deletes only verified,
 //! unshared blobs; the text read-through downloads the month's tarball,
 //! verifies it and every member, and refuses a tampered one; source artifacts
-//! are published only for allowlisted licences, verified, recorded, committed,
+//! are published only for allowlisted licences and active sources, verified, recorded, committed,
 //! pruned only when verified and unshared, and read back verified.
 
 mod common;
@@ -761,6 +761,23 @@ async fn run_sources(url: String) {
     .await;
     seed_artifact(&pool, &store, "gov-data", "https://example.org/g.csv", g1).await;
     seed_artifact(&pool, &store, "nc-data", "https://example.org/n.csv", n1).await;
+    // a source dropped from the registry: registry sync marks it retired, and
+    // its files are neither planned nor mirrored again
+    seed_source(
+        &pool,
+        "gone-data",
+        "cc-by-4.0",
+        "attribution",
+        "bulk",
+        false,
+    )
+    .await;
+    let r1: &[u8] = b"file of a retired source";
+    seed_artifact(&pool, &store, "gone-data", "https://example.org/r.csv", r1).await;
+    sqlx::query("UPDATE catalog.sources SET status = 'retired' WHERE id = 'gone-data'")
+        .execute(&pool)
+        .await
+        .expect("retire");
     // one artifact is also a gazette PDF: the gazette archive owns it
     seed_doc(&pool, "gze-9000-01", "9000", "2026-01-02").await;
     seed_file(&pool, "gze-9000-01", "en", "pending").await;
@@ -784,6 +801,7 @@ async fn run_sources(url: String) {
         (3, 2, 1),
         "{plan:?}"
     );
+    assert_eq!(plan.retired_artifacts, 1, "{plan:?}");
     assert_eq!(plan.allowed["CC BY family"].artifacts, 2);
     assert_eq!(plan.allowed["ODbL"].bytes, a3.len() as u64);
     assert!(plan.denied.contains_key("permission unclear (kept local)"));
@@ -826,6 +844,10 @@ async fn run_sources(url: String) {
     );
     assert_eq!(gh.assets("odbl-data").len(), 1);
     assert!(gh.assets("gov-data").is_empty() && gh.assets("nc-data").is_empty());
+    assert!(
+        gh.assets("gone-data").is_empty(),
+        "a retired source is not mirrored"
+    );
     assert!(gh.asset("open-data", &names[0]).digest.is_some());
     let row: (Option<String>, Option<String>, bool, bool) = sqlx::query_as(
         "SELECT mirror_url, mirror_asset, mirror_verified_at IS NOT NULL, local FROM ops.artifacts WHERE id = $1",
@@ -886,6 +908,59 @@ async fn run_sources(url: String) {
         .expect("again");
     assert_eq!((rep.selected, rep.uploaded), (0, 0), "{rep:?}");
 
+    // naming a retired source is refused, not silently empty
+    let mut only_gone = opts.clone();
+    only_gone.sources = vec!["gone-data".to_owned()];
+    let err = srcmirror::run_with(&pool, &store, &only_gone, &gh)
+        .await
+        .expect_err("retired source");
+    assert!(format!("{err:#}").contains("retired"), "{err:#}");
+
+    // ── a source retired after its files were published keeps its credit ──
+    // Its release assets stay public, so the README and NOTICE rebuilt by the
+    // next commit (for any other source) must still attribute it.
+    sqlx::query("UPDATE catalog.sources SET status = 'retired' WHERE id = 'odbl-data'")
+        .execute(&pool)
+        .await
+        .expect("retire odbl");
+    let a4: &[u8] = b"col\n6\n7\n8\n9\n";
+    seed_artifact(
+        &pool,
+        &store,
+        "open-data",
+        "https://example.org/dl/Data File.csv?v=3",
+        a4,
+    )
+    .await;
+    let rep = srcmirror::run_with(&pool, &store, &opts, &gh)
+        .await
+        .expect("after retire");
+    assert_eq!((rep.selected, rep.uploaded), (1, 1), "{rep:?}");
+    assert_eq!(gh.assets("open-data").len(), 3);
+    assert_eq!(
+        gh.assets("odbl-data").len(),
+        1,
+        "the retired source's asset stays"
+    );
+    assert_eq!(
+        git(&bare, &["rev-list", "--count", "main"]).trim(),
+        "4",
+        "the new file was committed"
+    );
+    let notice = std::fs::read_to_string(work.join("NOTICE.md")).expect("notice");
+    assert!(
+        notice.contains("## open-data") && notice.contains("## odbl-data"),
+        "a retired source with published files keeps its attribution: {notice}"
+    );
+    let readme = std::fs::read_to_string(work.join("README.md")).expect("readme");
+    assert!(
+        readme.contains("[odbl-data](metadata/odbl-data.jsonl)"),
+        "{readme}"
+    );
+    let odbl_meta =
+        std::fs::read_to_string(work.join("metadata/odbl-data.jsonl")).expect("odbl metadata");
+    assert_eq!(odbl_meta.lines().count(), 1, "its asset is still listed");
+
     // ── prune: dry run first; only verified, unshared blobs go ──
     let dry = srcprune::run(
         &pool,
@@ -897,7 +972,7 @@ async fn run_sources(url: String) {
     )
     .await
     .expect("dry");
-    assert_eq!((dry.candidates, dry.pruned), (3, 3), "{dry:?}");
+    assert_eq!((dry.candidates, dry.pruned), (4, 4), "{dry:?}");
     assert!(
         store
             .exists(
@@ -912,7 +987,7 @@ async fn run_sources(url: String) {
     let rep = srcprune::run(&pool, &store, &srcprune::PruneOptions::default())
         .await
         .expect("prune");
-    assert_eq!((rep.pruned, rep.errors.len()), (3, 0), "{rep:?}");
+    assert_eq!((rep.pruned, rep.errors.len()), (4, 0), "{rep:?}");
     let blob1 = lanka_ingest::docs::files::blob_ref(&sha1, 0).expect("ref");
     assert!(!store.exists(Ns::Raw, &blob1.key).await.expect("exists"));
     // the unclear, non-commercial and gazette-shared blobs are untouched

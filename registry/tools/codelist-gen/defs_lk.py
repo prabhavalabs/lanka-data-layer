@@ -127,8 +127,7 @@ cl("rail_line", "Railway line (Sri Lanka Railways)",
        ("puttalam", "Puttalam Line"), ("kelani_valley", "Kelani Valley Line"), ("northern", "Northern Line (Polgahawela - Kankesanthurai)"),
        ("mannar", "Mannar Line (Medawachchiya - Talaimannar)"), ("trincomalee", "Trincomalee Line"),
        ("batticaloa", "Batticaloa Line"), ("mihintale", "Mihintale Line")]],
-   source=["Sri Lanka Railways, network map and timetable line names."],
-   notes=["Proposed metro lines (lk-metro-proposed-lines) are not SLR lines and need their own list once the proposal's line ids are known."])
+   source=["Sri Lanka Railways, network map and timetable line names."])
 cl("expressway", "Expressway route (RDA E-class)",
    [T("All expressways")] + [c(k, v) for k, v in [
        ("E01", "E01 Southern Expressway"), ("E02", "E02 Outer Circular Highway"), ("E03", "E03 Colombo - Katunayake Expressway"),

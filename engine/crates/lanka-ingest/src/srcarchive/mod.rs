@@ -169,6 +169,8 @@ pub struct Plan {
     pub denied_bytes: u64,
     /// Shared with the gazette archive or a portrait: never handled here.
     pub excluded_other_archive: usize,
+    /// Of a retired source (dropped from the registry): no new uploads.
+    pub retired_artifacts: usize,
 }
 
 #[cfg(test)]

@@ -2038,22 +2038,6 @@
    ]
   },
   {
-   "id": "nuuuwan-lk-metro",
-   "publisher": "Nuwan Senaratna (nuuuwan)",
-   "title": "lk_metro: proposed Colombo metro network",
-   "homepage": "https://github.com/nuuuwan/lk_metro",
-   "status": "active",
-   "licence": {
-    "id": "mit",
-    "status": "attribution",
-    "url": "https://opensource.org/licenses/MIT",
-    "attribution": "nuuuwan/lk_metro"
-   },
-   "datasets": [
-    "lk-metro-proposed-lines"
-   ]
-  },
-  {
    "id": "nuuuwan-lk-moh-regions",
    "publisher": "Nuwan Senaratna (nuuuwan) - data from Ministry of Health",
    "title": "lk_moh_regions: MOH area boundaries",

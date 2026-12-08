@@ -166,7 +166,6 @@ kontur-population-h3,Population on H3 hexagons (Kontur),kontur-population,SOCI,r
 landscan-ambient-population,"Ambient (24-hour average) population, LandScan",landscan,SOCI,raster adm1 adm2 adm3,annual,attribution,P2,S,A
 lk-gtfs-feeds,Public transit schedules (GTFS),transitland-lmt mobilitydb-lk,TRAN,point adm1 adm2 adm3 adm4,weekly,permission_unclear,P1,S,A
 lk-major-projects,Major infrastructure and development projects,rda slpa uda boi aasl-airport,TRAN ECON,point polygon adm2,irregular,permission_unclear,P1,M,C
-lk-metro-proposed-lines,Proposed Colombo metro lines and stations,nuuuwan-lk-metro,TRAN,point,irregular,attribution,P3,S,A
 local-authority-boundaries,Local authority areas (MC/UC/PS) and wards,elections-commission hdx-cod-ab-lka nuuuwan-lg-election-2025,GOVE REGI,national adm1 adm2,irregular,permission_unclear,P1,M,B
 mangrove-extent,Mangrove extent 1996-2020,global-mangrove-watch,ENVI,polygon adm1 adm2 adm3,irregular,attribution,P2,S,A
 map-travel-time-surfaces,Travel time to healthcare and cities (MAP),map-accessibility,HEAL TRAN,raster adm1 adm2 adm3,one_off,attribution,P1,S,A
