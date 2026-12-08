@@ -1205,12 +1205,97 @@ async fn run_withdraw(url: &str) {
     .expect_err("no store");
     assert!(format!("{e:#}").contains("does not exist"), "{e:#}");
     assert_eq!(snapshot(pool.clone()).await, before);
+    // a store that holds none of its tileset builds is the wrong store: refused
+    // (it would otherwise "succeed" moving nothing), and it says which store
+    let empty = root.with_extension("empty");
+    std::fs::create_dir_all(&empty).expect("empty store");
+    for e in [
+        withdraw::withdraw(&pool, &empty, "ft-feat", "why", "tester", false)
+            .await
+            .expect_err("wrong store"),
+        withdraw::withdraw(&pool, &empty, "ft-feat", "why", "tester", true)
+            .await
+            .expect_err("wrong store, dry run"),
+    ] {
+        let m = format!("{e:#}");
+        assert!(
+            m.contains("wrong store directory")
+                && m.contains(&empty.display().to_string())
+                && m.contains("tiles/ft-feat/0123456789abcdef.pmtiles")
+                && m.contains("--no-files"),
+            "{m}"
+        );
+    }
+    assert_eq!(snapshot(pool.clone()).await, before);
+
+    // ── a tile build racing a withdrawal: the build publishes under the same
+    //    lock and re-checks there, so it cannot land behind the withdrawal ──
+    let tx = lanka_export::tiles::publish_lock(&pool, &["ft-feat".to_owned(), "ft-geo".to_owned()])
+        .await
+        .expect("a live dataset publishes");
+    tx.rollback().await.expect("rollback");
+    let mut holder = pool.begin().await.expect("withdrawal tx");
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('lanka-release'))")
+        .execute(&mut *holder)
+        .await
+        .expect("lock");
+    sqlx::query(
+        "UPDATE catalog.datasets SET withdrawn_at = now(), withdrawn_by = 't', withdrawn_reason = 'race'
+          WHERE id = 'ft-feat'",
+    )
+    .execute(&mut *holder)
+    .await
+    .expect("withdraw in tx");
+    let build = tokio::spawn({
+        let pool = pool.clone();
+        async move {
+            lanka_export::tiles::publish_lock(&pool, &["ft-feat".to_owned()])
+                .await
+                .map(|_| ())
+        }
+    });
+    // the build waits on the lock the withdrawal holds
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        loop {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted)",
+            )
+            .fetch_one(&pool)
+            .await
+            .expect("pg_locks");
+            if waiting {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the build waits for the withdrawal's lock");
+    assert!(!build.is_finished());
+    holder.commit().await.expect("withdrawal commits");
+    let e = build
+        .await
+        .expect("join")
+        .expect_err("refused after the withdrawal");
+    assert!(
+        format!("{e:#}").contains("ft-feat withdrawn while the tileset was built"),
+        "{e:#}"
+    );
+    sqlx::query(
+        "UPDATE catalog.datasets SET withdrawn_at = NULL, withdrawn_by = NULL, withdrawn_reason = NULL
+          WHERE id = 'ft-feat'",
+    )
+    .execute(&pool)
+    .await
+    .expect("undo the simulated withdrawal");
+    assert_eq!(snapshot(pool.clone()).await, before);
 
     // ── dry run: reports, changes nothing ──
     let dry = withdraw::withdraw(&pool, &root, "ft-feat", "Source dropped", "tester", true)
         .await
         .expect("dry run");
-    assert!(dry.dry_run && dry.at.is_none() && !dry.already);
+    assert!(dry.dry_run && dry.at.is_none() && !dry.already && !dry.no_files);
+    assert_eq!(dry.store, root.display().to_string());
     assert_eq!(
         dry.tilesets,
         vec!["ft-feat".to_owned(), "shared".to_owned()]
@@ -1423,10 +1508,17 @@ async fn run_withdraw(url: &str) {
     .await
     .expect("log");
     assert_eq!(files_logged.0, "files");
+    // the re-run's history is complete: what it moved, and what was moved before
     assert_eq!(
         files_logged.1,
-        json!([{"from": "tiles/shared/1111111111111111.pmtiles",
-                "to": "withheld/ft-feat/tiles/shared/1111111111111111.pmtiles"}])
+        json!([
+            {"from": "tiles/ft-feat", "to": "withheld/ft-feat/tiles/ft-feat", "already": true},
+            {"from": "tiles/shared/1111111111111111.pmtiles",
+             "to": "withheld/ft-feat/tiles/shared/1111111111111111.pmtiles"},
+            {"from": "tiles/shared/2222222222222222.pmtiles",
+             "to": "withheld/ft-feat/tiles/shared/2222222222222222.pmtiles", "already": true},
+            {"from": "datasets/ft-feat", "to": "withheld/ft-feat/datasets/ft-feat", "already": true},
+        ])
     );
     let after = snapshot(pool.clone()).await;
     // a dry-run restore changes nothing either
@@ -1490,6 +1582,105 @@ async fn run_withdraw(url: &str) {
         .await
         .expect_err("nothing left");
     assert!(format!("{e:#}").contains("is not withdrawn"), "{e:#}");
+
+    // ── restoring a tileset whose current build carries another withdrawn
+    //    dataset warns: /dl/tiles/<id>/ serves that dataset again ──
+    sqlx::query(
+        "INSERT INTO geo.tilesets (id, sha16, path, bytes, minzoom, maxzoom, layers, dataset_ids, input_hash, tool, built_at)
+         VALUES ('pair', '4444444444444444', 'tiles/pair/4444444444444444.pmtiles', 1, 0, 12, '[]',
+                 '{ft-feat,ft-geo}', '\\x00', 'test', now())",
+    )
+    .execute(&pool)
+    .await
+    .expect("pair");
+    put("tiles/pair/4444444444444444.pmtiles");
+    let set_geo = |withdrawn: bool| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query(if withdrawn {
+                "UPDATE catalog.datasets SET withdrawn_at = now(), withdrawn_by = 't', withdrawn_reason = 'Other'
+                  WHERE id = 'ft-geo'"
+            } else {
+                "UPDATE catalog.datasets SET withdrawn_at = NULL, withdrawn_by = NULL, withdrawn_reason = NULL
+                  WHERE id = 'ft-geo'"
+            })
+            .execute(&pool)
+            .await
+            .expect("ft-geo");
+        }
+    };
+    set_geo(true).await;
+    let w = withdraw::withdraw(&pool, &root, "ft-feat", "Again", "tester", false)
+        .await
+        .expect("withdraw with ft-geo withdrawn");
+    assert!(
+        w.files.iter().any(|m| m.from == "tiles/pair"),
+        "no live dataset left in pair: withheld whole ({:?})",
+        w.files
+    );
+    let r = withdraw::restore(&pool, &root, "ft-feat", None, "tester", false)
+        .await
+        .expect("restore");
+    assert!(
+        r.shared_tilesets
+            .iter()
+            .any(|t| t.id == "pair" && t.with == vec!["ft-geo".to_owned()]),
+        "{:?}",
+        r.shared_tilesets
+    );
+    assert!(
+        r.warnings
+            .iter()
+            .any(|w| w.contains("tileset pair also carries withdrawn ft-geo")
+                && w.contains("/dl/tiles/pair/")),
+        "{:?}",
+        r.warnings
+    );
+    set_geo(false).await;
+    // with nothing else withdrawn, a restore warns about nothing
+    let w = withdraw::withdraw(&pool, &root, "ft-feat", "Again", "tester", false)
+        .await
+        .expect("withdraw");
+    assert!(
+        w.files.iter().all(|m| m.from != "tiles/pair"),
+        "pair is shared with live ft-geo"
+    );
+    let r = withdraw::restore(&pool, &root, "ft-feat", None, "tester", false)
+        .await
+        .expect("restore");
+    assert!(
+        r.warnings.is_empty() && r.shared_tilesets.is_empty(),
+        "{:?}",
+        r.warnings
+    );
+
+    // ── --no-files: the catalogue only, whatever store is given ──
+    let opts = withdraw::Options {
+        dry_run: false,
+        no_files: true,
+    };
+    let before_files = published_files();
+    let w = withdraw::withdraw_with(&pool, &empty, "ft-feat", "Catalogue only", "tester", opts)
+        .await
+        .expect("--no-files withdraw");
+    assert!(w.no_files && w.files.is_empty() && w.at.is_some());
+    assert_eq!(published_files(), before_files, "no file moved");
+    let cat = Catalog::load(&pool).await.expect("catalog");
+    assert!(cat.withdrawn.contains_key("ft-feat"));
+    let r = withdraw::restore_with(
+        &pool,
+        &root.join("not-mounted"),
+        "ft-feat",
+        None,
+        "tester",
+        opts,
+    )
+    .await
+    .expect("--no-files restore");
+    assert!(r.no_files && r.files.is_empty() && !r.already);
+    let cat = Catalog::load(&pool).await.expect("catalog");
+    assert!(cat.withdrawn.is_empty());
+    let _ = std::fs::remove_dir_all(&empty);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&dir);
 }

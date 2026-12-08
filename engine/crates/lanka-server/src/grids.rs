@@ -5,12 +5,21 @@
 //! database round trip, and `/v2/reverse` answers from `gnd_idx` whenever
 //! `land_mask` says the cell lies wholly inside one unit (else the PostGIS
 //! polygon path).
+//!
+//! Layers of a withdrawn dataset (`lanka dataset withdraw`, migration 0032)
+//! are not mapped: they are in no listing and no `/v2/point` result, and a
+//! request that names one (`/v2/grids/{id}`, its tiles and value tiles,
+//! `/v2/radius`, `/v2/point?layers=`) answers 410 Gone with the reason. The
+//! set reloads with the catalogue on `NOTIFY lanka_release`, which withdraw
+//! and restore send.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
+use lanka_core::CoreError;
+use lanka_core::catalog::Withdrawal;
 use lanka_core::grid::Grid;
 use lanka_core::query::{AreaRef, ReverseResult};
 use lanka_grid::cog::Overview;
@@ -55,6 +64,16 @@ pub struct GridLayerInfo {
     pub cog_bytes: Option<i64>,
 }
 
+/// (layer, period, dataset, withdrawn_at, withdrawn_reason) of a withdrawn
+/// dataset's grid layer.
+type WithheldRow = (
+    String,
+    String,
+    String,
+    chrono::DateTime<chrono::Utc>,
+    Option<String>,
+);
+
 /// (key, code, level, name_en, name_si, name_ta, anc_keys)
 type UnitTuple = (
     i32,
@@ -86,6 +105,9 @@ pub struct GridSet {
     mapped: HashMap<(String, String), (Arc<MappedGrid>, usize)>,
     lookups: Option<Lookups>,
     units: HashMap<i32, UnitInfo>,
+    /// `(layer, period)` of a withdrawn dataset → (dataset, withdrawal): not
+    /// mapped, not listed, 410 when asked for.
+    withheld: HashMap<(String, String), (String, Withdrawal)>,
 }
 
 impl std::fmt::Debug for GridSet {
@@ -105,16 +127,36 @@ pub enum Path2 {
 }
 
 impl GridSet {
-    /// Maps every `serve` layer whose file exists under `root`.
+    /// Maps every `serve` layer whose file exists under `root`, except the
+    /// layers of withdrawn datasets.
     pub async fn load(pool: &PgPool, root: &Path, grid: Grid) -> Result<Self> {
         let layers: Vec<GridLayerInfo> = sqlx::query_as(
-            "SELECT id, period, dataset_id, indicator_id, dims, dtype, scale, \"offset\" AS offset, nodata, unit, zonal,
-                    overview, serve, source_res_m, resampling, stats, style, cog_path, bin_path,
-                    encode(sha256, 'hex') AS sha256, bytes, cog_bytes
-             FROM geo.grid_layers ORDER BY id, period",
+            "SELECT l.id, l.period, l.dataset_id, l.indicator_id, l.dims, l.dtype, l.scale, l.\"offset\" AS offset,
+                    l.nodata, l.unit, l.zonal, l.overview, l.serve, l.source_res_m, l.resampling, l.stats,
+                    l.style, l.cog_path, l.bin_path, encode(l.sha256, 'hex') AS sha256, l.bytes, l.cog_bytes
+             FROM geo.grid_layers l JOIN catalog.datasets d ON d.id = l.dataset_id
+             WHERE d.withdrawn_at IS NULL
+             ORDER BY l.id, l.period",
         )
         .fetch_all(pool)
         .await?;
+        let gone: Vec<WithheldRow> = sqlx::query_as(
+            "SELECT l.id, l.period, d.id, d.withdrawn_at, d.withdrawn_reason
+                 FROM geo.grid_layers l JOIN catalog.datasets d ON d.id = l.dataset_id
+                 WHERE d.withdrawn_at IS NOT NULL",
+        )
+        .fetch_all(pool)
+        .await?;
+        let withheld = gone
+            .into_iter()
+            .map(|(id, period, dataset, at, reason)| {
+                let w = Withdrawal {
+                    at,
+                    reason: reason.unwrap_or_default(),
+                };
+                ((id, period), (dataset, w))
+            })
+            .collect();
         let mut mapped = HashMap::new();
         for (i, l) in layers.iter().enumerate() {
             if !l.serve {
@@ -192,7 +234,31 @@ impl GridSet {
             mapped,
             lookups,
             units,
+            withheld,
         })
+    }
+
+    /// `Err(Gone)` when grid layer `id` (of `period`, or every period of it
+    /// when `None`) belongs to a withdrawn dataset and is therefore not
+    /// served. A layer with a live period is not gone when no period is named.
+    pub fn check_layer(&self, id: &str, period: Option<&str>) -> Result<(), CoreError> {
+        let hit = match period {
+            Some(p) => self.withheld.get(&(id.to_owned(), p.to_owned())),
+            None if self.layers.iter().any(|l| l.id == id) => None,
+            None => self
+                .withheld
+                .iter()
+                .filter(|((l, _), _)| l == id)
+                .map(|(_, v)| v)
+                .min_by(|a, b| a.0.cmp(&b.0)),
+        };
+        match hit {
+            Some((dataset, w)) => Err(CoreError::gone(format!(
+                "grid layer \"{id}\": {}",
+                w.message(dataset)
+            ))),
+            None => Ok(()),
+        }
     }
 
     /// Number of mapped layers (`/v2/health` `grids_mapped`).
@@ -539,7 +605,7 @@ pub struct PointParams {
 /// Values of the served grid layers at a point, plus the admin units there.
 #[utoipa::path(get, path = "/v2/point", tag = "grids", params(PointParams),
     responses((status = 200, body = lanka_core::Envelope<PointResult>), (status = 400, body = ErrorBody),
-              (status = 404, body = ErrorBody)))]
+              (status = 404, body = ErrorBody), (status = 410, body = ErrorBody, description = "a named layer's dataset was withdrawn")))]
 pub async fn point(
     State(st): State<AppState>,
     Query(p): Query<PointParams>,
@@ -582,6 +648,8 @@ pub async fn point(
     if let Some(w) = &wanted {
         for id in w {
             if !values.iter().any(|v| v.layer == *id) {
+                gs.check_layer(id, None)
+                    .map_err(|e| ApiError::from(e).with_version(cat.data_version.clone()))?;
                 return Err(ApiError::new(
                     StatusCode::NOT_FOUND,
                     format!("not_found: grid layer {id} is not served"),
@@ -636,7 +704,7 @@ pub struct RadiusParams {
 /// Sum (count layers) or area-weighted mean of a grid layer within a radius (≤ 50 km).
 #[utoipa::path(get, path = "/v2/radius", tag = "grids", params(RadiusParams),
     responses((status = 200, body = lanka_core::Envelope<RadiusResult>), (status = 400, body = ErrorBody),
-              (status = 404, body = ErrorBody)))]
+              (status = 404, body = ErrorBody), (status = 410, body = ErrorBody, description = "a named layer's dataset was withdrawn")))]
 pub async fn radius_handler(
     State(st): State<AppState>,
     Query(p): Query<RadiusParams>,
@@ -667,6 +735,8 @@ pub async fn radius_handler(
     if g.cell_id(lat, lon).is_none() {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "not_in_coverage"));
     }
+    gs.check_layer(id, p.period.as_deref().filter(|s| !s.is_empty()))
+        .map_err(|e| ApiError::from(e).with_version(cat.data_version.clone()))?;
     let period = match p.period.as_deref().filter(|s| !s.is_empty()) {
         Some(x) => x.to_owned(),
         None => gs
@@ -713,7 +783,8 @@ pub struct GridLayerDetail {
 
 /// One grid layer: every period with encoding, statistics, style, COG path and value tiles.
 #[utoipa::path(get, path = "/v2/grids/{id}", tag = "grids", params(("id" = String, Path)),
-    responses((status = 200, body = lanka_core::Envelope<Vec<GridLayerDetail>>), (status = 404, body = ErrorBody)))]
+    responses((status = 200, body = lanka_core::Envelope<Vec<GridLayerDetail>>), (status = 404, body = ErrorBody),
+              (status = 410, body = ErrorBody, description = "the layer's dataset was withdrawn")))]
 pub async fn detail(
     State(st): State<AppState>,
     UrlPath(id): UrlPath<String>,
@@ -722,6 +793,8 @@ pub async fn detail(
 ) -> ApiResult {
     let cat = st.catalog();
     let gs = st.grids();
+    gs.check_layer(&id, None)
+        .map_err(|e| ApiError::from(e).with_version(cat.data_version.clone()))?;
     let rows: Vec<GridLayerInfo> = gs.layers.iter().filter(|l| l.id == id).cloned().collect();
     if rows.is_empty() {
         return Err(ApiError::new(
@@ -749,7 +822,8 @@ pub struct TileParams {
 /// A 256 × 256 PNG tile (web mercator) of a served layer.
 #[utoipa::path(get, path = "/v2/grids/{id}/tiles/{z}/{x}/{y}.png", tag = "grids",
     params(("id" = String, Path), ("z" = u8, Path), ("x" = u32, Path), ("y" = String, Path, description = "`<y>.png`"), TileParams),
-    responses((status = 200, content_type = "image/png", body = Vec<u8>), (status = 204), (status = 404, body = ErrorBody)))]
+    responses((status = 200, content_type = "image/png", body = Vec<u8>), (status = 204), (status = 404, body = ErrorBody),
+              (status = 410, body = ErrorBody, description = "the layer's dataset was withdrawn")))]
 pub async fn tile(
     State(st): State<AppState>,
     UrlPath((id, z, x, y)): UrlPath<(String, u8, u32, String)>,
@@ -767,6 +841,7 @@ pub async fn tile(
         ));
     }
     let gs = st.grids();
+    gs.check_layer(&id, p.period.as_deref().filter(|s| !s.is_empty()))?;
     let period = match p.period.as_deref().filter(|s| !s.is_empty()) {
         Some(v) => v.to_owned(),
         None => gs
@@ -968,7 +1043,8 @@ const CACHE_VALUES_PINNED: &str = "public, max-age=31536000, immutable";
 /// `B` = valid-cell share, `A` = 255. 204 outside the grid.
 #[utoipa::path(get, path = "/v2/grids/{id}/values/{z}/{x}/{y}.png", tag = "grids",
     params(("id" = String, Path), ("z" = u8, Path), ("x" = u32, Path), ("y" = String, Path, description = "`<y>.png`"), ValuesParams),
-    responses((status = 200, content_type = "image/png", body = Vec<u8>), (status = 204), (status = 404, body = ErrorBody)))]
+    responses((status = 200, content_type = "image/png", body = Vec<u8>), (status = 204), (status = 404, body = ErrorBody),
+              (status = 410, body = ErrorBody, description = "the layer's dataset was withdrawn")))]
 pub async fn values_tile(
     State(st): State<AppState>,
     UrlPath((id, z, x, y)): UrlPath<(String, u8, u32, String)>,
@@ -986,6 +1062,7 @@ pub async fn values_tile(
         ));
     }
     let gs = st.grids();
+    gs.check_layer(&id, p.period.as_deref().filter(|s| !s.is_empty()))?;
     let period = match p.period.as_deref().filter(|s| !s.is_empty()) {
         Some(v) => v.to_owned(),
         None => gs

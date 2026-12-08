@@ -28,6 +28,11 @@ pub enum DatasetCmd {
         /// Report what would change; change nothing.
         #[arg(long)]
         dry_run: bool,
+        /// Change the catalogue only, move no file. Without it, a store that
+        /// holds none of the dataset's tileset builds is refused as the wrong
+        /// store directory.
+        #[arg(long)]
+        no_files: bool,
     },
     /// Serve a withdrawn dataset again, from the current release, its
     /// withheld files moved back.
@@ -42,6 +47,11 @@ pub enum DatasetCmd {
         /// Report what would change; change nothing.
         #[arg(long)]
         dry_run: bool,
+        /// Change the catalogue only, move no file. Without it, a store that
+        /// holds none of the dataset's tileset builds is refused as the wrong
+        /// store directory.
+        #[arg(long)]
+        no_files: bool,
     },
 }
 
@@ -54,14 +64,27 @@ pub async fn run(g: &Global, cmd: DatasetCmd) -> Result<()> {
             reason,
             by,
             dry_run,
-        } => withdraw::withdraw(&pool, st.root(), &id, &reason, &by, dry_run).await?,
+            no_files,
+        } => {
+            let opts = withdraw::Options { dry_run, no_files };
+            withdraw::withdraw_with(&pool, st.root(), &id, &reason, &by, opts).await?
+        }
         DatasetCmd::Restore {
             id,
             reason,
             by,
             dry_run,
-        } => withdraw::restore(&pool, st.root(), &id, reason.as_deref(), &by, dry_run).await?,
+            no_files,
+        } => {
+            let opts = withdraw::Options { dry_run, no_files };
+            withdraw::restore_with(&pool, st.root(), &id, reason.as_deref(), &by, opts).await?
+        }
     };
+    if report.no_files {
+        eprintln!("note: --no-files: no file in {} was moved", report.store);
+    } else {
+        eprintln!("store: {}", report.store);
+    }
     for w in &report.warnings {
         eprintln!("warning: {w}");
     }

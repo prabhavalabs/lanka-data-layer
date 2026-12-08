@@ -124,6 +124,14 @@ impl AppState {
         self
     }
 
+    /// Sets the blob store the grid layers are mapped from (otherwise
+    /// `LANKA_STORE_DIR`); takes effect on the next [`AppState::reload`].
+    #[must_use]
+    pub fn with_store_dir(mut self, dir: Option<std::path::PathBuf>) -> Self {
+        self.store_dir = dir;
+        self
+    }
+
     /// Mounts the analysis engine (`/v2/analyses`).
     #[must_use]
     pub fn with_analysis(mut self, engine: lanka_analysis::Engine) -> Self {

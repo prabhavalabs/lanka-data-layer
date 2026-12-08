@@ -25,7 +25,7 @@ use crate::frame::AlignedFrame;
 use crate::guards::{self, Raised};
 use crate::method::{Ctx, ExposureFrame, MethodOutput};
 use crate::methods::Registry;
-use crate::pipeline::{self, BadRequest, Env, Resolved, bad};
+use crate::pipeline::{self, BadRequest, Env, Resolved, Withdrawn, bad};
 use crate::request::{Problem, Request};
 use crate::result::{self, Present};
 
@@ -64,8 +64,9 @@ pub enum EngineError {
     TooCostly {
         expected_ms: u64,
     },
-    /// 410: a stored result read a dataset that was withdrawn since
-    /// (`lanka dataset withdraw`); the message names it and gives the reason.
+    /// 410: a stored result read a dataset that was withdrawn since, or a new
+    /// request names one as an input (`lanka dataset withdraw`); the message
+    /// names it and gives the reason.
     Gone(String),
     Internal(anyhow::Error),
 }
@@ -87,12 +88,18 @@ impl std::fmt::Display for EngineError {
 
 impl From<anyhow::Error> for EngineError {
     fn from(e: anyhow::Error) -> Self {
-        match e.downcast::<BadRequest>() {
-            Ok(b) => Self::Bad {
-                message: b.message,
-                problems: b.problems,
-                hints: b.hints,
-            },
+        let e = match e.downcast::<BadRequest>() {
+            Ok(b) => {
+                return Self::Bad {
+                    message: b.message,
+                    problems: b.problems,
+                    hints: b.hints,
+                };
+            }
+            Err(e) => e,
+        };
+        match e.downcast::<Withdrawn>() {
+            Ok(w) => Self::Gone(w.0),
             Err(e) => Self::Internal(e),
         }
     }

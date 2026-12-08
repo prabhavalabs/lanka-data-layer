@@ -126,6 +126,19 @@ pub struct Withdrawal {
     pub reason: String,
 }
 
+impl Withdrawal {
+    /// `dataset "<id>" was withdrawn on <date>: <reason>`, the text of every
+    /// 410 Gone that names the dataset.
+    #[must_use]
+    pub fn message(&self, dataset: &str) -> String {
+        format!(
+            "dataset \"{dataset}\" was withdrawn on {}: {}",
+            self.at.format("%Y-%m-%d"),
+            self.reason
+        )
+    }
+}
+
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct DatasetInfo {
     pub id: String,
@@ -446,11 +459,7 @@ impl Catalog {
     /// `Err(Gone)` when dataset `id` was withdrawn.
     pub fn check_dataset(&self, id: &str) -> CoreResult<()> {
         match self.withdrawn.get(id) {
-            Some(w) => Err(CoreError::gone(format!(
-                "dataset \"{id}\" was withdrawn on {}: {}",
-                w.at.format("%Y-%m-%d"),
-                w.reason
-            ))),
+            Some(w) => Err(CoreError::gone(w.message(id))),
             None => Ok(()),
         }
     }

@@ -50,3 +50,7 @@ workspace = true
 proptest.workspace = true
 lanka-server.workspace = true
 lanka-export.workspace = true
+lanka-analysis.workspace = true
+axum.workspace = true
+tower = { version = "=0.5.3", features = ["util"] }
+http-body-util = "=0.1.5"

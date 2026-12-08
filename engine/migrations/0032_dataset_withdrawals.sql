@@ -7,10 +7,13 @@
 -- server swaps on NOTIFY lanka_release leaves the dataset (and its indicators
 -- and tilesets) out of every listing, and a direct request answers
 -- 410 Gone with the reason. Only the disposable projection serve.area_latest
--- loses the dataset's rows; `restore` recomputes them.
+-- loses the dataset's rows; `restore` recomputes them. The server stops
+-- mapping the dataset's grid layers (410 when named), a new analysis that
+-- reads it is refused (410), and tile builds re-check withdrawn_at under the
+-- same 'lanka-release' advisory lock before they publish.
 --
--- Numbered 0032 because 0030 and 0031 are reserved by open work; renumber at
--- merge if those land later.
+-- Numbered 0032: 0030 is the snapshot role (#103) and 0031 is reserved by
+-- open work. Migrations apply in order with gaps allowed.
 
 ALTER TABLE catalog.datasets
   ADD COLUMN withdrawn_at     timestamptz,

@@ -347,12 +347,7 @@ pub struct TilesetEntry {
     responses((status = 200, body = Envelope<Vec<TilesetEntry>>)))]
 async fn tiles_index(State(st): State<AppState>, headers: HeaderMap, uri: Uri) -> ApiResult {
     let cat = st.catalog();
-    let sets: Vec<Tileset> = tileset_index(&st)
-        .await?
-        .iter()
-        .filter(|t| t.dataset_ids.iter().all(|d| !cat.withdrawn.contains_key(d)))
-        .cloned()
-        .collect();
+    let sets = listed_sets(&cat, &tileset_index(&st).await?);
     let out: Vec<TilesetEntry> = sets
         .iter()
         .map(|t| TilesetEntry {
@@ -376,6 +371,15 @@ async fn tiles_index(State(st): State<AppState>, headers: HeaderMap, uri: Uri) -
         Vec::new(),
     );
     respond(&headers, &uri, out, meta)
+}
+
+/// The tilesets `/v2/tiles` lists: those with no withdrawn dataset (a
+/// tileset that carries one answers 410 until rebuilt without it).
+fn listed_sets(cat: &lanka_core::Catalog, sets: &[Tileset]) -> Vec<Tileset> {
+    sets.iter()
+        .filter(|t| t.dataset_ids.iter().all(|d| !cat.withdrawn.contains_key(d)))
+        .cloned()
+        .collect()
 }
 
 /// TileJSON 3.0.0 of a tileset (`/v2/tiles/{tileset}.json`).
@@ -747,6 +751,25 @@ mod tests {
         );
         cat.withdrawn_indicators
             .insert("wd.stops".to_owned(), "wd-feat".to_owned());
+    }
+
+    #[test]
+    fn the_tiles_listing_leaves_out_every_tileset_with_a_withdrawn_dataset() {
+        let sets = [
+            tileset("own", &["wd-feat"]),
+            tileset("shared-first", &["wd-feat", "wd-other"]),
+            tileset("shared-last", &["wd-other", "wd-feat"]),
+            tileset("live", &["wd-other"]),
+            tileset("live-two", &["wd-other", "wd-geo"]),
+            tileset("none", &[]),
+        ];
+        let ids = |cat: &Catalog| -> Vec<String> {
+            listed_sets(cat, &sets).into_iter().map(|t| t.id).collect()
+        };
+        let mut cat = Catalog::default();
+        assert_eq!(ids(&cat).len(), 6, "nothing withdrawn: all listed");
+        withdraw(&mut cat);
+        assert_eq!(ids(&cat), vec!["live", "live-two", "none"]);
     }
 
     #[tokio::test]

@@ -115,6 +115,38 @@ async fn released(pool: &PgPool, dataset: &str) -> Result<Option<(i64, i32, Stri
     .await?)
 }
 
+/// Opens the transaction a new build is published in: it holds the
+/// `lanka-release` advisory lock that `lanka dataset withdraw | restore` (and
+/// the release train) take, then refuses when one of `datasets` is withdrawn.
+/// The plan was made before the build ran (minutes earlier): a withdrawal in
+/// between must not see its files moved and then find a fresh tileset carrying
+/// the dataset written behind it. With the lock held, either the withdrawal
+/// committed first (and the build is refused here) or the build is committed
+/// first (and the withdrawal finds it in `geo.current_tilesets`).
+pub async fn publish_lock(
+    pool: &PgPool,
+    datasets: &[String],
+) -> Result<sqlx::Transaction<'static, sqlx::Postgres>> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('lanka-release'))")
+        .execute(&mut *tx)
+        .await?;
+    let gone: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM catalog.datasets WHERE id = ANY ($1) AND withdrawn_at IS NOT NULL ORDER BY id",
+    )
+    .bind(datasets)
+    .fetch_all(&mut *tx)
+    .await?;
+    ensure!(
+        gone.is_empty(),
+        "not published: {} withdrawn while the tileset was built (`lanka dataset withdraw`); \
+         build it again to leave {} out",
+        gone.join(", "),
+        if gone.len() == 1 { "it" } else { "them" }
+    );
+    Ok(tx)
+}
+
 /// Every tileset that can be built now (inputs released and not withdrawn).
 pub async fn plans(pool: &PgPool, registry: &Registry, profile: &Profile) -> Result<Vec<Plan>> {
     let mut out = Vec::new();
@@ -402,6 +434,13 @@ pub async fn build(
     let (sha, bytes) = lanka_store::FsStore::hash_file(&out).await?;
     let sha16 = hex::encode(&sha[..8]);
     let key = format!("{}/{sha16}.pmtiles", plan.id);
+    let mut tx = match publish_lock(pool, &datasets).await {
+        Ok(tx) => tx,
+        Err(e) => {
+            let _ = tokio::fs::remove_dir_all(&work).await;
+            return Err(e);
+        }
+    };
     let blob = store.put_named(Ns::Tile, &key, &out).await?;
     let local = store
         .local_path(Ns::Tile, &key)
@@ -456,8 +495,9 @@ pub async fn build(
     .bind(&tool)
     .bind(meta.get("attribution").and_then(|a| a.as_str()))
     .bind(i64::try_from(export_ms + tippecanoe_ms)?)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     let _ = tokio::fs::remove_dir_all(&work).await;
     Ok(Built {
         id: plan.id.clone(),
@@ -485,7 +525,10 @@ pub async fn build_all(
     // The raster-dem tileset (WP-27) is built from the elevation grid layer,
     // when there is one.
     let has_dem: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM geo.grid_layers WHERE id = $1)")
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM geo.grid_layers l JOIN catalog.datasets d ON d.id = l.dataset_id
+                             WHERE l.id = $1 AND d.withdrawn_at IS NULL)",
+        )
             .bind(crate::dem::ELEVATION_LAYER)
             .fetch_one(pool)
             .await?;
