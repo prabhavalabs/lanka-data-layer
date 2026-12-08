@@ -470,7 +470,194 @@ async fn run_grid(url: String) {
         by_grid > 1_500,
         "most points are answered by the grid ({by_grid})"
     );
+
+    withdrawn_grid_is_not_served(&pool, &root).await;
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&inputs);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// One request through the full router: (status, body).
+async fn call(
+    state: &lanka_server::AppState,
+    method: &str,
+    uri: &str,
+    body: Option<serde_json::Value>,
+) -> (axum::http::StatusCode, String) {
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+    let req = axum::http::Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("content-type", "application/json");
+    let body = body.map_or_else(axum::body::Body::empty, |b| {
+        axum::body::Body::from(b.to_string())
+    });
+    let res = lanka_server::router(state.clone())
+        .oneshot(req.body(body).expect("request"))
+        .await
+        .expect("response");
+    let status = res.status();
+    let bytes = res.into_body().collect().await.expect("body").to_bytes();
+    (status, String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// `lanka dataset withdraw it-pop`: its grid layer leaves `/v2/grids` and
+/// `/v2/point`, every route that names it answers 410 with the reason, and a
+/// new analysis that reads it (as a grid, an indicator or a dataset) is
+/// refused with 410; `restore` serves it again. The server reloads as on the
+/// NOTIFY both commands send.
+#[allow(clippy::too_many_lines)]
+async fn withdrawn_grid_is_not_served(pool: &sqlx::PgPool, root: &std::path::Path) {
+    use axum::http::StatusCode;
+    use lanka_ingest::withdraw;
+    use std::sync::Arc;
+
+    let state = lanka_server::AppState::new(pool.clone())
+        .await
+        .expect("state")
+        .with_store_dir(Some(root.to_owned()));
+    state.reload().await.expect("reload");
+    let cat = state.catalog_fn();
+    let engine = lanka_analysis::Engine::new(
+        pool.clone(),
+        Arc::new(move || cat()),
+        Some(root.to_owned()),
+        String::new(),
+        "test".into(),
+    );
+    let state = state.with_analysis(engine);
+    let (lat, lon) = (7.25, 80.25);
+    let layer_routes = [
+        "/v2/grids/it.pop".to_owned(),
+        "/v2/grids/it.pop/tiles/0/0/0.png".to_owned(),
+        "/v2/grids/it.pop/tiles/0/0/0.png?period=2025".to_owned(),
+        "/v2/grids/it.pop/values/0/0/0.png".to_owned(),
+        format!("/v2/radius?lat={lat}&lon={lon}&km=5&layer=it.pop"),
+        format!("/v2/radius?lat={lat}&lon={lon}&km=5&layer=it.pop&period=2025"),
+        format!("/v2/point?lat={lat}&lon={lon}&layers=it.pop"),
+    ];
+    // y is a layer of another dataset (grid-lookups), so each refusal comes
+    // from x alone
+    let analyses = [
+        json!({"spec": "ldl-analysis/1", "method": "relate", "pin": "latest",
+               "support": {"kind": "admin", "level": 2},
+               "variables": {"x": {"grid": "it.pop"}, "y": {"grid": "grid.land_mask"}}}),
+        json!({"spec": "ldl-analysis/1", "method": "relate", "pin": "latest",
+               "support": {"kind": "admin", "level": 2},
+               "variables": {"x": {"indicator": "it.pop"}, "y": {"grid": "grid.land_mask"}}}),
+        json!({"spec": "ldl-analysis/1", "method": "relate", "pin": "latest",
+               "support": {"kind": "admin", "level": 2},
+               "variables": {"x": {"dataset": "it-pop"}, "y": {"grid": "grid.land_mask"}}}),
+    ];
+    let listed = |body: &str| -> Vec<String> {
+        let v: serde_json::Value = serde_json::from_str(body).expect("json");
+        v["payload"]
+            .as_array()
+            .expect("payload")
+            .iter()
+            .filter_map(|g| g["id"].as_str().map(str::to_owned))
+            .collect()
+    };
+    let point_layers = |body: &str| -> Vec<String> {
+        let v: serde_json::Value = serde_json::from_str(body).expect("json");
+        v["payload"]["values"]
+            .as_array()
+            .expect("values")
+            .iter()
+            .filter_map(|g| g["layer"].as_str().map(str::to_owned))
+            .collect()
+    };
+    let (layer_routes, analyses) = (&layer_routes, &analyses);
+    let served = |state: lanka_server::AppState| async move {
+        let (s, b) = call(&state, "GET", "/v2/grids", None).await;
+        assert_eq!(s, StatusCode::OK, "{b}");
+        assert!(listed(&b).contains(&"it.pop".to_owned()), "{b}");
+        let (s, b) = call(
+            &state,
+            "GET",
+            &format!("/v2/point?lat={lat}&lon={lon}"),
+            None,
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{b}");
+        assert!(point_layers(&b).contains(&"it.pop".to_owned()), "{b}");
+        for u in layer_routes {
+            let (s, b) = call(&state, "GET", u, None).await;
+            assert!(
+                s == StatusCode::OK || s == StatusCode::NO_CONTENT,
+                "{u}: {s} {b}"
+            );
+        }
+        for a in analyses {
+            let (s, b) = call(&state, "POST", "/v2/analyses", Some(a.clone())).await;
+            assert_ne!(s, StatusCode::GONE, "{a}: {b}");
+        }
+    };
+    served(state.clone()).await;
+
+    let w = withdraw::withdraw(pool, root, "it-pop", "Licence ended", "tester", false)
+        .await
+        .expect("withdraw");
+    assert!(
+        w.files.is_empty(),
+        "grid files are not under /dl: {:?}",
+        w.files
+    );
+    // A new analysis is refused at once, before the server reloads: the
+    // check reads the database.
+    for a in analyses {
+        let (s, b) = call(&state, "POST", "/v2/analyses", Some(a.clone())).await;
+        assert_eq!(s, StatusCode::GONE, "{a}: {b}");
+        assert!(
+            b.contains("Licence ended") && b.contains("it-pop"),
+            "{a}: {b}"
+        );
+    }
+    state.reload().await.expect("reload (NOTIFY lanka_release)");
+    let (s, b) = call(&state, "GET", "/v2/grids", None).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let ids = listed(&b);
+    assert!(!ids.contains(&"it.pop".to_owned()), "{b}");
+    assert!(
+        ids.contains(&"grid.gnd_idx".to_owned()),
+        "other layers stay: {b}"
+    );
+    let (s, b) = call(
+        &state,
+        "GET",
+        &format!("/v2/point?lat={lat}&lon={lon}"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert!(!point_layers(&b).contains(&"it.pop".to_owned()), "{b}");
+    for u in layer_routes {
+        let (s, b) = call(&state, "GET", u, None).await;
+        assert_eq!(s, StatusCode::GONE, "{u}: {b}");
+        assert!(
+            b.contains("Licence ended") && b.contains("it.pop") && b.contains("it-pop"),
+            "{u}: {b}"
+        );
+    }
+    // a layer that never existed is still 404
+    let (s, _) = call(&state, "GET", "/v2/grids/it.nothing", None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    for a in analyses {
+        let (s, b) = call(&state, "POST", "/v2/analyses", Some(a.clone())).await;
+        assert_eq!(s, StatusCode::GONE, "{a}: {b}");
+    }
+
+    withdraw::restore(
+        pool,
+        root,
+        "it-pop",
+        Some("Licence renewed"),
+        "tester",
+        false,
+    )
+    .await
+    .expect("restore");
+    state.reload().await.expect("reload");
+    served(state.clone()).await;
 }

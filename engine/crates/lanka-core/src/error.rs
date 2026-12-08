@@ -1,11 +1,15 @@
 use std::borrow::Cow;
 
 /// Errors surfaced by the query core. Transports map them to status codes:
-/// `NotFound`/`NotInCoverage` → 404, `BadRequest` → 400, `Db` → 500 (masked).
+/// `NotFound`/`NotInCoverage` → 404, `Gone` → 410, `BadRequest` → 400,
+/// `Db` → 500 (masked).
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {
     #[error("not_found: {0}")]
     NotFound(Cow<'static, str>),
+    /// Existed and was withdrawn (a dataset, or what belongs to it): 410.
+    #[error("gone: {0}")]
+    Gone(Cow<'static, str>),
     #[error("not_in_coverage")]
     NotInCoverage,
     #[error("bad_request: {0}")]
@@ -24,6 +28,9 @@ pub enum CoreError {
 impl CoreError {
     pub fn not_found(msg: impl Into<Cow<'static, str>>) -> Self {
         Self::NotFound(msg.into())
+    }
+    pub fn gone(msg: impl Into<Cow<'static, str>>) -> Self {
+        Self::Gone(msg.into())
     }
     pub fn bad_request(msg: impl Into<Cow<'static, str>>) -> Self {
         Self::BadRequest(msg.into())

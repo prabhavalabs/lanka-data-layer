@@ -247,7 +247,7 @@ async fn declared(st: &AppState, dataset: &str) -> Result<Vec<FieldDecl>, ApiErr
     params(("dataset" = String, Path, description = "Features dataset"), PointsParams),
     responses((status = 200, description = "Arrow IPC stream (lon, lat, key, fields)",
                content(("application/vnd.apache.arrow.stream"), (lanka_core::Envelope<PointsJson> = "application/json"))),
-              (status = 400, body = ErrorBody), (status = 404, body = ErrorBody), (status = 413, body = ErrorBody)))]
+              (status = 400, body = ErrorBody), (status = 404, body = ErrorBody), (status = 410, body = ErrorBody, description = "the dataset was withdrawn"), (status = 413, body = ErrorBody)))]
 #[allow(clippy::too_many_lines)]
 pub async fn points(
     State(st): State<AppState>,

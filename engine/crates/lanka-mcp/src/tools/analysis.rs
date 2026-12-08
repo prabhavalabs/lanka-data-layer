@@ -294,6 +294,7 @@ fn engine_error(e: EngineError) -> ToolError {
             "this analysis is over the synchronous budget: narrow `within` or use a coarser `level`",
         )
         .hints(json!({ "expected_ms": expected_ms, "budget_ms": lanka_analysis::engine::SYNC_BUDGET_MS })),
+        EngineError::Gone(m) => ToolError::new("gone", format!("gone: {m}")),
         EngineError::Internal(err) => {
             tracing::error!(error = %format!("{err:#}"), "mcp: analysis failed");
             ToolError::new("internal", "internal error")
@@ -557,4 +558,22 @@ fn render(
             ));
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod withdrawn_tests {
+    use super::*;
+
+    #[test]
+    fn a_stored_analysis_of_a_withdrawn_dataset_is_gone() {
+        let e = engine_error(EngineError::Gone(
+            "analysis an_x used dataset \"d\", which was withdrawn on 2026-12-08: why".into(),
+        ));
+        assert_eq!(e.kind, "gone");
+        assert!(
+            e.message.starts_with("gone: ") && e.message.contains("withdrawn"),
+            "{}",
+            e.message
+        );
+    }
 }

@@ -97,13 +97,16 @@ pub fn render_tile<V: CellValues + ?Sized>(
 pub async fn build(pool: &PgPool, store: &dyn BlobStore, force: bool) -> Result<Built> {
     let row: Option<(String, String, String, String, Option<i64>)> = sqlx::query_as(
         "SELECT l.period, l.bin_path, encode(l.sha256, 'hex'), l.dataset_id, l.version_id
-         FROM geo.grid_layers l WHERE l.id = $1 ORDER BY l.period DESC LIMIT 1",
+         FROM geo.grid_layers l JOIN catalog.datasets d ON d.id = l.dataset_id
+         WHERE l.id = $1 AND d.withdrawn_at IS NULL ORDER BY l.period DESC LIMIT 1",
     )
     .bind(ELEVATION_LAYER)
     .fetch_optional(pool)
     .await?;
     let Some((period, bin_path, sha, dataset, version_id)) = row else {
-        bail!("no {ELEVATION_LAYER} grid layer: run `lanka ingest run copernicus-dem` first");
+        bail!(
+            "no {ELEVATION_LAYER} grid layer (or its dataset is withdrawn): run `lanka ingest run copernicus-dem` first"
+        );
     };
     let mut hh = Sha256::new();
     hh.update(DEM_FORMAT.as_bytes());
@@ -183,6 +186,7 @@ pub async fn build(pool: &PgPool, store: &dyn BlobStore, force: bool) -> Result<
     let (fsha, bytes) = lanka_store::FsStore::hash_file(&out).await?;
     let sha16 = hex::encode(&fsha[..8]);
     let key = format!("{DEM}/{sha16}.pmtiles");
+    let mut tx = crate::tiles::publish_lock(pool, std::slice::from_ref(&dataset)).await?;
     let blob = store.put_named(Ns::Tile, &key, &out).await?;
     let local = store
         .local_path(Ns::Tile, &key)
@@ -213,8 +217,9 @@ pub async fn build(pool: &PgPool, store: &dyn BlobStore, force: bool) -> Result<
     .bind(DEM_FORMAT)
     .bind("Copernicus DEM GLO-30 (ESA, EU)")
     .bind(i64::try_from(build_ms)?)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     let _ = tokio::fs::remove_dir_all(&work).await;
     let mut features = std::collections::BTreeMap::new();
     features.insert(DEM.to_owned(), n_tiles as u64);

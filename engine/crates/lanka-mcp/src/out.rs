@@ -347,7 +347,7 @@ pub fn finish(cat: &Catalog, out: Out) -> CallToolResult {
 #[derive(Debug)]
 pub struct ToolError {
     /// `not_found` | `not_in_coverage` | `bad_request` | `unavailable` |
-    /// `rate_limited` | `internal`
+    /// `rate_limited` | `gone` | `internal`
     pub kind: &'static str,
     pub message: String,
     /// The REST problem / hints object (`valid` values, `available_levels`, …).
@@ -392,6 +392,7 @@ impl From<CoreError> for ToolError {
     fn from(e: CoreError) -> Self {
         match e {
             CoreError::NotFound(m) => Self::new("not_found", format!("not_found: {m}")),
+            CoreError::Gone(m) => Self::new("gone", format!("gone: {m}")),
             CoreError::NotInCoverage => Self::new(
                 "not_in_coverage",
                 "not_in_coverage: the point is outside the country's grid",

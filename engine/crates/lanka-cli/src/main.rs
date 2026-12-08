@@ -13,6 +13,7 @@
 //! lanka extract propose <source> --artifact <sha> --table <hint> (class C, operator-run)
 //! lanka extract publish x<extract>   (approved class C → dataset version; B/C stay in review)
 //! lanka release cut [--note TEXT] | list
+//! lanka dataset withdraw <id> --reason TEXT [--by NAME] [--dry-run] | restore <id> [--reason TEXT] [--by NAME] [--dry-run]
 //! lanka worker [--lane batch|interactive] [--slots 4] [--once]
 //! lanka jobs list | show <id> | enqueue ingest|restandardise|release|recipe|archive … | cancel <id>
 //! lanka ops tick | record-backup --kind pg|store|drill (--ok|--failed)
@@ -51,6 +52,7 @@ use tracing_subscriber::EnvFilter;
 
 mod archive_cmd;
 mod civic_cmd;
+mod dataset_cmd;
 mod doc_cmd;
 mod docs_cmd;
 mod grid_cmd;
@@ -119,6 +121,9 @@ enum Cmd {
     /// Release trains: approved versions become visible in one release.
     #[command(subcommand)]
     Release(ReleaseCmd),
+    /// Withdraw a published dataset (410 Gone, nothing deleted) or restore it.
+    #[command(subcommand)]
+    Dataset(dataset_cmd::DatasetCmd),
     /// Derived datasets: check, list, run and explain recipes.
     #[command(subcommand)]
     Recipe(RecipeCmd),
@@ -1086,6 +1091,7 @@ async fn run(cli: Cli) -> Result<()> {
         }
         Cmd::Probe { url } => probe(&url).await?,
         Cmd::Tiles(cmd) => tiles_cmd::run(g, cmd).await?,
+        Cmd::Dataset(cmd) => dataset_cmd::run(g, cmd).await?,
         Cmd::Docs(cmd) => docs_cmd::run(g, cmd).await?,
         Cmd::Archive(cmd) => archive_cmd::run(g, cmd).await?,
         Cmd::Sources(cmd) => sources_cmd::run(g, cmd).await?,

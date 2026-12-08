@@ -115,6 +115,28 @@ struct DatasetRow {
     publication_class: String,
     time_from: Option<String>,
     time_to: Option<String>,
+    withdrawn_at: Option<DateTime<Utc>>,
+    withdrawn_reason: Option<String>,
+}
+
+/// A dataset withdrawn with `lanka dataset withdraw` (migration 0032).
+#[derive(Debug, Clone, Serialize)]
+pub struct Withdrawal {
+    pub at: DateTime<Utc>,
+    pub reason: String,
+}
+
+impl Withdrawal {
+    /// `dataset "<id>" was withdrawn on <date>: <reason>`, the text of every
+    /// 410 Gone that names the dataset.
+    #[must_use]
+    pub fn message(&self, dataset: &str) -> String {
+        format!(
+            "dataset \"{dataset}\" was withdrawn on {}: {}",
+            self.at.format("%Y-%m-%d"),
+            self.reason
+        )
+    }
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -238,6 +260,12 @@ pub struct Catalog {
     pub profile: Option<Arc<Profile>>,
     /// Reference boundary set of the admin scheme.
     pub reference_set: Option<String>,
+    /// Withdrawn datasets (id → when and why). They and their indicators are
+    /// in none of the maps above: never listed, never served; a direct
+    /// request answers 410 Gone ([`Catalog::check_dataset`]).
+    pub withdrawn: HashMap<String, Withdrawal>,
+    /// Indicator id → its withdrawn dataset.
+    pub withdrawn_indicators: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, FromRow)]
@@ -297,7 +325,8 @@ impl Catalog {
         .await?;
         let rows: Vec<DatasetRow> = sqlx::query_as(
             "SELECT id, key, kind, title, description, method, limits,
-                    publication_class::text AS publication_class, time_from, time_to
+                    publication_class::text AS publication_class, time_from, time_to,
+                    withdrawn_at, withdrawn_reason
              FROM catalog.datasets ORDER BY id",
         )
         .fetch_all(&mut *tx)
@@ -347,6 +376,22 @@ impl Catalog {
                 .push(i.id.clone());
         }
 
+        let mut withdrawn: HashMap<String, Withdrawal> = HashMap::new();
+        let rows: Vec<DatasetRow> = rows
+            .into_iter()
+            .filter_map(|mut r| match r.withdrawn_at {
+                Some(at) => {
+                    let reason = r.withdrawn_reason.take().unwrap_or_default();
+                    withdrawn.insert(r.id, Withdrawal { at, reason });
+                    None
+                }
+                None => Some(r),
+            })
+            .collect();
+        let (indicators, gone): (Vec<IndicatorInfo>, Vec<IndicatorInfo>) = indicators
+            .into_iter()
+            .partition(|i| !withdrawn.contains_key(&i.dataset_id));
+        let withdrawn_indicators = gone.into_iter().map(|i| (i.id, i.dataset_id)).collect();
         let dataset_order = rows.iter().map(|r| r.id.clone()).collect();
         let dataset_by_key = rows.iter().map(|r| (r.key, r.id.clone())).collect();
         let datasets = rows
@@ -406,7 +451,28 @@ impl Catalog {
             dims,
             profile,
             reference_set,
+            withdrawn,
+            withdrawn_indicators,
         })
+    }
+
+    /// `Err(Gone)` when dataset `id` was withdrawn.
+    pub fn check_dataset(&self, id: &str) -> CoreResult<()> {
+        match self.withdrawn.get(id) {
+            Some(w) => Err(CoreError::gone(w.message(id))),
+            None => Ok(()),
+        }
+    }
+
+    /// `Err(Gone)` when indicator `id` belongs to a withdrawn dataset.
+    pub fn check_indicator(&self, id: &str) -> CoreResult<()> {
+        match self.withdrawn_indicators.get(id) {
+            Some(d) => self.check_dataset(d).map_err(|e| match e {
+                CoreError::Gone(m) => CoreError::gone(format!("indicator \"{id}\": {m}")),
+                e => e,
+            }),
+            None => Ok(()),
+        }
     }
 
     /// The country profile; requests needing codes fail cleanly before the

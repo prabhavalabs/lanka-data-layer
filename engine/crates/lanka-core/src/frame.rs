@@ -623,6 +623,7 @@ pub async fn frame(pool: &PgPool, cat: &Catalog, q: &FrameQuery) -> CoreResult<F
                 "indicator \"{id}\" is listed twice"
             )));
         }
+        cat.check_indicator(id)?;
         let shown = cat
             .indicators
             .get(id)

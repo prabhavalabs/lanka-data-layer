@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use anyhow::{Context, Result};
+use chrono::{DateTime, Utc};
 use lanka_core::Catalog;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -24,7 +25,7 @@ use crate::frame::AlignedFrame;
 use crate::guards::{self, Raised};
 use crate::method::{Ctx, ExposureFrame, MethodOutput};
 use crate::methods::Registry;
-use crate::pipeline::{self, BadRequest, Env, Resolved, bad};
+use crate::pipeline::{self, BadRequest, Env, Resolved, Withdrawn, bad};
 use crate::request::{Problem, Request};
 use crate::result::{self, Present};
 
@@ -63,6 +64,10 @@ pub enum EngineError {
     TooCostly {
         expected_ms: u64,
     },
+    /// 410: a stored result read a dataset that was withdrawn since, or a new
+    /// request names one as an input (`lanka dataset withdraw`); the message
+    /// names it and gives the reason.
+    Gone(String),
     Internal(anyhow::Error),
 }
 
@@ -75,6 +80,7 @@ impl std::fmt::Display for EngineError {
                 f,
                 "expected {expected_ms} ms exceeds the synchronous budget"
             ),
+            Self::Gone(m) => f.write_str(m),
             Self::Internal(e) => write!(f, "{e:#}"),
         }
     }
@@ -82,12 +88,18 @@ impl std::fmt::Display for EngineError {
 
 impl From<anyhow::Error> for EngineError {
     fn from(e: anyhow::Error) -> Self {
-        match e.downcast::<BadRequest>() {
-            Ok(b) => Self::Bad {
-                message: b.message,
-                problems: b.problems,
-                hints: b.hints,
-            },
+        let e = match e.downcast::<BadRequest>() {
+            Ok(b) => {
+                return Self::Bad {
+                    message: b.message,
+                    problems: b.problems,
+                    hints: b.hints,
+                };
+            }
+            Err(e) => e,
+        };
+        match e.downcast::<Withdrawn>() {
+            Ok(w) => Self::Gone(w.0),
             Err(e) => Self::Internal(e),
         }
     }
@@ -267,7 +279,33 @@ impl Engine {
         Ok(usize::try_from(n).unwrap_or(0))
     }
 
-    /// A stored result's bytes (touches `last_read_at` at most daily).
+    /// `Err(Gone)` when stored result `id` read a dataset that is withdrawn
+    /// now (its inputs, `analysis.result_inputs`): the result, its outputs
+    /// and its bundle are no longer served. Restoring the dataset serves them
+    /// again. Read from the database, not the catalogue snapshot, so a
+    /// withdrawal applies at once.
+    pub async fn check_withdrawn(&self, id: &str) -> Result<(), EngineError> {
+        let w: Option<(String, DateTime<Utc>, Option<String>)> = sqlx::query_as(
+            "SELECT d.id, d.withdrawn_at, d.withdrawn_reason
+               FROM analysis.result_inputs i JOIN catalog.datasets d ON d.id = i.dataset_ref
+              WHERE i.result_id = $1 AND d.withdrawn_at IS NOT NULL
+              ORDER BY d.id LIMIT 1",
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?;
+        match w {
+            Some((dataset, at, reason)) => Err(EngineError::Gone(format!(
+                "analysis {id} used dataset \"{dataset}\", which was withdrawn on {}: {}",
+                at.format("%Y-%m-%d"),
+                reason.unwrap_or_default()
+            ))),
+            None => Ok(()),
+        }
+    }
+
+    /// A stored result's bytes (touches `last_read_at` at most daily);
+    /// `Err(Gone)` when it read a withdrawn dataset ([`Engine::check_withdrawn`]).
     pub async fn get(&self, id: &str) -> Result<Option<Ran>, EngineError> {
         let row: Option<(String,)> =
             sqlx::query_as("SELECT state FROM analysis.results WHERE id = $1")
@@ -275,6 +313,7 @@ impl Engine {
                 .fetch_optional(&self.pool)
                 .await?;
         let Some((state,)) = row else { return Ok(None) };
+        self.check_withdrawn(id).await?;
         let bytes = result::upgrade_seed(id, self.read_blob(&format!("{id}/result.json")).await?);
         let _ = sqlx::query("UPDATE analysis.results SET last_read_at = current_date WHERE id = $1 AND last_read_at < current_date")
             .bind(id)
@@ -288,7 +327,8 @@ impl Engine {
         }))
     }
 
-    /// An output's data (`{codes, columns}` for frames, the chart data).
+    /// An output's data (`{codes, columns}` for frames, the chart data);
+    /// `Err(Gone)` as [`Engine::get`].
     pub async fn output(&self, id: &str, output: &str) -> Result<Option<Value>, EngineError> {
         if !output
             .chars()
@@ -303,6 +343,7 @@ impl Engine {
                 .fetch_optional(&self.pool)
                 .await?;
         let Some(list) = exists else { return Ok(None) };
+        self.check_withdrawn(id).await?;
         if !list
             .as_array()
             .is_some_and(|a| a.iter().any(|o| o["id"] == output))

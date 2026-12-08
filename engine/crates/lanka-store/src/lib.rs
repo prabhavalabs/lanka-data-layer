@@ -38,6 +38,12 @@ pub enum Ns {
     Text,
     Grid,
     Tile,
+    /// Export distributions, `datasets/<dataset>/…`, published under
+    /// `/dl/datasets/`. Nothing writes here yet. A future writer must skip a
+    /// withdrawn dataset (`catalog.datasets.withdrawn_at IS NOT NULL`,
+    /// `lanka dataset withdraw`) and publish under the `lanka-release` lock as
+    /// `lanka_export::tiles::publish_lock` does: withdraw moves this subtree
+    /// aside, and nginx serves whatever is here without asking the engine.
     Dataset,
     Release,
     Evidence,

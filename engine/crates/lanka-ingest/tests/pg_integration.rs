@@ -2589,3 +2589,165 @@ async fn run_held_obs(url: String) {
         .expect("finish");
     pool.close().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_withdrawn_indicators_dataset_leaves_the_serving_projection() {
+    with_database("withdrawind", run_withdrawn_indicators).await;
+}
+
+/// `serve.area_latest` (the disposable projection behind area profiles) for
+/// an indicators dataset: withdraw removes its rows, neither the train nor
+/// `lanka serve rebuild` writes them back while it is withdrawn, and restore
+/// recomputes them from the current release.
+#[allow(clippy::too_many_lines)]
+async fn run_withdrawn_indicators(url: String) {
+    use lanka_ingest::train::rebuild_serve;
+    use lanka_ingest::withdraw;
+
+    let pool = lanka_core::db::connect(&url, lanka_core::db::PoolRole::Worker)
+        .await
+        .expect("pool");
+    lanka_core::db::migrate(&pool).await.expect("migrate");
+    let (dir, profile) = fixture_registry();
+    let reg = Registry::load(&dir).expect("fixture registry");
+    reg.sync(&pool, &profile).await.expect("sync");
+    let root = tmp("withdraw-ind-store");
+    let store = FsStore::new(&root);
+    let run = RunTracker::start(&pool, "it-src", "test")
+        .await
+        .expect("run");
+    let f = fetched(&pool, &store, run.run_id, b"withdraw fixture").await;
+    let units = vec![
+        unit("ZZ", 0, None, square(80.0, 7.0, 1.0)),
+        unit("ZZ1", 1, Some("ZZ"), square(80.0, 7.0, 0.5)),
+        unit("ZZ11", 2, Some("ZZ1"), square(80.0, 7.0, 0.25)),
+    ];
+    let set = BoundarySet {
+        id: "it-set".into(),
+        title: "Fixture".into(),
+        vintage: None,
+        notes: None,
+    };
+    geo_load::publish_admin_units(
+        &pool,
+        &profile,
+        run.run_id,
+        "it-geo",
+        &set,
+        &units,
+        &[f.0],
+        &[],
+    )
+    .await
+    .expect("units");
+    let rows = |bump: f64| -> Vec<ObsRow> {
+        (2020..2025)
+            .flat_map(|y| {
+                [
+                    obs("ZZ", &y.to_string(), "female", f64::from(y) + bump),
+                    obs("ZZ11", &y.to_string(), "male", f64::from(y) / 10.0 + bump),
+                ]
+            })
+            .collect()
+    };
+    let r1 = stage_only(
+        &pool,
+        &reg,
+        &profile,
+        run.run_id,
+        "it-a",
+        Some("v1"),
+        &rows(0.0),
+        f.0,
+    )
+    .await
+    .expect("stage");
+    assert_eq!(r1.outcome, "approved");
+    run_train(&pool, "test", None, None).await.expect("train");
+    let area = |pool: PgPool| async move {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM serve.area_latest a JOIN catalog.datasets d ON d.key = a.dataset_key
+              WHERE d.id = 'it-a'",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("area_latest")
+    };
+    let value_2024 = |pool: PgPool| async move {
+        sqlx::query_scalar::<_, Option<f64>>(
+            "SELECT max(a.value) FROM serve.area_latest a JOIN catalog.datasets d ON d.key = a.dataset_key
+              WHERE d.id = 'it-a'",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("area value")
+    };
+    assert_eq!(area(pool.clone()).await, 2);
+
+    // ── withdraw: its serving rows go ──
+    let w = withdraw::withdraw(&pool, &root, "it-a", "Licence revoked", "tester", false)
+        .await
+        .expect("withdraw");
+    assert_eq!(w.area_latest_rows, 2);
+    assert_eq!(area(pool.clone()).await, 0);
+
+    // ── `lanka serve rebuild` leaves it out ──
+    rebuild_serve(&pool).await.expect("rebuild");
+    assert_eq!(
+        area(pool.clone()).await,
+        0,
+        "serve rebuild skips a withdrawn dataset"
+    );
+
+    // ── a train releasing a new version of it leaves it out too ──
+    let r2 = stage_only(
+        &pool,
+        &reg,
+        &profile,
+        run.run_id,
+        "it-a",
+        Some("v2"),
+        &rows(1.0),
+        f.0,
+    )
+    .await
+    .expect("stage v2");
+    if r2.outcome != "approved" {
+        let dsv = r2.dsv.clone();
+        publish::approve(&pool, &dsv, "tester", None)
+            .await
+            .expect("approve v2");
+    }
+    let t = run_train(&pool, "test", None, None)
+        .await
+        .expect("train v2");
+    assert_eq!(t.outcome, "released", "{t:?}");
+    assert_eq!(
+        area(pool.clone()).await,
+        0,
+        "the train skips a withdrawn dataset"
+    );
+
+    // ── restore recomputes the projection from the current release (v2) ──
+    let r = withdraw::restore(
+        &pool,
+        &root,
+        "it-a",
+        Some("Licence granted"),
+        "tester",
+        false,
+    )
+    .await
+    .expect("restore");
+    assert_eq!(r.area_latest_rows, 2);
+    assert_eq!(area(pool.clone()).await, 2);
+    assert_eq!(value_2024(pool.clone()).await, Some(2025.0), "from v2");
+
+    // and a later serve rebuild keeps it
+    rebuild_serve(&pool).await.expect("rebuild after restore");
+    assert_eq!(area(pool.clone()).await, 2);
+    run.finish(RunStatus::Succeeded, "ok")
+        .await
+        .expect("finish");
+    let _ = std::fs::remove_dir_all(&root);
+}
