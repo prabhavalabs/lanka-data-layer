@@ -1063,17 +1063,85 @@ async fn run_withdraw(url: &str) {
     let r = stage(&pool, &reg, &profile, &rows).await.expect("stage");
     assert_eq!(r.outcome, "approved", "{}", r.note);
     release(&pool).await;
-    // Its tileset (built from the release) and one shared with another dataset.
+    // Its own tileset (two builds), the admin tileset of another dataset, and a
+    // tileset it shares with ft-geo (an old and a current build), with their
+    // files in a store; plus its export directory.
     sqlx::query(
-        "INSERT INTO geo.tilesets (id, sha16, path, bytes, minzoom, maxzoom, layers, dataset_ids, input_hash, tool)
-         VALUES ('ft-feat', '0123456789abcdef', 'tiles/ft-feat/0123456789abcdef.pmtiles', 1, 6, 12, '[]',
-                 '{ft-feat}', '\\x00', 'test'),
+        "INSERT INTO geo.tilesets (id, sha16, path, bytes, minzoom, maxzoom, layers, dataset_ids, input_hash, tool, built_at)
+         VALUES ('ft-feat', 'aaaaaaaaaaaaaaaa', 'tiles/ft-feat/aaaaaaaaaaaaaaaa.pmtiles', 1, 6, 12, '[]',
+                 '{ft-feat}', '\\x00', 'test', now() - interval '2 days'),
+                ('ft-feat', '0123456789abcdef', 'tiles/ft-feat/0123456789abcdef.pmtiles', 1, 6, 12, '[]',
+                 '{ft-feat}', '\\x00', 'test', now()),
                 ('admin', 'fedcba9876543210', 'tiles/admin/fedcba9876543210.pmtiles', 1, 0, 12, '[]',
-                 '{ft-geo}', '\\x00', 'test')",
+                 '{ft-geo}', '\\x00', 'test', now()),
+                ('shared', '2222222222222222', 'tiles/shared/2222222222222222.pmtiles', 1, 0, 12, '[]',
+                 '{ft-feat,ft-geo}', '\\x00', 'test', now() - interval '2 days'),
+                ('shared', '1111111111111111', 'tiles/shared/1111111111111111.pmtiles', 1, 0, 12, '[]',
+                 '{ft-geo,ft-feat}', '\\x00', 'test', now())",
     )
     .execute(&pool)
     .await
     .expect("tilesets");
+    let root = std::env::temp_dir().join(format!("lanka-ft-withdraw-store-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let put = |rel: &str| {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().expect("parent")).expect("mkdir");
+        std::fs::write(&p, rel).expect("write");
+    };
+    for rel in [
+        "tiles/ft-feat/aaaaaaaaaaaaaaaa.pmtiles",
+        "tiles/ft-feat/0123456789abcdef.pmtiles",
+        "tiles/admin/fedcba9876543210.pmtiles",
+        "tiles/shared/2222222222222222.pmtiles",
+        "tiles/shared/1111111111111111.pmtiles",
+        "datasets/ft-feat/dsv_1/features.parquet",
+        "datasets/ft-geo/dsv_1/features.parquet",
+    ] {
+        put(rel);
+    }
+    let on_disk = |rel: &str| root.join(rel).exists();
+    let published_files = || -> Vec<String> {
+        fn walk(dir: &std::path::Path, base: &std::path::Path, out: &mut Vec<String>) {
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, base, out);
+                } else {
+                    out.push(
+                        p.strip_prefix(base)
+                            .expect("rel")
+                            .to_string_lossy()
+                            .into_owned(),
+                    );
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for ns in ["tiles", "datasets", "releases"] {
+            walk(&root.join(ns), &root, &mut out);
+        }
+        out.sort();
+        out
+    };
+    let all_published = published_files();
+    let plan_ids = |pool: PgPool, reg: Registry, profile: Profile| async move {
+        lanka_export::tiles::plans(&pool, &reg, &profile)
+            .await
+            .expect("plans")
+            .into_iter()
+            .map(|p| p.id)
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        plan_ids(
+            pool.clone(),
+            Registry::load(&dir).expect("r"),
+            profile.clone()
+        )
+        .await
+        .contains(&"ft-feat".to_owned())
+    );
 
     let snapshot = |pool: PgPool| async move {
         sqlx::query_as::<_, (Option<String>, i64, i64, i64)>(
@@ -1105,59 +1173,158 @@ async fn run_withdraw(url: &str) {
     assert_eq!(served(cat).await.expect("served before"), 20);
 
     // ── an unknown id errors, nothing written ──
-    let e = withdraw::withdraw(&pool, "no-such-dataset", "why", "tester", false)
+    let e = withdraw::withdraw(&pool, &root, "no-such-dataset", "why", "tester", false)
         .await
         .expect_err("unknown id");
     assert!(format!("{e:#}").contains("no dataset"), "{e:#}");
-    let e = withdraw::restore(&pool, "no-such-dataset", None, "tester", false)
+    let e = withdraw::restore(&pool, &root, "no-such-dataset", None, "tester", false)
         .await
         .expect_err("unknown id");
     assert!(format!("{e:#}").contains("no dataset"), "{e:#}");
-    // a restore of a dataset that is not withdrawn errors
-    let e = withdraw::restore(&pool, "ft-feat", None, "tester", false)
+    // a restore of a dataset that is not withdrawn (nothing withheld) errors
+    let e = withdraw::restore(&pool, &root, "ft-feat", None, "tester", false)
         .await
         .expect_err("not withdrawn");
     assert!(format!("{e:#}").contains("is not withdrawn"), "{e:#}");
     // an empty reason is refused
     assert!(
-        withdraw::withdraw(&pool, "ft-feat", "  ", "tester", false)
+        withdraw::withdraw(&pool, &root, "ft-feat", "  ", "tester", false)
             .await
             .is_err()
     );
+    // a store that is not there is refused: nothing could be withheld
+    let e = withdraw::withdraw(
+        &pool,
+        &root.join("not-mounted"),
+        "ft-feat",
+        "why",
+        "tester",
+        false,
+    )
+    .await
+    .expect_err("no store");
+    assert!(format!("{e:#}").contains("does not exist"), "{e:#}");
+    assert_eq!(snapshot(pool.clone()).await, before);
 
     // ── dry run: reports, changes nothing ──
-    let dry = withdraw::withdraw(&pool, "ft-feat", "Source dropped", "tester", true)
+    let dry = withdraw::withdraw(&pool, &root, "ft-feat", "Source dropped", "tester", true)
         .await
         .expect("dry run");
-    assert!(dry.dry_run && dry.at.is_none());
-    assert_eq!(dry.tilesets, vec!["ft-feat".to_owned()]);
+    assert!(dry.dry_run && dry.at.is_none() && !dry.already);
+    assert_eq!(
+        dry.tilesets,
+        vec!["ft-feat".to_owned(), "shared".to_owned()]
+    );
     assert!(dry.current_dsv.is_some());
+    let planned: Vec<(&str, &str, withdraw::MoveState)> = dry
+        .files
+        .iter()
+        .map(|m| (m.from.as_str(), m.to.as_str(), m.state))
+        .collect();
+    assert_eq!(
+        planned,
+        vec![
+            (
+                "tiles/ft-feat",
+                "withheld/ft-feat/tiles/ft-feat",
+                withdraw::MoveState::WouldMove
+            ),
+            (
+                "tiles/shared/2222222222222222.pmtiles",
+                "withheld/ft-feat/tiles/shared/2222222222222222.pmtiles",
+                withdraw::MoveState::WouldMove
+            ),
+            (
+                "datasets/ft-feat",
+                "withheld/ft-feat/datasets/ft-feat",
+                withdraw::MoveState::WouldMove
+            ),
+        ]
+    );
+    assert_eq!(dry.shared_tilesets.len(), 1);
+    assert_eq!(
+        (
+            dry.shared_tilesets[0].id.as_str(),
+            dry.shared_tilesets[0].with.clone()
+        ),
+        ("shared", vec!["ft-geo".to_owned()])
+    );
+    assert!(
+        dry.warnings.len() == 1
+            && dry.warnings[0].contains("tileset shared is shared with ft-geo")
+            && dry.warnings[0].contains("/dl/tiles/shared/"),
+        "{:?}",
+        dry.warnings
+    );
     assert_eq!(snapshot(pool.clone()).await, before);
+    assert_eq!(published_files(), all_published, "a dry run moves nothing");
+    assert!(!on_disk("withheld"));
     let cat = Catalog::load(&pool).await.expect("catalog");
     assert!(cat.withdrawn.is_empty() && cat.datasets.contains_key("ft-feat"));
 
-    // ── withdraw: not listed, 410 on direct reads, history kept ──
-    let w = withdraw::withdraw(&pool, "ft-feat", "Source dropped", "tester", false)
+    // ── withdraw: not listed, 410 on direct reads, files withheld, history kept ──
+    let w = withdraw::withdraw(&pool, &root, "ft-feat", "Source dropped", "tester", false)
         .await
         .expect("withdraw");
-    assert!(!w.dry_run && w.at.is_some());
+    assert!(!w.dry_run && w.at.is_some() && !w.already);
+    assert!(
+        w.files
+            .iter()
+            .all(|m| m.state == withdraw::MoveState::Moved),
+        "{:?}",
+        w.files
+    );
+    assert_eq!(w.files.len(), 3);
+    assert_eq!(
+        published_files(),
+        vec![
+            "datasets/ft-geo/dsv_1/features.parquet".to_owned(),
+            "tiles/admin/fedcba9876543210.pmtiles".to_owned(),
+            "tiles/shared/1111111111111111.pmtiles".to_owned(),
+        ],
+        "only other datasets' files and the shared current build stay published"
+    );
+    for rel in [
+        "withheld/ft-feat/tiles/ft-feat/aaaaaaaaaaaaaaaa.pmtiles",
+        "withheld/ft-feat/tiles/ft-feat/0123456789abcdef.pmtiles",
+        "withheld/ft-feat/tiles/shared/2222222222222222.pmtiles",
+        "withheld/ft-feat/datasets/ft-feat/dsv_1/features.parquet",
+    ] {
+        assert!(on_disk(rel), "{rel}");
+    }
     let after = snapshot(pool.clone()).await;
     assert_eq!(after.0.as_deref(), Some("Source dropped"));
     assert_eq!(after.1, 1);
     assert_eq!((after.2, after.3), (before.2, before.3), "history is kept");
-    let logged: (String, String, Option<String>) = sqlx::query_as(
-        "SELECT action, actor, reason FROM catalog.dataset_withdrawals ORDER BY id DESC LIMIT 1",
+    let logged: (String, String, Option<String>, serde_json::Value) = sqlx::query_as(
+        "SELECT action, actor, reason, files FROM catalog.dataset_withdrawals ORDER BY id DESC LIMIT 1",
     )
     .fetch_one(&pool)
     .await
     .expect("log");
     assert_eq!(
-        logged,
-        (
-            "withdraw".into(),
-            "tester".into(),
-            Some("Source dropped".into())
+        (logged.0.as_str(), logged.1.as_str(), logged.2.as_deref()),
+        ("withdraw", "tester", Some("Source dropped"))
+    );
+    assert_eq!(
+        logged.3,
+        json!([
+            {"from": "tiles/ft-feat", "to": "withheld/ft-feat/tiles/ft-feat"},
+            {"from": "tiles/shared/2222222222222222.pmtiles",
+             "to": "withheld/ft-feat/tiles/shared/2222222222222222.pmtiles"},
+            {"from": "datasets/ft-feat", "to": "withheld/ft-feat/datasets/ft-feat"},
+        ])
+    );
+    // the tile planner leaves a withdrawn dataset out
+    assert!(
+        !plan_ids(
+            pool.clone(),
+            Registry::load(&dir).expect("r"),
+            profile.clone()
         )
+        .await
+        .contains(&"ft-feat".to_owned()),
+        "a withdrawn dataset is in no tileset plan"
     );
 
     let cat = Catalog::load(&pool).await.expect("catalog");
@@ -1184,32 +1351,147 @@ async fn run_withdraw(url: &str) {
             .map(|_| ()),
     );
     assert!(cat.check_dataset("ft-geo").is_ok());
-
-    // a second withdrawal errors and records nothing
-    let e = withdraw::withdraw(&pool, "ft-feat", "again", "tester", false)
+    // the operator's status view says withdrawn, and filters on it
+    let st = lanka_core::status::datasets(&pool, Some("withdrawn"))
         .await
-        .expect_err("already withdrawn");
-    assert!(format!("{e:#}").contains("already withdrawn"), "{e:#}");
-    assert_eq!(snapshot(pool.clone()).await.1, 1);
+        .expect("status");
+    assert_eq!(
+        st.iter().map(|d| d.dataset_id.as_str()).collect::<Vec<_>>(),
+        vec!["ft-feat"]
+    );
+    let all = lanka_core::status::datasets(&pool, None)
+        .await
+        .expect("status");
+    assert!(
+        all.iter()
+            .any(|d| d.dataset_id == "ft-geo" && d.state == "published")
+    );
+
+    // ── re-run (a store that missed the move): no error, no catalogue change ──
+    let again = withdraw::withdraw(&pool, &root, "ft-feat", "again", "tester", false)
+        .await
+        .expect("re-run");
+    assert!(again.already);
+    assert_eq!(
+        again.reason.as_deref(),
+        Some("Source dropped"),
+        "the first reason stands"
+    );
+    assert!(
+        again
+            .files
+            .iter()
+            .all(|m| m.state == withdraw::MoveState::AlreadyMoved),
+        "{:?}",
+        again.files
+    );
+    assert_eq!(
+        snapshot(pool.clone()).await.1,
+        1,
+        "nothing moved, nothing recorded"
+    );
+    // the shared tileset is rebuilt without it: re-running withholds the old build
+    sqlx::query(
+        "INSERT INTO geo.tilesets (id, sha16, path, bytes, minzoom, maxzoom, layers, dataset_ids, input_hash, tool, built_at)
+         VALUES ('shared', '3333333333333333', 'tiles/shared/3333333333333333.pmtiles', 1, 0, 12, '[]',
+                 '{ft-geo}', '\\x00', 'test', now() + interval '1 minute')",
+    )
+    .execute(&pool)
+    .await
+    .expect("rebuilt shared");
+    put("tiles/shared/3333333333333333.pmtiles");
+    let rebuilt = withdraw::withdraw(&pool, &root, "ft-feat", "again", "tester", false)
+        .await
+        .expect("after rebuild");
+    assert!(rebuilt.shared_tilesets.is_empty() && rebuilt.warnings.is_empty());
+    assert!(
+        rebuilt
+            .files
+            .iter()
+            .any(|m| m.from == "tiles/shared/1111111111111111.pmtiles"
+                && m.state == withdraw::MoveState::Moved)
+    );
+    assert!(!on_disk("tiles/shared/1111111111111111.pmtiles"));
+    assert!(
+        on_disk("tiles/shared/3333333333333333.pmtiles"),
+        "the new build stays"
+    );
+    let files_logged: (String, serde_json::Value) = sqlx::query_as(
+        "SELECT action, files FROM catalog.dataset_withdrawals ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("log");
+    assert_eq!(files_logged.0, "files");
+    assert_eq!(
+        files_logged.1,
+        json!([{"from": "tiles/shared/1111111111111111.pmtiles",
+                "to": "withheld/ft-feat/tiles/shared/1111111111111111.pmtiles"}])
+    );
+    let after = snapshot(pool.clone()).await;
     // a dry-run restore changes nothing either
-    withdraw::restore(&pool, "ft-feat", None, "tester", true)
+    let dry_r = withdraw::restore(&pool, &root, "ft-feat", None, "tester", true)
         .await
         .expect("dry restore");
+    assert_eq!(dry_r.files.len(), 4, "{:?}", dry_r.files);
     assert_eq!(snapshot(pool.clone()).await, after);
+    assert!(on_disk("withheld/ft-feat/tiles/ft-feat"));
 
-    // ── restore: listed and served again, exactly as before ──
-    let r = withdraw::restore(&pool, "ft-feat", Some("Owner reversed"), "tester", false)
-        .await
-        .expect("restore");
-    assert!(r.at.is_some());
+    // ── restore: listed and served again, exactly as before, files back ──
+    let r = withdraw::restore(
+        &pool,
+        &root,
+        "ft-feat",
+        Some("Owner reversed"),
+        "tester",
+        false,
+    )
+    .await
+    .expect("restore");
+    assert!(r.at.is_some() && !r.already);
+    let mut expected = all_published.clone();
+    expected.push("tiles/shared/3333333333333333.pmtiles".to_owned());
+    expected.sort();
+    assert_eq!(published_files(), expected, "every withheld file is back");
+    assert!(!on_disk("withheld/ft-feat"), "nothing left withheld");
     let restored = snapshot(pool.clone()).await;
     assert_eq!(restored.0, None);
-    assert_eq!(restored.1, 2);
+    assert_eq!(restored.1, 3);
     assert_eq!((restored.2, restored.3), (before.2, before.3));
     let cat = Catalog::load(&pool).await.expect("catalog");
     assert!(cat.withdrawn.is_empty() && cat.datasets.contains_key("ft-feat"));
     assert!(cat.datasets["ft-feat"].current.is_some());
     assert_eq!(served(cat).await.expect("served after restore"), 20);
+    assert!(
+        plan_ids(
+            pool.clone(),
+            Registry::load(&dir).expect("r"),
+            profile.clone()
+        )
+        .await
+        .contains(&"ft-feat".to_owned())
+    );
+
+    // ── a store that missed the restore (its database came by dump): a re-run
+    //    moves the files back without touching the catalogue ──
+    std::fs::create_dir_all(root.join("withheld/ft-feat/datasets")).expect("mkdir");
+    std::fs::rename(
+        root.join("datasets/ft-feat"),
+        root.join("withheld/ft-feat/datasets/ft-feat"),
+    )
+    .expect("simulate");
+    let late = withdraw::restore(&pool, &root, "ft-feat", None, "tester", false)
+        .await
+        .expect("late restore");
+    assert!(late.already);
+    assert!(on_disk("datasets/ft-feat/dsv_1/features.parquet"));
+    assert_eq!(snapshot(pool.clone()).await.1, 4);
+    let e = withdraw::restore(&pool, &root, "ft-feat", None, "tester", false)
+        .await
+        .expect_err("nothing left");
+    assert!(format!("{e:#}").contains("is not withdrawn"), "{e:#}");
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 async fn pool_of(url: &str) -> PgPool {

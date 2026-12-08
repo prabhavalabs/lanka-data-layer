@@ -484,7 +484,9 @@ pub async fn sources(
 pub struct DatasetStatus {
     pub dataset_id: String,
     pub kind: String,
-    /// published | approved | in_review | unpublished
+    /// published | approved | in_review | unpublished | withdrawn. A withdrawn
+    /// dataset (`lanka dataset withdraw`, served as 410 Gone) is listed here
+    /// with `withdrawn` whatever its versions are: this is the operator's view.
     pub state: String,
     pub dsv: Option<String>,
     pub published_at: Option<DateTime<Utc>>,
@@ -497,7 +499,13 @@ pub struct DatasetStatus {
     pub stale_inputs: bool,
 }
 
-pub const DATASET_STATES: &[&str] = &["published", "approved", "in_review", "unpublished"];
+pub const DATASET_STATES: &[&str] = &[
+    "published",
+    "approved",
+    "in_review",
+    "unpublished",
+    "withdrawn",
+];
 
 /// `/v2/status/datasets?state=`.
 pub async fn datasets(pool: &PgPool, state: Option<&str>) -> CoreResult<Vec<DatasetStatus>> {
@@ -513,19 +521,18 @@ pub async fn datasets(pool: &PgPool, state: Option<&str>) -> CoreResult<Vec<Data
         "WITH d AS (
            SELECT ds.id AS dataset_id, ds.kind, cv.dsv, cv.published_at, cv.vintage,
                   o.dsv AS pending_dsv, o.status AS pending_status,
-                  EXISTS (SELECT 1 FROM ops.reviews r WHERE r.version_id = o.id AND r.state = 'open') AS review_open
+                  EXISTS (SELECT 1 FROM ops.reviews r WHERE r.version_id = o.id AND r.state = 'open') AS review_open,
+                  CASE WHEN ds.withdrawn_at IS NOT NULL THEN 'withdrawn'
+                       WHEN o.status = 'in_review' THEN 'in_review'
+                       WHEN o.status = 'approved' THEN 'approved'
+                       WHEN cv.dsv IS NOT NULL THEN 'published' ELSE 'unpublished' END AS state
            FROM catalog.datasets ds
            LEFT JOIN data.current_versions cv ON cv.dataset_id = ds.id
            LEFT JOIN data.dataset_versions o ON o.dataset_id = ds.id AND o.status IN ('staged', 'in_review', 'approved'))
-         SELECT dataset_id, kind,
-                CASE WHEN pending_status = 'in_review' THEN 'in_review'
-                     WHEN pending_status = 'approved' THEN 'approved'
-                     WHEN dsv IS NOT NULL THEN 'published' ELSE 'unpublished' END AS state,
+         SELECT dataset_id, kind, state,
                 dsv, published_at, vintage, pending_dsv, pending_status, review_open, false AS stale_inputs
          FROM d
-         WHERE $1::text IS NULL OR (CASE WHEN pending_status = 'in_review' THEN 'in_review'
-                     WHEN pending_status = 'approved' THEN 'approved'
-                     WHEN dsv IS NOT NULL THEN 'published' ELSE 'unpublished' END) = $1
+         WHERE $1::text IS NULL OR state = $1
          ORDER BY (dsv IS NULL AND pending_dsv IS NULL), dataset_id",
     )
     .bind(state)

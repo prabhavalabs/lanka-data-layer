@@ -49,3 +49,4 @@ workspace = true
 [dev-dependencies]
 proptest.workspace = true
 lanka-server.workspace = true
+lanka-export.workspace = true

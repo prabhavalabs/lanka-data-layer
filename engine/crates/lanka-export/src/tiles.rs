@@ -101,17 +101,21 @@ pub struct Built {
     pub warnings: Vec<String>,
 }
 
-/// `(version id, seq, dsv)` of a dataset's released version.
+/// `(version id, seq, dsv)` of a dataset's released version; `None` when it
+/// has none or was withdrawn (`lanka dataset withdraw`): a withdrawn dataset is
+/// in no tileset plan, so the next build of a tileset it shared leaves it out.
 async fn released(pool: &PgPool, dataset: &str) -> Result<Option<(i64, i32, String)>> {
     Ok(sqlx::query_as(
-        "SELECT version_id, seq, dsv FROM data.current_versions WHERE dataset_id = $1",
+        "SELECT c.version_id, c.seq, c.dsv FROM data.current_versions c
+           JOIN catalog.datasets d ON d.id = c.dataset_id
+          WHERE c.dataset_id = $1 AND d.withdrawn_at IS NULL",
     )
     .bind(dataset)
     .fetch_optional(pool)
     .await?)
 }
 
-/// Every tileset that can be built now (inputs released).
+/// Every tileset that can be built now (inputs released and not withdrawn).
 pub async fn plans(pool: &PgPool, registry: &Registry, profile: &Profile) -> Result<Vec<Plan>> {
     let mut out = Vec::new();
     let boundary = profile.boundary_dataset();

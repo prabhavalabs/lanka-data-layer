@@ -347,7 +347,7 @@ pub fn finish(cat: &Catalog, out: Out) -> CallToolResult {
 #[derive(Debug)]
 pub struct ToolError {
     /// `not_found` | `not_in_coverage` | `bad_request` | `unavailable` |
-    /// `rate_limited` | `internal`
+    /// `rate_limited` | `gone` | `internal`
     pub kind: &'static str,
     pub message: String,
     /// The REST problem / hints object (`valid` values, `available_levels`, …).

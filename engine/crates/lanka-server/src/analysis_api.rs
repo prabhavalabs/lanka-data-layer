@@ -142,6 +142,7 @@ fn engine_error(e: EngineError) -> Response {
             "this analysis is over the synchronous budget; the interactive job lane arrives with WP-30 — narrow `within` or use a coarser level",
             json!({"expected_ms": expected_ms, "budget_ms": lanka_analysis::engine::SYNC_BUDGET_MS}),
         ),
+        EngineError::Gone(m) => problem(StatusCode::GONE, &format!("gone: {m}"), Value::Null),
         EngineError::Internal(e) => {
             tracing::error!(error = %format!("{e:#}"), "analysis failed");
             problem(
@@ -296,6 +297,11 @@ async fn result(
     };
     if !valid_id(&id) {
         return not_found(&id);
+    }
+    // before the 304 shortcut: a client holding the ETag of a result that
+    // read a since-withdrawn dataset must get the 410, not "not modified"
+    if let Err(err) = e.check_withdrawn(&id).await {
+        return engine_error(err);
     }
     let etag = format!("\"{id}\"");
     if headers
@@ -586,5 +592,177 @@ mod tests {
         );
         assert!(valid_id("an_0123456789abcdef"));
         assert!(!valid_id("an_0123456789ABCDEF") && !valid_id("an_../../etc"));
+    }
+
+    #[test]
+    fn a_withdrawn_input_is_a_410() {
+        let r = engine_error(EngineError::Gone("analysis x used dataset \"d\"".into()));
+        assert_eq!(r.status(), StatusCode::GONE);
+        assert_eq!(
+            r.headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
+    }
+
+    /// A stored result whose input dataset is withdrawn: 410 with the reason
+    /// for the result (also when the client holds its ETag), its outputs and
+    /// its bundle; served again once the dataset is restored.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn stored_analyses_of_a_withdrawn_dataset_are_gone() {
+        use sqlx::{Connection, Executor, PgConnection};
+        let Ok(admin_url) = std::env::var("LANKA_TEST_DATABASE_URL") else {
+            eprintln!("skipping: LANKA_TEST_DATABASE_URL not set");
+            return;
+        };
+        let db = format!("lanka_it_an_withdrawn_{}", std::process::id());
+        let mut admin = PgConnection::connect(&admin_url).await.expect("admin");
+        let drop = format!("DROP DATABASE IF EXISTS {db} WITH (FORCE)");
+        admin
+            .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(drop.clone())))
+            .await
+            .expect("drop");
+        admin
+            .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+                "CREATE DATABASE {db}"
+            ))))
+            .await
+            .expect("create");
+        let base = admin_url
+            .rsplit_once('/')
+            .map_or(admin_url.as_str(), |(b, _)| b);
+        let result = tokio::spawn(run_withdrawn_analysis(format!("{base}/{db}"))).await;
+        admin
+            .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(drop)))
+            .await
+            .expect("drop");
+        if let Err(e) = result {
+            std::panic::resume_unwind(e.into_panic());
+        }
+    }
+
+    async fn run_withdrawn_analysis(url: String) {
+        let pool = lanka_core::db::connect(&url, lanka_core::db::PoolRole::Ingest)
+            .await
+            .expect("pool");
+        lanka_core::db::migrate(&pool).await.expect("migrate");
+        let id = "an_0101010101010101";
+        for sql in [
+            "INSERT INTO catalog.datasets (id, title, description, method, limits, publication_class, spec, spec_sha256)
+             VALUES ('wd-ds', 'T', 'D', 'M', '{}', 'A', '{}', '\\x00')",
+            "INSERT INTO analysis.results (id, fingerprint, method, method_version, request, state, outputs, data_version)
+             VALUES ('an_0101010101010101', decode(repeat('01', 32), 'hex'), 'relate', '1', '{}', 'ready',
+                     '[{\"id\": \"bivariate\"}]', 'dv1')",
+            "INSERT INTO analysis.result_inputs (result_id, dataset_ref, dsv, role)
+             VALUES ('an_0101010101010101', 'wd-ds', 'dsv_1', 'x')",
+        ] {
+            sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&pool).await.expect(sql);
+        }
+        let store = std::env::temp_dir().join(format!("lanka-an-withdrawn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&store);
+        let dir = store.join("analysis").join(id);
+        std::fs::create_dir_all(dir.join("outputs")).expect("mkdir");
+        std::fs::write(
+            dir.join("result.json"),
+            br#"{"outputs":[{"id":"bivariate"}],"inputs":[]}"#,
+        )
+        .expect("result");
+        std::fs::write(dir.join("outputs/bivariate.json"), br#"{"points":[]}"#).expect("output");
+        let catalog = Arc::new(RwLock::new(Arc::new(Catalog::default())));
+        let cat = catalog.clone();
+        let engine = Engine::new(
+            pool.clone(),
+            Arc::new(move || cat.read().expect("lock").clone()),
+            Some(store.clone()),
+            String::new(),
+            "test".into(),
+        );
+        let state = AppState {
+            pool: pool.clone(),
+            catalog,
+            started: std::time::Instant::now(),
+            store_dir: None,
+            backups_enabled: true,
+            archived_collections: vec![lanka_core::health::DEFAULT_ARCHIVE_COLLECTION.to_owned()],
+            app: None,
+            grids: Arc::new(RwLock::new(Arc::new(crate::grids::GridSet::default()))),
+            analysis: Some(Arc::new(engine)),
+        };
+        let call = |uri: String, etag: bool| {
+            let state = state.clone();
+            async move {
+                let mut req = axum::http::Request::get(uri);
+                if etag {
+                    req = req.header(header::IF_NONE_MATCH, format!("\"{id}\""));
+                }
+                let res = crate::router(state)
+                    .oneshot(req.body(Body::empty()).expect("req"))
+                    .await
+                    .expect("response");
+                let status = res.status();
+                let bytes = res.into_body().collect().await.expect("body").to_bytes();
+                (status, String::from_utf8_lossy(&bytes).into_owned())
+            }
+        };
+        let uris = [
+            (format!("/v2/analyses/{id}"), false),
+            (format!("/v2/analyses/{id}"), true),
+            (format!("/v2/analyses/{id}/outputs/bivariate"), false),
+            (format!("/v2/analyses/{id}/bundle"), false),
+        ];
+        // served while the input is live
+        for (u, etag) in &uris {
+            let (s, _) = call(u.clone(), *etag).await;
+            let want = if *etag {
+                StatusCode::NOT_MODIFIED
+            } else {
+                StatusCode::OK
+            };
+            assert_eq!(s, want, "{u} etag={etag}");
+        }
+        sqlx::query(
+            "UPDATE catalog.datasets SET withdrawn_at = now(), withdrawn_by = 't', withdrawn_reason = 'Licence revoked'
+              WHERE id = 'wd-ds'",
+        )
+        .execute(&pool)
+        .await
+        .expect("withdraw");
+        // the engine itself (MCP get_analysis reads through it)
+        let eng = state.analysis.clone().expect("engine");
+        for r in [
+            eng.get(id).await.map(|_| ()),
+            eng.output(id, "bivariate").await.map(|_| ()),
+        ] {
+            match r {
+                Err(EngineError::Gone(m)) => assert!(m.contains("Licence revoked"), "{m}"),
+                Err(e) => panic!("expected Gone, got {e}"),
+                Ok(()) => panic!("expected Gone, got a result"),
+            }
+        }
+        for (u, etag) in &uris {
+            let (s, body) = call(u.clone(), *etag).await;
+            assert_eq!(s, StatusCode::GONE, "{u} etag={etag}: {body}");
+            assert!(
+                body.contains("Licence revoked") && body.contains("wd-ds"),
+                "{u}: {body}"
+            );
+        }
+        sqlx::query(
+            "UPDATE catalog.datasets SET withdrawn_at = NULL, withdrawn_by = NULL, withdrawn_reason = NULL
+              WHERE id = 'wd-ds'",
+        )
+        .execute(&pool)
+        .await
+        .expect("restore");
+        for (u, etag) in &uris {
+            let want = if *etag {
+                StatusCode::NOT_MODIFIED
+            } else {
+                StatusCode::OK
+            };
+            assert_eq!(call(u.clone(), *etag).await.0, want, "{u} after restore");
+        }
+        let _ = std::fs::remove_dir_all(&store);
     }
 }

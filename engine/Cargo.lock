@@ -1957,6 +1957,7 @@ dependencies = [
  "jsonschema",
  "lanka-core",
  "lanka-enrich",
+ "lanka-export",
  "lanka-extractd",
  "lanka-grid",
  "lanka-server",

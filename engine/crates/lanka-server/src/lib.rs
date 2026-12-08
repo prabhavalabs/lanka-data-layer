@@ -547,7 +547,7 @@ async fn status_sources(State(st): State<AppState>, Query(p): Query<SourcesParam
 
 #[derive(Debug, Deserialize, IntoParams)]
 pub struct DatasetsStatusParams {
-    /// published | approved | in_review | unpublished
+    /// published | approved | in_review | unpublished | withdrawn
     pub state: Option<String>,
 }
 

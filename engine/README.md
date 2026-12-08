@@ -282,7 +282,8 @@ lanka worker [--lane batch] [--slots 4] [--once]      # --once: one tick, drain 
 lanka jobs list | show <id> | cancel <id>
 lanka jobs enqueue ingest <source> [--from DIR] [--force] | restandardise <source> | release [--note]
 lanka release cut [--note TEXT] | list
-lanka dataset withdraw <id> --reason TEXT [--by NAME] [--dry-run]   # stop serving at once: unlisted, 410 Gone; nothing deleted
+lanka dataset withdraw <id> --reason TEXT [--by NAME] [--dry-run]   # stop serving at once: unlisted, 410 Gone; its own /dl files move to
+                                                                    #   store/withheld/<id>/ (re-run on every store nginx serves); nothing deleted
 lanka dataset restore <id> [--reason TEXT] [--by NAME] [--dry-run]  # serve it again from the current release
 lanka ops tick                                        # one scheduler tick by hand
 lanka ops record-backup --kind pg|store|drill --ok    # backup scripts end with this (WP-25)
