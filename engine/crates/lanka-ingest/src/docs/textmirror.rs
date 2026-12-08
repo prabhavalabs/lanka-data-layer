@@ -419,6 +419,55 @@ pub(crate) async fn clear_scope_marks(pool: &PgPool, month: &str, scope: Scope) 
     .rows_affected())
 }
 
+/// Puts in the store the text of every file recorded in the month's tarball
+/// of `scope` that is not there yet, read back (verified) from that tarball
+/// while it still exists. Called before the tarball is replaced: replacing it
+/// clears these rows' marks (see [`clear_scope_marks`]), and a row that
+/// leaves the tarball (its kind moved to the other scope, its text changed)
+/// whose text the cache sweep had evicted would otherwise have no copy left
+/// anywhere. Unmarked but local, the sweep never evicts it. `private` reads a
+/// private tarball (the archive's GitHub client). Fails, before anything is
+/// deleted, when one cannot be read. Returns how many texts were read back.
+pub(crate) async fn keep_scope_texts(
+    pool: &PgPool,
+    store: &dyn BlobStore,
+    month: &str,
+    scope: Scope,
+    private: Option<&PrivateSource<'_>>,
+) -> Result<usize> {
+    let rows: Vec<MemberRow> = sqlx::query_as(
+        "SELECT doc_id, lang, text_sha256 FROM docs.files
+          WHERE text_mirror_month = $1 AND text_mirror_scope = $2 AND text_sha256 IS NOT NULL
+          ORDER BY doc_id, lang",
+    )
+    .bind(month)
+    .bind(scope.as_str())
+    .fetch_all(pool)
+    .await?;
+    let mut read = 0;
+    for r in &rows {
+        if store
+            .exists(Ns::Text, &text_ref(&r.text_sha256)?.key)
+            .await?
+        {
+            continue;
+        }
+        text_bytes_with(pool, store, &r.text_sha256, private)
+            .await
+            .with_context(|| {
+                format!(
+                    "{month}: {} {}: its text is recorded in the {} tarball about to be replaced \
+                     and cannot be read back into the store; refusing to replace it",
+                    r.doc_id,
+                    r.lang,
+                    scope.as_str()
+                )
+            })?;
+        read += 1;
+    }
+    Ok(read)
+}
+
 /// Is any file of the month with text not (or no longer) verified on GitHub,
 /// or verified in a tarball of another scope than its kind requires?
 pub async fn needs_record(pool: &PgPool, collection: &str, month: &str) -> Result<bool> {
@@ -662,6 +711,7 @@ pub(crate) async fn check_month(
             .await?;
             super::mirror::put_verified_text_tar(
                 ctx.pool,
+                ctx.store,
                 ctx.gh,
                 &rel,
                 month,
