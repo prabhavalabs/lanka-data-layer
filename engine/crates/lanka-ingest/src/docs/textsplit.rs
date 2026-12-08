@@ -168,9 +168,12 @@ pub struct StageTotals {
     pub months_clean: usize,
     pub months_without_public_archive: usize,
     pub months_failed: usize,
-    /// Over the months to stage (or staged by this run).
+    /// Title-only text files over the months to stage (or staged by this run).
     pub private_members: usize,
+    /// Text files that stay public, over every month listed (a clean month's
+    /// text stays public as much as a staged month's).
     pub public_members: usize,
+    /// Over the months to stage (or staged by this run).
     pub title_only_in_public: usize,
 }
 
@@ -271,9 +274,9 @@ pub async fn stage(
             "no_public_archive" => t.months_without_public_archive += 1,
             _ => t.months_failed += 1,
         }
+        t.public_members += sm.public_members;
         if matches!(sm.outcome.as_str(), "would_stage" | "staged") {
             t.private_members += sm.private_members;
-            t.public_members += sm.public_members;
             t.title_only_in_public += sm.title_only_in_public;
         }
         rep.months.push(sm);
