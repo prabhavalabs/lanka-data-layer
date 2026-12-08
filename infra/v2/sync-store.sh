@@ -95,11 +95,15 @@ psql_q -c "SELECT 'raw/' || substr(h, 1, 2) || '/' || substr(h, 3, 2) || '/' || 
             WHERE NOT EXISTS (SELECT 1 FROM civic.person_media m WHERE m.sha256 = a.h)" |
   sort -u >"$work/raw-on-github"
 
-# text/ keys whose every docs.files row is verified in a GitHub tarball (ADR 0029)
+# text/ keys whose every docs.files row is verified in a GitHub tarball of the
+# scope its kind requires (ADR 0029; migration 0031: title-only text counts
+# only in the private archive, never through an old public tarball)
 psql_q -c "SELECT 'text/' || substr(text_sha256, 1, 2) || '/' || substr(text_sha256, 3, 2) || '/' || text_sha256 || '.txt'
              FROM docs.files f WHERE text_sha256 IS NOT NULL
-              AND NOT EXISTS (SELECT 1 FROM docs.files o WHERE o.text_sha256 = f.text_sha256
-                               AND NOT (o.text_mirror_verified_at IS NOT NULL AND o.text_mirror_sha256 = o.text_sha256))" |
+              AND NOT EXISTS (SELECT 1 FROM docs.files o JOIN docs.documents od ON od.doc_id = o.doc_id
+                               WHERE o.text_sha256 = f.text_sha256
+                                 AND NOT (o.text_mirror_verified_at IS NOT NULL AND o.text_mirror_sha256 = o.text_sha256
+                                          AND o.text_mirror_scope = docs.required_text_scope(od.kind)))" |
   sort -u >"$work/text-on-github"
 
 # extract/ keys proven rebuildable from their artifacts (ADR 0029): the same
@@ -155,9 +159,12 @@ if [[ $unmirrored -gt 0 ]]; then
   log "         They are not sent, and the server would have no copy and no GitHub URL for them."
   log "         Finish 'lanka docs mirror' on this Mac, then take the database dump, then sync."
 fi
-untext=$(psql_q -c "SELECT count(DISTINCT text_sha256) FROM docs.files f WHERE text_sha256 IS NOT NULL AND NOT (text_mirror_verified_at IS NOT NULL AND text_mirror_sha256 = text_sha256)")
+untext=$(psql_q -c "SELECT count(DISTINCT f.text_sha256) FROM docs.files f JOIN docs.documents d USING (doc_id)
+                    WHERE f.text_sha256 IS NOT NULL
+                      AND NOT (f.text_mirror_verified_at IS NOT NULL AND f.text_mirror_sha256 = f.text_sha256
+                               AND f.text_mirror_scope = docs.required_text_scope(d.kind))")
 if [[ $untext -gt 0 ]]; then
-  log "note: $untext text blobs are not verified on GitHub yet; they are sent. 'lanka docs text-verify --record' (or the mirror) verifies them."
+  log "note: $untext text blobs are not verified on GitHub yet; they are sent (title-only text counts only once verified in the private archive). 'lanka docs text-verify --record' (or the mirror) verifies them."
 fi
 unsrc=$(psql_q -c "SELECT count(*) FROM ops.artifacts WHERE mirror_verified_at IS NULL")
 log "note: $unsrc source artifacts are not on GitHub (restricted licence or not mirrored yet); they are sent."
