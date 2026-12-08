@@ -16,7 +16,9 @@
 //! |---|---|
 //! | `LANKA_ARCHIVE_ENABLED` | `0`/`false`/`no`/`off` switches the whole job off; anything else, or unset, leaves it on |
 //! | `LANKA_ARCHIVE_GITHUB_TOKEN` | token with write access to the archive repository (passed to `gh` as `GH_TOKEN` and used for `git push`); without it the job runs but skips the GitHub mirror and the prune |
-//! | `LANKA_ARCHIVE_AUTOPRUNE` | `1` = delete the local copy of every PDF, extracted text blob and dataset source file after GitHub verified it, and of every extract proven rebuildable (ADR 0029) |
+//! | `LANKA_ARCHIVE_AUTOPRUNE` | `1` = evict verified local PDFs, extracted text and dataset source files once they exceed the cache age or cap (ADR 0028, 0029), and prune extracts proven rebuildable |
+//! | `LANKA_STORE_CACHE_DAYS` | days a verified blob stays in the local cache before eviction (default `2`; `0` evicts the same night) |
+//! | `LANKA_STORE_CACHE_MAX_GB` | cap in GiB on the verified local cache across PDFs, text and sources; oldest verified blobs are evicted first when exceeded (default `2`) |
 //! | `LANKA_ARCHIVE_AT` | UTC time of day, `HH:MM` (default `01:30`) |
 //! | `LANKA_ARCHIVE_REPO` | `owner/name` (default [`super::mirror::DEFAULT_REPO`]) |
 //! | `LANKA_ARCHIVE_DIR` | local clone of the repository (default `<store>/../archive-gazettes`) |
@@ -27,6 +29,7 @@
 //! | `LANKA_ARCHIVE_SOURCES_DIR` | local clone of that repository (default `<store>/../archive-sources`) |
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use chrono::NaiveTime;
@@ -37,13 +40,19 @@ use sqlx::PgPool;
 use super::excerpts;
 use super::harvest::{self, Mode, Options};
 use super::mirror::{self, DEFAULT_REPO, MirrorOptions};
-use super::prune::{self, PruneOptions};
+use super::prune::{self, PruneOptions, SweepOptions};
 use crate::pipeline::Env;
 use crate::srcarchive::extracts::{self, ProveOptions};
 use crate::srcarchive::mirror::{self as srcmirror, SourcesOptions};
 use crate::srcarchive::prune as srcprune;
 
-pub const DEFAULT_COLLECTION: &str = "lk-gazette-extraordinary";
+pub const DEFAULT_COLLECTION: &str = lanka_core::health::DEFAULT_ARCHIVE_COLLECTION;
+/// Default age before a verified local blob is evicted from the store cache.
+pub const DEFAULT_CACHE_DAYS: u64 = 2;
+/// Default ceiling (in GiB) on the verified local store cache.
+pub const DEFAULT_CACHE_MAX_GB: f64 = 2.0;
+const SECS_PER_DAY: u64 = 86_400;
+const GIB_BYTES: f64 = 1_073_741_824.0;
 
 #[derive(Debug, Clone)]
 pub struct ArchiveConfig {
@@ -55,6 +64,10 @@ pub struct ArchiveConfig {
     /// More collections archived the same way: `(collection, owner/name, local clone)`.
     pub extra: Vec<(String, String, PathBuf)>,
     pub autoprune: bool,
+    /// Verified local blobs at least this old are evicted (`LANKA_STORE_CACHE_DAYS`).
+    pub cache_age: Duration,
+    /// Evict oldest verified local blobs while above this byte cap (`LANKA_STORE_CACHE_MAX_GB`).
+    pub cache_max_bytes: u64,
     /// The repository of the dataset source files and its local clone.
     pub sources_repo: String,
     pub sources_dir: PathBuf,
@@ -62,6 +75,50 @@ pub struct ArchiveConfig {
 
 fn truthy(v: &str) -> bool {
     matches!(v.trim(), "1" | "true" | "yes" | "on")
+}
+
+fn parse_cache_days(v: Option<&str>) -> Duration {
+    let days = match v {
+        None => DEFAULT_CACHE_DAYS,
+        Some(s) => match s.trim().parse::<u64>() {
+            Ok(d) => d,
+            Err(_) => {
+                tracing::warn!(
+                    value = s,
+                    default = DEFAULT_CACHE_DAYS,
+                    "LANKA_STORE_CACHE_DAYS: expected a non-negative integer; using default"
+                );
+                DEFAULT_CACHE_DAYS
+            }
+        },
+    };
+    Duration::from_secs(days.saturating_mul(SECS_PER_DAY))
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn parse_cache_max_bytes(v: Option<&str>) -> u64 {
+    let gb = match v {
+        None => DEFAULT_CACHE_MAX_GB,
+        Some(s) => match s.trim().parse::<f64>() {
+            Ok(n) if n.is_finite() && n >= 0.0 => n,
+            _ => {
+                tracing::warn!(
+                    value = s,
+                    default = DEFAULT_CACHE_MAX_GB,
+                    "LANKA_STORE_CACHE_MAX_GB: expected a non-negative number; using default"
+                );
+                DEFAULT_CACHE_MAX_GB
+            }
+        },
+    };
+    let bytes = (gb * GIB_BYTES).round();
+    if !bytes.is_finite() || bytes <= 0.0 {
+        0
+    } else if bytes >= u64::MAX as f64 {
+        u64::MAX
+    } else {
+        bytes as u64
+    }
 }
 
 /// Whether the daily job is on: it is, unless `LANKA_ARCHIVE_ENABLED` says no.
@@ -103,6 +160,8 @@ impl ArchiveConfig {
             collection: var("LANKA_ARCHIVE_COLLECTION")
                 .unwrap_or_else(|| DEFAULT_COLLECTION.to_owned()),
             autoprune: var("LANKA_ARCHIVE_AUTOPRUNE").is_some_and(|v| truthy(&v)),
+            cache_age: parse_cache_days(var("LANKA_STORE_CACHE_DAYS").as_deref()),
+            cache_max_bytes: parse_cache_max_bytes(var("LANKA_STORE_CACHE_MAX_GB").as_deref()),
             sources_repo: var("LANKA_ARCHIVE_SOURCES_REPO")
                 .unwrap_or_else(|| crate::srcarchive::DEFAULT_REPO.to_owned()),
             sources_dir: var("LANKA_ARCHIVE_SOURCES_DIR").map_or_else(
@@ -119,37 +178,10 @@ impl ArchiveConfig {
 /// collection into another collection's repository.
 #[must_use]
 pub fn parse_extra(spec: &str, parent: &Path) -> Vec<(String, String, PathBuf)> {
-    let mut out: Vec<(String, String, PathBuf)> = Vec::new();
-    for part in spec.split(',').map(str::trim).filter(|p| !p.is_empty()) {
-        let Some((collection, repo)) = part.split_once('=') else {
-            tracing::warn!(
-                entry = part,
-                "LANKA_ARCHIVE_EXTRA: expected collection=owner/name"
-            );
-            continue;
-        };
-        let (collection, repo) = (collection.trim(), repo.trim());
-        let name = repo
-            .split_once('/')
-            .map(|(_, n)| n)
-            .filter(|n| !n.is_empty() && !n.contains('/'));
-        let (Some(name), false) = (name, collection.is_empty()) else {
-            tracing::warn!(
-                entry = part,
-                "LANKA_ARCHIVE_EXTRA: expected collection=owner/name"
-            );
-            continue;
-        };
-        if out.iter().any(|(c, r, _)| c == collection || r == repo) {
-            tracing::warn!(
-                entry = part,
-                "LANKA_ARCHIVE_EXTRA: a collection or repository listed twice"
-            );
-            continue;
-        }
-        out.push((collection.to_owned(), repo.to_owned(), parent.join(name)));
-    }
-    out
+    lanka_core::health::parse_archive_extra(spec)
+        .into_iter()
+        .map(|(collection, repo, name)| (collection, repo, parent.join(name)))
+        .collect()
 }
 
 /// The time of day the scheduler enqueues the job; `None` when the job is off
@@ -338,6 +370,8 @@ async fn run_collection(
                         months
                     },
                     text: true,
+                    older_than: Some(cfg.cache_age),
+                    keep_bytes: Some(cfg.cache_max_bytes),
                     ..PruneOptions::default()
                 },
             )
@@ -429,10 +463,37 @@ pub async fn run_job(
         "failed": s.failed, "message": s.message,
     });
     if cfg.autoprune {
-        let p = srcprune::run(pool, store, &srcprune::PruneOptions::default())
-            .await
-            .context("sources prune")?;
+        let p = srcprune::run(
+            pool,
+            store,
+            &srcprune::PruneOptions {
+                older_than: Some(cfg.cache_age),
+                keep_bytes: Some(cfg.cache_max_bytes),
+                ..srcprune::PruneOptions::default()
+            },
+        )
+        .await
+        .context("sources prune")?;
         out["sources_prune"] = serde_json::to_value(&p)?;
+        let sw = prune::sweep(
+            pool,
+            store,
+            &SweepOptions {
+                dry_run: false,
+                older_than: Some(cfg.cache_age),
+                keep_bytes: Some(cfg.cache_max_bytes),
+            },
+        )
+        .await
+        .context("cache sweep")?;
+        if !sw.errors.is_empty() {
+            tracing::warn!(
+                errors = sw.errors.len(),
+                first = sw.errors[0].as_str(),
+                "cache sweep had deletion errors"
+            );
+        }
+        out["sweep"] = serde_json::to_value(&sw)?;
         if let Some(env) = env {
             let pr = extracts::prove(
                 env,
@@ -513,5 +574,30 @@ mod tests {
     fn flags_read_as_booleans() {
         assert!(truthy("1") && truthy(" true ") && truthy("on"));
         assert!(!truthy("0") && !truthy("") && !truthy("off"));
+    }
+
+    #[test]
+    fn cache_settings_use_approved_defaults_and_reject_bad_values() {
+        assert_eq!(parse_cache_days(None), Duration::from_secs(2 * 86_400));
+        assert_eq!(parse_cache_days(Some("0")), Duration::ZERO);
+        assert_eq!(
+            parse_cache_days(Some(" 7 ")),
+            Duration::from_secs(7 * 86_400)
+        );
+        assert_eq!(
+            parse_cache_days(Some("-1")),
+            Duration::from_secs(2 * 86_400)
+        );
+        assert_eq!(
+            parse_cache_days(Some("abc")),
+            Duration::from_secs(2 * 86_400)
+        );
+
+        let two_gib = 2 * 1024 * 1024 * 1024;
+        assert_eq!(parse_cache_max_bytes(None), two_gib);
+        assert_eq!(parse_cache_max_bytes(Some("0")), 0);
+        assert_eq!(parse_cache_max_bytes(Some("0.5")), 512 * 1024 * 1024);
+        assert_eq!(parse_cache_max_bytes(Some("-2")), two_gib);
+        assert_eq!(parse_cache_max_bytes(Some("NaN")), two_gib);
     }
 }

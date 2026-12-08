@@ -30,7 +30,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use bytes::Bytes;
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use lanka_store::{BlobRef, BlobStore, Ns};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -599,23 +599,23 @@ pub struct TextPruneReport {
     pub errors: Vec<String>,
 }
 
-/// Deletes local text blobs whose every row is verified in a GitHub tarball
-/// (`text_mirror_verified_at` set and `text_mirror_sha256` = the file's current
-/// `text_sha256`, tarball recorded in `docs.text_archives`). `months` filters
-/// by the issue month of the files; nothing else is touched.
-pub async fn prune(
+pub(crate) struct TextCandidate {
+    pub sha: String,
+    pub verified_at: DateTime<Utc>,
+}
+
+pub(crate) async fn load_text_candidates(
     pool: &PgPool,
-    store: &dyn BlobStore,
-    collection: &str,
+    collection: Option<&str>,
     months: &[String],
-    limit: Option<usize>,
-    dry_run: bool,
-) -> Result<TextPruneReport> {
-    let shas: Vec<String> = sqlx::query_scalar(
-        "SELECT f.text_sha256
+    sql_limit: Option<usize>,
+) -> Result<Vec<TextCandidate>> {
+    let rows: Vec<(String, Option<DateTime<Utc>>)> = sqlx::query_as(
+        "SELECT f.text_sha256, max(f.text_mirror_verified_at)
            FROM docs.files f JOIN docs.documents d USING (doc_id)
            JOIN docs.text_archives a ON a.month = f.text_mirror_month
-          WHERE d.collection = $1 AND f.text_sha256 IS NOT NULL AND f.text_local
+          WHERE ($1::text IS NULL OR d.collection = $1)
+            AND f.text_sha256 IS NOT NULL AND f.text_local
             AND f.text_mirror_verified_at IS NOT NULL AND f.text_mirror_sha256 = f.text_sha256
             AND (cardinality($2::text[]) = 0 OR to_char(d.issued_on, 'YYYY-MM') = ANY($2))
             -- every file that uses this text must be verified too
@@ -629,40 +629,158 @@ pub async fn prune(
     )
     .bind(collection)
     .bind(months)
-    .bind(limit.map_or(i64::MAX, |l| i64::try_from(l).unwrap_or(i64::MAX)))
+    .bind(sql_limit.map_or(i64::MAX, |l| i64::try_from(l).unwrap_or(i64::MAX)))
     .fetch_all(pool)
     .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(sha, verified_at)| TextCandidate {
+            sha,
+            verified_at: verified_at.unwrap_or_else(Utc::now),
+        })
+        .collect())
+}
+
+/// Re-checks the text deletion guard for a single `text_sha256` immediately
+/// before deleting the blob, protecting against a concurrent ingest adding an
+/// unverified sibling row between load and delete.
+pub(crate) async fn text_blob_safe_to_delete(pool: &PgPool, sha: &str) -> Result<bool> {
+    let ok: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM docs.files f
+               JOIN docs.text_archives a ON a.month = f.text_mirror_month
+              WHERE f.text_sha256 = $1
+                AND f.text_local
+                AND f.text_mirror_verified_at IS NOT NULL
+                AND f.text_mirror_sha256 = f.text_sha256
+         )
+         AND NOT EXISTS (
+             SELECT 1 FROM docs.files o
+              WHERE o.text_sha256 = $1
+                AND NOT (o.text_mirror_verified_at IS NOT NULL
+                         AND o.text_mirror_sha256 = o.text_sha256)
+         )",
+    )
+    .bind(sha)
+    .fetch_one(pool)
+    .await?;
+    Ok(ok)
+}
+
+pub(crate) async fn clear_text_local(pool: &PgPool, sha: &str) -> Result<()> {
+    sqlx::query(
+        "UPDATE docs.files SET text_local = false
+          WHERE text_sha256 = $1 AND text_mirror_verified_at IS NOT NULL
+            AND text_mirror_sha256 = text_sha256",
+    )
+    .bind(sha)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub(crate) async fn clear_text_local_batch(pool: &PgPool, shas: &[String]) -> Result<()> {
+    for chunk in shas.chunks(super::prune::ABSENT_BATCH) {
+        sqlx::query(
+            "UPDATE docs.files SET text_local = false
+              WHERE text_sha256 = ANY($1) AND text_mirror_verified_at IS NOT NULL
+                AND text_mirror_sha256 = text_sha256",
+        )
+        .bind(chunk)
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Deletes local text blobs whose every row is verified in a GitHub tarball
+/// (`text_mirror_verified_at` set and `text_mirror_sha256` = the file's current
+/// `text_sha256`, tarball recorded in `docs.text_archives`). `months` filters
+/// by the issue month of the files; nothing else is touched.
+pub async fn prune(
+    pool: &PgPool,
+    store: &dyn BlobStore,
+    collection: &str,
+    months: &[String],
+    limit: Option<usize>,
+    dry_run: bool,
+) -> Result<TextPruneReport> {
+    prune_with(pool, store, collection, months, limit, dry_run, None, None).await
+}
+
+/// Like [`prune`], with optional cache age and byte-cap eviction rules.
+#[allow(clippy::too_many_arguments)]
+pub async fn prune_with(
+    pool: &PgPool,
+    store: &dyn BlobStore,
+    collection: &str,
+    months: &[String],
+    limit: Option<usize>,
+    dry_run: bool,
+    older_than: Option<Duration>,
+    keep_bytes: Option<u64>,
+) -> Result<TextPruneReport> {
+    let bounded = older_than.is_some() || keep_bytes.is_some();
+    let candidates = load_text_candidates(
+        pool,
+        Some(collection),
+        months,
+        if bounded { None } else { limit },
+    )
+    .await?;
     let mut rep = TextPruneReport {
-        candidates: shas.len(),
+        candidates: candidates.len(),
         ..TextPruneReport::default()
     };
-    for sha in shas {
-        let r = text_ref(&sha)?;
-        let size = store
-            .local_path(Ns::Text, &r.key)
-            .and_then(|p| std::fs::metadata(p).ok())
-            .map_or(0, |m| m.len());
-        let present = store.exists(Ns::Text, &r.key).await?;
-        if present {
-            if !dry_run && let Err(e) = store.delete(Ns::Text, &r.key).await {
+    if !candidates.is_empty() && !super::prune::store_root_ready_for_repair(store) {
+        rep.freed = human_bytes(0);
+        return Ok(rep);
+    }
+    let mut absent: Vec<String> = Vec::new();
+    let mut present: Vec<(String, String, u64, std::time::SystemTime)> = Vec::new();
+    for c in candidates {
+        let r = text_ref(&c.sha)?;
+        if store.exists(Ns::Text, &r.key).await? {
+            let (size, mtime) = super::prune::file_meta(store, Ns::Text, &r.key, 0, c.verified_at);
+            present.push((c.sha, r.key, size, mtime));
+        } else {
+            rep.already_absent += 1;
+            absent.push(c.sha);
+        }
+    }
+    if !dry_run && !absent.is_empty() {
+        clear_text_local_batch(pool, &absent).await?;
+    }
+    if bounded {
+        present.sort_by(|a, b| a.3.cmp(&b.3).then_with(|| a.0.cmp(&b.0)));
+    }
+    let now = std::time::SystemTime::now();
+    let mut remaining_bytes: u64 = present.iter().map(|(_, _, sz, _)| *sz).sum();
+    for (sha, key, size, mtime) in present {
+        if !super::prune::should_evict(now, mtime, remaining_bytes, older_than, keep_bytes) {
+            break;
+        }
+        if limit.is_some_and(|l| rep.pruned >= l) {
+            break;
+        }
+        if !dry_run {
+            if !text_blob_safe_to_delete(pool, &sha).await? {
+                tracing::info!(
+                    sha,
+                    "skipping text delete: guard no longer holds before delete"
+                );
+                remaining_bytes = remaining_bytes.saturating_sub(size);
+                continue;
+            }
+            if let Err(e) = store.delete(Ns::Text, &key).await {
                 rep.errors.push(format!("{sha}: {e:#}"));
                 continue;
             }
-            rep.pruned += 1;
-            rep.bytes_freed += size;
-        } else {
-            rep.already_absent += 1;
+            clear_text_local(pool, &sha).await?;
         }
-        if !dry_run {
-            sqlx::query(
-                "UPDATE docs.files SET text_local = false
-                  WHERE text_sha256 = $1 AND text_mirror_verified_at IS NOT NULL
-                    AND text_mirror_sha256 = text_sha256",
-            )
-            .bind(&sha)
-            .execute(pool)
-            .await?;
-        }
+        remaining_bytes = remaining_bytes.saturating_sub(size);
+        rep.pruned += 1;
+        rep.bytes_freed += size;
     }
     rep.freed = human_bytes(rep.bytes_freed);
     Ok(rep)
