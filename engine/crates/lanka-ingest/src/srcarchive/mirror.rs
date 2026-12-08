@@ -35,7 +35,8 @@ use crate::docs::files::blob_ref;
 use crate::docs::gh::{Gh, GhCli, GhStats};
 use crate::docs::mirror::{
     Ctx, DEFAULT_DB_RETRY_WAITS, db_unavailable, db_unavailable_err, git, human_bytes,
-    prepare_clone, push_pinned, put_verified, retry_db, sha_file, to_jsonl, verify_clone_origin,
+    prepare_clone, push_pinned, put_verified, refused, refused_err, retry_db, sha_file, to_jsonl,
+    verify_clone_origin,
 };
 
 const VERIFY_WORKFLOW: &str = include_str!("../../assets/sources/verify.yml");
@@ -708,7 +709,14 @@ pub async fn run_with_record_pool(
             &opts.github_repo,
             opts.clone_url.as_deref(),
             opts.token.as_deref(),
-        )?;
+        )
+        .map_err(|e| {
+            if refused(&e) {
+                refused_err(&opts.github_repo, &e)
+            } else {
+                e
+            }
+        })?;
     }
 
     // chunking: assets each tag already holds

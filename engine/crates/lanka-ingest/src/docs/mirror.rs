@@ -923,6 +923,29 @@ fn remote_url_matches_expected(actual: &str, expected: &str) -> bool {
     false
 }
 
+/// `text` with the userinfo (`user:pass@`, `x-access-token:TOKEN@`) of every
+/// `scheme://` URL in it removed, so a credential in a remote URL or a git
+/// `url.<base>.insteadOf` key never reaches an error message or a log.
+pub(crate) fn redact_userinfo(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find("://") {
+        let (head, tail) = rest.split_at(i + 3);
+        out.push_str(head);
+        let authority_end = tail
+            .find(|c: char| matches!(c, '/' | '?' | '#' | '"' | '\'' | '`') || c.is_whitespace())
+            .unwrap_or(tail.len());
+        let authority = &tail[..authority_end];
+        let host = authority
+            .rfind('@')
+            .map_or(authority, |at| &authority[at + 1..]);
+        out.push_str(host);
+        rest = &tail[authority_end..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Verifies that the local git clone at `dir` has its `origin` fetch and push
 /// URLs pinned to `github.com/{github_repo}` (or to `clone_url` when an
 /// explicit local bare-repo remote is supplied by tests). Refuses before any
@@ -957,33 +980,40 @@ pub(crate) fn verify_clone_origin(
         if expected.contains("://") || expected.starts_with("git@") {
             ensure!(
                 origin_matches_github_repo(expected, github_repo),
-                "refusing clone at {}: clone_url {expected:?} does not name github.com/{github_repo}",
-                dir.display()
+                "refusing clone at {}: clone_url {:?} does not name github.com/{github_repo}",
+                dir.display(),
+                redact_userinfo(expected)
             );
         }
         ensure!(
             remote_url_matches_expected(fetch_url, expected),
-            "refusing clone at {}: origin URL {fetch_url:?} does not match expected remote {expected:?} for {github_repo}",
-            dir.display()
+            "refusing clone at {}: origin URL {:?} does not match expected remote {:?} for {github_repo}",
+            dir.display(),
+            redact_userinfo(fetch_url),
+            redact_userinfo(expected)
         );
         for push_url in push_urls {
             ensure!(
                 remote_url_matches_expected(push_url, expected),
-                "refusing clone at {}: origin push URL {push_url:?} does not match expected remote {expected:?} for {github_repo}",
-                dir.display()
+                "refusing clone at {}: origin push URL {:?} does not match expected remote {:?} for {github_repo}",
+                dir.display(),
+                redact_userinfo(push_url),
+                redact_userinfo(expected)
             );
         }
     } else {
         ensure!(
             origin_matches_github_repo(fetch_url, github_repo),
-            "refusing clone at {}: origin URL {fetch_url:?} does not name github.com/{github_repo}",
-            dir.display()
+            "refusing clone at {}: origin URL {:?} does not name github.com/{github_repo}",
+            dir.display(),
+            redact_userinfo(fetch_url)
         );
         for push_url in push_urls {
             ensure!(
                 origin_matches_github_repo(push_url, github_repo),
-                "refusing clone at {}: origin push URL {push_url:?} does not name github.com/{github_repo}",
-                dir.display()
+                "refusing clone at {}: origin push URL {:?} does not name github.com/{github_repo}",
+                dir.display(),
+                redact_userinfo(push_url)
             );
         }
     }
@@ -1057,8 +1087,11 @@ fn ensure_no_foreign_url_rewrite(
             || clone_url.is_some_and(|c| remote_url_matches_expected(&rewritten, c));
         ensure!(
             same,
-            "refusing to push from {}: git config {key} rewrites {url:?} to {rewritten:?}, not {github_repo}",
-            dir.display()
+            "refusing to push from {}: git config {} rewrites {:?} to {:?}, not {github_repo}",
+            dir.display(),
+            redact_userinfo(key),
+            redact_userinfo(url),
+            redact_userinfo(&rewritten)
         );
     }
     Ok(())
@@ -1459,7 +1492,7 @@ pub(crate) fn gh_err(e: GhError) -> anyhow::Error {
 
 /// Whether `e` indicates GitHub refused the token's credentials or write
 /// permissions (not a rate limit).
-fn refused(e: &anyhow::Error) -> bool {
+pub(crate) fn refused(e: &anyhow::Error) -> bool {
     e.chain().any(|cause| {
         if matches!(
             cause.downcast_ref::<GhError>(),
@@ -1474,21 +1507,19 @@ fn refused(e: &anyhow::Error) -> bool {
         let git_push = msg.contains("git push failed");
         let git_read = msg.contains("git fetch failed")
             || (msg.contains("git clone ") && msg.contains("failed"));
-        (git_push
-            && (msg.contains("error: 403")
-                || msg.contains("error: 401")
-                || msg.contains("Permission to")
-                || msg.contains("Authentication failed")
-                || msg.contains("could not read Username")))
-            || (git_read
-                && (msg.contains("403")
-                    || msg.contains("401")
-                    || msg.contains("Authentication failed")
-                    || msg.contains("could not read Username")))
+        // Only git's own wording of an HTTP auth failure counts: a bare "403"
+        // or "401" can be part of a commit hash, a path or a file name.
+        let auth = msg.contains("error: 403")
+            || msg.contains("error: 401")
+            || msg.contains("The requested URL returned error: 403")
+            || msg.contains("The requested URL returned error: 401")
+            || msg.contains("Authentication failed")
+            || msg.contains("could not read Username");
+        (git_push && (auth || msg.contains("Permission to"))) || (git_read && auth)
     })
 }
 
-fn refused_err(repo: &str, e: &anyhow::Error) -> anyhow::Error {
+pub(crate) fn refused_err(repo: &str, e: &anyhow::Error) -> anyhow::Error {
     anyhow!(
         "GitHub refused the archive token for {repo} ({e:#}): LANKA_ARCHIVE_GITHUB_TOKEN needs Contents read and write on this repository"
     )
@@ -2512,6 +2543,83 @@ mod tests {
         let docs = vec![doc("a", vec![a, file("si", "ok", Some("bb"))])];
         let s = month_stats(&docs);
         assert_eq!((s.files_ok, s.files_mirrored), (2, 1));
+    }
+
+    #[test]
+    fn refused_ignores_403_and_401_inside_hashes_and_paths() {
+        for msg in [
+            "git fetch failed: fatal: bad object 4037a1c0de4011aa",
+            "git clone https://github.com/org/repo.git failed: fatal: could not create work tree dir '/store/x/2026-403/': No space left on device",
+            "git fetch failed: error: cannot lock ref 'refs/tags/gz-4013': unable to resolve reference",
+            "git clone https://github.com/org/repo-401.git failed: fatal: destination path exists",
+            "git push failed: ! [rejected] 4031abc -> main (non-fast-forward)",
+        ] {
+            assert!(!refused(&anyhow!("{msg}")), "{msg}");
+        }
+        assert!(refused(&anyhow!(
+            "git fetch failed: error: 403 while accessing https://github.com/org/repo.git"
+        )));
+    }
+
+    #[test]
+    fn redact_userinfo_strips_credentials_from_every_url() {
+        assert_eq!(
+            redact_userinfo("https://x-access-token:SECRET@github.com/org/repo.git"),
+            "https://github.com/org/repo.git"
+        );
+        assert_eq!(
+            redact_userinfo("url.https://u:p@evil.example/.insteadof and http://a@b.c"),
+            "url.https://evil.example/.insteadof and http://b.c"
+        );
+        for unchanged in [
+            "https://github.com/org/repo.git",
+            "git@github.com:org/repo.git",
+            "/tmp/bare.git",
+            "https://example.org/a@b",
+        ] {
+            assert_eq!(redact_userinfo(unchanged), unchanged);
+        }
+    }
+
+    #[test]
+    fn clone_checks_never_print_a_token_from_a_remote_url() {
+        let (root, _bare, work) = setup_clone_pair("redact-token");
+        let secret_url = "https://x-access-token:SECRET@github.com/other/repo.git";
+        git(&work, None, &["remote", "set-url", "origin", secret_url]).unwrap();
+        let err = verify_clone_origin(&work, "org/archive", None).unwrap_err();
+        let expected_err = verify_clone_origin(&work, "org/archive", Some(secret_url)).unwrap_err();
+        git(
+            &work,
+            None,
+            &[
+                "config",
+                "url.https://x-access-token:SECRET@evil.example/.insteadOf",
+                "https://github.com/",
+            ],
+        )
+        .unwrap();
+        let rewrite_err = ensure_no_foreign_url_rewrite(
+            &work,
+            "https://github.com/org/archive.git",
+            "org/archive",
+            None,
+        )
+        .unwrap_err();
+        for e in [&err, &expected_err, &rewrite_err] {
+            for shown in [format!("{e}"), format!("{e:#}"), format!("{e:?}")] {
+                assert!(!shown.contains("SECRET"), "{shown}");
+                assert!(!shown.contains("x-access-token"), "{shown}");
+            }
+        }
+        assert!(
+            format!("{err:#}").contains("github.com/other/repo.git"),
+            "{err:#}"
+        );
+        assert!(
+            format!("{rewrite_err:#}").contains("evil.example"),
+            "{rewrite_err:#}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
