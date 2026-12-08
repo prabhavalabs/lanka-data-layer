@@ -1772,18 +1772,24 @@ pub(crate) async fn put_verified(
     bail!("{name}: {last}")
 }
 
-/// [`put_verified`] for a month's text tarball of `scope`. Unless GitHub
-/// already lists exactly this tarball, the month's verification marks in that
-/// scope are cleared (committed) before anything is deleted or uploaded:
-/// replacing the asset deletes the old one first, and a failure between that
+/// [`put_verified`] for a month's text tarball of `scope`, uploaded as
+/// `name` (the stable [`tar_name`](super::textmirror::tar_name), or the
+/// staged [`next_tar_name`](super::textmirror::next_tar_name) of the text
+/// split). Unless GitHub already lists exactly this tarball under `name`, the
+/// month's verification marks in that scope are cleared (committed) before
+/// anything is deleted or uploaded, whenever the asset about to be replaced
+/// may be the one those marks point at: always for the stable name, and for
+/// any other name when the month's archive row of `scope` records it.
+/// Replacing the asset deletes the old one first, and a failure between that
 /// deletion and the verified upload must never leave rows marked verified
 /// against a tarball that is gone (the cache sweep would evict their only
 /// local copy). Before the marks go, the text of every row they cover is put
-/// in the store, read back from the old tarball if the sweep had evicted it
-/// ([`keep_scope_texts`](super::textmirror::keep_scope_texts)): a member of
-/// the new tarball is there already (building it read it through the store),
-/// but one that leaves the tarball (a gazette reclassified into the other
-/// scope) would otherwise lose its only copy. `gh` is the client of the
+/// in the store: from `have` (the members of the recorded tarball, already
+/// read and verified by the caller) when it holds it, else read back from the
+/// old tarball ([`keep_scope_texts`](super::textmirror::keep_scope_texts)).
+/// A row that leaves the tarball (reclassified into the other scope, its text
+/// changed, its file no longer ok) would otherwise lose its only copy, and so
+/// would every member when the new upload fails. `gh` is the client of the
 /// repository that holds the tarball. The caller records the new tarball once
 /// it is verified.
 #[allow(clippy::too_many_arguments)]
@@ -1794,25 +1800,29 @@ pub(crate) async fn put_verified_text_tar(
     rel: &Arc<Mutex<RelState>>,
     month: &str,
     scope: super::textmirror::Scope,
+    name: &str,
+    have: Option<&HashMap<String, Vec<u8>>>,
     path: &Path,
     sha: &str,
     bytes: u64,
 ) -> Result<(Asset, bool)> {
     use super::textmirror as tm;
-    let name = tm::tar_name(month);
     let listed = rel
         .lock()
         .await
         .assets
-        .get(&name)
+        .get(name)
         .is_some_and(|a| a.matches(sha, bytes));
-    if !listed {
+    if !listed
+        && (name == tm::tar_name(month)
+            || tm::recorded_asset(pool, month, scope).await?.as_deref() == Some(name))
+    {
         let src = crate::srcarchive::private::PrivateSource::Gh(gh);
         let private = (scope == tm::Scope::Private).then_some(&src);
-        tm::keep_scope_texts(pool, store, month, scope, private).await?;
+        tm::keep_scope_texts(pool, store, month, scope, private, have).await?;
         tm::clear_scope_marks(pool, month, scope).await?;
     }
-    put_verified(gh, rel, &name, path, sha, bytes).await
+    put_verified(gh, rel, name, path, sha, bytes).await
 }
 
 /// Mirrors one PDF.
@@ -2326,6 +2336,9 @@ async fn publish_text(
 
     // a month whose text is all title-only still gets an (empty) public
     // tarball, which replaces the old full one
+    let src = ctx
+        .private
+        .map(|p| crate::srcarchive::private::PrivateSource::Gh(p.gh));
     let Some(built) = tm::build_from(
         ctx.pool,
         ctx.store,
@@ -2335,6 +2348,7 @@ async fn publish_text(
         Scope::Public,
         &HashMap::new(),
         private_members > 0,
+        src.as_ref(),
     )
     .await?
     else {
@@ -2349,6 +2363,8 @@ async fn publish_text(
         &rel,
         month,
         Scope::Public,
+        &tname,
+        None,
         &built.path,
         &built.sha256,
         built.bytes,
@@ -2471,8 +2487,19 @@ async fn publish_private_text(
     work: &Path,
 ) -> Result<usize> {
     use super::textmirror::{self as tm, Scope};
-    let Some(built) =
-        tm::build_archive(ctx.pool, ctx.store, docs, month, work, Scope::Private).await?
+    let src = crate::srcarchive::private::PrivateSource::Gh(p.gh);
+    let Some(built) = tm::build_from(
+        ctx.pool,
+        ctx.store,
+        docs,
+        month,
+        work,
+        Scope::Private,
+        &HashMap::new(),
+        false,
+        Some(&src),
+    )
+    .await?
     else {
         return Ok(0);
     };
@@ -2510,6 +2537,8 @@ async fn publish_private_text(
             &rel,
             month,
             Scope::Private,
+            &tname,
+            None,
             &built.path,
             &built.sha256,
             built.bytes,
@@ -2591,6 +2620,31 @@ async fn recorded_public_text(
     )))
 }
 
+/// Whether GitHub holds the month's recorded public tarball and manifest with
+/// the recorded digests (true when nothing is recorded).
+async fn recorded_public_on_github(pool: &PgPool, gh: &dyn Gh, month: &str) -> Result<bool> {
+    let r: Option<(String, String, String, i64, String, String, i64)> = sqlx::query_as(
+        "SELECT tag, asset, sha256, bytes, manifest_asset, manifest_sha256, manifest_bytes
+           FROM docs.text_archives WHERE month = $1 AND scope = 'public'",
+    )
+    .bind(month)
+    .fetch_optional(pool)
+    .await?;
+    let Some((tag, asset, sha, bytes, masset, msha, mbytes)) = r else {
+        return Ok(true);
+    };
+    let Some(rel) = gh.release_by_tag(&tag).await.map_err(gh_err)? else {
+        return Ok(false);
+    };
+    let assets = gh.list_assets(rel.id).await.map_err(gh_err)?;
+    let has = |name: &str, sha: &str, bytes: i64| {
+        assets
+            .iter()
+            .any(|a| a.name == name && a.matches(sha, u64::try_from(bytes).unwrap_or(0)))
+    };
+    Ok(has(&asset, &sha, bytes) && has(&masset, &msha, mbytes))
+}
+
 /// After a month's files: text and manifest, metadata, README, workflow,
 /// commit and push; then the old tar release of the month is retired.
 async fn checkpoint(
@@ -2633,16 +2687,31 @@ async fn checkpoint(
         text_json = p.get("text").cloned().unwrap_or(Value::Null);
         manifest_json = p.get("manifest").cloned().unwrap_or(Value::Null);
     }
-    let needs_record = super::textmirror::needs_record(pool, &col.id, month).await?;
+    // a month staged by `lanka docs text-split --stage` and not promoted is
+    // left to `--stage` and `--promote` entirely: replacing its stable public
+    // tarball here would be an implicit promote. Its new text stays in the
+    // store, unverified, so the sweep never evicts it.
+    let staged = super::textmirror::month_staged(pool, month).await?;
+    // a recorded public asset that GitHub no longer holds as recorded (a
+    // replace that failed after its delete) is published again
+    let needs_record = super::textmirror::needs_record(pool, &col.id, month).await?
+        || (!staged && !recorded_public_on_github(pool, ctx.gh, month).await?);
     let unchanged = manifest_json.get("sha256").and_then(Value::as_str)
         == Some(manifest_sha.as_str())
         && !needs_record;
-    let recorded = if unchanged || needs_record {
+    let recorded = if unchanged || needs_record || staged {
         None
     } else {
         recorded_public_text(pool, month, &manifest_sha).await?
     };
-    if let Some((t, m)) = recorded {
+    if staged {
+        if !unchanged {
+            tracing::info!(
+                month,
+                "text staged by text-split and not promoted: left to --stage/--promote"
+            );
+        }
+    } else if let Some((t, m)) = recorded {
         // promoted by `lanka docs text-split`: only the month file is behind
         (text_json, manifest_json) = (t, m);
     } else if !unchanged && !lines.is_empty() {

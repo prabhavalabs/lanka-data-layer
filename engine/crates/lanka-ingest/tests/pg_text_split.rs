@@ -2222,3 +2222,545 @@ async fn run_dry_totals(url: String) {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+// ── re-staging a staged month (review round 4, B4) ─────────────────────────
+
+/// Text assets (tarballs and manifests) a GitHub double lists, with their ids.
+fn text_assets(gh: &FakeGh) -> Vec<(String, u64)> {
+    let mut v: Vec<(String, u64)> = gh
+        .state()
+        .releases
+        .values()
+        .flat_map(|r| &r.1)
+        .filter(|a| a.name.starts_with("text-") || a.name.starts_with("manifest-"))
+        .map(|a| (a.name.clone(), a.id))
+        .collect();
+    v.sort();
+    v
+}
+
+async fn verified_scope(pool: &PgPool, doc: &str) -> Option<String> {
+    sqlx::query_scalar(
+        "SELECT text_mirror_scope FROM docs.files
+          WHERE doc_id = $1 AND text_mirror_verified_at IS NOT NULL",
+    )
+    .bind(doc)
+    .fetch_optional(pool)
+    .await
+    .expect("scope")
+    .flatten()
+}
+
+/// The reviewer's probe: a re-stage whose `.next` upload fails must not
+/// delete the recorded `.next` tarball while its rows stay marked against it.
+#[tokio::test(flavor = "multi_thread")]
+async fn restaging_keeps_the_text_of_the_recorded_next_tarball_when_its_upload_fails() {
+    with_database("split_probe_next", run_probe_next).await;
+}
+
+async fn run_probe_next(url: String) {
+    let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+    db::migrate(&pool).await.expect("migrate");
+    let root = scratch("probe-next");
+    let store = FsStore::new(root.join("store"));
+    let _f = five(&pool, &store, true).await;
+    let (_bare, work) = make_repo(&root);
+    let pub_gh = FakeGh::default();
+    let priv_gh = FakeGh::private();
+    mirror::run_with(
+        &pool,
+        &store,
+        COLLECTION,
+        &mirror_opts(&work, &root, None),
+        &pub_gh,
+    )
+    .await
+    .expect("legacy mirror");
+    classify(&pool).await;
+    // a public text extracted after the old full tarball was built
+    let t_new = gazette(
+        &pool,
+        &store,
+        "gze-3006-01",
+        Some("appointments"),
+        "late public text",
+    )
+    .await;
+    let st = textsplit::stage(
+        &pool,
+        &store,
+        &pub_gh,
+        REPO,
+        Some(priv_target(&priv_gh)),
+        &split_opts(&root, false),
+    )
+    .await
+    .expect("stage");
+    assert_eq!(st.totals.months_staged, 1, "{st:?}");
+    textmirror::prune(&pool, &store, COLLECTION, &[], None, false)
+        .await
+        .expect("prune");
+    assert!(
+        !has_text(&store, &t_new).await,
+        "evicted after .next verified"
+    );
+    assert!(
+        !tar_entries(&blob(&pub_gh, TAG, "text-2026-11.tar.gz"))
+            .iter()
+            .any(|(_, t)| t == "late public text")
+    );
+    for d in ["gze-3002-01", "gze-3003-01", "gze-3004-01", "gze-3005-01"] {
+        let sha: String =
+            sqlx::query_scalar("SELECT text_sha256 FROM docs.files WHERE doc_id = $1")
+                .bind(d)
+                .fetch_one(&pool)
+                .await
+                .expect("sha");
+        textmirror::text_bytes_with(&pool, &store, &sha, Some(&PrivateSource::Gh(&priv_gh)))
+            .await
+            .expect("hydrate private");
+    }
+    assert!(!has_text(&store, &t_new).await, "still evicted");
+    // reclassify the appointment; re-stage; the .next upload fails
+    sqlx::query("UPDATE docs.documents SET kind = 'land_acquisition' WHERE doc_id = 'gze-3001-01'")
+        .execute(&pool)
+        .await
+        .expect("reclassify");
+    pub_gh
+        .state()
+        .fail_uploads
+        .insert("text-2026-11.next.tar.gz".to_owned());
+    let st = textsplit::stage(
+        &pool,
+        &store,
+        &pub_gh,
+        REPO,
+        Some(priv_target(&priv_gh)),
+        &split_opts(&root, false),
+    )
+    .await
+    .expect("stage report");
+    assert_eq!(st.totals.months_failed, 1, "{st:?}");
+    let next_there = pub_gh
+        .assets(TAG)
+        .contains(&"text-2026-11.next.tar.gz".to_owned());
+    let in_store = has_text(&store, &t_new).await;
+    assert!(
+        next_there || in_store,
+        "late public text lost: .next deleted, not in store, not in stable tarball"
+    );
+    assert!(
+        in_store,
+        "the guard read it back from the recorded .next before deleting it"
+    );
+    assert_eq!(
+        verified_scope(&pool, "gze-3006-01").await,
+        None,
+        "unmarked before the delete"
+    );
+    // the next stage rebuilds the month from the store
+    pub_gh.state().fail_uploads.clear();
+    let st = textsplit::stage(
+        &pool,
+        &store,
+        &pub_gh,
+        REPO,
+        Some(priv_target(&priv_gh)),
+        &split_opts(&root, false),
+    )
+    .await
+    .expect("restage");
+    assert_eq!(st.totals.months_staged, 1, "{st:?}");
+    assert_eq!(
+        names(&blob(&pub_gh, TAG, "text-2026-11.next.tar.gz")),
+        ["gze-3006-01_en.txt"]
+    );
+    assert_eq!(
+        verified_scope(&pool, "gze-3006-01").await.as_deref(),
+        Some("public")
+    );
+    assert_eq!(
+        verified_scope(&pool, "gze-3001-01").await.as_deref(),
+        Some("private")
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A re-stage reads the evicted private text through the private archive's
+/// GitHub client (the double), not the environment token.
+#[tokio::test(flavor = "multi_thread")]
+async fn restaging_reads_evicted_private_text_through_the_private_archive_client() {
+    with_database("split_restage_priv", run_restage_private).await;
+}
+
+async fn run_restage_private(url: String) {
+    let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+    db::migrate(&pool).await.expect("migrate");
+    let root = scratch("restage-priv");
+    let store = FsStore::new(root.join("store"));
+    let f = five(&pool, &store, true).await;
+    let (_bare, work) = make_repo(&root);
+    let pub_gh = FakeGh::default();
+    let priv_gh = FakeGh::private();
+    mirror::run_with(
+        &pool,
+        &store,
+        COLLECTION,
+        &mirror_opts(&work, &root, None),
+        &pub_gh,
+    )
+    .await
+    .expect("legacy mirror");
+    classify(&pool).await;
+    let st = textsplit::stage(
+        &pool,
+        &store,
+        &pub_gh,
+        REPO,
+        Some(priv_target(&priv_gh)),
+        &split_opts(&root, false),
+    )
+    .await
+    .expect("stage");
+    assert_eq!(st.totals.months_staged, 1, "{st:?}");
+    let pruned = textmirror::prune(&pool, &store, COLLECTION, &[], None, false)
+        .await
+        .expect("prune");
+    assert_eq!(
+        pruned.pruned, 5,
+        "every text verified in its scope: evicted"
+    );
+    sqlx::query("UPDATE docs.documents SET kind = 'land_acquisition' WHERE doc_id = 'gze-3001-01'")
+        .execute(&pool)
+        .await
+        .expect("reclassify");
+    let st = textsplit::stage(
+        &pool,
+        &store,
+        &pub_gh,
+        REPO,
+        Some(priv_target(&priv_gh)),
+        &split_opts(&root, false),
+    )
+    .await
+    .expect("restage");
+    assert_eq!(st.totals.months_staged, 1, "{st:?}");
+    assert!(names(&blob(&pub_gh, TAG, "text-2026-11.next.tar.gz")).is_empty());
+    assert_eq!(names(&blob(&priv_gh, TAG, "text-2026-11.tar.gz")).len(), 5);
+    for sha in [&f.land, &f.designation, &f.weekly, &f.unknown] {
+        assert!(
+            has_text(&store, sha).await,
+            "{sha}: read back through the double"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// ── the daily job leaves a staged month to --stage / --promote ─────────────
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_archive_job_leaves_a_staged_month_with_new_pdfs_to_the_text_split() {
+    with_database("split_staged_daily", run_staged_daily).await;
+}
+
+async fn run_staged_daily(url: String) {
+    let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+    db::migrate(&pool).await.expect("migrate");
+    let root = scratch("staged-daily");
+    let store = FsStore::new(root.join("store"));
+    five(&pool, &store, true).await;
+    let (_bare, work) = make_repo(&root);
+    let pub_gh = FakeGh::default();
+    let priv_gh = FakeGh::private();
+    mirror::run_with(
+        &pool,
+        &store,
+        COLLECTION,
+        &mirror_opts(&work, &root, None),
+        &pub_gh,
+    )
+    .await
+    .expect("legacy mirror");
+    classify(&pool).await;
+    textsplit::stage(
+        &pool,
+        &store,
+        &pub_gh,
+        REPO,
+        Some(priv_target(&priv_gh)),
+        &split_opts(&root, false),
+    )
+    .await
+    .expect("stage");
+    let (pub_before, priv_before) = (text_assets(&pub_gh), text_assets(&priv_gh));
+    assert!(
+        pub_before
+            .iter()
+            .any(|(n, _)| n == "text-2026-11.next.tar.gz")
+    );
+
+    // new PDFs arrive in the staged month: one public, one title-only
+    let t_pub = gazette(
+        &pool,
+        &store,
+        "gze-3007-01",
+        Some("appointments"),
+        "new public text",
+    )
+    .await;
+    let t_priv = gazette(
+        &pool,
+        &store,
+        "gze-3008-01",
+        Some("land_acquisition"),
+        &format!("new {SECRET} land"),
+    )
+    .await;
+    let mut o = mirror_opts(&work, &root, Some(PRIV));
+    o.months = vec![MONTH.to_owned()];
+    let rep = mirror::run_with_private(
+        &pool,
+        &pool,
+        &store,
+        COLLECTION,
+        &o,
+        &pub_gh,
+        Some(&priv_gh),
+    )
+    .await
+    .expect("daily");
+    assert_eq!(rep.failed, 0, "{rep:?}");
+    assert_eq!(rep.uploaded, 2, "the PDFs are mirrored");
+    // no text asset replaced, deleted or added, public or private: no implicit promote
+    assert_eq!(text_assets(&pub_gh), pub_before);
+    assert_eq!(text_assets(&priv_gh), priv_before);
+    assert!(!public_text(&pub_gh).contains("new public text"));
+    // the new texts are held: unverified, never evicted
+    for d in ["gze-3007-01", "gze-3008-01"] {
+        assert_eq!(verified_scope(&pool, d).await, None, "{d}");
+    }
+    textmirror::prune(&pool, &store, COLLECTION, &[], None, false)
+        .await
+        .expect("prune");
+    assert!(
+        has_text(&store, &t_pub).await && has_text(&store, &t_priv).await,
+        "held"
+    );
+    // text-verify --upload leaves it too
+    let checked = textmirror::check_months_with_private(
+        &pool,
+        &store,
+        &pub_gh,
+        REPO,
+        Some(priv_target(&priv_gh)),
+        &CheckOptions {
+            collection: COLLECTION.to_owned(),
+            months: vec![MONTH.to_owned()],
+            work: root.join("work"),
+            record_rows: true,
+            upload: true,
+            dry_run: false,
+        },
+    )
+    .await
+    .expect("text-verify");
+    assert_eq!(checked[0].outcome, "staged", "{checked:?}");
+    assert_eq!(text_assets(&pub_gh), pub_before);
+
+    // --stage re-stages the month with the new text
+    let st = textsplit::stage(
+        &pool,
+        &store,
+        &pub_gh,
+        REPO,
+        Some(priv_target(&priv_gh)),
+        &split_opts(&root, false),
+    )
+    .await
+    .expect("restage");
+    assert_eq!(st.totals.months_staged, 1, "{st:?}");
+    assert_eq!(
+        names(&blob(&pub_gh, TAG, "text-2026-11.next.tar.gz")),
+        ["gze-3001-01_en.txt", "gze-3007-01_en.txt"]
+    );
+    assert!(
+        names(&blob(&priv_gh, TAG, "text-2026-11.tar.gz"))
+            .contains(&"gze-3008-01_en.txt".to_owned())
+    );
+    assert!(!public_text(&pub_gh).contains("new PRIVATE-PERSON land"));
+    assert_eq!(
+        verified_scope(&pool, "gze-3007-01").await.as_deref(),
+        Some("public")
+    );
+    assert_eq!(
+        verified_scope(&pool, "gze-3008-01").await.as_deref(),
+        Some("private")
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// ── a text leaving the public tarball for a reason that is not its kind ────
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_text_that_stops_being_ok_is_read_back_before_its_tarball_is_replaced() {
+    with_database("split_unok", run_unok).await;
+}
+
+async fn run_unok(url: String) {
+    let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+    db::migrate(&pool).await.expect("migrate");
+    let root = scratch("unok");
+    let store = FsStore::new(root.join("store"));
+    let f = five(&pool, &store, false).await;
+    let (_bare, work) = make_repo(&root);
+    let pub_gh = FakeGh::default();
+    let priv_gh = FakeGh::private();
+    let mut o = mirror_opts(&work, &root, Some(PRIV));
+    let rep = mirror::run_with_private(
+        &pool,
+        &pool,
+        &store,
+        COLLECTION,
+        &o,
+        &pub_gh,
+        Some(&priv_gh),
+    )
+    .await
+    .expect("mirror");
+    assert_eq!(rep.failed, 0, "{rep:?}");
+    let pruned = textmirror::prune(&pool, &store, COLLECTION, &[], None, false)
+        .await
+        .expect("prune");
+    assert_eq!(pruned.pruned, 5);
+    // the public tarball's URL is a local server that has nothing yet
+    let routes: Arc<std::sync::Mutex<HashMap<String, Vec<u8>>>> = Arc::default();
+    let base = serve(Arc::clone(&routes)).await;
+    sqlx::query("UPDATE docs.text_archives SET url = $1 WHERE scope = 'public'")
+        .bind(format!("{base}/text-2026-11.tar.gz"))
+        .execute(&pool)
+        .await
+        .expect("url");
+
+    // the appointment's file stops being ok (not its kind): it leaves the
+    // public tarball, which a new public gazette makes the job replace
+    sqlx::query("UPDATE docs.files SET status = 'corrupt' WHERE doc_id = 'gze-3001-01'")
+        .execute(&pool)
+        .await
+        .expect("corrupt");
+    gazette(
+        &pool,
+        &store,
+        "gze-3007-01",
+        Some("appointments"),
+        "another appointment",
+    )
+    .await;
+    o.months = vec![MONTH.to_owned()];
+    let tarballs = |gh: &FakeGh| -> Vec<(String, u64)> {
+        text_assets(gh)
+            .into_iter()
+            .filter(|(n, _)| n.ends_with(".tar.gz"))
+            .collect()
+    };
+    let before = tarballs(&pub_gh);
+
+    // its text cannot be read back: the month fails before the tarball that
+    // holds it is deleted
+    let rep = mirror::run_with_private(
+        &pool,
+        &pool,
+        &store,
+        COLLECTION,
+        &o,
+        &pub_gh,
+        Some(&priv_gh),
+    )
+    .await
+    .expect("daily");
+    assert_eq!(rep.failed, 1, "{rep:?}");
+    assert!(
+        rep.errors.iter().any(|e| e.contains("cannot be read back")),
+        "{rep:?}"
+    );
+    assert_eq!(
+        tarballs(&pub_gh),
+        before,
+        "the tarball is neither deleted nor replaced"
+    );
+    assert!(
+        !pub_gh
+            .state()
+            .deleted_assets
+            .iter()
+            .any(|n| n.ends_with(".tar.gz")),
+        "no tarball deleted"
+    );
+    assert_eq!(
+        verified_scope(&pool, "gze-3001-01").await.as_deref(),
+        Some("public"),
+        "still marked"
+    );
+
+    // readable again: the text is put in the store, then the tarball replaced
+    routes.lock().expect("routes").insert(
+        "/text-2026-11.tar.gz".to_owned(),
+        blob(&pub_gh, TAG, "text-2026-11.tar.gz"),
+    );
+    let rep = mirror::run_with_private(
+        &pool,
+        &pool,
+        &store,
+        COLLECTION,
+        &o,
+        &pub_gh,
+        Some(&priv_gh),
+    )
+    .await
+    .expect("daily again");
+    assert_eq!(rep.failed, 0, "{rep:?}");
+    assert_eq!(
+        names(&blob(&pub_gh, TAG, "text-2026-11.tar.gz")),
+        ["gze-3007-01_en.txt"]
+    );
+    assert!(has_text(&store, &f.app).await, "kept in the store");
+    assert_eq!(verified_scope(&pool, "gze-3001-01").await, None);
+    textmirror::prune(&pool, &store, COLLECTION, &[], None, false)
+        .await
+        .expect("prune");
+    assert!(
+        has_text(&store, &f.app).await,
+        "never evicted while unverified"
+    );
+    // ok again: the next run archives it (the sweep evicted the other
+    // appointment, which it reads back from the local server)
+    routes.lock().expect("routes").insert(
+        "/text-2026-11.tar.gz".to_owned(),
+        blob(&pub_gh, TAG, "text-2026-11.tar.gz"),
+    );
+    sqlx::query("UPDATE docs.text_archives SET url = $1 WHERE scope = 'public'")
+        .bind(format!("{base}/text-2026-11.tar.gz"))
+        .execute(&pool)
+        .await
+        .expect("url");
+    sqlx::query("UPDATE docs.files SET status = 'ok' WHERE doc_id = 'gze-3001-01'")
+        .execute(&pool)
+        .await
+        .expect("ok again");
+    let rep = mirror::run_with_private(
+        &pool,
+        &pool,
+        &store,
+        COLLECTION,
+        &o,
+        &pub_gh,
+        Some(&priv_gh),
+    )
+    .await
+    .expect("daily ok again");
+    assert_eq!(rep.failed, 0, "{rep:?}");
+    assert_eq!(
+        names(&blob(&pub_gh, TAG, "text-2026-11.tar.gz")),
+        ["gze-3001-01_en.txt", "gze-3007-01_en.txt"]
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

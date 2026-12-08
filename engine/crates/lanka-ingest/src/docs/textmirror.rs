@@ -233,6 +233,7 @@ pub async fn build_archive(
         scope,
         &HashMap::new(),
         false,
+        None,
     )
     .await
 }
@@ -241,7 +242,9 @@ pub async fn build_archive(
 /// `have` from there instead of the store (the text split reads a month's
 /// old tarball once). `allow_empty` builds a tarball without members when
 /// the month has none of that scope (a month whose text is all title-only
-/// still gets a public tarball, so the old full one is replaced).
+/// still gets a public tarball, so the old full one is replaced). `private`
+/// reads text evicted from the store back from a private tarball (the
+/// archive's GitHub client; without it, the environment token).
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn build_from(
     pool: &PgPool,
@@ -252,6 +255,7 @@ pub(crate) async fn build_from(
     scope: Scope,
     have: &HashMap<String, Vec<u8>>,
     allow_empty: bool,
+    private: Option<&PrivateSource<'_>>,
 ) -> Result<Option<Built>> {
     let members = members_of(docs, scope);
     if members.is_empty() && !allow_empty {
@@ -262,7 +266,7 @@ pub(crate) async fn build_from(
         let text = if let Some(t) = have.get(&m.text_sha256) {
             t.clone()
         } else {
-            text_bytes(pool, store, &m.text_sha256)
+            text_bytes_with(pool, store, &m.text_sha256, private)
                 .await
                 .with_context(|| {
                     format!(
@@ -427,13 +431,16 @@ pub(crate) async fn clear_scope_marks(pool: &PgPool, month: &str, scope: Scope) 
 /// whose text the cache sweep had evicted would otherwise have no copy left
 /// anywhere. Unmarked but local, the sweep never evicts it. `private` reads a
 /// private tarball (the archive's GitHub client). Fails, before anything is
-/// deleted, when one cannot be read. Returns how many texts were read back.
+/// deleted, when one cannot be read. `have` (members of the recorded tarball
+/// by text sha256, already verified by the caller) is used before GitHub.
+/// Returns how many texts were read back.
 pub(crate) async fn keep_scope_texts(
     pool: &PgPool,
     store: &dyn BlobStore,
     month: &str,
     scope: Scope,
     private: Option<&PrivateSource<'_>>,
+    have: Option<&HashMap<String, Vec<u8>>>,
 ) -> Result<usize> {
     let rows: Vec<MemberRow> = sqlx::query_as(
         "SELECT doc_id, lang, text_sha256 FROM docs.files
@@ -452,6 +459,17 @@ pub(crate) async fn keep_scope_texts(
         {
             continue;
         }
+        if let Some(t) = have.and_then(|h| h.get(&r.text_sha256)) {
+            let (blob, _) = store.put_cas(Ns::Text, Bytes::from(t.clone())).await?;
+            ensure!(
+                blob.hex().eq_ignore_ascii_case(&r.text_sha256),
+                "{month}: {} {}: the tarball member is not its text",
+                r.doc_id,
+                r.lang
+            );
+            read += 1;
+            continue;
+        }
         text_bytes_with(pool, store, &r.text_sha256, private)
             .await
             .with_context(|| {
@@ -468,21 +486,85 @@ pub(crate) async fn keep_scope_texts(
     Ok(read)
 }
 
+/// The asset name the month's archive row of `scope` records, if any.
+pub(crate) async fn recorded_asset(
+    pool: &PgPool,
+    month: &str,
+    scope: Scope,
+) -> Result<Option<String>> {
+    Ok(
+        sqlx::query_scalar("SELECT asset FROM docs.text_archives WHERE month = $1 AND scope = $2")
+            .bind(month)
+            .bind(scope.as_str())
+            .fetch_optional(pool)
+            .await?,
+    )
+}
+
+/// Is the month's public tarball staged by `lanka docs text-split --stage`
+/// and not promoted yet (its archive row records the `.next` name)? Such a
+/// month is left to `--stage` and `--promote`: the daily job and
+/// `text-verify` publish none of its text (a new text stays in the store,
+/// unverified, so the sweep never evicts it).
+pub async fn month_staged(pool: &PgPool, month: &str) -> Result<bool> {
+    Ok(recorded_asset(pool, month, Scope::Public).await?.as_deref()
+        == Some(next_tar_name(month).as_str()))
+}
+
+/// SQL: the month `$m` (a text expression) has a public tarball that holds
+/// more text files than are still verified in it. A member whose mark moved
+/// (its title-only text verified in the private archive by a run that failed
+/// before it replaced the public tarball) or was cleared (a replace that
+/// failed after the guard) leaves the old tarball recorded with members it no
+/// longer accounts for: it may still hold title-only text, and nothing else
+/// would revisit the month. Such a month is rebuilt like any other.
+#[must_use]
+pub(crate) fn stale_public_sql(m: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM docs.text_archives sa
+                  WHERE sa.month = {m} AND sa.scope = 'public'
+                    AND sa.files > (SELECT count(*) FROM docs.files sf
+                                     WHERE sf.text_mirror_month = sa.month
+                                       AND sf.text_mirror_scope = 'public'
+                                       AND sf.text_mirror_verified_at IS NOT NULL
+                                       AND sf.text_mirror_sha256 = sf.text_sha256))"
+    )
+}
+
+/// Months (of `months`, or all when empty) whose public tarball is stale
+/// ([`stale_public_sql`]).
+pub async fn stale_public_months(pool: &PgPool, months: &[String]) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT a.month FROM docs.text_archives a
+          WHERE a.scope = 'public' AND {}
+            AND (cardinality($1::text[]) = 0 OR a.month = ANY($1))
+          ORDER BY a.month",
+        stale_public_sql("a.month")
+    )))
+    .bind(months)
+    .fetch_all(pool)
+    .await?)
+}
+
 /// Is any file of the month with text not (or no longer) verified on GitHub,
 /// or verified in a tarball of another scope than its kind requires?
+/// A month whose public tarball is stale ([`stale_public_sql`]) needs it too.
 pub async fn needs_record(pool: &PgPool, collection: &str, month: &str) -> Result<bool> {
     let (from, to) = month_range(month)?;
-    Ok(sqlx::query_scalar(
+    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT EXISTS (
            SELECT 1 FROM docs.files f JOIN docs.documents d USING (doc_id)
             WHERE d.collection = $1 AND d.issued_on >= $2 AND d.issued_on < $3
               AND f.status = 'ok' AND f.text_sha256 IS NOT NULL
               AND (f.text_mirror_verified_at IS NULL OR f.text_mirror_sha256 IS DISTINCT FROM f.text_sha256
-                   OR f.text_mirror_scope IS DISTINCT FROM docs.required_text_scope(d.kind)))",
-    )
+                   OR f.text_mirror_scope IS DISTINCT FROM docs.required_text_scope(d.kind)))
+           OR {}",
+        stale_public_sql("$4")
+    )))
     .bind(collection)
     .bind(from)
     .bind(to)
+    .bind(month)
     .fetch_one(pool)
     .await?)
 }
@@ -491,7 +573,8 @@ pub async fn needs_record(pool: &PgPool, collection: &str, month: &str) -> Resul
 /// in which a text is not where its kind now requires it: a title-only text
 /// not verified in the private archive, or a verified text recorded in the
 /// other scope. This is what a gazette reclassified after its month was
-/// archived leaves behind; the daily archive job revisits these months. A
+/// archived leaves behind; the daily archive job revisits these months, and
+/// every month whose public tarball is stale ([`stale_public_sql`]). A
 /// month whose public tarball is staged but not promoted (`.next`) is left
 /// to `lanka docs text-split --stage`, so the job never takes the owner's
 /// promote step. `months` filters when non-empty.
@@ -500,7 +583,7 @@ pub async fn months_to_resplit(
     collection: &str,
     months: &[String],
 ) -> Result<Vec<String>> {
-    Ok(sqlx::query_scalar(
+    let mut out: Vec<String> = sqlx::query_scalar(
         "SELECT DISTINCT m FROM (
            SELECT to_char(d.issued_on, 'YYYY-MM') AS m, docs.required_text_scope(d.kind) AS need,
                   f.text_mirror_scope AS scope,
@@ -519,7 +602,15 @@ pub async fn months_to_resplit(
     .bind(collection)
     .bind(months)
     .fetch_all(pool)
-    .await?)
+    .await?;
+    // a stale public tarball (split or not), unless staged
+    for m in stale_public_months(pool, months).await? {
+        if !out.contains(&m) && !month_staged(pool, &m).await? {
+            out.push(m);
+        }
+    }
+    out.sort();
+    Ok(out)
 }
 
 /// Makes sure the text of every title-only file of `docs` survives the
@@ -589,7 +680,8 @@ pub struct MonthCheck {
     pub title_only_private: usize,
     pub title_only_held: usize,
     /// `recognised`, `uploaded`, `would_record`, `would_upload`, `mismatch`,
-    /// `no_release`, `no_text` or `unreadable`.
+    /// `no_release`, `no_text`, `unreadable` or `staged` (staged by the text
+    /// split and not promoted: left to it).
     pub outcome: String,
     pub detail: Option<String>,
 }
@@ -615,7 +707,13 @@ pub(crate) async fn check_month(
         month: month.to_owned(),
         ..MonthCheck::default()
     };
+    if (record_rows || upload) && month_staged(ctx.pool, month).await? {
+        // left to `lanka docs text-split --stage` and `--promote`
+        "staged".clone_into(&mut out.outcome);
+        return Ok(out);
+    }
     let any_text = !members_of(&docs, Scope::Private).is_empty();
+    let src = ctx.private.map(|p| PrivateSource::Gh(p.gh));
     let built = match build_from(
         ctx.pool,
         ctx.store,
@@ -625,6 +723,7 @@ pub(crate) async fn check_month(
         Scope::Public,
         &HashMap::new(),
         any_text,
+        src.as_ref(),
     )
     .await
     {
@@ -716,6 +815,8 @@ pub(crate) async fn check_month(
                 &rel,
                 month,
                 Scope::Public,
+                &tname,
+                None,
                 &built.path,
                 &built.sha256,
                 built.bytes,
