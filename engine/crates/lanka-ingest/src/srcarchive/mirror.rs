@@ -143,6 +143,11 @@ pub struct Row {
     pub publisher: String,
     pub title: String,
     pub homepage: Option<String>,
+    /// The source was dropped from the registry (registry sync marks it
+    /// retired): its files get no new uploads, but the ones already mirrored
+    /// stay listed, with their attribution, in that repository's README and
+    /// NOTICE.
+    pub retired: bool,
 }
 
 impl Row {
@@ -177,6 +182,14 @@ impl Row {
         self.mirrored() && self.mirror_repo.as_deref() == Some(repo)
     }
 
+    /// Still to be uploaded to the repository of `target`: on its side of the
+    /// licence allowlist, not yet verified there, and of a source that is not
+    /// retired.
+    #[must_use]
+    pub fn wants_upload(&self, target: Target) -> bool {
+        !self.retired && !self.mirrored() && self.verdict().allowed() == (target == Target::Public)
+    }
+
     #[must_use]
     pub fn bytes_u64(&self) -> u64 {
         u64::try_from(self.bytes).unwrap_or(0)
@@ -185,7 +198,8 @@ impl Row {
 
 /// Every artifact that is not a gazette PDF or a portrait, with its source's
 /// licence, oldest first. `sources` filters when non-empty. Artifacts of a
-/// retired source (gone from the registry) are neither planned nor mirrored.
+/// retired source are included (README and NOTICE still credit what is
+/// mirrored); [`Row::wants_upload`] and [`plan`] leave them out.
 pub async fn load(pool: &PgPool, sources: &[String]) -> Result<(Vec<Row>, usize)> {
     Ok(load_sqlx(pool, sources).await?)
 }
@@ -201,12 +215,11 @@ async fn load_sqlx(
                 s.licence_id, l.status::text AS licence_status, l.redistribution, l.non_commercial,
                 s.spec #>> '{licence,attribution}' AS attribution,
                 coalesce(s.spec #>> '{licence,url}', l.url) AS licence_url,
-                s.publisher, s.title, s.homepage
+                s.publisher, s.title, s.homepage, s.status = 'retired' AS retired
            FROM ops.artifacts a
            JOIN catalog.sources s ON s.id = a.source_id
            JOIN catalog.licences l ON l.id = s.licence_id
           WHERE a.purged_at IS NULL
-            AND s.status <> 'retired'
             AND (cardinality($1::text[]) = 0 OR a.source_id = ANY($1))
             AND NOT EXISTS (SELECT 1 FROM docs.files f WHERE f.sha256 = encode(a.sha256, 'hex'))
             AND NOT EXISTS (SELECT 1 FROM civic.person_media m
@@ -227,7 +240,9 @@ async fn load_sqlx(
     Ok((rows, usize::try_from(excluded).unwrap_or(0)))
 }
 
-/// Counts and bytes per licence bucket, allowed and denied.
+/// Counts and bytes per licence bucket, allowed and denied. Artifacts of a
+/// retired source are only counted in `retired_artifacts`: they are not
+/// planned for either archive.
 #[must_use]
 pub fn plan(rows: &[Row], excluded: usize) -> Plan {
     let mut p = Plan {
@@ -235,6 +250,10 @@ pub fn plan(rows: &[Row], excluded: usize) -> Plan {
         ..Plan::default()
     };
     for r in rows {
+        if r.retired {
+            p.retired_artifacts += 1;
+            continue;
+        }
         let v = r.verdict();
         let (map, n, b) = if v.allowed() {
             (
@@ -665,7 +684,7 @@ pub async fn run_with_record_pool(
     let want_allowed = opts.target == Target::Public;
     let mut todo: Vec<&Row> = rows
         .iter()
-        .filter(|r| r.verdict().allowed() == want_allowed && !r.mirrored())
+        .filter(|r| r.wants_upload(opts.target))
         .filter(|r| opts.sources.is_empty() || opts.sources.contains(&r.source_id))
         .collect();
     if let Some(l) = opts.limit {
@@ -677,6 +696,10 @@ pub async fn run_with_record_pool(
         ensure!(
             rows.iter().any(|r| &r.source_id == s),
             "source {s:?} has no artifacts (or only gazette PDFs)"
+        );
+        ensure!(
+            rows.iter().any(|r| &r.source_id == s && !r.retired),
+            "source {s:?} is retired (dropped from the registry); its files are not mirrored"
         );
         let wrong_bucket = rows
             .iter()
@@ -987,6 +1010,7 @@ mod tests {
             publisher: "Publisher".to_owned(),
             title: "Title".to_owned(),
             homepage: None,
+            retired: false,
         }
     }
 
@@ -1008,6 +1032,22 @@ mod tests {
         assert_eq!(p.denied["permission unclear (kept local)"].artifacts, 1);
         assert_eq!(p.denied["non-commercial / no-derivatives"].bytes, 3);
         assert_eq!(p.excluded_other_archive, 2);
+    }
+
+    #[test]
+    fn a_retired_source_is_not_planned_or_uploaded() {
+        let mut gone_open = row(1, "gone", "cc-by-4.0", "attribution", 100);
+        gone_open.retired = true;
+        let mut gone_gov = row(2, "gone-gov", "lk-gov-unstated", "permission_unclear", 7);
+        gone_gov.retired = true;
+        let live = row(3, "live", "cc-by-4.0", "attribution", 10);
+        let p = plan(&[gone_open.clone(), gone_gov.clone(), live.clone()], 0);
+        assert_eq!(p.allowed_artifacts, 1);
+        assert_eq!(p.denied_artifacts, 0);
+        assert_eq!(p.retired_artifacts, 2);
+        assert!(!gone_open.wants_upload(Target::Public));
+        assert!(!gone_gov.wants_upload(Target::Private));
+        assert!(live.wants_upload(Target::Public) && !live.wants_upload(Target::Private));
     }
 
     #[test]

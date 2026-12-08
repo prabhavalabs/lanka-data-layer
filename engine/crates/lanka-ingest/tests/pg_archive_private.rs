@@ -370,6 +370,52 @@ async fn run_private_sources(url: String) {
     assert!(priv_work.join("metadata/gov-unstated.jsonl").exists());
     assert!(!priv_work.join("metadata/open-src.jsonl").exists());
 
+    // A source retired after its files reached the private repo keeps its
+    // licence section there: the repo still holds its assets.
+    sqlx::query("UPDATE catalog.sources SET status = 'retired' WHERE id = 'gov-unstated'")
+        .execute(&pool)
+        .await
+        .expect("retire gov-unstated");
+    seed_source(
+        &pool,
+        "gov-other",
+        "lk-gov-unstated",
+        "permission_unclear",
+        "api",
+        false,
+    )
+    .await;
+    seed_artifact(
+        &pool,
+        &store,
+        "gov-other",
+        "https://gov.example.lk/other.csv",
+        b"district,other_table\ngalle,7\n",
+    )
+    .await;
+    let priv_rep = srcmirror::run_with(&pool, &store, &priv_opts, &gh_priv)
+        .await
+        .expect("private mirror after retire");
+    assert_eq!(
+        (priv_rep.selected, priv_rep.uploaded, priv_rep.failed),
+        (1, 1, 0),
+        "{priv_rep:?}"
+    );
+    assert_eq!(gh_priv.assets("gov-other").len(), 1);
+    assert_eq!(gh_priv.assets("gov-unstated").len(), 1);
+    let priv_notice = std::fs::read_to_string(priv_work.join("NOTICE.md")).expect("priv notice");
+    assert!(
+        priv_notice.contains("## gov-other") && priv_notice.contains("## gov-unstated"),
+        "{priv_notice}"
+    );
+    let priv_readme = std::fs::read_to_string(priv_work.join("README.md")).expect("priv readme");
+    assert!(
+        priv_readme.contains("[gov-unstated](metadata/gov-unstated.jsonl)")
+            && priv_readme.contains("[gov-other](metadata/gov-other.jsonl)"),
+        "{priv_readme}"
+    );
+    assert!(priv_work.join("metadata/gov-unstated.jsonl").exists());
+
     // N8: public verify workflow is scheduled; private verify workflow is workflow_dispatch only.
     let pub_wf =
         std::fs::read_to_string(pub_work.join(".github/workflows/verify.yml")).expect("pub wf");
@@ -391,7 +437,7 @@ async fn run_private_sources(url: String) {
     let pr = srcprune::run(&pool, &store, &srcprune::PruneOptions::default())
         .await
         .expect("prune");
-    assert_eq!((pr.pruned, pr.errors.len()), (2, 0), "{pr:?}");
+    assert_eq!((pr.pruned, pr.errors.len()), (3, 0), "{pr:?}");
     let gov_blob = lanka_ingest::docs::files::blob_ref(&gov_sha, 0).expect("ref");
     assert!(!store.exists(Ns::Raw, &gov_blob.key).await.expect("exists"));
     let _ = open_sha;

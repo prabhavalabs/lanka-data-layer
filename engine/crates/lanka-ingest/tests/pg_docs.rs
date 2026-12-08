@@ -567,6 +567,17 @@ async fn health_storage_run(url: String) {
             mirror_repo, mirror_tag, mirror_asset, mirror_asset_id, mirror_url, mirror_sha256, mirror_verified_at, local)
          VALUES (decode(repeat('7', 64), 'hex'), 'src-gov', 'https://example.org/4.csv', now(), 7000, 'raw/77/77/7',
             'o/p', 'src-gov', '4.csv', 2, 'https://example.invalid/4.csv', repeat('7', 64), now(), false)",
+        // 8b. unverified files of retired sources (dropped from the registry): they will
+        //     never be mirrored, so neither staging nor unarchivable
+        "INSERT INTO catalog.sources (id, publisher, title, homepage, access_method, endpoint, auth, licence_id,
+            cadence, geo_levels, geo_join, themes, priority, effort, status, spec, spec_sha256)
+         VALUES ('src-gone-open', 'P', 'Gone', 'https://example.org', 'csv', 'https://example.org/go', 'none', 'cc-by-4.0',
+                 'annual', '{national}', 'none', '{ECON}', 'P1', 'S', 'retired', '{}', '\\x00'),
+                ('src-gone-gov', 'P', 'Gone gov', 'https://example.org', 'csv', 'https://example.org/gg', 'none', 'lk-gov-unstated',
+                 'annual', '{national}', 'none', '{ECON}', 'P1', 'S', 'retired', '{}', '\\x00')",
+        "INSERT INTO ops.artifacts (sha256, source_id, url, fetched_at, bytes, archive_path, local)
+         VALUES (decode(repeat('c', 64), 'hex'), 'src-gone-open', 'https://example.org/g1.csv', now() - interval '40 hours', 30000, 'raw/cc/cc/c', true),
+                (decode(repeat('d', 64), 'hex'), 'src-gone-gov', 'https://example.org/g2.csv', now() - interval '40 hours', 40000, 'raw/dd/dd/d', true)",
         // 9. artifact sharing sha256 with a docs.files row and a portrait derivative -> excluded from source storage
         "INSERT INTO civic.persons (person_key, name, short_name)
          VALUES ('status-person', 'Status Person', 'S. Person')",

@@ -1072,11 +1072,14 @@ pub async fn measure_db_with_collections(
                     l.status::text AS licence_status,
                     l.redistribution,
                     l.non_commercial,
-                    count(*) FILTER (WHERE a.mirror_verified_at IS NULL
-                                        OR a.mirror_sha256 IS DISTINCT FROM a.sha_hex) AS unverified_files,
-                    coalesce(sum(a.bytes) FILTER (WHERE a.mirror_verified_at IS NULL
-                                                     OR a.mirror_sha256 IS DISTINCT FROM a.sha_hex), 0)::bigint AS unverified_bytes,
-                    min(a.fetched_at) FILTER (WHERE (a.mirror_verified_at IS NULL
+                    count(*) FILTER (WHERE s.status <> 'retired'
+                                       AND (a.mirror_verified_at IS NULL
+                                            OR a.mirror_sha256 IS DISTINCT FROM a.sha_hex)) AS unverified_files,
+                    coalesce(sum(a.bytes) FILTER (WHERE s.status <> 'retired'
+                                                    AND (a.mirror_verified_at IS NULL
+                                                         OR a.mirror_sha256 IS DISTINCT FROM a.sha_hex)), 0)::bigint AS unverified_bytes,
+                    min(a.fetched_at) FILTER (WHERE s.status <> 'retired'
+                                                AND (a.mirror_verified_at IS NULL
                                                      OR a.mirror_sha256 IS DISTINCT FROM a.sha_hex)
                                                 AND a.fetched_at > lm.at) AS oldest_unverified_at,
                     coalesce(sum(a.bytes) FILTER (WHERE a.mirror_verified_at IS NOT NULL
