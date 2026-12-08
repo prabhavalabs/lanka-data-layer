@@ -435,7 +435,14 @@ fn archive_counts(r: &Value) -> Value {
         }
         v.as_i64()
     };
-    json!({
+    let s = |path: &[&str]| -> Option<&str> {
+        let mut v = r;
+        for p in path {
+            v = v.get(p)?;
+        }
+        v.as_str()
+    };
+    let mut counts = json!({
         "harvest_new": n(&["harvest", "new"]),
         "harvest_changed": n(&["harvest", "changed"]),
         "harvest_files_failed": n(&["harvest", "files_failed"]),
@@ -444,7 +451,12 @@ fn archive_counts(r: &Value) -> Value {
         "mirror_failed": n(&["mirror", "failed"]),
         "sources_uploaded": n(&["sources", "uploaded"]),
         "sources_failed": n(&["sources", "failed"]),
-    })
+        "sweep_pruned": n(&["sweep", "pruned"]),
+    });
+    if let Some(reason) = s(&["sweep", "skipped"]) {
+        counts["sweep_skipped"] = json!(reason);
+    }
+    counts
 }
 
 /// Pure: measurements in, states out.
@@ -1018,11 +1030,15 @@ pub async fn measure_db_with_collections(
                                                 AND (f.mirror_verified_at IS NULL
                                                      OR f.mirror_sha256 IS DISTINCT FROM f.sha256)
                                                 AND f.fetched_at > lm.at) AS oldest_staging_at,
-                    coalesce(sum(f.bytes) FILTER (WHERE f.status = 'ok'
-                                                    AND f.mirror_verified_at IS NOT NULL
-                                                    AND f.sha256 IS NOT NULL
-                                                    AND f.mirror_sha256 = f.sha256
-                                                    AND f.local), 0)::bigint AS cache_bytes
+                    (SELECT coalesce(sum(b), 0)::bigint
+                       FROM (SELECT max(f2.bytes) AS b
+                               FROM docs.files f2
+                              WHERE f2.status = 'ok'
+                                AND f2.mirror_verified_at IS NOT NULL
+                                AND f2.sha256 IS NOT NULL
+                                AND f2.mirror_sha256 = f2.sha256
+                                AND f2.local
+                              GROUP BY f2.sha256) dedup) AS cache_bytes
                FROM docs.files f
                JOIN docs.documents d USING (doc_id)
                CROSS JOIN last_mirror_ok lm",
@@ -1816,5 +1832,40 @@ mod tests {
         assert_eq!(v["archive"]["cache_bytes"], 0);
         assert_eq!(v["archive"]["unarchivable_bytes"], 0);
         assert!(v.get("leader").is_none());
+    }
+
+    #[test]
+    fn archive_counts_surfaces_skipped_sweep_reason() {
+        let mut m = healthy();
+        if let Some(l) = m.archive_last.as_mut() {
+            l.result = Some(json!({
+                "harvest": {"new": 1, "changed": 0, "files_failed": 0},
+                "mirror": {"uploaded": 1, "failed": 0},
+                "sweep": {"skipped": "store_not_ready"},
+            }));
+        }
+        let r = run(&m);
+        assert_eq!(r.archive.counts["sweep_skipped"], "store_not_ready");
+
+        if let Some(l) = m.archive_last.as_mut() {
+            l.result = Some(json!({
+                "harvest": {"new": 0},
+                "mirror": {"skipped": "no_token"},
+                "sweep": {"skipped": "no_token"},
+            }));
+        }
+        let r_no_tok = run(&m);
+        assert_eq!(r_no_tok.archive.counts["sweep_skipped"], "no_token");
+
+        if let Some(l) = m.archive_last.as_mut() {
+            l.result = Some(json!({
+                "harvest": {"new": 1},
+                "mirror": {"uploaded": 1, "failed": 0},
+                "sweep": {"pruned": 7},
+            }));
+        }
+        let r_ran = run(&m);
+        assert!(r_ran.archive.counts.get("sweep_skipped").is_none());
+        assert_eq!(r_ran.archive.counts["sweep_pruned"], 7);
     }
 }

@@ -581,6 +581,12 @@ async fn run_private_extracts(url: String) {
     db::migrate(&pool).await.expect("migrate");
     let root = scratch("ext");
     let store = FsStore::new(root.join("store"));
+    // The sweep only runs once `raw/` and `text/` are mounted and non-empty.
+    for ns in ["raw", "text"] {
+        let dir = root.join("store").join(ns);
+        std::fs::create_dir_all(&dir).expect("ns dir");
+        std::fs::write(dir.join(".keep"), b"").expect("sentinel");
+    }
 
     seed_source(
         &pool,
@@ -748,6 +754,64 @@ async fn run_private_extracts(url: String) {
     .execute(&pool)
     .await
     .expect("age verified_at");
+
+    // ── An empty or unmounted `extract/` must not evict or clear flags ──
+    let ext_dir = root.join("store").join("extract");
+    let ext_off = root.join("store").join("extract.off");
+    std::fs::rename(&ext_dir, &ext_off).expect("unmount extract");
+    let sw_missing = prune::sweep(
+        &pool,
+        &store,
+        &SweepOptions {
+            dry_run: false,
+            older_than: Some(2 * day),
+            keep_bytes: Some(0),
+        },
+    )
+    .await
+    .expect("sweep without extract dir");
+    std::fs::create_dir_all(&ext_dir).expect("empty extract dir");
+    let sw_empty = prune::sweep(
+        &pool,
+        &store,
+        &SweepOptions {
+            dry_run: false,
+            older_than: Some(2 * day),
+            keep_bytes: Some(0),
+        },
+    )
+    .await
+    .expect("sweep with empty extract dir");
+    for sw in [&sw_missing, &sw_empty] {
+        assert_eq!(sw.skipped, None, "{sw:?}");
+        assert_eq!(
+            sw.extracts.skipped.as_deref(),
+            Some(prune::SKIP_STORE_NOT_READY),
+            "{sw:?}"
+        );
+        assert_eq!(
+            (
+                sw.extracts.candidates,
+                sw.extracts.already_absent,
+                sw.extracts.pruned
+            ),
+            (2, 0, 0),
+            "{sw:?}"
+        );
+    }
+    let still_local: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM ops.extracts WHERE id = ANY($1) AND local")
+            .bind([x_manual, x_approved].as_slice())
+            .fetch_one(&pool)
+            .await
+            .expect("local flags");
+    assert_eq!(
+        still_local, 2,
+        "extract local flags must survive an unmounted extract/"
+    );
+    std::fs::remove_dir(&ext_dir).expect("drop empty extract dir");
+    std::fs::rename(&ext_off, &ext_dir).expect("remount extract");
+
     let sw_aged = prune::sweep(
         &pool,
         &store,

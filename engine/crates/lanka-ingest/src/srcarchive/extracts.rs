@@ -465,6 +465,7 @@ pub struct PruneOptions {
 pub struct PruneReport {
     pub dry_run: bool,
     pub candidates: usize,
+    pub candidate_bytes: u64,
     pub pruned: usize,
     pub already_absent: usize,
     pub bytes_freed: u64,
@@ -530,6 +531,7 @@ pub async fn prune(env: &Env<'_>, opts: &PruneOptions) -> Result<PruneReport> {
             .map_or(u64::try_from(m.bytes).unwrap_or(0), |md| md.len());
         let _ = sha;
         if env.store.exists(Ns::Extract, &key).await? {
+            rep.candidate_bytes += size;
             if !opts.dry_run {
                 env.store.delete(Ns::Extract, &key).await?;
             }

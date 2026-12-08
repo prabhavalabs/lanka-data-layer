@@ -519,6 +519,7 @@ async fn health_storage_run(url: String) {
                  '{\"harvest\":{\"new\":1},\"mirror\":{\"uploaded\":1,\"failed\":0}}')",
         "INSERT INTO docs.documents (doc_id, collection, number, issued_on, title, upstream_id, meta_hash)
          VALUES ('gze-9-01', 'lk-gazette-extraordinary', '9', current_date, '{\"en\":\"t\"}', 'u9', 'h9'),
+                ('gze-9-dup', 'lk-gazette-extraordinary', '9b', current_date, '{\"en\":\"t dup\"}', 'u9d', 'h9d'),
                 ('act-9-01', 'lk-acts', '9', current_date, '{\"en\":\"act\"}', 'ua9', 'ha9')",
         "INSERT INTO docs.harvests (collection, mode, finished_at)
          VALUES ('lk-gazette-extraordinary', 'incremental', now())",
@@ -527,6 +528,11 @@ async fn health_storage_run(url: String) {
             mirror_repo, mirror_tag, mirror_asset, mirror_asset_id, mirror_url, mirror_sha256, mirror_verified_at, local)
          VALUES ('gze-9-01', 'en', 'en.pdf', 'ok', repeat('1', 64), 1000, now() - interval '2 hours',
             'o/r', 't', 'a.pdf', 1, 'https://example.invalid/a.pdf', repeat('1', 64), now(), true)",
+        // 1b. second verified + local PDF row sharing the exact same sha256 -> must NOT be double-counted in cache_bytes
+        "INSERT INTO docs.files (doc_id, lang, upstream_path, status, sha256, bytes, fetched_at,
+            mirror_repo, mirror_tag, mirror_asset, mirror_asset_id, mirror_url, mirror_sha256, mirror_verified_at, local)
+         VALUES ('gze-9-dup', 'en', 'en-dup.pdf', 'ok', repeat('1', 64), 1000, now() - interval '2 hours',
+            'o/r', 't', 'a-dup.pdf', 11, 'https://example.invalid/a-dup.pdf', repeat('1', 64), now(), true)",
         // 2. verified + pruned PDF (local=false) -> neither staging nor cache
         "INSERT INTO docs.files (doc_id, lang, upstream_path, status, sha256, bytes, fetched_at,
             mirror_repo, mirror_tag, mirror_asset, mirror_asset_id, mirror_url, mirror_sha256, mirror_verified_at, local)

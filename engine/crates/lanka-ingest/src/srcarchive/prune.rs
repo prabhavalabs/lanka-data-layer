@@ -19,7 +19,9 @@ use sqlx::PgPool;
 
 use crate::docs::files::blob_ref;
 use crate::docs::mirror::human_bytes;
-use crate::docs::prune::{ABSENT_BATCH, file_meta, should_evict, store_root_ready_for_repair};
+use crate::docs::prune::{
+    ABSENT_BATCH, file_meta, should_evict, store_namespaces_ready_for_repair,
+};
 
 #[derive(Debug, Clone, Default)]
 pub struct PruneOptions {
@@ -39,7 +41,12 @@ pub struct PruneOptions {
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct PruneReport {
     pub dry_run: bool,
+    /// Set when this class was left alone (for example `"store_not_ready"`
+    /// when its store namespace directory is missing or empty).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skipped: Option<String>,
     pub candidates: usize,
+    pub candidate_bytes: u64,
     pub pruned: usize,
     pub already_absent: usize,
     pub bytes_freed: u64,
@@ -152,7 +159,7 @@ pub async fn run(pool: &PgPool, store: &dyn BlobStore, opts: &PruneOptions) -> R
         candidates: candidates.len(),
         ..PruneReport::default()
     };
-    if !candidates.is_empty() && !store_root_ready_for_repair(store) {
+    if !candidates.is_empty() && !store_namespaces_ready_for_repair(store, &[Ns::Raw]) {
         rep.freed = human_bytes(0);
         return Ok(rep);
     }
@@ -163,6 +170,7 @@ pub async fn run(pool: &PgPool, store: &dyn BlobStore, opts: &PruneOptions) -> R
         if store.exists(Ns::Raw, &blob.key).await? {
             let fallback_bytes = u64::try_from(c.bytes).unwrap_or(0);
             let (size, mtime) = file_meta(store, Ns::Raw, &blob.key, fallback_bytes, c.verified_at);
+            rep.candidate_bytes += size;
             present.push((c.id, c.sha, blob.key, size, mtime));
         } else {
             rep.already_absent += 1;

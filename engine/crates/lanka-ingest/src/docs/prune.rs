@@ -30,6 +30,10 @@ use crate::srcarchive::prune as srcprune;
 /// flag-repair sweeps (e.g. after a dump restore) finish in milliseconds.
 pub(crate) const ABSENT_BATCH: usize = 1000;
 
+/// Skip reason recorded when the store's `raw/` or `text/` namespace directory
+/// is missing, unreadable, or empty.
+pub const SKIP_STORE_NOT_READY: &str = "store_not_ready";
+
 #[derive(Debug, Clone, Default)]
 pub struct PruneOptions {
     pub dry_run: bool,
@@ -56,6 +60,8 @@ pub struct PruneReport {
     pub dry_run: bool,
     /// Blobs that qualify.
     pub candidates: usize,
+    /// Present local bytes across qualifying candidate blobs.
+    pub candidate_bytes: u64,
     pub pruned: usize,
     /// Qualified, but the blob was already gone from the store.
     pub already_absent: usize,
@@ -83,7 +89,12 @@ pub struct SweepOptions {
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct SweepReport {
     pub dry_run: bool,
+    /// Set when the sweep was skipped (for example `"store_not_ready"` when
+    /// `root/raw` or `root/text` is missing or empty).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skipped: Option<String>,
     pub candidates: usize,
+    pub candidate_bytes: u64,
     pub pruned: usize,
     pub already_absent: usize,
     pub bytes_freed: u64,
@@ -121,41 +132,56 @@ pub(crate) fn file_meta(
     (size, cache_time)
 }
 
-/// Checks that a local store root exists, is readable, and is non-empty before
-/// pruning or repairing `local` / `text_local` flags. Prevents a missing or
-/// unmounted volume from marking every verified row non-local.
-pub(crate) fn store_root_ready_for_repair(store: &dyn BlobStore) -> bool {
+/// Checks that each required namespace directory under a local store root
+/// exists, is readable, and is non-empty before pruning or repairing `local` /
+/// `text_local` flags.
+///
+/// Checking `root` itself is not enough: the archive git clones live under
+/// `/store`, so `/store` is never empty even when `raw/` and `text/` are
+/// missing or unmounted.
+pub(crate) fn store_namespaces_ready_for_repair(store: &dyn BlobStore, namespaces: &[Ns]) -> bool {
     let Some(root) = store.local_root() else {
         return true;
     };
-    if !root.is_dir() {
-        tracing::warn!(
-            root = %root.display(),
-            "store root does not exist; skipping prune and local-flag repair"
-        );
-        return false;
-    }
-    match std::fs::read_dir(root) {
-        Ok(mut entries) => {
-            if entries.next().is_none() {
-                tracing::warn!(
-                    root = %root.display(),
-                    "store root is empty; skipping prune and local-flag repair"
-                );
-                false
-            } else {
-                true
-            }
-        }
-        Err(e) => {
+    for &ns in namespaces {
+        let dir = root.join(ns.dir());
+        if !dir.is_dir() {
             tracing::warn!(
                 root = %root.display(),
-                error = %e,
-                "cannot read store root; skipping prune and local-flag repair"
+                dir = %dir.display(),
+                "store namespace directory does not exist; skipping prune and local-flag repair"
             );
-            false
+            return false;
+        }
+        match std::fs::read_dir(&dir) {
+            Ok(mut entries) => {
+                if entries.next().is_none() {
+                    tracing::warn!(
+                        root = %root.display(),
+                        dir = %dir.display(),
+                        "store namespace directory is empty; skipping prune and local-flag repair"
+                    );
+                    return false;
+                }
+            }
+            Err(e) => {
+                tracing::warn!(
+                    root = %root.display(),
+                    dir = %dir.display(),
+                    error = %e,
+                    "cannot read store namespace directory; skipping prune and local-flag repair"
+                );
+                return false;
+            }
         }
     }
+    true
+}
+
+/// Checks that `root/raw` and `root/text` exist, are readable, and are
+/// non-empty before a store-wide cache sweep or combined PDF+text prune.
+pub(crate) fn store_root_ready_for_repair(store: &dyn BlobStore) -> bool {
+    store_namespaces_ready_for_repair(store, &[Ns::Raw, Ns::Text])
 }
 
 /// Whether the oldest remaining blob should be evicted under the configured
@@ -338,7 +364,7 @@ async fn prune_pdfs(
         candidates: candidates.len(),
         ..PruneReport::default()
     };
-    if !candidates.is_empty() && !store_root_ready_for_repair(store) {
+    if !candidates.is_empty() && !store_namespaces_ready_for_repair(store, &[Ns::Raw]) {
         rep.freed = human_bytes(0);
         return Ok(rep);
     }
@@ -349,6 +375,7 @@ async fn prune_pdfs(
         if store.exists(Ns::Raw, &blob.key).await? {
             let fallback_bytes = u64::try_from(c.bytes).unwrap_or(0);
             let (size, mtime) = file_meta(store, Ns::Raw, &blob.key, fallback_bytes, c.verified_at);
+            rep.candidate_bytes += size;
             present.push((c.sha, blob.key, size, mtime));
         } else {
             rep.already_absent += 1;
@@ -467,6 +494,7 @@ async fn prune_pdfs_and_text_bounded(
         if store.exists(Ns::Raw, &blob.key).await? {
             let fallback_bytes = u64::try_from(c.bytes).unwrap_or(0);
             let (size, mtime) = file_meta(store, Ns::Raw, &blob.key, fallback_bytes, c.verified_at);
+            rep.candidate_bytes += size;
             present.push((
                 mtime,
                 size,
@@ -484,6 +512,7 @@ async fn prune_pdfs_and_text_bounded(
         let r = text_ref(&c.sha)?;
         if store.exists(Ns::Text, &r.key).await? {
             let (size, mtime) = file_meta(store, Ns::Text, &r.key, 0, c.verified_at);
+            trep.candidate_bytes += size;
             present.push((
                 mtime,
                 size,
@@ -623,18 +652,14 @@ pub async fn sweep(
         ..srcprune::PruneReport::default()
     };
 
-    if (!pdf_cands.is_empty()
-        || !text_cands.is_empty()
-        || !src_cands.is_empty()
-        || !ext_cands.is_empty())
-        && !store_root_ready_for_repair(store)
-    {
+    if !store_root_ready_for_repair(store) {
         pdfs.freed = human_bytes(0);
         text.freed = human_bytes(0);
         sources.freed = human_bytes(0);
         mirrored_extracts.freed = human_bytes(0);
         return Ok(SweepReport {
             dry_run: opts.dry_run,
+            skipped: Some(SKIP_STORE_NOT_READY.to_owned()),
             candidates: pdfs.candidates
                 + text.candidates
                 + sources.candidates
@@ -660,6 +685,7 @@ pub async fn sweep(
         if store.exists(Ns::Raw, &blob.key).await? {
             let fallback_bytes = u64::try_from(c.bytes).unwrap_or(0);
             let (size, mtime) = file_meta(store, Ns::Raw, &blob.key, fallback_bytes, c.verified_at);
+            pdfs.candidate_bytes += size;
             present.push((
                 mtime,
                 size,
@@ -677,6 +703,7 @@ pub async fn sweep(
         let r = text_ref(&c.sha)?;
         if store.exists(Ns::Text, &r.key).await? {
             let (size, mtime) = file_meta(store, Ns::Text, &r.key, 0, c.verified_at);
+            text.candidate_bytes += size;
             present.push((
                 mtime,
                 size,
@@ -695,6 +722,7 @@ pub async fn sweep(
         if store.exists(Ns::Raw, &blob.key).await? {
             let fallback_bytes = u64::try_from(c.bytes).unwrap_or(0);
             let (size, mtime) = file_meta(store, Ns::Raw, &blob.key, fallback_bytes, c.verified_at);
+            sources.candidate_bytes += size;
             present.push((
                 mtime,
                 size,
@@ -710,6 +738,15 @@ pub async fn sweep(
         }
     }
 
+    // Mirrored extracts live under `root/extract`; an unmounted or empty
+    // namespace must not clear their `local` flags or count them as absent.
+    let ext_cands =
+        if !ext_cands.is_empty() && !store_namespaces_ready_for_repair(store, &[Ns::Extract]) {
+            mirrored_extracts.skipped = Some(SKIP_STORE_NOT_READY.to_owned());
+            Vec::new()
+        } else {
+            ext_cands
+        };
     for c in ext_cands {
         if store.exists(Ns::Extract, &c.store_key).await? {
             let fallback_bytes = u64::try_from(c.bytes).unwrap_or(0);
@@ -720,6 +757,7 @@ pub async fn sweep(
                 fallback_bytes,
                 c.verified_at,
             );
+            mirrored_extracts.candidate_bytes += size;
             present.push((
                 mtime,
                 size,
@@ -851,12 +889,18 @@ pub async fn sweep(
     mirrored_extracts.freed = human_bytes(mirrored_extracts.bytes_freed);
     let bytes_freed =
         pdfs.bytes_freed + text.bytes_freed + sources.bytes_freed + mirrored_extracts.bytes_freed;
+    let candidate_bytes = pdfs.candidate_bytes
+        + text.candidate_bytes
+        + sources.candidate_bytes
+        + mirrored_extracts.candidate_bytes;
     Ok(SweepReport {
         dry_run: opts.dry_run,
+        skipped: None,
         candidates: pdfs.candidates
             + text.candidates
             + sources.candidates
             + mirrored_extracts.candidates,
+        candidate_bytes,
         pruned: pdfs.pruned + text.pruned + sources.pruned + mirrored_extracts.pruned,
         already_absent: pdfs.already_absent
             + text.already_absent
@@ -957,5 +1001,61 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn store_root_guard_checks_raw_and_text_not_root_itself() {
+        let base = std::env::temp_dir().join(format!("lanka-root-guard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).expect("base");
+
+        // 1. Missing root
+        let missing = lanka_store::FsStore::new(base.join("missing"));
+        assert!(!store_root_ready_for_repair(&missing));
+
+        // 2. Empty root
+        let empty = base.join("empty");
+        std::fs::create_dir_all(&empty).expect("empty");
+        assert!(!store_root_ready_for_repair(&lanka_store::FsStore::new(
+            &empty
+        )));
+
+        // 3. Root populated only with archive git clones (never empty, but no raw/ or text/)
+        let clones_only = base.join("clones-only");
+        std::fs::create_dir_all(clones_only.join("archive-gazettes")).expect("ag");
+        std::fs::create_dir_all(clones_only.join("archive-sources")).expect("as");
+        let clones_store = lanka_store::FsStore::new(&clones_only);
+        assert!(
+            !store_root_ready_for_repair(&clones_store),
+            "archive clones under /store must not satisfy the guard"
+        );
+        assert!(!store_namespaces_ready_for_repair(
+            &clones_store,
+            &[Ns::Raw]
+        ));
+        assert!(!store_namespaces_ready_for_repair(
+            &clones_store,
+            &[Ns::Text]
+        ));
+
+        // 4. Empty raw/ and text/ directories still fail
+        std::fs::create_dir_all(clones_only.join("raw")).expect("raw");
+        std::fs::create_dir_all(clones_only.join("text")).expect("text");
+        assert!(!store_root_ready_for_repair(&clones_store));
+
+        // 5. Only raw/ non-empty -> raw-only passes, full sweep guard still fails
+        std::fs::create_dir_all(clones_only.join("raw/aa")).expect("raw/aa");
+        assert!(store_namespaces_ready_for_repair(&clones_store, &[Ns::Raw]));
+        assert!(!store_namespaces_ready_for_repair(
+            &clones_store,
+            &[Ns::Text]
+        ));
+        assert!(!store_root_ready_for_repair(&clones_store));
+
+        // 6. Both raw/ and text/ non-empty -> full sweep guard passes
+        std::fs::create_dir_all(clones_only.join("text/bb")).expect("text/bb");
+        assert!(store_root_ready_for_repair(&clones_store));
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

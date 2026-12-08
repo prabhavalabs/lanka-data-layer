@@ -592,6 +592,7 @@ fn read_members(
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct TextPruneReport {
     pub candidates: usize,
+    pub candidate_bytes: u64,
     pub pruned: usize,
     pub already_absent: usize,
     pub bytes_freed: u64,
@@ -732,7 +733,9 @@ pub async fn prune_with(
         candidates: candidates.len(),
         ..TextPruneReport::default()
     };
-    if !candidates.is_empty() && !super::prune::store_root_ready_for_repair(store) {
+    if !candidates.is_empty()
+        && !super::prune::store_namespaces_ready_for_repair(store, &[Ns::Text])
+    {
         rep.freed = human_bytes(0);
         return Ok(rep);
     }
@@ -742,6 +745,7 @@ pub async fn prune_with(
         let r = text_ref(&c.sha)?;
         if store.exists(Ns::Text, &r.key).await? {
             let (size, mtime) = super::prune::file_meta(store, Ns::Text, &r.key, 0, c.verified_at);
+            rep.candidate_bytes += size;
             present.push((c.sha, r.key, size, mtime));
         } else {
             rep.already_absent += 1;
