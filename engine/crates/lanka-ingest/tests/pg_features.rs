@@ -983,3 +983,237 @@ async fn run_live_gate(url: &str) {
     assert_eq!(r5.outcome, "approved", "{}", r5.note);
     assert_eq!(r5.rows_written, 38);
 }
+
+/// Runs `f` against a fresh database (dropped afterwards), or skips.
+async fn with_fresh_db<F, Fut>(tag: &str, f: F)
+where
+    F: FnOnce(String) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = ()> + Send + 'static,
+{
+    let Ok(admin_url) = std::env::var("LANKA_TEST_DATABASE_URL") else {
+        eprintln!("skipping: LANKA_TEST_DATABASE_URL not set");
+        return;
+    };
+    let db = format!("lanka_it_{tag}_{}", std::process::id());
+    let mut admin = PgConnection::connect(&admin_url).await.expect("admin");
+    let drop = format!("DROP DATABASE IF EXISTS {db} WITH (FORCE)");
+    admin
+        .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(drop.clone())))
+        .await
+        .expect("drop");
+    admin
+        .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "CREATE DATABASE {db}"
+        ))))
+        .await
+        .expect("create");
+    let url = format!(
+        "{}/{db}",
+        admin_url
+            .rsplit_once('/')
+            .map_or(admin_url.as_str(), |(b, _)| b)
+    );
+    let result = tokio::spawn(f(url)).await;
+    admin
+        .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(drop)))
+        .await
+        .expect("drop");
+    if let Err(e) = result {
+        std::panic::resume_unwind(e.into_panic());
+    }
+}
+
+#[tokio::test]
+async fn a_withdrawn_dataset_is_not_listed_or_served_and_restores() {
+    with_fresh_db("withdraw", |url| async move { run_withdraw(&url).await }).await;
+}
+
+#[allow(clippy::too_many_lines)]
+async fn run_withdraw(url: &str) {
+    use lanka_core::CoreError;
+    use lanka_ingest::withdraw;
+
+    let pool = lanka_core::db::connect(url, lanka_core::db::PoolRole::Ingest)
+        .await
+        .expect("pool");
+    lanka_core::db::migrate(&pool).await.expect("migrate");
+    let (dir, profile) = fixture();
+    let reg = Registry::load(&dir).expect("registry");
+    reg.sync(&pool, &profile).await.expect("sync");
+    let units = vec![
+        unit("ZZ", 0, None, square(79.5, 6.0, 1.0, 1.0)),
+        unit("ZZ1", 1, Some("ZZ"), square(79.5, 6.0, 1.0, 1.0)),
+        unit("ZZ11", 2, Some("ZZ1"), square(79.5, 6.0, 0.5, 1.0)),
+        unit("ZZ12", 2, Some("ZZ1"), square(80.0, 6.0, 0.5, 1.0)),
+    ];
+    let set = BoundarySet {
+        id: "ft-set".into(),
+        title: "Fixture".into(),
+        vintage: Some("2026".into()),
+        notes: None,
+    };
+    let run_id = RunTracker::start(&pool, "ft-src", "test")
+        .await
+        .expect("run")
+        .run_id;
+    publish_admin_units(&pool, &profile, run_id, "ft-geo", &set, &units, &[], &[])
+        .await
+        .expect("units");
+    let rows: Vec<FeatureIn> = (0..20).map(|i| feat(i, 0)).collect();
+    let r = stage(&pool, &reg, &profile, &rows).await.expect("stage");
+    assert_eq!(r.outcome, "approved", "{}", r.note);
+    release(&pool).await;
+    // Its tileset (built from the release) and one shared with another dataset.
+    sqlx::query(
+        "INSERT INTO geo.tilesets (id, sha16, path, bytes, minzoom, maxzoom, layers, dataset_ids, input_hash, tool)
+         VALUES ('ft-feat', '0123456789abcdef', 'tiles/ft-feat/0123456789abcdef.pmtiles', 1, 6, 12, '[]',
+                 '{ft-feat}', '\\x00', 'test'),
+                ('admin', 'fedcba9876543210', 'tiles/admin/fedcba9876543210.pmtiles', 1, 0, 12, '[]',
+                 '{ft-geo}', '\\x00', 'test')",
+    )
+    .execute(&pool)
+    .await
+    .expect("tilesets");
+
+    let snapshot = |pool: PgPool| async move {
+        sqlx::query_as::<_, (Option<String>, i64, i64, i64)>(
+            "SELECT (SELECT withdrawn_reason FROM catalog.datasets WHERE id = 'ft-feat'),
+                    (SELECT count(*) FROM catalog.dataset_withdrawals),
+                    (SELECT count(*) FROM data.release_datasets WHERE dataset_id = 'ft-feat'),
+                    (SELECT count(*) FROM geo.features f JOIN catalog.datasets d ON d.key = f.dataset_key
+                      WHERE d.id = 'ft-feat')",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("snapshot")
+    };
+    let before = snapshot(pool.clone()).await;
+    assert_eq!(before.0, None);
+    assert!(before.2 >= 1 && before.3 == 20, "{before:?}");
+    let served = |cat: Catalog| async move {
+        lanka_core::features::features(
+            &pool_of(url).await,
+            &cat,
+            "ft-feat",
+            &FeatureQuery::default(),
+        )
+        .await
+        .map(|fc| fc.features.len())
+    };
+
+    let cat = Catalog::load(&pool).await.expect("catalog");
+    assert_eq!(served(cat).await.expect("served before"), 20);
+
+    // ── an unknown id errors, nothing written ──
+    let e = withdraw::withdraw(&pool, "no-such-dataset", "why", "tester", false)
+        .await
+        .expect_err("unknown id");
+    assert!(format!("{e:#}").contains("no dataset"), "{e:#}");
+    let e = withdraw::restore(&pool, "no-such-dataset", None, "tester", false)
+        .await
+        .expect_err("unknown id");
+    assert!(format!("{e:#}").contains("no dataset"), "{e:#}");
+    // a restore of a dataset that is not withdrawn errors
+    let e = withdraw::restore(&pool, "ft-feat", None, "tester", false)
+        .await
+        .expect_err("not withdrawn");
+    assert!(format!("{e:#}").contains("is not withdrawn"), "{e:#}");
+    // an empty reason is refused
+    assert!(
+        withdraw::withdraw(&pool, "ft-feat", "  ", "tester", false)
+            .await
+            .is_err()
+    );
+
+    // ── dry run: reports, changes nothing ──
+    let dry = withdraw::withdraw(&pool, "ft-feat", "Source dropped", "tester", true)
+        .await
+        .expect("dry run");
+    assert!(dry.dry_run && dry.at.is_none());
+    assert_eq!(dry.tilesets, vec!["ft-feat".to_owned()]);
+    assert!(dry.current_dsv.is_some());
+    assert_eq!(snapshot(pool.clone()).await, before);
+    let cat = Catalog::load(&pool).await.expect("catalog");
+    assert!(cat.withdrawn.is_empty() && cat.datasets.contains_key("ft-feat"));
+
+    // ── withdraw: not listed, 410 on direct reads, history kept ──
+    let w = withdraw::withdraw(&pool, "ft-feat", "Source dropped", "tester", false)
+        .await
+        .expect("withdraw");
+    assert!(!w.dry_run && w.at.is_some());
+    let after = snapshot(pool.clone()).await;
+    assert_eq!(after.0.as_deref(), Some("Source dropped"));
+    assert_eq!(after.1, 1);
+    assert_eq!((after.2, after.3), (before.2, before.3), "history is kept");
+    let logged: (String, String, Option<String>) = sqlx::query_as(
+        "SELECT action, actor, reason FROM catalog.dataset_withdrawals ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("log");
+    assert_eq!(
+        logged,
+        (
+            "withdraw".into(),
+            "tester".into(),
+            Some("Source dropped".into())
+        )
+    );
+
+    let cat = Catalog::load(&pool).await.expect("catalog");
+    assert!(!cat.datasets.contains_key("ft-feat"));
+    assert!(!cat.dataset_order.iter().any(|d| d == "ft-feat"));
+    assert!(cat.datasets.contains_key("ft-geo"), "other datasets stay");
+    let listed = lanka_core::query::catalog_list(&cat, &lanka_core::query::CatalogQuery::default());
+    assert!(listed.iter().all(|e| e.id != "ft-feat"));
+    assert!(listed.iter().any(|e| e.id == "ft-geo"));
+    let gone = |r: Result<(), CoreError>| match r {
+        Err(CoreError::Gone(m)) => assert!(m.contains("Source dropped"), "{m}"),
+        other => panic!("expected Gone, got {other:?}"),
+    };
+    gone(cat.check_dataset("ft-feat"));
+    gone(served(cat.clone()).await.map(|_| ()));
+    gone(
+        lanka_core::features::feature(&pool, &cat, "ft-feat", "node/1")
+            .await
+            .map(|_| ()),
+    );
+    gone(
+        lanka_core::query::dataset_card(&pool, &cat, "ft-feat")
+            .await
+            .map(|_| ()),
+    );
+    assert!(cat.check_dataset("ft-geo").is_ok());
+
+    // a second withdrawal errors and records nothing
+    let e = withdraw::withdraw(&pool, "ft-feat", "again", "tester", false)
+        .await
+        .expect_err("already withdrawn");
+    assert!(format!("{e:#}").contains("already withdrawn"), "{e:#}");
+    assert_eq!(snapshot(pool.clone()).await.1, 1);
+    // a dry-run restore changes nothing either
+    withdraw::restore(&pool, "ft-feat", None, "tester", true)
+        .await
+        .expect("dry restore");
+    assert_eq!(snapshot(pool.clone()).await, after);
+
+    // ── restore: listed and served again, exactly as before ──
+    let r = withdraw::restore(&pool, "ft-feat", Some("Owner reversed"), "tester", false)
+        .await
+        .expect("restore");
+    assert!(r.at.is_some());
+    let restored = snapshot(pool.clone()).await;
+    assert_eq!(restored.0, None);
+    assert_eq!(restored.1, 2);
+    assert_eq!((restored.2, restored.3), (before.2, before.3));
+    let cat = Catalog::load(&pool).await.expect("catalog");
+    assert!(cat.withdrawn.is_empty() && cat.datasets.contains_key("ft-feat"));
+    assert!(cat.datasets["ft-feat"].current.is_some());
+    assert_eq!(served(cat).await.expect("served after restore"), 20);
+}
+
+async fn pool_of(url: &str) -> PgPool {
+    lanka_core::db::connect(url, lanka_core::db::PoolRole::Api)
+        .await
+        .expect("api pool")
+}

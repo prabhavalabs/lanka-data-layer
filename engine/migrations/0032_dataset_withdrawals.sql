@@ -1,0 +1,36 @@
+-- 0032: withdraw a published dataset without deleting its history
+-- (`lanka dataset withdraw <id> --reason TEXT`, `lanka dataset restore <id>`).
+--
+-- A withdrawn dataset stays in every release map (data.release_datasets), its
+-- versions, observations, features and archived source files stay as they are:
+-- nothing is deleted. Serving reads the live flag below: the catalogue the
+-- server swaps on NOTIFY lanka_release leaves the dataset (and its indicators
+-- and tilesets) out of every listing, and a direct request answers
+-- 410 Gone with the reason. Only the disposable projection serve.area_latest
+-- loses the dataset's rows; `restore` recomputes them.
+--
+-- Numbered 0032 because 0030 and 0031 are reserved by open work; renumber at
+-- merge if those land later.
+
+ALTER TABLE catalog.datasets
+  ADD COLUMN withdrawn_at     timestamptz,
+  ADD COLUMN withdrawn_by     text,
+  ADD COLUMN withdrawn_reason text,
+  ADD CONSTRAINT datasets_withdrawn_complete CHECK (
+    (withdrawn_at IS NULL AND withdrawn_by IS NULL AND withdrawn_reason IS NULL)
+    OR (withdrawn_at IS NOT NULL AND withdrawn_by IS NOT NULL
+        AND btrim(coalesce(withdrawn_reason, '')) <> ''));
+
+-- Every withdrawal and restore, who, when and why (append-only history).
+CREATE TABLE catalog.dataset_withdrawals (
+  id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  dataset_id  text NOT NULL REFERENCES catalog.datasets (id),
+  action      text NOT NULL CHECK (action IN ('withdraw', 'restore')),
+  reason      text,
+  actor       text NOT NULL,
+  at          timestamptz NOT NULL DEFAULT now(),
+  CHECK (action = 'restore' OR btrim(coalesce(reason, '')) <> '')
+);
+CREATE INDEX dataset_withdrawals_dataset ON catalog.dataset_withdrawals (dataset_id, at DESC);
+
+SELECT ops.apply_grants();

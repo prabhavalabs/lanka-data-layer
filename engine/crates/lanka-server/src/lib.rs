@@ -290,6 +290,7 @@ impl From<CoreError> for ApiError {
     fn from(e: CoreError) -> Self {
         match e {
             CoreError::NotFound(m) => Self::new(StatusCode::NOT_FOUND, format!("not_found: {m}")),
+            CoreError::Gone(m) => Self::new(StatusCode::GONE, format!("gone: {m}")),
             CoreError::NotInCoverage => Self::new(StatusCode::NOT_FOUND, "not_in_coverage"),
             CoreError::BadRequest(m) => Self::new(StatusCode::BAD_REQUEST, m),
             CoreError::Invalid { message, problem } => Self {
@@ -718,7 +719,7 @@ async fn catalog(
 /// Dataset card: description, limits, licences, sources, indicators, current version, freshness.
 #[utoipa::path(get, path = "/v2/datasets/{id}", tag = "catalog",
     params(("id" = String, Path, description = "Dataset id, e.g. wdi-lka")),
-    responses((status = 200, body = Envelope<query::DatasetCard>), (status = 404, body = ErrorBody)))]
+    responses((status = 200, body = Envelope<query::DatasetCard>), (status = 404, body = ErrorBody), (status = 410, body = ErrorBody, description = "the dataset was withdrawn")))]
 async fn dataset(
     State(st): State<AppState>,
     Path(id): Path<String>,
@@ -799,7 +800,7 @@ pub struct SeriesParams {
 #[utoipa::path(get, path = "/v2/indicators/{id}/series", tag = "indicators",
     params(("id" = String, Path, description = "Indicator id, e.g. wdi.sp_pop_totl"), SeriesParams),
     responses((status = 200, body = Envelope<query::Series>), (status = 400, body = ErrorBody),
-              (status = 404, body = ErrorBody)))]
+              (status = 404, body = ErrorBody), (status = 410, body = ErrorBody, description = "the dataset was withdrawn")))]
 async fn series(
     State(st): State<AppState>,
     Path(id): Path<String>,
@@ -857,7 +858,7 @@ pub struct MapParams {
 #[utoipa::path(get, path = "/v2/indicators/{id}/map", tag = "indicators",
     params(("id" = String, Path, description = "Indicator id"), MapParams),
     responses((status = 200, body = Envelope<query::MapData>), (status = 400, body = ErrorBody),
-              (status = 404, body = ErrorBody)))]
+              (status = 404, body = ErrorBody), (status = 410, body = ErrorBody, description = "the dataset was withdrawn")))]
 async fn indicator_map(
     State(st): State<AppState>,
     Path(id): Path<String>,
@@ -1046,7 +1047,7 @@ async fn frame_response(
                content((Envelope<lanka_core::frame::Frame> = "application/json"),
                        (Vec<u8> = "application/vnd.apache.arrow.stream"), (String = "text/csv"))),
               (status = 304, description = "Not modified (ETag tied to the release and dataset versions)"),
-              (status = 400, body = ErrorBody), (status = 404, body = ErrorBody)))]
+              (status = 400, body = ErrorBody), (status = 404, body = ErrorBody), (status = 410, body = ErrorBody, description = "the dataset was withdrawn")))]
 async fn frame(
     State(st): State<AppState>,
     Query(p): Query<FrameParams>,
@@ -1063,7 +1064,7 @@ async fn frame(
                content((Envelope<lanka_core::frame::Frame> = "application/json"),
                        (Vec<u8> = "application/vnd.apache.arrow.stream"), (String = "text/csv"))),
               (status = 304, description = "Not modified"),
-              (status = 400, body = ErrorBody), (status = 404, body = ErrorBody)))]
+              (status = 400, body = ErrorBody), (status = 404, body = ErrorBody), (status = 410, body = ErrorBody, description = "the dataset was withdrawn")))]
 async fn frame_release(
     State(st): State<AppState>,
     Path(data_version): Path<String>,

@@ -171,6 +171,7 @@ const SELECT: &str = "SELECT f.feature_id, f.feature_key, f.kind, f.name_en, f.n
 
 /// The released features dataset and its current seq.
 pub fn released<'a>(cat: &'a Catalog, dataset: &str) -> CoreResult<(&'a DatasetInfo, i32)> {
+    cat.check_dataset(dataset)?;
     let d = cat
         .datasets
         .get(dataset)

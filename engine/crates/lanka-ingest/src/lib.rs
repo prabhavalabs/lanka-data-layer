@@ -32,6 +32,7 @@ pub mod scheduler;
 pub mod srcarchive;
 pub mod template;
 pub mod train;
+pub mod withdraw;
 pub mod worker;
 
 pub use connector::{RunOptions, connector_for, implemented};

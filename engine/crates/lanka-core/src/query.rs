@@ -492,6 +492,7 @@ struct Resolved<'c> {
 }
 
 fn resolve_indicator<'c>(cat: &'c Catalog, id: &str) -> CoreResult<Resolved<'c>> {
+    cat.check_indicator(id)?;
     let ind = cat
         .indicators
         .get(id)
@@ -982,6 +983,7 @@ pub async fn source_freshness(
 }
 
 pub async fn dataset_card(pool: &PgPool, cat: &Catalog, id: &str) -> CoreResult<DatasetCard> {
+    cat.check_dataset(id)?;
     let d = cat
         .datasets
         .get(id)
