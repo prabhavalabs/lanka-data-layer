@@ -111,6 +111,8 @@ services:
       LANKA_RECIPE_PASSWORD: ${LANKA_RECIPE_PASSWORD:-}
       LANKA_APP_PASSWORD: ${LANKA_APP_PASSWORD:-}
       LANKA_ANALYSIS_PASSWORD: ${LANKA_ANALYSIS_PASSWORD:-}
+      # the read-only role of the database snapshot (migration 0030); unset = left as it is
+      LANKA_SNAPSHOT_PASSWORD: ${LANKA_SNAPSHOT_PASSWORD:-}
     volumes:
       - ${LANKA_REPO_DIR:-../..}/registry:/app/registry:ro
       - ${LANKA_REPO_DIR:-../..}/country:/app/country:ro
@@ -176,8 +178,8 @@ services:
       LANKA_ARCHIVE_SNAPSHOT_EVERY: ${LANKA_ARCHIVE_SNAPSHOT_EVERY:-}
       LANKA_ARCHIVE_SNAPSHOT_KEEP: ${LANKA_ARCHIVE_SNAPSHOT_KEEP:-4}
       # pg_dump must read every table: lanka_ingest (DATABASE_URL above) cannot. Use the read-only role lanka_snapshot
-      # (migration 0030): postgres://lanka_snapshot:<password>@db:5432/lanka, after the owner has run
-      # ALTER ROLE lanka_snapshot WITH LOGIN PASSWORD '...'
+      # (migration 0030): postgres://lanka_snapshot:<LANKA_SNAPSHOT_PASSWORD>@db:5432/lanka (the migrate service sets
+      # that password on deploy)
       LANKA_ARCHIVE_SNAPSHOT_DATABASE_URL: ${LANKA_ARCHIVE_SNAPSHOT_DATABASE_URL:-}
       # the mirror commits to the archive clone; git needs an identity
       GIT_AUTHOR_NAME: ${LANKA_ARCHIVE_GIT_NAME:-Lanka Data Layer archive}
