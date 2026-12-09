@@ -116,7 +116,7 @@ async function engineOutput(req: EngineRequest, output: string): Promise<LayerDa
   const out = engineOutputs.get(result.id)
   const frame = output === 'bivariate' ? out?.bivariate : output === 'residuals' ? out?.residuals : null
   const level = req.support.level
-  const empty = { kind: 'features' as const, origin: 'api' as const, geometry: 'point' as const, collection: { type: 'FeatureCollection' as const, features: [] }, fields: [], class: 'estimated' as const }
+  const empty = { kind: 'features' as const, origin: 'api' as const, geometries: ['point' as const], collection: { type: 'FeatureCollection' as const, features: [] }, fields: [], class: 'estimated' as const }
   if (!frame) return empty
   const d = (result as RelateResult)['x-data']
   const num = (k: string) => (frame.columns[k] ?? []).map((v) => (typeof v === 'number' ? v : null))
@@ -140,13 +140,13 @@ async function engineOutput(req: EngineRequest, output: string): Promise<LayerDa
 }
 /** An analysis output, in the delivery shape the layer type expects (`…/analyses/{id}/outputs/{output}`). */
 async function analysisOutput(result: AnalysisResult, output: string): Promise<LayerData> {
-  const empty = { kind: 'features' as const, geometry: 'point' as const, collection: { type: 'FeatureCollection' as const, features: [] }, fields: [], class: 'estimated' as const }
+  const empty = { kind: 'features' as const, geometries: ['point' as const], collection: { type: 'FeatureCollection' as const, features: [] }, fields: [], class: 'estimated' as const }
   if (result.method.id === 'group_compare') {
     const d = (result as CompareResult)['x-data']
     const groups = (result as CompareResult).estimates?.groups ?? []
     if (!d) return empty
     return {
-      kind: 'features', geometry: 'point', collection: d.points, title: 'ring', class: 'synthetic',
+      kind: 'features', geometries: ['point'], collection: d.points, title: 'ring', class: 'synthetic',
       fields: [
         { id: 'ring', label: i18n.t('inspector:data.position'), kind: 'category', categories: groups.slice(0, -1).map((g) => g.id) },
         { id: 'price_per_perch', label: i18n.t('inspector:data.askingPrice'), kind: 'number', unit: 'LKR/perch', domain: [100_000, 12_000_000] },
@@ -162,7 +162,7 @@ async function analysisOutput(result: AnalysisResult, output: string): Promise<L
   const idx = d.table.codes.map((c) => at.get(c)!)
   if (output === 'local_lee')
     return {
-      kind: 'features', geometry: 'polygon', title: 'name', class: 'estimated',
+      kind: 'features', geometries: ['polygon'], title: 'name', class: 'estimated',
       collection: { type: 'FeatureCollection', features: idx.map((i, k) => ({ ...u.features[i], properties: { ...u.features[i].properties, L: +d.local.L[k].toFixed(3), p_fdr: +d.local.pFdr[k].toFixed(4), cluster: d.local.cluster[k] } })) },
       fields: [
         { id: 'cluster', label: i18n.t('inspector:data.cluster'), kind: 'category', categories: ['HH', 'HL', 'LH', 'LL'] },

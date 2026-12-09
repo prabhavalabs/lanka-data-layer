@@ -15,8 +15,9 @@ import type { Theme } from '@/lib/hooks'
 import { instantiate, LAYER_TYPE_LABEL, type FieldBinding } from '@/lib/map-spec'
 import { toneColor } from '@/lib/palettes'
 import { cn } from '@/lib/utils'
+import { geomOf } from '@/mocks/layers'
 import type { Grid } from '@/mocks/synth'
-import { colorAt, columnAt, compileLayer, isBinding, layerScheme, resolveScale } from './engine/compile'
+import { colorAt, columnAt, compileLayer, isBinding, layerGeometries, layerScheme, resolveScale } from './engine/compile'
 import { paintHillshade } from './engine/raster'
 import { resolvedFor, useResolved } from './context'
 import { actions } from './store'
@@ -149,7 +150,10 @@ function draw(ctx: CanvasRenderingContext2D, preset: Preset, data: LayerData, sc
     })
     return
   }
-  const features = data.kind === 'boundaries' ? data.collection.features : data.collection.features
+  // a source of several geometries shows the one this layer draws: the tanks of the waterways, not their rivers
+  const has = data.kind === 'features' ? layerGeometries(layer, data) : null
+  const want = !has || preset.type === 'label' ? null : preset.type === 'polygon' ? 'polygon' : preset.type === 'line' ? (has.includes('line') ? 'line' : 'polygon') : 'point'
+  const features = data.collection.features.filter((f) => !want || geomOf(f.geometry?.type) === want)
   const fields = data.kind === 'features' ? data.fields : []
   const bound = (c: unknown): ((p: Record<string, unknown> | null) => string) => {
     if (!isBinding(c)) return () => toneColor(typeof c === 'string' && c !== 'none' ? c : 'ink', scheme)

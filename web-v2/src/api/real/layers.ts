@@ -3,9 +3,9 @@
 // a frame joined to the admin tileset, value tiles, a raster-dem, GeoJSON, columnar points or vector tiles.
 // A source the engine does not serve resolves to `unavailable`/`denied`, and the caller falls back to the
 // bundled sample data for that one source.
-import type { Feature, FeatureCollection, Geometry } from 'geojson'
+import type { Feature, FeatureCollection } from 'geojson'
 import { absoluteApiUrl, ApiError, apiAvailable, getBytes, getEnvelope, postJson, type Attribution } from '@/api/http'
-import { featureMeta, gridMeta, indicatorMeta, type AdminTiles, type DataClass, type FeaturesPayload, type FieldMeta, type FrameColumn, type FramePayload, type LayerData } from '@/mocks/layers'
+import { featureMeta, GEOMS, geometriesOf, gridMeta, indicatorMeta, type AdminTiles, type DataClass, type FeaturesPayload, type Geom, type FieldMeta, type FrameColumn, type FramePayload, type LayerData } from '@/mocks/layers'
 import type { MapDocument, Source } from '@/lib/map-spec'
 import { POINT_KINDS, REAL_GRIDS } from './registry'
 import { datasetMeta, withdrawnReason } from './series'
@@ -129,6 +129,48 @@ export async function tilesetOf(dataset: string): Promise<{ tileset: TilesetInfo
   }
   return null
 }
+/* ---------------- what geometries a dataset holds ---------------- */
+const samples = new Map<string, Promise<FeatureCollection>>()
+/**
+ * The first features of a dataset (`/v2/features/{id}?limit=…&format=geojson`), read once per page. The engine
+ * pages them in the order they were loaded, which interleaves kinds: 500 of them show every geometry and kind
+ * a dataset holds (checked for every mixed dataset of the release: rail lines and stations, rivers and tanks).
+ */
+export function featureSample(dataset: string, limit = 500): Promise<FeatureCollection> {
+  const key = `${dataset}:${limit}`
+  let p = samples.get(key)
+  if (!p) {
+    p = getBytes(`/v2/features/${encodeURIComponent(dataset)}?limit=${limit}&format=geojson`).then((r) => r.json() as Promise<FeatureCollection>)
+    p.catch(() => samples.delete(key))
+    samples.set(key, p)
+  }
+  return p
+}
+export type GeometrySet = { geometries: Geom[]; byKind: Record<string, Geom[]> }
+/**
+ * What geometries a dataset holds, in all and by `kind`, read from the engine's own features: neither the tiles
+ * catalogue nor the dataset record says. Null when they cannot be read (the registry's declaration stands in).
+ */
+export const geometryProbe = (dataset: string): Promise<GeometrySet | null> =>
+  featureSample(dataset).then(
+    (fc) => {
+      const g = geometriesOf(fc.features ?? [])
+      return g.geometries.length ? g : null
+    },
+    () => null,
+  )
+/** The geometries of some kinds of a probed dataset (`featureKind` may list several); undefined when one is not in the sample. */
+export function kindGeometries(set: GeometrySet, featureKind: string | undefined): Geom[] | undefined {
+  if (!featureKind) return set.geometries
+  const out = new Set<Geom>()
+  for (const k of featureKind.split(',').map((x) => x.trim())) {
+    const g = set.byKind[k]
+    if (!g) return undefined
+    g.forEach((x) => out.add(x))
+  }
+  return GEOMS.filter((g) => out.has(g))
+}
+
 /** The engine's own threshold (lanka-mapdoc `GEOJSON_MAX`): a dataset this small comes whole as GeoJSON. */
 export const GEOJSON_MAX = 2000
 const enc = encodeURIComponent
@@ -299,11 +341,18 @@ async function frame(source: Extract<Source, { kind: 'indicator' }>, r: Resolved
   }
 }
 
-const geometryOf = (dataset: string, kind: string | undefined, sample?: Geometry | null): 'point' | 'line' | 'polygon' => {
-  if (kind && POINT_KINDS.has(kind)) return 'point'
-  const t = sample?.type
-  if (t) return t.includes('Point') ? 'point' : t.includes('Line') ? 'line' : 'polygon'
-  return featureMeta(dataset)?.geometry ?? 'point'
+/** What the registry declares a dataset (or one of its kinds) to hold: the fallback when the engine's features cannot be read. */
+const declared = (dataset: string, kind: string | undefined): Geom[] => (kind && kind.split(',').every((k) => POINT_KINDS.has(k.trim())) ? ['point'] : (featureMeta(dataset)?.geometries ?? GEOMS))
+/** The geometries of a loaded collection: exactly what it holds, by kind too. */
+function geometriesIn(source: Extract<Source, { kind: 'features' }>, collection: FeatureCollection): Pick<FeaturesPayload, 'geometries' | 'byKind'> {
+  const g = geometriesOf(collection.features)
+  return g.geometries.length ? g : { geometries: declared(source.dataset, source.featureKind) }
+}
+/** The geometries of a tiled source, which has no collection to read them from: the engine's sample of the dataset. */
+async function geometriesTiled(source: Extract<Source, { kind: 'features' }>): Promise<Pick<FeaturesPayload, 'geometries' | 'byKind'>> {
+  const probe = await geometryProbe(source.dataset)
+  const own = probe ? kindGeometries(probe, source.featureKind) : undefined
+  return { geometries: own?.length ? own : declared(source.dataset, source.featureKind), ...(probe ? { byKind: probe.byKind } : {}) }
 }
 function fieldsOf(dataset: string, info: FieldInfo[] | undefined, collection?: FeatureCollection): FieldMeta[] {
   const meta = featureMeta(dataset)
@@ -347,7 +396,7 @@ async function geojson(source: Extract<Source, { kind: 'features' }>, r: Resolve
   const fc = (await (await getBytes(r.url!)).json()) as FeatureCollection
   const collection: FeatureCollection = { type: 'FeatureCollection', features: (fc.features ?? []).map((f) => ({ ...f, id: (f.properties?.key as string | undefined) ?? f.id })) }
   const meta = featureMeta(source.dataset)
-  return { kind: 'features', origin: 'api', geometry: geometryOf(source.dataset, source.featureKind, collection.features[0]?.geometry), collection, fields: fieldsOf(source.dataset, r.fields ?? fieldsFromCollection(collection), collection), title: 'name', class: meta?.class ?? 'official', count: r.count ?? collection.features.length }
+  return { kind: 'features', origin: 'api', ...geometriesIn(source, collection), collection, fields: fieldsOf(source.dataset, r.fields ?? fieldsFromCollection(collection), collection), title: 'name', class: meta?.class ?? 'official', count: r.count ?? collection.features.length }
 }
 
 /** `…/points?format=arrow`: lon/lat Float32, key Utf8, then the fields. Apache Arrow loads with the first such layer. */
@@ -367,15 +416,15 @@ async function points(source: Extract<Source, { kind: 'features' }>, r: Resolved
   }
   const collection: FeatureCollection = { type: 'FeatureCollection', features }
   const meta = featureMeta(source.dataset)
-  return { kind: 'features', origin: 'api', geometry: 'point', collection, fields: fieldsOf(source.dataset, r.fields, collection), title: 'name', class: meta?.class ?? 'official', count: r.count ?? features.length }
+  return { kind: 'features', origin: 'api', geometries: ['point'], collection, fields: fieldsOf(source.dataset, r.fields, collection), title: 'name', class: meta?.class ?? 'official', count: r.count ?? features.length }
 }
 
-function vectorTiles(source: Extract<Source, { kind: 'features' }>, r: ResolvedSource): FeaturesPayload {
+async function vectorTiles(source: Extract<Source, { kind: 'features' }>, r: ResolvedSource): Promise<FeaturesPayload> {
   const meta = featureMeta(source.dataset)
   return {
     kind: 'features',
     origin: 'api',
-    geometry: geometryOf(source.dataset, source.featureKind),
+    ...(await geometriesTiled(source)),
     collection: EMPTY,
     fields: fieldsOf(source.dataset, r.fields),
     title: 'name',

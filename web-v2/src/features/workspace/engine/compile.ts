@@ -6,7 +6,7 @@ import { WORLDCOVER } from '@/api/real/registry'
 import { currentLang, i18n } from '@/i18n'
 import { pickLocalized } from '@/i18n/localized'
 import { registerPaint, valueAt } from '@/api/real/valueTiles'
-import type { AdminTiles, TileRef } from '@/mocks/layers'
+import { GEOMS, type AdminTiles, type Geom, type TileRef } from '@/mocks/layers'
 import type { Theme } from '@/lib/hooks'
 import { clausesOf, dashKind, matches, resolvePeriod, type BlendMode, type Cql, type FieldBinding, type Fill, type Layer, type Scale, type Source, type TimeConfig } from '@/lib/map-spec'
 import { bivariateColors, categorical, hexToRgb, paperColor, rampAt, rampClasses, rampStops, toneColor } from '@/lib/palettes'
@@ -437,6 +437,39 @@ const timeFilter = (source: Source | undefined, env: Env): Expr | undefined => {
   return [t.match === 'exact' ? '==' : '<=', get(t.field), Number(env.time.cursor)]
 }
 const isTileRef = (t: FeaturesPayload['tiles']): t is TileRef => !!t && 'tiles' in t
+const GEOMETRY_TYPES: Record<Geom, string[]> = { point: ['Point', 'MultiPoint'], line: ['LineString', 'MultiLineString'], polygon: ['Polygon', 'MultiPolygon'] }
+/**
+ * Only the features of one geometry. A source can mix them (rivers and tanks, rail lines and stations): each
+ * layer type draws its own, so a fill never closes a river into an area and a circle never marks a line's vertices.
+ */
+const only = (g: Geom): Expr => ['match', ['geometry-type'], GEOMETRY_TYPES[g], true, false]
+/** The `kind` values a filter keeps, from its `kind = …` and `kind in (…)` clauses (a split's part adds one); null when it does not say. */
+function kindsIn(f: Cql | null | undefined): string[] | null {
+  if (!f) return null
+  if (f.op === 'and') {
+    let out: string[] | null = null
+    for (const a of f.args) {
+      const k = kindsIn(a)
+      if (k) out = out ? out.filter((x) => k.includes(x)) : k
+    }
+    return out
+  }
+  if (f.op === 'in' && f.args[0].property === 'kind') return f.args[1].map(String)
+  if (f.op === '=' && f.args[0].property === 'kind') return [String(f.args[1])]
+  return null
+}
+/**
+ * The geometries a layer of a feature source can draw: those of the kinds its filter keeps, when the source
+ * knows each kind's, else all of the source's. A tanks layer on the waterways has polygons; a rivers layer, lines.
+ */
+export function layerGeometries(layer: Layer, data: FeaturesPayload): Geom[] {
+  const kinds = kindsIn(layer.filter)
+  const by = data.byKind
+  if (!kinds?.length || !by || kinds.some((k) => !by[k])) return data.geometries
+  const set = new Set(kinds.flatMap((k) => by[k]))
+  return GEOMS.filter((g) => set.has(g))
+}
+const pointsOf = (fc: FeatureCollection): FeatureCollection => (fc.features.every((f) => f.geometry?.type === 'Point') ? fc : { ...fc, features: fc.features.filter((f) => f.geometry?.type === 'Point' || f.geometry?.type === 'MultiPoint') })
 const vectorSource = (layer: Layer, v: Vector, options?: Record<string, unknown>): { id: string; source: MlSource; sourceLayer?: string; base?: Expr } =>
   isTileRef(v.tiles)
     ? // the engine's tiles: one source per layer, with the zoom range of the archive so nothing above it is requested
@@ -445,9 +478,9 @@ const vectorSource = (layer: Layer, v: Vector, options?: Record<string, unknown>
       ? { id: 'ws-tiles', source: { id: 'ws-tiles', kind: 'vector', url: v.tiles.url }, sourceLayer: v.tiles.sourceLayer, base: v.tiles.filter as Expr }
       : { id: sid(layer.id), source: { id: sid(layer.id), kind: 'geojson', data: v.collection, options } }
 
-function polygon(layer: Layer, source: Source | undefined, v: Vector, env: Env): Compiled {
+function polygon(layer: Layer, source: Source | undefined, v: Vector, env: Env, geometry?: Expr): Compiled {
   const s = vectorSource(layer, v)
-  const filter = all(s.base, cqlToMl(layer.filter), timeFilter(source, env))
+  const filter = all(s.base, geometry, cqlToMl(layer.filter), timeFilter(source, env))
   const fill = layer.style.fill
   const none = fill === 'none' || fill === undefined
   const f = boundColor(v, none ? undefined : (fill as string | FieldBinding), env, 'grey')
@@ -491,9 +524,9 @@ function polygon(layer: Layer, source: Source | undefined, v: Vector, env: Env):
   }
 }
 
-function line(layer: Layer, source: Source | undefined, v: Vector, env: Env): Compiled {
+function line(layer: Layer, source: Source | undefined, v: Vector, env: Env, geometry?: Expr): Compiled {
   const s = vectorSource(layer, v)
-  const filter = all(s.base, cqlToMl(layer.filter), timeFilter(source, env))
+  const filter = all(s.base, geometry, cqlToMl(layer.filter), timeFilter(source, env))
   const stroke = layer.style.stroke ?? {}
   const c = boundColor(v, stroke.color, env, 'ink')
   const w = sizeExpr(stroke.width, 1, v.fields, valuesOf(v))
@@ -520,8 +553,10 @@ function line(layer: Layer, source: Source | undefined, v: Vector, env: Env): Co
 }
 
 function point(layer: Layer, source: Source | undefined, v: Vector, env: Env): Compiled {
-  const src = sid(layer.id)
-  const filter = all(cqlToMl(layer.filter), timeFilter(source, env))
+  // whole as GeoJSON, or the dataset's vector tiles when it is too large for that
+  const s = vectorSource(layer, v)
+  const src = s.id
+  const filter = all(s.base, only('point'), cqlToMl(layer.filter), timeFilter(source, env))
   const fill = boundColor(v, layer.style.fill as string | FieldBinding | undefined, env, 'ink')
   const r = sizeExpr(layer.style.size, 4, v.fields, valuesOf(v))
   const stroke = layer.style.stroke
@@ -532,6 +567,7 @@ function point(layer: Layer, source: Source | undefined, v: Vector, env: Env): C
       id: sid(layer.id, 'circle'),
       type: 'circle',
       source: src,
+      sourceLayer: s.sourceLayer,
       paint: {
         'circle-color': fill.paint,
         'circle-radius': zoomed(r, 0.62, 1.55),
@@ -544,13 +580,13 @@ function point(layer: Layer, source: Source | undefined, v: Vector, env: Env): C
       opacity: { 'circle-opacity': 1, 'circle-stroke-opacity': 1 },
       hit: true,
     },
-    ...labelLayer(layer, src, env, 'rank', 0.5).map((l) => ({ ...l, filter })),
+    ...labelLayer(layer, src, env, 'rank', 0.5).map((l) => ({ ...l, sourceLayer: s.sourceLayer, filter })),
   ]
   const legend = boundLegend(v, fill, 'dot', layer.name)
   const scale = fill.scale
   return {
     layers,
-    sources: [{ id: src, kind: 'geojson', data: v.collection }],
+    sources: [s.source],
     areal: false,
     overlap: true,
     legend: legend && sizeMeta ? { ...legend, note: [legend.note, i18n.t('inspector:engine.size', { what: sizeMeta.label.toLowerCase() })].filter(Boolean).join(' · ') } : legend,
@@ -586,7 +622,8 @@ function cluster(layer: Layer, v: Vector, env: Env): Compiled {
     })
   return {
     layers,
-    sources: [{ id: src, kind: 'geojson', data: v.collection, options: { cluster: true, clusterRadius: layer.style.radius ?? 44, clusterMaxZoom: 11 } }],
+    // clustered whole, so only from GeoJSON, and only its points (a dataset of routes and stops clusters the stops)
+    sources: [{ id: src, kind: 'geojson', data: pointsOf(v.collection), options: { cluster: true, clusterRadius: layer.style.radius ?? 44, clusterMaxZoom: 11 } }],
     areal: false,
     overlap: true,
     legend: { kind: 'categories', items: [{ label: i18n.t('inspector:engine.clusterCount'), color, shape: 'dot' }] },
@@ -595,6 +632,7 @@ function cluster(layer: Layer, v: Vector, env: Env): Compiled {
 }
 
 function heatmap(layer: Layer, source: Source | undefined, v: Vector, env: Env): Compiled {
+  const s = vectorSource(layer, v)
   const stops = rampStops(layer.style.ramp ?? 'ldl.seq.orange', env.scheme, layer.style.reverse)
   const radius = layer.style.radius ?? 22
   const intensity = layer.style.intensity ?? 1
@@ -608,7 +646,8 @@ function heatmap(layer: Layer, source: Source | undefined, v: Vector, env: Env):
       {
         id: sid(layer.id, 'heat'),
         type: 'heatmap',
-        source: sid(layer.id),
+        source: s.id,
+        sourceLayer: s.sourceLayer,
         paint: {
           'heatmap-weight': w ? ['interpolate', ['linear'], get(w), lo, 0.05, hi, 1] : 1,
           'heatmap-radius': ['interpolate', ['exponential', 1.6], ['zoom'], 6, radius * 0.42, 9.5, radius, 13, radius * 2.6],
@@ -616,11 +655,11 @@ function heatmap(layer: Layer, source: Source | undefined, v: Vector, env: Env):
           'heatmap-color': ['interpolate', ['linear'], ['heatmap-density'], ...density],
         },
         layout: {},
-        filter: all(cqlToMl(layer.filter), timeFilter(source, env)),
+        filter: all(s.base, only('point'), cqlToMl(layer.filter), timeFilter(source, env)),
         opacity: { 'heatmap-opacity': 1 },
       },
     ],
-    sources: [{ id: sid(layer.id), kind: 'geojson', data: v.collection }],
+    sources: [s.source],
     areal: false,
     overlap: false,
     legend: { kind: 'heat', stops, note: meta ? i18n.t('inspector:engine.weightedBy', { what: meta.label.toLowerCase() }) : i18n.t('inspector:engine.pointDensity') },
@@ -635,7 +674,7 @@ function label(layer: Layer, data: LayerData, env: Env): Compiled {
     const layers = labelLayer({ ...layer, style: { ...layer.style, label: style } }, src, env, undefined, 0, { sourceLayer: admin.centroidsLayer, filter: all(['==', ['get', 'level'], admin.level], parentFilter(admin), cqlToMl(layer.filter)) })
     return { layers, sources: [{ id: src, kind: 'vector', tiles: admin.tiles, minzoom: admin.minzoom, maxzoom: admin.maxzoom }], areal: false, overlap: false, legend: null, problem: env.glyphs ? undefined : i18n.t('inspector:engine.labelsOffline') }
   }
-  const pts: FeatureCollection | null = data.kind === 'boundaries' ? data.centroids : data.kind === 'features' && data.geometry === 'point' ? data.collection : data.kind === 'frame' ? { type: 'FeatureCollection', features: data.codes.map((c, i) => ({ type: 'Feature', properties: { pcode: c, name: data.names[i] }, geometry: { type: 'Point', coordinates: data.centroids[i] } })) } : null
+  const pts: FeatureCollection | null = data.kind === 'boundaries' ? data.centroids : data.kind === 'features' && !data.tiles && layerGeometries(layer, data).includes('point') ? pointsOf(data.collection) : data.kind === 'frame' ? { type: 'FeatureCollection', features: data.codes.map((c, i) => ({ type: 'Feature', properties: { pcode: c, name: data.names[i] }, geometry: { type: 'Point', coordinates: data.centroids[i] } })) } : null
   if (!pts) return { ...EMPTY, problem: i18n.t('inspector:engine.labelsNeed') }
   const style = layer.style.label ?? { text: '{name}', size: 11 }
   const layers = labelLayer({ ...layer, style: { ...layer.style, label: style } }, sid(layer.id), env, 'rank').map((l) => ({ ...l, filter: cqlToMl(layer.filter) }))
@@ -787,6 +826,10 @@ export function compileLayer(layer: Layer, source: Source | undefined, data: Lay
   if (!data) return EMPTY
   const env = { ...mapEnv, scheme: layerScheme(layer.blend, mapEnv.scheme) }
   const v = vectorOf(data)
+  // what a feature source can draw in this layer: a layer type is fine when the source (as far as the layer's own
+  // filter keeps it) holds that geometry, and each layer draws only the features of its geometry
+  const geoms = data.kind === 'features' ? layerGeometries(layer, data) : null
+  const has = (g: Geom) => !!geoms?.includes(g)
   const wrong = (needs: 'values' | 'twoVariables' | 'valueGrid' | 'elevationGrid' | 'linesOrAreas' | 'points' | 'polygons'): Compiled => ({ ...EMPTY, problem: i18n.t('inspector:engine.wrong', { type: i18n.t(`inspector:layerTypeOne.${layer.type}`), needs: i18n.t(`inspector:engine.needs.${needs}`) }) })
   switch (layer.type) {
     case 'choropleth':
@@ -798,15 +841,16 @@ export function compileLayer(layer: Layer, source: Source | undefined, data: Lay
     case 'hillshade':
       return data.kind === 'grid' ? hillshade(layer, data, env) : data.kind === 'dem' ? demHillshade(layer, data, env) : wrong('elevationGrid')
     case 'polygon':
-      return v && (data.kind !== 'features' || data.geometry === 'polygon') ? polygon(layer, source, v, env) : wrong('polygons')
+      return v && (!geoms || has('polygon')) ? polygon(layer, source, v, env, geoms ? only('polygon') : undefined) : wrong('polygons')
     case 'line':
-      return v && (data.kind !== 'features' || data.geometry !== 'point') ? line(layer, source, v, env) : wrong('linesOrAreas')
+      // lines where the source has them; a source of areas only is drawn as their outlines
+      return v && (!geoms || has('line') || has('polygon')) ? line(layer, source, v, env, geoms ? only(has('line') ? 'line' : 'polygon') : undefined) : wrong('linesOrAreas')
     case 'point':
-      return data.kind === 'features' && data.geometry === 'point' ? point(layer, source, data, env) : wrong('points')
+      return data.kind === 'features' && has('point') ? point(layer, source, data, env) : wrong('points')
     case 'cluster':
-      return data.kind === 'features' && data.geometry === 'point' ? cluster(layer, data, env) : wrong('points')
+      return data.kind === 'features' && has('point') && !data.tiles ? cluster(layer, data, env) : wrong('points')
     case 'heatmap':
-      return data.kind === 'features' && data.geometry === 'point' ? heatmap(layer, source, data, env) : wrong('points')
+      return data.kind === 'features' && has('point') ? heatmap(layer, source, data, env) : wrong('points')
     case 'label':
       return label(layer, data, env)
   }

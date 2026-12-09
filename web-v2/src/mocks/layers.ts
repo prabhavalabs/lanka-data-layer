@@ -1,7 +1,7 @@
 // Mock of the three data delivery shapes of 10-map-composition §3 (frames, value grids, features)
 // and of the mappable catalogue. Values come from ./db (district tables) and ./synth (surfaces,
 // divisions, listings): artificial but internally consistent.
-import type { FeatureCollection, Point } from 'geojson'
+import type { Feature, FeatureCollection, Point } from 'geojson'
 import type { LicenceStatus } from '@/api/types'
 import type { Theme } from '@/lib/hooks'
 import type { BlendMode, Cql, FieldBinding, LayerType, Source, Style } from '@/lib/map-spec'
@@ -67,10 +67,30 @@ export const GRID_META: GridMeta[] = [...REAL_GRIDS, ...SAMPLE_GRIDS]
 export const gridMeta = (id: string) => GRID_META.find((g) => g.id === id)
 
 export type FieldMeta = { id: string; label: string; kind: 'number' | 'category'; unit?: string; domain?: [number, number]; categories?: string[] }
-export type FeatureSetMeta = { id: string; label: string; geometry: 'point' | 'line' | 'polygon'; fields: FieldMeta[]; title?: string; class: DataClass; real?: boolean }
+/** The three kinds of geometry. A dataset has a set of them: a rail network has lines and stations, waterways have rivers and tanks. */
+export type Geom = 'point' | 'line' | 'polygon'
+/** Areas under lines under points: the order layers of one dataset stack in. */
+export const GEOMS: Geom[] = ['polygon', 'line', 'point']
+/** The kind of a GeoJSON geometry type (`MultiLineString` is a line); null for none or a collection. */
+export const geomOf = (type: string | null | undefined): Geom | null => (!type || type === 'GeometryCollection' ? null : type.includes('Point') ? 'point' : type.includes('Line') ? 'line' : 'polygon')
+/** The geometries of some features, in all and by their `kind`. */
+export function geometriesOf(features: Feature[]): { geometries: Geom[]; byKind: Record<string, Geom[]> } {
+  const all = new Set<Geom>()
+  const kinds = new Map<string, Set<Geom>>()
+  for (const f of features) {
+    const g = geomOf(f.geometry?.type)
+    if (!g) continue
+    all.add(g)
+    const k = f.properties?.kind
+    if (typeof k === 'string' && k) (kinds.get(k) ?? kinds.set(k, new Set()).get(k)!).add(g)
+  }
+  return { geometries: GEOMS.filter((g) => all.has(g)), byKind: Object.fromEntries([...kinds].map(([k, s]) => [k, GEOMS.filter((g) => s.has(g))])) }
+}
+/** `geometries`: what the client falls back on when the engine's own features cannot be read (offline: the bundled samples). */
+export type FeatureSetMeta = { id: string; label: string; geometries: Geom[]; fields: FieldMeta[]; title?: string; class: DataClass; real?: boolean }
 const SAMPLE_FEATURES: FeatureSetMeta[] = [
   {
-    id: '@demo/property-asking-prices-sample', label: 'Land listings (sample)', geometry: 'point', title: 'land_use', class: 'synthetic',
+    id: '@demo/property-asking-prices-sample', label: 'Land listings (sample)', geometries: ['point'], title: 'land_use', class: 'synthetic',
     fields: [
       { id: 'price_per_perch', label: 'Asking price', kind: 'number', unit: 'LKR/perch', domain: [100_000, 12_000_000] },
       { id: 'perches', label: 'Plot size', kind: 'number', unit: 'perches', domain: [6, 60] },
@@ -79,7 +99,7 @@ const SAMPLE_FEATURES: FeatureSetMeta[] = [
     ],
   },
   {
-    id: 'health-facilities', label: 'Health facilities', geometry: 'point', title: 'name', class: 'official',
+    id: 'health-facilities', label: 'Health facilities', geometries: ['point'], title: 'name', class: 'official',
     fields: [
       { id: 'tier', label: 'Tier', kind: 'category', categories: ['Teaching', 'General', 'Base', 'Divisional'] },
       { id: 'beds', label: 'Beds', kind: 'number', unit: 'beds', domain: [20, 2200] },
@@ -87,16 +107,16 @@ const SAMPLE_FEATURES: FeatureSetMeta[] = [
     ],
   },
   {
-    id: 'places', label: 'Towns and cities', geometry: 'point', title: 'name', class: 'official',
+    id: 'places', label: 'Towns and cities', geometries: ['point'], title: 'name', class: 'official',
     fields: [
       { id: 'kind', label: 'Kind', kind: 'category', categories: ['City', 'Town'] },
       { id: 'population', label: 'Population', kind: 'number', unit: 'people', domain: [5_000, 760_000] },
     ],
   },
-  { id: 'waterways', label: 'Rivers', geometry: 'line', title: 'class', class: 'official', fields: [{ id: 'class', label: 'Class', kind: 'category', categories: ['Main river', 'River', 'Stream'] }, { id: 'length_km', label: 'Length', kind: 'number', unit: 'km', domain: [0, 60] }] },
-  { id: 'railways', label: 'Railway lines', geometry: 'line', title: 'class', class: 'official', fields: [{ id: 'class', label: 'Service', kind: 'category', categories: ['Suburban', 'Main line'] }, { id: 'trains_per_day', label: 'Trains per day', kind: 'number', unit: 'trains', domain: [8, 180] }] },
-  { id: 'roads', label: 'Road network', geometry: 'line', title: 'class', class: 'official', fields: [{ id: 'class', label: 'Class', kind: 'category', categories: ['motorway', 'trunk', 'primary', 'secondary'] }] },
-  { id: 'protected-areas', label: 'Protected areas', geometry: 'polygon', title: 'name', class: 'official', fields: [{ id: 'designation', label: 'Designation', kind: 'category', categories: ['National park', 'Nature reserve', 'Protected area'] }, { id: 'area_km2', label: 'Area', kind: 'number', unit: 'km²', domain: [0, 1300] }] },
+  { id: 'waterways', label: 'Rivers', geometries: ['line'], title: 'class', class: 'official', fields: [{ id: 'class', label: 'Class', kind: 'category', categories: ['Main river', 'River', 'Stream'] }, { id: 'length_km', label: 'Length', kind: 'number', unit: 'km', domain: [0, 60] }] },
+  { id: 'railways', label: 'Railway lines', geometries: ['line'], title: 'class', class: 'official', fields: [{ id: 'class', label: 'Service', kind: 'category', categories: ['Suburban', 'Main line'] }, { id: 'trains_per_day', label: 'Trains per day', kind: 'number', unit: 'trains', domain: [8, 180] }] },
+  { id: 'roads', label: 'Road network', geometries: ['line'], title: 'class', class: 'official', fields: [{ id: 'class', label: 'Class', kind: 'category', categories: ['motorway', 'trunk', 'primary', 'secondary'] }] },
+  { id: 'protected-areas', label: 'Protected areas', geometries: ['polygon'], title: 'name', class: 'official', fields: [{ id: 'designation', label: 'Designation', kind: 'category', categories: ['National park', 'Nature reserve', 'Protected area'] }, { id: 'area_km2', label: 'Area', kind: 'number', unit: 'km²', domain: [0, 1300] }] },
 ]
 export const FEATURE_META: FeatureSetMeta[] = [...REAL_FEATURES, ...SAMPLE_FEATURES]
 export const featureMeta = (id: string) => FEATURE_META.find((f) => f.id === id)
@@ -152,7 +172,11 @@ export type ValuesPayload = {
 /** Terrain for shading: a Terrarium raster-dem tileset. */
 export type DemPayload = { kind: 'dem'; tiles: string[]; minzoom: number; maxzoom: number; encoding: 'terrarium' | 'mapbox' } & Origin
 /** `tiles`: the set is too large for GeoJSON and comes as vector tiles (here: the basemap's own). */
-export type FeaturesPayload = { kind: 'features'; geometry: 'point' | 'line' | 'polygon'; collection: FeatureCollection; fields: FieldMeta[]; title?: string; class: DataClass; tiles?: { url: string; sourceLayer: string; filter: unknown[] } | TileRef; count?: number } & Origin
+/**
+ * `geometries`: every geometry the source holds (a set: lines and polygons, lines and points); `byKind` the same
+ * for each `kind` value when it is known, so a layer filtered to some kinds is checked against theirs alone.
+ */
+export type FeaturesPayload = { kind: 'features'; geometries: Geom[]; byKind?: Record<string, Geom[]>; collection: FeatureCollection; fields: FieldMeta[]; title?: string; class: DataClass; tiles?: { url: string; sourceLayer: string; filter: unknown[] } | TileRef; count?: number } & Origin
 export type BoundariesPayload = { kind: 'boundaries'; level: number; collection: FeatureCollection; centroids: FeatureCollection<Point>; tiles?: AdminTiles } & Origin
 export type LayerData = FramePayload | GridPayload | ValuesPayload | DemPayload | FeaturesPayload | BoundariesPayload
 
@@ -228,7 +252,7 @@ export const relief = (exaggeration: number) => synth.reliefGrid(String(exaggera
 /** `GET /v2/features/{dataset}`. */
 export async function features(dataset: string): Promise<FeaturesPayload> {
   const meta = featureMeta(dataset) ?? FEATURE_META[0]
-  const base = { kind: 'features' as const, geometry: meta.geometry, fields: meta.fields, title: meta.title, class: meta.class }
+  const base = { kind: 'features' as const, geometries: meta.geometries, fields: meta.fields, title: meta.title, class: meta.class }
   const empty: FeatureCollection = { type: 'FeatureCollection', features: [] }
   switch (meta.id) {
     case 'health-facilities':

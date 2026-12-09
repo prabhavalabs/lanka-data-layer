@@ -7,11 +7,10 @@
 // from its geometry, its `kind` values and its `name`.
 import type { Feature, FeatureCollection } from 'geojson'
 import { queryOptions } from '@tanstack/react-query'
-import { getBytes } from '@/api/http'
 import type { FieldBinding, Source } from '@/lib/map-spec'
 import type { RampName } from '@/lib/palettes'
-import { describeFeatureSet, describeIndicator, type CatalogueItem, type Preset } from '@/mocks/layers'
-import { GEOJSON_MAX, tilesetOf, tilesets, type TilesetInfo } from './layers'
+import { describeFeatureSet, describeIndicator, geomOf as geomOfType, type CatalogueItem, type Geom, type Preset } from '@/mocks/layers'
+import { featureSample, GEOJSON_MAX, tilesetOf, tilesets, type TilesetInfo } from './layers'
 import { POINT_KINDS, REAL_PRESET, realCatalogue, realChoropleth, REAL_INDICATORS } from './registry'
 import { indicatorCoverage, mappedLevels, type IndicatorCoverage } from './coverage'
 import { datasetMeta, dimCombos, levelsOf, withdrawnReason, type DatasetMeta, type RawIndicator } from './series'
@@ -112,11 +111,7 @@ export function previewLook(p: MapPlan | undefined): PreviewLook | null {
 }
 
 /* ---------------- default styles: features ---------------- */
-type Geom = 'point' | 'line' | 'polygon'
-const geomOf = (f: Feature): Geom | null => {
-  const t = f.geometry?.type
-  return !t ? null : t.includes('Point') ? 'point' : t.includes('Line') ? 'line' : 'polygon'
-}
+const geomOf = (f: Feature): Geom | null => geomOfType(f.geometry?.type)
 const RANK: Record<Geom, number> = { polygon: 0, line: 1, point: 2 }
 /** One colour per layer when a dataset is split by kind, so the pieces read apart. */
 const TONES = ['ldl.tone.orange', 'ldl.tone.blue', 'ldl.tone.violet', 'ldl.tone.teal', 'ldl.tone.green', 'ldl.tone.grey']
@@ -184,7 +179,7 @@ function boundsOf(features: Feature[]): [number, number, number, number] | null 
 export async function featurePresets(id: string, title: string, count: number, tileset: TilesetInfo | null): Promise<{ presets: Preset[]; bounds: [number, number, number, number] | null }> {
   // a tileset's dataset can be large: a sample shows its geometries and kinds; a small one comes whole
   const limit = tileset ? 500 : GEOJSON_MAX
-  const fc = (await (await getBytes(`/v2/features/${encodeURIComponent(id)}?limit=${limit}&format=geojson`)).json()) as FeatureCollection
+  const fc: FeatureCollection = await featureSample(id, limit)
   const features = fc.features ?? []
   const byKind = new Map<string, { g: Geom; features: Feature[] }>()
   for (const f of features) {
@@ -196,10 +191,10 @@ export async function featurePresets(id: string, title: string, count: number, t
   }
   const geoms = [...new Set([...byKind.values()].map((v) => v.g))].sort((a, b) => RANK[a] - RANK[b])
   const split = geoms.length > 1
-  // the map's loaders read a kind's geometry from these: a stop is a point even in a dataset of routes
+  // the loaders' fallback when the engine's features cannot be read: a stop is a point even in a dataset of routes
   for (const [k, v] of byKind) if (split && v.g === 'point' && k) POINT_KINDS.add(k)
   const kinds = [...byKind.keys()].filter(Boolean).sort()
-  describeFeatureSet({ id, label: title, geometry: geoms.find((g) => g !== 'point') ?? 'point', title: 'name', class: 'official', real: true, fields: [{ id: 'kind', label: 'Kind', kind: 'category', categories: kinds }] })
+  describeFeatureSet({ id, label: title, geometries: geoms, title: 'name', class: 'official', real: true, fields: [{ id: 'kind', label: 'Kind', kind: 'category', categories: kinds }] })
   const scale = (n: number) => (features.length ? Math.round((n / features.length) * count) : n)
   const presets: Preset[] = []
   if (split) {
