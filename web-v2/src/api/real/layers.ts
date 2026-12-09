@@ -95,17 +95,97 @@ async function post(doc: unknown): Promise<Resolved> {
   }
   return r
 }
+/* ---------------- resolve on the public plane ---------------- */
+/** One tileset of `GET /v2/tiles`: its layers and the dataset each carries. */
+export type TilesetInfo = {
+  id: string
+  minzoom: number
+  maxzoom: number
+  bounds?: [number, number, number, number]
+  layers: { id: string; dataset?: string; features?: number; fields?: Record<string, string>; minzoom?: number; maxzoom?: number }[]
+}
+let tilesetList: Promise<TilesetInfo[]> | null = null
+/** `GET /v2/tiles`, once per page. */
+export function tilesets(): Promise<TilesetInfo[]> {
+  tilesetList ??= getEnvelope<TilesetInfo[]>('/v2/tiles').then((r) => r.payload)
+  tilesetList.catch(() => (tilesetList = null))
+  return tilesetList
+}
+/** The tileset that carries a dataset's features, and the layers that hold them. */
+export async function tilesetOf(dataset: string): Promise<{ tileset: TilesetInfo; layers: TilesetInfo['layers'] } | null> {
+  const list = await tilesets().catch(() => [])
+  for (const t of list) {
+    const layers = t.layers.filter((l) => (l.dataset ?? t.id) === dataset)
+    if (layers.length) return { tileset: t, layers }
+  }
+  return null
+}
+/** The engine's own threshold (lanka-mapdoc `GEOJSON_MAX`): a dataset this small comes whole as GeoJSON. */
+const GEOJSON_MAX = 2000
+const enc = encodeURIComponent
+/**
+ * The resolver's answer built from the public `/v2` plane, for an engine whose app plane (`/app/v1`, behind
+ * `LANKA_APP_PLANE`) is off. It covers what `/v2` describes on its own: boundaries, indicator frames and
+ * tiled feature datasets, written as the app plane would write them. A source it cannot describe (a grid, a
+ * dataset with no tileset) has no entry and falls back to the sample data.
+ */
+async function resolvePublic(sources: Record<string, Source>): Promise<Resolved> {
+  const list = await tilesets().catch(() => [] as TilesetInfo[])
+  const admin = list.find((t) => t.id === 'admin')
+  const adminLayer = (level: number) => admin?.layers.find((l) => l.id === `adm${level}`)
+  const out: Record<string, ResolvedSource> = {}
+  for (const [id, s] of Object.entries(sources)) {
+    if (s.kind === 'boundaries' && admin && adminLayer(s.level)) {
+      out[id] = { access: 'public', shape: 'boundaries', class: 'official', tiles: '/v2/tiles/admin/{z}/{x}/{y}.mvt', tilejson: '/v2/tiles/admin.json', source_layer: `adm${s.level}`, minzoom: adminLayer(s.level)?.minzoom ?? admin.minzoom, maxzoom: admin.maxzoom }
+    } else if (s.kind === 'indicator' && admin && adminLayer(s.level) && engineSource(s)) {
+      const ids = s.indicators?.length ? s.indicators : [s.indicator]
+      const q = [`indicators=${enc(ids.join(','))}`, `level=${s.level}`]
+      if (s.parent) q.push(`parent=${enc(s.parent)}`)
+      if (typeof s.period === 'string' && s.period !== 'latest') q.push(`periods=${enc(s.period)}`)
+      const dims = Object.entries(s.dims ?? {})
+      if (dims.length) q.push(`dims=${enc(dims.map(([k, v]) => `${k}=${v}`).join(';'))}`)
+      out[id] = { access: 'public', shape: 'frame', frame: `/v2/frame?${q.join('&')}`, tiles: '/v2/tiles/admin/{z}/{x}/{y}.mvt', tilejson: '/v2/tiles/admin.json', source_layer: `adm${s.level}`, centroids_layer: 'centroids', minzoom: adminLayer(s.level)?.minzoom ?? admin.minzoom, maxzoom: admin.maxzoom }
+    } else if (s.kind === 'features') {
+      const hit = list.length ? await tilesetOf(s.dataset) : null
+      if (!hit) continue
+      const { tileset: t, layers } = hit
+      const count = layers.reduce((n, l) => n + (l.features ?? 0), 0)
+      const types = Object.assign({}, ...layers.map((l) => l.fields ?? {})) as Record<string, string>
+      const fields: FieldInfo[] = Object.entries(types)
+        .filter(([f]) => !['key', 'kind', 'name', 'feed'].includes(f) && (!s.fields || s.fields.includes(f)))
+        .map(([f, type]) => ({ id: f, label: featureMeta(s.dataset)?.fields.find((x) => x.id === f)?.label ?? f.replace(/_/g, ' '), type: type === 'Number' ? 'number' : 'string' }))
+      const q: string[] = []
+      if (s.featureKind) q.push(`kind=${enc(s.featureKind)}`)
+      if (s.within) q.push(`within=${enc(s.within)}`)
+      // small enough to come whole: its own count, its own categories, and nothing waits on a zoom level
+      out[id] =
+        count && count <= GEOJSON_MAX
+          ? { access: 'public', shape: 'geojson', url: `/v2/features/${enc(s.dataset)}?${[...q, `limit=${GEOJSON_MAX}`, 'format=geojson'].join('&')}`, fields }
+          : { access: 'public', shape: 'tiles', tiles: `/v2/tiles/${t.id}/{z}/{x}/{y}.mvt`, tilejson: `/v2/tiles/${t.id}.json`, source_layers: layers.map((l) => l.id), minzoom: t.minzoom, maxzoom: t.maxzoom, count: s.featureKind ? undefined : count, fields }
+    }
+  }
+  return { ...EMPTY_RESOLVED, sources: out }
+}
+/** Set once the engine has answered that it has no app plane: later documents go straight to `/v2`. */
+let publicOnly = false
+
 /**
  * Resolves the document's sources; null when the engine is unreachable (everything is then sample data).
  * One bad source must not cost the others: when the whole document is refused, each source is resolved alone.
+ * An engine without the app plane answers 404, and the sources are resolved from `/v2` instead.
  */
 export async function resolveSources(sources: Record<string, Source>, pin: MapDocument['pin']): Promise<Resolved | null> {
   if (!(await apiAvailable())) return null
   const { doc, ids } = resolvable(sources, pin)
   if (!ids.length) return EMPTY_RESOLVED
+  if (publicOnly) return resolvePublic(sources)
   try {
     return await post(doc)
   } catch (e) {
+    if (e instanceof ApiError && e.status === 404) {
+      publicOnly = true
+      return resolvePublic(sources)
+    }
     if (!(e instanceof ApiError) || e.status >= 500) return null
     const parts = await Promise.all(ids.map((id) => post(resolvable({ [id]: sources[id] }, pin).doc).catch(() => null)))
     const out: Resolved = { ...EMPTY_RESOLVED, sources: {}, attribution: [], notices: [], problems: [] }
@@ -231,7 +311,7 @@ async function geojson(source: Extract<Source, { kind: 'features' }>, r: Resolve
   const fc = (await (await getBytes(r.url!)).json()) as FeatureCollection
   const collection: FeatureCollection = { type: 'FeatureCollection', features: (fc.features ?? []).map((f) => ({ ...f, id: (f.properties?.key as string | undefined) ?? f.id })) }
   const meta = featureMeta(source.dataset)
-  return { kind: 'features', origin: 'api', geometry: geometryOf(source.dataset, source.featureKind, collection.features[0]?.geometry), collection, fields: fieldsOf(source.dataset, r.fields, collection), title: 'name', class: meta?.class ?? 'official', count: r.count }
+  return { kind: 'features', origin: 'api', geometry: geometryOf(source.dataset, source.featureKind, collection.features[0]?.geometry), collection, fields: fieldsOf(source.dataset, r.fields, collection), title: 'name', class: meta?.class ?? 'official', count: r.count ?? collection.features.length }
 }
 
 /** `…/points?format=arrow`: lon/lat Float32, key Utf8, then the fields. Apache Arrow loads with the first such layer. */
