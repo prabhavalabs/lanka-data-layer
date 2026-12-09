@@ -173,6 +173,8 @@ export function kindGeometries(set: GeometrySet, featureKind: string | undefined
 
 /** The engine's own threshold (lanka-mapdoc `GEOJSON_MAX`): a dataset this small comes whole as GeoJSON. */
 export const GEOJSON_MAX = 2000
+/** The engine's cap on columnar points (lanka-mapdoc `POINTS_MAX`): a larger dataset comes as tiles. */
+const POINTS_MAX = 250_000
 const enc = encodeURIComponent
 /**
  * The resolver's answer built from the public `/v2` plane, for an engine whose app plane (`/app/v1`, behind
@@ -222,11 +224,17 @@ async function resolvePublic(sources: Record<string, Source>): Promise<Resolved>
       const q: string[] = []
       if (s.featureKind) q.push(`kind=${enc(s.featureKind)}`)
       if (s.within) q.push(`within=${enc(s.within)}`)
+      // points only (by the engine's own features): columnar points, as the app plane resolves them, so they cluster and heat
+      const probe = count && (count <= GEOJSON_MAX || (!s.featureKind && count > POINTS_MAX)) ? null : await geometryProbe(s.dataset)
+      const own = probe ? kindGeometries(probe, s.featureKind) : undefined
+      const pointsOnly = own?.length === 1 && own[0] === 'point'
       // small enough to come whole: its own count, its own categories, and nothing waits on a zoom level
       out[id] =
         count && count <= GEOJSON_MAX
           ? { access: 'public', shape: 'geojson', url: `/v2/features/${enc(s.dataset)}?${[...q, `limit=${GEOJSON_MAX}`, 'format=geojson'].join('&')}`, fields }
-          : { access: 'public', shape: 'tiles', tiles: `/v2/tiles/${t.id}/{z}/{x}/{y}.mvt`, tilejson: `/v2/tiles/${t.id}.json`, source_layers: layers.map((l) => l.id), minzoom: t.minzoom, maxzoom: t.maxzoom, count: s.featureKind ? undefined : count, fields }
+          : pointsOnly
+            ? { access: 'public', shape: 'points', points: `/v2/features/${enc(s.dataset)}/points?${[`fields=${enc(['kind', 'name', ...(s.fields ? fields.map((f) => f.id) : [])].join(','))}`, ...q, 'format=arrow'].join('&')}`, count: s.featureKind ? undefined : count, fields: s.fields ? fields : [] }
+            : { access: 'public', shape: 'tiles', tiles: `/v2/tiles/${t.id}/{z}/{x}/{y}.mvt`, tilejson: `/v2/tiles/${t.id}.json`, source_layers: layers.map((l) => l.id), minzoom: t.minzoom, maxzoom: t.maxzoom, count: s.featureKind ? undefined : count, fields }
     }
   }
   return { ...EMPTY_RESOLVED, sources: out }
