@@ -114,6 +114,16 @@ pub struct Registry {
     pub persons: Vec<PersonDef>,
     pub terms: Vec<Term>,
     pub portraits: Vec<PortraitDef>,
+    /// Keys of the people approved in `person-suggestions.yaml`: they become
+    /// persons when appointments are matched, so a portrait may name them too.
+    pub approved_keys: BTreeSet<String>,
+}
+
+/// The part of a `person-suggestions.yaml` entry the registry check needs.
+#[derive(Debug, Clone, Deserialize)]
+struct SuggestionKey {
+    key: String,
+    decision: String,
 }
 
 /// A name as compared: lower case, punctuation as spaces, honorifics dropped.
@@ -137,7 +147,8 @@ pub fn norm_name(s: &str) -> String {
 }
 
 impl Registry {
-    /// Reads `<registry>/civic/{persons,terms-seed,portraits}.yaml` and checks them.
+    /// Reads `<registry>/civic/{persons,terms-seed,portraits}.yaml` and the
+    /// approved keys of `person-suggestions.yaml`, and checks them.
     pub fn load(registry: &Path) -> Result<Self> {
         let dir = registry.join("civic");
         let read = |f: &str| -> Result<String> {
@@ -150,10 +161,21 @@ impl Registry {
             serde_yaml_ng::from_str(&read("terms-seed.yaml")?).context("terms-seed.yaml")?;
         let portraits: PortraitsFile =
             serde_yaml_ng::from_str(&read("portraits.yaml")?).context("portraits.yaml")?;
+        let approved_keys = if dir.join("person-suggestions.yaml").exists() {
+            let v: Vec<SuggestionKey> = serde_yaml_ng::from_str(&read("person-suggestions.yaml")?)
+                .context("person-suggestions.yaml")?;
+            v.into_iter()
+                .filter(|s| s.decision == "approve")
+                .map(|s| s.key)
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
         let r = Self {
             persons,
             terms: terms.terms,
             portraits: portraits.portraits,
+            approved_keys,
         };
         let problems = r.problems();
         if !problems.is_empty() {
@@ -254,7 +276,8 @@ impl Registry {
             }
         }
         for p in &self.portraits {
-            if !keys.contains(p.person_key.as_str()) {
+            if !keys.contains(p.person_key.as_str()) && !self.approved_keys.contains(&p.person_key)
+            {
                 out.push(format!("portraits: unknown person {}", p.person_key));
             }
             if p.commons_file.is_none() == p.skip.is_none() {
@@ -702,6 +725,7 @@ mod tests {
             persons,
             terms: terms.terms,
             portraits: Vec::new(),
+            approved_keys: BTreeSet::new(),
         }
     }
 
@@ -731,6 +755,23 @@ mod tests {
         );
         assert!(p.iter().any(|m| m.contains("unknown basis")), "{p:?}");
         assert!(p.iter().any(|m| m.contains("neither `seed`")), "{p:?}");
+    }
+
+    #[test]
+    fn portraits_may_name_approved_suggestions() {
+        let portrait = |key: &str| -> PortraitDef {
+            serde_yaml_ng::from_str(&format!("{{person_key: {key}, skip: none found}}"))
+                .expect("portrait")
+        };
+        let mut r = reg("terms: []\n");
+        r.portraits = vec![portrait("a"), portrait("c")];
+        let p = r.problems();
+        assert!(
+            p.iter().any(|m| m == "portraits: unknown person c"),
+            "{p:?}"
+        );
+        r.approved_keys.insert("c".to_owned());
+        assert!(r.problems().is_empty(), "{:?}", r.problems());
     }
 
     #[test]
