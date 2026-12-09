@@ -7,9 +7,10 @@
 import { keepPreviousData, queryOptions } from '@tanstack/react-query'
 import { currentLang, i18n } from '@/i18n'
 import { ApiError, apiAvailable, getJson } from './http'
-import { adminLevels, adminTiles, engineSource, loadResolved, resolvedKey, resolveKey, resolveSources, servable, tilesetOf, type Resolved, type ResolvedSource } from './real/layers'
+import { adminLevels, adminTiles, engineSource, loadResolved, resolvedKey, resolveKey, resolveSources, servable, type Resolved, type ResolvedSource } from './real/layers'
+import { datasetMapItem } from './real/mappable'
 import { outputs as engineOutputs, planAnalysis, runAnalysisOnEngine, toEngine, type EngineRequest } from './real/analysis'
-import { realCatalogue, realChoropleth, REAL_INDICATORS } from './real/registry'
+import { realCatalogue } from './real/registry'
 import type { Theme } from '@/lib/hooks'
 import type { AnalysisRequest, GroupCompareRequest, MapDocument, RelateRequest, Source, TimeConfig, Variable } from '@/lib/map-spec'
 import { resolvePeriod } from '@/lib/map-spec'
@@ -49,18 +50,13 @@ export const catalogueQuery = (scheme: Theme) =>
     staleTime: HOUR,
   })
 /**
- * "View on the map" for a catalogue dataset: its map-catalogue presets, or else a choropleth for each of its
- * indicators the map knows, framed on the data's tiles. null when nothing of it can be drawn yet.
+ * "View on the map" for a dataset: its map-catalogue presets when it has some, else default layers built from
+ * what the engine says of it (features from its tiles or as GeoJSON, indicators as choropleths), framed on the
+ * data's extent. null when nothing of it can be drawn (no geometry, not released, withdrawn).
  */
 export async function datasetMapDoc(id: string, catalogue: CatalogueItem[]): Promise<MapDocument | null> {
-  const item = catalogue.find((c) => (c.dataset ?? c.id) === id)
-  // the tileset that carries the dataset (named after it or not) frames the map
-  const bounds = (await tilesetOf(id))?.tileset.bounds ?? null
-  if (item) return maps.datasetMap(item, bounds)
-  const metas = REAL_INDICATORS.filter((m) => m.dataset === id)
-  if (!metas.length) return null
-  const detail = await getJson<{ title?: string; description?: string }>(`/v2/datasets/${encodeURIComponent(id)}`).catch(() => null)
-  return maps.datasetMap({ title: detail?.title ?? id, summary: detail?.description ?? '', presets: metas.slice(0, 6).map((m) => realChoropleth(m.id, m.levels.includes(3) ? 3 : Math.max(...m.levels))) }, null)
+  const made = await datasetMapItem(id, catalogue)
+  return made ? maps.datasetMap(made.item, made.bounds) : null
 }
 export const datasetMapQuery = (id: string | null, scheme: Theme, catalogue: CatalogueItem[] | undefined) =>
   queryOptions({ queryKey: ['dataset-map', id, scheme], queryFn: () => datasetMapDoc(id!, catalogue!), enabled: !!id && !!catalogue, staleTime: Infinity, gcTime: 60_000 })

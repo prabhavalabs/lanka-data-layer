@@ -7,7 +7,7 @@
 //   GET /v2/frame?indicators&level&dims&periods
 //   GET /v2/indicators/{id}/series?geo&dims&from&to
 import { keepPreviousData, queryOptions } from '@tanstack/react-query'
-import { ApiError, getEnvelope, getJson } from '@/api/http'
+import { ApiError, getEnvelope, getJson, type Meta } from '@/api/http'
 import { units, type Unit } from './names'
 
 const HOUR = 60 * 60 * 1000
@@ -33,6 +33,7 @@ export type DatasetMeta = {
   id: string
   kind: 'indicators' | 'features' | 'boundaries'
   title: string
+  description?: string
   current: { dsv: string; vintage: string | null; published_at: string | null; row_count: number | null } | null
   sources: ChartSource[]
   licences: { id: string; status: string }[]
@@ -40,13 +41,31 @@ export type DatasetMeta = {
   dataVersion: string | null
 }
 
+const records = new Map<string, Promise<{ payload: unknown; meta: Meta | undefined }>>()
+/**
+ * `GET /v2/datasets/{id}`, once per page: the dataset page, its chart, its map preview and Explore all read the
+ * same record. A refusal (404 unknown, 410 withdrawn) is kept, since asking again cannot change it; a failure is not.
+ */
+export function datasetRecord<T>(id: string): Promise<{ payload: T; meta: Meta | undefined }> {
+  let p = records.get(id)
+  if (!p) {
+    p = getEnvelope<unknown>(`/v2/datasets/${encodeURIComponent(id)}`)
+    records.set(id, p)
+    p.catch((e) => !(e instanceof ApiError && (e.status === 404 || e.status === 410)) && records.delete(id))
+  }
+  return p as Promise<{ payload: T; meta: Meta | undefined }>
+}
+export async function datasetMeta(id: string): Promise<DatasetMeta> {
+  const { payload, meta } = await datasetRecord<Omit<DatasetMeta, 'dataVersion'>>(id)
+  return { ...payload, indicators: payload.indicators ?? [], sources: payload.sources ?? [], licences: payload.licences ?? [], dataVersion: meta?.data_version ?? null }
+}
+/** The engine's reason, when the dataset was withdrawn (410 Gone); null for anything else. */
+export const withdrawnReason = (e: unknown): string | null => (e instanceof ApiError && e.status === 410 ? e.message.replace(/^gone:\s*/i, '') : null)
+
 export const datasetMetaQuery = (id: string) =>
   queryOptions({
     queryKey: ['chart', 'dataset', id],
-    queryFn: async (): Promise<DatasetMeta> => {
-      const { payload, meta } = await getEnvelope<Omit<DatasetMeta, 'dataVersion'>>(`/v2/datasets/${id}`)
-      return { ...payload, indicators: payload.indicators ?? [], sources: payload.sources ?? [], licences: payload.licences ?? [], dataVersion: meta?.data_version ?? null }
-    },
+    queryFn: () => datasetMeta(id),
     staleTime: HOUR,
     retry: false,
   })
@@ -79,22 +98,23 @@ const parseDims = (s: string): Record<string, string> => Object.fromEntries(s.sp
  * that cannot match answers `DIMS_NO_MATCH` with the valid values and every combination that exists, which
  * is what is read here. See the gaps in the track report.
  */
+export async function dimCombos(ind: RawIndicator, levels: number[]): Promise<DimCombos> {
+  for (const level of levels) {
+    try {
+      await getJson('/v2/frame', { indicators: ind.id, level, dims: `${ind.dims[0]}=__probe__` })
+    } catch (e) {
+      const p = e instanceof ApiError ? e.problem?.problem : undefined
+      const combos = p?.combinations as string[] | undefined
+      const values = p?.valid as Record<string, string[]> | undefined
+      if (values && combos?.length) return { values, combos: combos.map(parseDims) }
+    }
+  }
+  return { values: {}, combos: [] }
+}
 export const dimCombosQuery = (ind: RawIndicator, levels: number[]) =>
   queryOptions({
     queryKey: ['chart', 'dims', ind.id],
-    queryFn: async (): Promise<DimCombos> => {
-      for (const level of levels) {
-        try {
-          await getJson('/v2/frame', { indicators: ind.id, level, dims: `${ind.dims[0]}=__probe__` })
-        } catch (e) {
-          const p = e instanceof ApiError ? e.problem?.problem : undefined
-          const combos = p?.combinations as string[] | undefined
-          const values = p?.valid as Record<string, string[]> | undefined
-          if (values && combos?.length) return { values, combos: combos.map(parseDims) }
-        }
-      }
-      return { values: {}, combos: [] }
-    },
+    queryFn: () => dimCombos(ind, levels),
     staleTime: HOUR,
     retry: false,
     enabled: ind.dims.length > 0,

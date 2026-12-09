@@ -4,8 +4,8 @@ import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useParams } from 'react-router'
 import { datasetQuery, themesQuery } from '@/api/queries'
+import { drawable, drawsFeatures, planOf, tilesQuery, type MapPlan } from '@/api/real/mappable'
 import { datasetMetaQuery, levelsOf } from '@/api/real/series'
-import { realCatalogue, REAL_FEATURES, REAL_INDICATORS } from '@/api/real/registry'
 import { isSample, type DatasetDetail, type ThemeId } from '@/api/types'
 import { FreshnessDot, LicenceLight, SampleMark, SwapLabel } from '@/components/common/bits'
 import { CodeBlock } from '@/components/common/CodeBlock'
@@ -60,12 +60,25 @@ function Cite({ text }: { text: string }) {
   )
 }
 
-/** The chart block: only for datasets the engine holds statistics for (not places, boundaries or the bundled samples). */
-function ChartBlock({ id, title, mapHref, sample }: { id: string; title: string; mapHref?: string; sample: boolean }) {
+/**
+ * How the dataset reaches the map, from the engine: its record (kind, released rows, indicator levels, or 410
+ * withdrawn) and the tiles catalogue. Both are cached and read in parallel; undefined until they answer.
+ */
+function useMapPlan(id: string): MapPlan | undefined {
+  const meta = useQuery(datasetMetaQuery(id))
+  const tiles = useQuery(tilesQuery())
+  return planOf(id, meta.data, meta.error, tiles.data ?? (tiles.isError ? [] : undefined))
+}
+
+/** The chart block: a map preview for features, the area chart for indicators with values by unit. */
+function ChartBlock({ id, title, plan, mapHref, sample }: { id: string; title: string; plan: MapPlan | undefined; mapHref?: string; sample: boolean }) {
   const { t } = useTranslation('dataset')
   const { data, isError } = useQuery(datasetMetaQuery(id))
-  // a dataset of features the map draws gets a preview of that map, whether or not its counts chart
-  const features = !!mapHref && FEATURES.has(id)
+  // a dataset of features gets a preview of its map, whether or not its counts chart; the preview's frame is
+  // held from the moment the record says features, so the page does not move when the tiles catalogue answers
+  const released = data?.kind === 'features' && (data.current?.row_count ?? 0) > 0
+  const features = drawsFeatures(plan) || (!plan && released)
+  if (plan?.mode === 'none' && plan.reason === 'withdrawn') return null
   if (!features && (isError || (data && !data.indicators.some((i) => levelsOf(i).length > 0)))) return null
   return (
     <Block id="chart" title={t('page.chartTitle')} kicker={t('page.chartKicker')}>
@@ -74,15 +87,22 @@ function ChartBlock({ id, title, mapHref, sample }: { id: string; title: string;
   )
 }
 
-const MAPPABLE = new Set([...realCatalogue('light').map((c) => c.dataset ?? c.id), ...REAL_INDICATORS.map((m) => m.dataset)])
-const FEATURES = new Set(REAL_FEATURES.map((m) => m.id))
+/** Why a dataset has no map, said on its "View on the map" button. */
+function NoMapButton({ plan }: { plan: Extract<MapPlan, { mode: 'none' }> }) {
+  const { t } = useTranslation('dataset')
+  return (
+    <Button size="lg" variant="outline" disabled title={plan.reason === 'withdrawn' && plan.detail ? plan.detail : t(`page.noMapWhy.${plan.reason}.title`)}>
+      {t(`page.noMapWhy.${plan.reason}.label`)}
+    </Button>
+  )
+}
 
 export default function DatasetPage() {
   const { t } = useTranslation('dataset')
   const { id = '' } = useParams()
   const { data: d, isPending } = useQuery(datasetQuery(id))
-  // drawable when the map catalogue has it, or the map knows one of its indicators
-  const mappable = MAPPABLE.has(id)
+  const plan = useMapPlan(id)
+  const mapHref = drawable(plan) ? `/explore?dataset=${encodeURIComponent(id)}` : undefined
   const { data: themes = [] } = useQuery(themesQuery())
 
   if (isPending || !d)
@@ -142,16 +162,19 @@ export default function DatasetPage() {
               <Download /> {t('page.download')}
             </a>
           </Button>
-          {mappable ? (
+          {mapHref ? (
             <Button size="lg" variant="outline" asChild>
               {/* a new tab, so the page stays where it was; the map opens with this dataset's layers in it */}
-              <a href={`/explore?dataset=${encodeURIComponent(d.id)}`} target="_blank" rel="noopener">
+              <a href={mapHref} target="_blank" rel="noopener">
                 {t('page.viewMap')} <ArrowUpRight />
               </a>
             </Button>
+          ) : plan?.mode === 'none' ? (
+            <NoMapButton plan={plan} />
           ) : (
-            <Button size="lg" variant="outline" disabled title={t('page.noMapTitle')}>
-              {t('page.noMap')}
+            // still deciding: the button holds its place and its words, and does nothing yet
+            <Button size="lg" variant="outline" disabled aria-busy>
+              {t('page.viewMap')} <ArrowUpRight />
             </Button>
           )}
         </div>
@@ -168,7 +191,7 @@ export default function DatasetPage() {
 
       <div className="mt-12 grid grid-cols-1 gap-12 lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-14">
         <div className="min-w-0 space-y-12">
-          <ChartBlock id={d.id} title={d.title} mapHref={mappable ? `/explore?dataset=${encodeURIComponent(d.id)}` : undefined} sample={isSample(d.sample, '*')} />
+          <ChartBlock id={d.id} title={d.title} plan={plan} mapHref={mapHref} sample={isSample(d.sample, '*')} />
 
           <section id="preview" className="scroll-mt-28">
             <Tabs defaultValue="preview">

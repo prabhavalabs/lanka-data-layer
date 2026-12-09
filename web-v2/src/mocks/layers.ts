@@ -100,6 +100,16 @@ const SAMPLE_FEATURES: FeatureSetMeta[] = [
 ]
 export const FEATURE_META: FeatureSetMeta[] = [...REAL_FEATURES, ...SAMPLE_FEATURES]
 export const featureMeta = (id: string) => FEATURE_META.find((f) => f.id === id)
+/**
+ * Describes an engine dataset or indicator the registry does not name, once it is opened on the map: its
+ * label, unit and geometry then come from the engine's own record (src/api/real/mappable.ts).
+ */
+export function describeFeatureSet(m: FeatureSetMeta) {
+  if (!featureMeta(m.id)) FEATURE_META.push(m)
+}
+export function describeIndicator(m: IndicatorMeta) {
+  if (!INDICATOR_META.some((i) => i.id === m.id)) INDICATOR_META.push(m)
+}
 
 /* ---------------- payloads ---------------- */
 /**
@@ -263,6 +273,8 @@ export type Preset = {
   blend?: BlendMode
   filter?: Cql
   zoom?: [number, number]
+  /** shown when the map opens; otherwise the map decides (see `datasetMap`) */
+  visible?: boolean
 }
 export type CatalogueTheme = 'Hazard' | 'Property' | 'People' | 'Access' | 'Transport' | 'Environment' | 'Boundaries' | 'Terrain'
 export type CatalogueItem = {

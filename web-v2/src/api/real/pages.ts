@@ -7,6 +7,7 @@ import * as db from '@/mocks/db'
 import { SITE } from '@/lib/site'
 import type { Area, AreaProfile, ChildRow, Dataset, DatasetDetail, Headline, LicenceStatus, Meta, Provenance, PyramidRow, RankItem, SampleKeys, Stats, ThemeId } from '../types'
 import { getEnvelope, getJson, type Meta as ApiMeta } from '../http'
+import { datasetRecord } from './series'
 
 /* ------------------------------ plumbing ------------------------------ */
 const memo = new Map<string, Promise<unknown>>()
@@ -83,7 +84,7 @@ export async function stats(): Promise<Stats> {
 }
 
 /* ------------------------------ catalogue ------------------------------ */
-const detail = (id: string) => once(`dataset|${id}`, () => getEnvelope<RawDataset>(`/v2/datasets/${id}`))
+const detail = (id: string) => datasetRecord<RawDataset>(id)
 
 function themeOf(e: CatalogEntry): ThemeId {
   const t = `${e.id} ${e.title}`.toLowerCase()
