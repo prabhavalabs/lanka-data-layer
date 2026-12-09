@@ -288,6 +288,7 @@ const dataset: Namespace<'dataset'> = {
     },
     readout: {
       none: '{{period}} இல் {{label}} மதிப்பைக் கொண்ட அலகு எதுவும் இல்லை.',
+      noneNoPeriod: '{{label}} மதிப்பைக் கொண்ட அலகு எதுவும் இல்லை.',
       single: '{{period}} இல் {{label}} க்கு {{name}} இன் மதிப்பு {{value}}.',
       highRatio: 'அதிக மதிப்பு {{name}} இல் ({{value}}); அது குறைந்த மதிப்பின் ({{lowName}}, {{lowValue}}) {{ratio}}× ஆகும்.',
       highPlain: 'அதிக மதிப்பு {{name}} இல் ({{value}}); குறைந்த மதிப்பு {{lowName}} இல் ({{lowValue}}).',

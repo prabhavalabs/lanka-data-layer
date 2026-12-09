@@ -287,6 +287,7 @@ const dataset = {
     },
     readout: {
       none: 'No unit has a value for {{label}} in {{period}}.',
+      noneNoPeriod: 'No unit has a value for {{label}}.',
       single: '{{name}} has {{value}} for {{label}}, {{period}}.',
       highRatio: '{{name}} has the highest value ({{value}}), {{ratio}}× the lowest ({{lowName}}, {{lowValue}}).',
       highPlain: '{{name}} has the highest value ({{value}}); the lowest is {{lowName}} ({{lowValue}}).',

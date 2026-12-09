@@ -306,7 +306,8 @@ export function DatasetChart({
       </div>
 
       <div className="p-4 sm:p-5">
-        {sentence && (
+        {/* an empty chart says so in its own message; the sentence above it would only repeat it */}
+        {sentence && !empty && (
           <p className="mb-4 max-w-[70ch] text-[14.5px] leading-relaxed text-ink" aria-live="polite">
             {sentence}
           </p>

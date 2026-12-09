@@ -288,6 +288,7 @@ const dataset: Namespace<'dataset'> = {
     },
     readout: {
       none: '{{period}} සඳහා {{label}} අගයක් ඇති ඒකකයක් නැත.',
+      noneNoPeriod: '{{label}} අගයක් ඇති ඒකකයක් නැත.',
       single: '{{period}} සඳහා {{label}} {{name}} හි {{value}} කි.',
       highRatio: 'ඉහළම අගය {{name}} හි ({{value}}); එය අඩුම අගයට ({{lowName}}, {{lowValue}}) වඩා {{ratio}}× කි.',
       highPlain: 'ඉහළම අගය {{name}} හි ({{value}}); අඩුම අගය {{lowName}} හි ({{lowValue}}).',

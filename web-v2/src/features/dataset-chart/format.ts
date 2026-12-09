@@ -139,7 +139,9 @@ export type Ranked = { pcode: string; name: string; value: number | null }
 /** "Colombo has the highest value (X), 3.2× the lowest (Y). The median district is Z." */
 export function rankingReadout(rows: Ranked[], f: ValueFormat, label: string, level: number, national: number | null, period: string): string {
   const have = rows.filter((r): r is Ranked & { value: number } => r.value !== null).sort((a, b) => b.value - a.value)
-  if (have.length === 0) return td('chart.readout.none', { label, period: periodLabel(period) })
+  // no period (a snapshot, or none chosen yet): the sentence leaves it out rather than ending "in ."
+  const when = period ? periodLabel(period) : ''
+  if (have.length === 0) return when ? td('chart.readout.none', { label, period: when }) : td('chart.readout.noneNoPeriod', { label })
   const hi = have[0]
   const lo = have[have.length - 1]
   const missing = rows.length - have.length
