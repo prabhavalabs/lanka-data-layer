@@ -60,7 +60,7 @@
   --tok-str: #6bd9a5;
   --tok-num: #f0b15c;
   --tok-kw: #f0668a;
-  --tok-com: #5b6875;
+  --tok-com: #7a8794; /* 5.3:1 on --code-bg */
 }
 
 :root.light {
@@ -102,12 +102,12 @@
   --code-line: #e3e6e5;
   --code-ink: #1c2329;
   --code-ink2: #4f5b66;
-  --code-ink3: #8a949c;
+  --code-ink3: #737d86; /* prompts, punctuation: 3.9:1 on --code-bg */
   --tok-key: #1f5fbf;
   --tok-str: #12784a;
   --tok-num: #a35a00;
   --tok-kw: #c22f5a;
-  --tok-com: #8a949c;
+  --tok-com: #68727b; /* 4.5:1 on --code-bg */
 }
 
 :root {
