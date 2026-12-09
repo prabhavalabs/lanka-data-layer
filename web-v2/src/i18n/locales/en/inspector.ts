@@ -172,6 +172,10 @@ const inspector = {
     tooMany: 'Too many features for one request: drawn from vector tiles, so it has no histogram here.',
     analysis: 'An output of the analysis in this map (<1>{{ref}}</1>). It recomputes when the analysis changes.',
     openInRelate: 'Open in Relate',
+    names: 'Named in the source data, by kind:',
+    namedOf: '{{named}} of {{n}}',
+    namesMore_one: 'and {{count}} more kind',
+    namesMore_other: 'and {{count}} more kinds',
   },
   channel: {
     none: 'None',

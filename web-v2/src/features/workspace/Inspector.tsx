@@ -4,6 +4,9 @@ import { ChartScatter, Plus, TriangleAlert, Ungroup, X } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
+import { kindsOf } from '@/api/real/layers'
+import { namesQuery } from '@/api/real/featureNames'
+import { datasetMetaQuery } from '@/api/real/series'
 import { adminLevelsQuery, featureMeta, gridMeta, INDICATOR_META, indicatorMeta, LEVELS, type FieldMeta, type LayerData } from '@/api/workspace'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -11,14 +14,14 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
 import { i18n } from '@/i18n'
-import { fmtInt, fmtNum } from '@/lib/format'
+import { fmtInt, fmtNum, fmtPct } from '@/lib/format'
 import type { Theme } from '@/lib/hooks'
 import { allLayers, clausesOf, DASH, dashKind, filterOf, isGroup, LAYER_TYPE_LABEL, resolvePeriod, type Clause, type FieldBinding, type Group, type Layer, type PeriodRef, type Source, type Stroke, type Style } from '@/lib/map-spec'
 import { BIVARIATE, bivariateColors } from '@/lib/palettes'
 import { extent } from '@/lib/stats'
 import { cn } from '@/lib/utils'
 import { useRafCallback, useWorkspace } from './context'
-import { bivariateBreaks, columnAt, columnsOf, DEFAULT_FILL, filterFields, isBinding, isBivariate, layerScheme, resolveScale } from './engine/compile'
+import { bivariateBreaks, columnAt, columnsOf, DEFAULT_FILL, filterFields, isBinding, isBivariate, kindsIn, layerScheme, resolveScale } from './engine/compile'
 import { gridSample } from './engine/raster'
 import { fmt, unitSuffix } from './format'
 import { Field, NumberSlider, Picker, RampPicker, Section, Seg, TonePicker, useLive } from './inspector/controls'
@@ -120,6 +123,36 @@ function ReachNotice({ layer, data, what }: { layer: Layer; data: LayerData | un
   )
 }
 
+/**
+ * How many of the features have a name in the source, by kind, when some do not: an unnamed path is the data's,
+ * not the map's, and its tooltip calls it by its kind. Counted by the engine; said only for a dataset small
+ * enough to read whole for it.
+ */
+function NameShare({ dataset, kinds: only }: { dataset: string; /** the kinds the layer draws, when it does not draw them all */ kinds: string[] | null }) {
+  const { t } = useTranslation('inspector')
+  // the dataset's own count decides, not the layer's: a kind of a large dataset is counted from all of it
+  const rows = useQuery(datasetMetaQuery(dataset)).data?.current?.row_count ?? 0
+  const { data } = useQuery(namesQuery(dataset, rows, rows > 0))
+  const kinds = (data ?? []).filter((r) => !only?.length || only.includes(r.kind))
+  if (!kinds.length || kinds.every((r) => r.named === r.n)) return null
+  const shown = kinds.slice(0, 5)
+  return (
+    <div className="flex flex-col gap-1">
+      <p className="text-[12px] leading-[1.45] text-ink3">{t('source.names')}</p>
+      <ul className="flex flex-col gap-0.5 text-[12px] leading-[1.4]">
+        {shown.map((r) => (
+          <li key={r.kind} className="flex items-baseline gap-2">
+            <span className="min-w-0 flex-1 truncate text-ink2">{r.kind.replace(/_/g, ' ')}</span>
+            <span className="t-num shrink-0 text-ink3">{t('source.namedOf', { named: fmtInt(r.named), n: fmtInt(r.n) })}</span>
+            <span className="t-num w-12 shrink-0 text-right text-ink">{fmtPct((100 * r.named) / r.n, r.named && r.named < r.n / 10 ? 1 : 0)}</span>
+          </li>
+        ))}
+      </ul>
+      {kinds.length > shown.length && <p className="text-[11.5px] text-ink3">{t('source.namesMore', { count: kinds.length - shown.length })}</p>}
+    </div>
+  )
+}
+
 function SourceSection({ layer, source, data, onRelate }: { layer: Layer; source: Source; data: LayerData | undefined; onRelate: () => void }) {
   const { t } = useTranslation('inspector')
   const sample = data?.origin === 'sample'
@@ -193,6 +226,7 @@ function SourceSection({ layer, source, data, onRelate }: { layer: Layer; source
           {n > 0 && <span className="t-label t-num shrink-0">{fmtInt(n)}</span>}
         </Field>
         {data?.kind === 'features' && data.tiles && <p className="text-[12px] leading-[1.5] text-ink3">{t('source.tooMany')}</p>}
+        {data?.kind === 'features' && data.origin === 'api' && <NameShare dataset={source.dataset} kinds={source.featureKind ? kindsOf(source.featureKind) : kindsIn(layer.filter)} />}
         <ReachNotice layer={layer} data={data} what={meta?.label ?? t('reach.theseFeatures')} />
       </Section>
     )

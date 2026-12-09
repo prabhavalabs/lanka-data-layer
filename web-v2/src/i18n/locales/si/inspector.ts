@@ -173,6 +173,11 @@ const inspector: Namespace<'inspector'> = {
     tooMany: 'එක් ඉල්ලීමකට අංග ඉතා වැඩියි: දෛශික ටයිල් වලින් ඇඳේ, එබැවින් මෙහි හිස්ටොග්‍රෑමයක් නැත.',
     analysis: 'මෙම සිතියමේ විශ්ලේෂණයක ප්‍රතිදානයකි (<1>{{ref}}</1>). විශ්ලේෂණය වෙනස් වන විට නැවත ගණනය වේ.',
     openInRelate: 'සම්බන්ධතා විශ්ලේෂණයේ විවෘත කරන්න',
+    // machine-translated, unreviewed (names, namedOf, namesMore)
+    names: 'මූලාශ්‍ර දත්තවල නම් ඇති ඒවා, වර්ගය අනුව:',
+    namedOf: '{{n}}න් {{named}}',
+    namesMore_one: 'තවත් වර්ග {{count}}ක්',
+    namesMore_other: 'තවත් වර්ග {{count}}ක්',
   },
   channel: {
     none: 'නැත',

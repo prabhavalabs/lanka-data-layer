@@ -173,6 +173,11 @@ const inspector: Namespace<'inspector'> = {
     tooMany: 'ஒரு கோரிக்கைக்கு அம்சங்கள் மிக அதிகம்: திசையன் ஓடுகளிலிருந்து வரையப்படுவதால் இங்கு வரைபடம் இல்லை.',
     analysis: 'இந்த வரைபடத்தில் உள்ள பகுப்பாய்வின் வெளியீடு (<1>{{ref}}</1>). பகுப்பாய்வு மாறும்போது மீண்டும் கணக்கிடப்படும்.',
     openInRelate: 'தொடர்பு பகுப்பாய்வில் திற',
+    // machine-translated, unreviewed (names, namedOf, namesMore)
+    names: 'மூலத் தரவில் பெயர் உள்ளவை, வகை வாரியாக:',
+    namedOf: '{{n}}இல் {{named}}',
+    namesMore_one: 'மேலும் {{count}} வகை',
+    namesMore_other: 'மேலும் {{count}} வகைகள்',
   },
   channel: {
     none: 'எதுவுமில்லை',

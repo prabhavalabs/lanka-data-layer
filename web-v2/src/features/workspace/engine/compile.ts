@@ -462,7 +462,7 @@ const GEOMETRY_TYPES: Record<Geom, string[]> = { point: ['Point', 'MultiPoint'],
  */
 const only = (g: Geom): Expr => ['match', ['geometry-type'], GEOMETRY_TYPES[g], true, false]
 /** The `kind` values a filter keeps, from its `kind = …` and `kind in (…)` clauses (a split's part adds one); null when it does not say. */
-function kindsIn(f: Cql | null | undefined): string[] | null {
+export function kindsIn(f: Cql | null | undefined): string[] | null {
   if (!f) return null
   if (f.op === 'and') {
     let out: string[] | null = null
