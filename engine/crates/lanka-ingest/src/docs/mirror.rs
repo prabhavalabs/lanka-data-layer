@@ -1819,7 +1819,7 @@ pub(crate) async fn put_verified_text_tar(
     {
         let src = crate::srcarchive::private::PrivateSource::Gh(gh);
         let private = (scope == tm::Scope::Private).then_some(&src);
-        tm::keep_scope_texts(pool, store, month, scope, private, have).await?;
+        tm::keep_scope_texts(pool, store, month, scope, private, have, None).await?;
         tm::clear_scope_marks(pool, month, scope).await?;
     }
     put_verified(gh, rel, name, path, sha, bytes).await
