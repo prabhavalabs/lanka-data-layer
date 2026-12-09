@@ -451,7 +451,7 @@ async function vectorTiles(source: Extract<Source, { kind: 'features' }>, r: Res
     title: 'name',
     class: meta?.class ?? 'official',
     count: r.count,
-    tiles: { tiles: [absoluteApiUrl(r.tiles!)], minzoom: r.minzoom ?? 0, maxzoom: r.maxzoom ?? 14, sourceLayer: r.source_layers?.[0] ?? source.dataset, ...(source.featureKind ? { filter: ['==', ['get', 'kind'], source.featureKind] } : {}) },
+    tiles: { tiles: [absoluteApiUrl(r.tiles!)], minzoom: r.minzoom ?? 0, maxzoom: r.maxzoom ?? 14, sourceLayer: r.source_layers?.[0] ?? source.dataset, ...(source.featureKind ? { filter: ['in', ['get', 'kind'], ['literal', kindsOf(source.featureKind)]] } : {}) },
   }
 }
 
