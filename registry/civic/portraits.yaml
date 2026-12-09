@@ -59,3 +59,107 @@ portraits:
     note: "US Department of State photo (2020)."
   - person_key: harini-amarasuriya
     commons_file: "Harini Amarasuriya, PM of Sri Lanka.jpeg"
+
+  # The government in office from November 2024 (cabinet and deputy ministers), curated 2026-12.
+  - person_key: anura-karunathilaka
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: kuragamage-don-lal-kantha
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: harshana-nanayakkara
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: saroja-savithri-paulraj
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: herath-mudiyanselage-wasantha-samarasingha
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: appuhamilage-nalinda-jayathissa
+    skip: "Nalinda Jayatissa.jpg is an \"own work\" CC0 upload of what looks like a press photo (licence not credible); the public-domain Bangladesh PID photos are group shots where his face is too small to use."
+  - person_key: hiniduma-sunil-senevi
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: k-m-ananda-wijepala
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: herath-mudiyanselage-vijitha-herath
+    commons_file: "Vijitha Herath meets Muhammad Yunus in 2026 (cropped).jpg"
+    crop: [36, 110, 600, 600]
+    note: "Bangladesh Press Information Department photo (public domain, 2026), already a single-subject crop; replaces the 202 px Wikidata image."
+  - person_key: hettithanthri-patabendige-dammika
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: ramalingam-chandrasekar
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: abayarathna-abayarathna
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: anthonige-anil-jayantha-fernando
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: h-abeysena
+    skip: "The only Commons file (Prof.Chrishantha Abeysena.jpg) carries a \"Parliament Media\" watermark but is uploaded as own work under CC0; the licence is not credible, so it is not used."
+  - person_key: upali-pannilage
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: sunil-handunneththi
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: k-v-samantha-vidyarathna
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: sunil-kumara-gamage
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: aruna-jayasekara
+    commons_file: "Adm Steve Koehler, commander, U S Pacific Fleet, meets with Sri Lanka Deputy Minister of Defence during travel to Colombo, Sri Lanka (9530857).jpg"
+    crop: [3943, 466, 2311, 2311]
+    note: "US Navy photo (public domain, 2026); cut to the Deputy Minister alone, facing the camera."
+  - person_key: muhammadu-ilyas-muhammadu-arkam
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: namal-karunarathne
+    skip: "The only Commons file found is an \"own work\" upload of what looks like a professional studio or press photo; its free licence cannot be verified, so it is not used."
+  - person_key: aravinda-senarath-vitharana
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: naligama-lal
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: namal-sudarshana-lakshamana
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: rathnayaka-hettige-upali-samarasingha
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: r-m-jayawardhana
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: muditha-hansaka-wijemuni
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: kaushalya-ariyarathna
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: gamagedara-dissanayake
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: m-m-mohamad-muneer
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: janith-ruwan-kodithuwakku
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: medage-gunasena
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: sunil-watagala
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: arun-hemachandra
+    commons_file: "Adm Steve Koehler, commander, U S Pacific Fleet, meets with Sri Lanka Deputy Minister of Foreign Affairs during travel to Colombo, Sri Lanka (9530815).jpg"
+    crop: [3760, 450, 2290, 2290]
+    note: "US Navy photo (public domain, 2026); cut to the Deputy Minister alone."
+  - person_key: ruwan-chaminda-ranasingha
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: anton-sarath-jayakodi
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: eranga-gunasekara
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: thiththagalla-gamage-rathna-gamage
+    skip: "The only Commons file found is an \"own work\" upload of what looks like a professional studio or press photo; its free licence cannot be verified, so it is not used."
+  - person_key: prabha-ruwan-senarath
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: s-jayasinghe
+    skip: "Mahinda Jayasinghe.jpg is an \"own work\" CC0 upload of what looks like a social-media photo (licence not credible), and it is not confirmed to show this Deputy Minister."
+  - person_key: lankapeli-gedara-wasantha-piyathissa
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: chathuranga-abeysingha
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: eranga-udesh-weerarathna
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: sundaralingam-pradeep
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: sugath-thilakarathna
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: h-kumara
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: senanayake-senevirathna
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+  - person_key: tikiri-bandalage-sarath
+    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
