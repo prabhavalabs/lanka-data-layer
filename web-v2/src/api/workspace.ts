@@ -7,7 +7,7 @@
 import { keepPreviousData, queryOptions } from '@tanstack/react-query'
 import { currentLang, i18n } from '@/i18n'
 import { ApiError, apiAvailable, getJson } from './http'
-import { adminLevels, adminTiles, engineSource, loadResolved, resolvedKey, resolveKey, resolveSources, servable, type Resolved, type ResolvedSource } from './real/layers'
+import { adminLevels, adminTiles, engineSource, loadResolved, resolvedKey, resolveKey, resolveSources, servable, tilesetOf, type Resolved, type ResolvedSource } from './real/layers'
 import { outputs as engineOutputs, planAnalysis, runAnalysisOnEngine, toEngine, type EngineRequest } from './real/analysis'
 import { realCatalogue, realChoropleth, REAL_INDICATORS } from './real/registry'
 import type { Theme } from '@/lib/hooks'
@@ -54,8 +54,8 @@ export const catalogueQuery = (scheme: Theme) =>
  */
 export async function datasetMapDoc(id: string, catalogue: CatalogueItem[]): Promise<MapDocument | null> {
   const item = catalogue.find((c) => (c.dataset ?? c.id) === id)
-  const tiles = await getJson<{ id: string; bounds?: [number, number, number, number] }[]>('/v2/tiles').catch(() => [])
-  const bounds = tiles.find((t) => t.id === id)?.bounds ?? null
+  // the tileset that carries the dataset (named after it or not) frames the map
+  const bounds = (await tilesetOf(id))?.tileset.bounds ?? null
   if (item) return maps.datasetMap(item, bounds)
   const metas = REAL_INDICATORS.filter((m) => m.dataset === id)
   if (!metas.length) return null
