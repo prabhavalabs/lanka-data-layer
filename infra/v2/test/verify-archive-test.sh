@@ -11,8 +11,9 @@
 # unreachable database, an empty --inputs directory, a dispatched verify run
 # GitHub has not listed yet); a retired source's never-mirrored files are
 # listed but do not block, unless a source that is not retired also uses them
-# (one row per sha256); no run that reaches a verdict prints the ERR trap's
-# "unexpected failure" message.
+# (one row per sha256); a title-only text (migration 0031) counts as verified
+# only through a private tarball recorded in archive-private; no run that
+# reaches a verdict prints the ERR trap's "unexpected failure" message.
 #
 #   infra/v2/test/verify-archive-test.sh
 set -euo pipefail
@@ -26,6 +27,7 @@ trap 'docker rm -f "$name" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
 
 PRIVATE=lanka-data-layer/archive-private
 SRC=lanka-data-layer/archive-sources
+GAZ=lanka-data-layer/archive-gazettes
 
 docker run -d --name "$name" --memory 384m -e POSTGRES_USER=lanka -e POSTGRES_DB=lanka \
   -e POSTGRES_PASSWORD=test -p 127.0.0.1::5432 "$image" >/dev/null
@@ -85,9 +87,10 @@ printf 'extract one' >"$work/blobs/x1";           X1=$(sha <"$work/blobs/x1")
 printf 'an input' >"$work/inputs/source.xlsx";    IN1=$(sha <"$work/inputs/source.xlsx")
 printf '{"path":"source.xlsx","sha256":"%s"}\n' "$IN1" >"$work/blobs/inputs.jsonl"
 
-# A fully verified archive: one PDF with text, artifact 1 public, artifact 2
-# private, extract 1 proven by a rebuild on artifact 1, extract 2 (OCR, never
-# rebuildable) mirrored privately.
+# A fully verified archive: one PDF with text in the public tarball, one
+# land-acquisition PDF whose text is in the private tarball (migration 0031),
+# artifact 1 public, artifact 2 private, extract 1 proven by a rebuild on
+# artifact 1, extract 2 (OCR, never rebuildable) mirrored privately.
 reset() {
   P <<SQL
 SET client_min_messages = warning;
@@ -95,9 +98,12 @@ DROP SCHEMA IF EXISTS docs CASCADE; DROP SCHEMA IF EXISTS ops CASCADE; DROP SCHE
 CREATE SCHEMA docs; CREATE SCHEMA ops; CREATE SCHEMA catalog;
 CREATE TABLE catalog.sources (id text PRIMARY KEY, status text NOT NULL);
 INSERT INTO catalog.sources VALUES ('cbsl', 'active'), ('ocr', 'active'), ('gone', 'retired');
+CREATE TABLE docs.documents (doc_id text PRIMARY KEY, kind text);
+CREATE TABLE docs.text_archives (month text, scope text, repo text, PRIMARY KEY (month, scope));
 CREATE TABLE docs.files (doc_id text, lang text, status text, sha256 text,
   mirror_url text, mirror_sha256 text, mirror_verified_at timestamptz,
-  text_sha256 text, text_mirror_sha256 text, text_mirror_verified_at timestamptz);
+  text_sha256 text, text_mirror_sha256 text, text_mirror_verified_at timestamptz,
+  text_mirror_month text, text_mirror_scope text);
 CREATE TABLE ops.artifacts (id bigint PRIMARY KEY, source_id text, sha256 bytea, purged_at timestamptz,
   mirror_repo text, mirror_sha256 text, mirror_asset_id bigint, mirror_verified_at timestamptz);
 CREATE TABLE ops.extracts (id bigint PRIMARY KEY, source_id text, sha256 bytea, extractor_ver text,
@@ -107,8 +113,13 @@ CREATE TABLE ops.extract_artifacts (extract_id bigint, idx int, artifact_id bigi
 CREATE TABLE ops.ingestion_runs (id bigint PRIMARY KEY, source_id text);
 CREATE TABLE ops.run_artifacts (run_id bigint, artifact_id bigint);
 CREATE TABLE ops.run_extracts (run_id bigint, extract_id bigint);
+INSERT INTO docs.documents VALUES ('d1', 'appointments'), ('d2', 'appointments'), ('d3', 'land_acquisition');
+INSERT INTO docs.text_archives VALUES ('2026-11', 'public', '$GAZ'), ('2026-11', 'private', '$PRIVATE');
 INSERT INTO docs.files VALUES ('d1', 'en', 'ok', '$PDF1', 'https://example.invalid/d1-en.pdf', '$PDF1', now(),
-  'tt', 'tt', now()), ('d2', 'si', 'missing', NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+  'tt', 'tt', now(), '2026-11', 'public'),
+  ('d2', 'si', 'missing', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+  ('d3', 'en', 'ok', '$PDF1', 'https://example.invalid/d1-en.pdf', '$PDF1', now(),
+  'uu', 'uu', now(), '2026-11', 'private');
 INSERT INTO ops.artifacts VALUES
   (1, 'cbsl', decode('$A1', 'hex'), NULL, '$SRC', '$A1', 11, now()),
   (2, 'cbsl', decode('$A2', 'hex'), NULL, '$PRIVATE', '$A2', 77, now());
@@ -238,6 +249,25 @@ out_has "retired-only use stays on the retired line" "$work/out" '^retired +3  i
 
 expect 0 "nothing retired: retired line reads 0" "" -- "${FULL[@]}"
 out_has "retired line present with 0" "$work/out" '^retired +0  info '
+
+# S1 (migration 0031): title-only text counts only through the private archive
+expect 1 "title-only text verified only in a public tarball" \
+  "UPDATE docs.files SET text_mirror_scope = 'public' WHERE doc_id = 'd3'" -- "${FULL[@]}"
+expect 1 "title-only text in a private tarball of another repository" \
+  "UPDATE docs.text_archives SET repo = '$GAZ' WHERE scope = 'private'" -- "${FULL[@]}"
+expect 1 "title-only text whose private archive row is missing" \
+  "DELETE FROM docs.text_archives WHERE scope = 'private'" -- "${FULL[@]}"
+expect 1 "unclassified gazette (kind NULL) verified only in a public tarball" \
+  "UPDATE docs.documents SET kind = NULL WHERE doc_id = 'd1'" -- "${FULL[@]}"
+expect 1 "weekly legal section verified only in a public tarball" \
+  "UPDATE docs.documents SET kind = 'weekly_legal' WHERE doc_id = 'd1'" -- "${FULL[@]}"
+expect 1 "a gazette reclassified to designation lists, text still public" \
+  "UPDATE docs.documents SET kind = 'designation_lists' WHERE doc_id = 'd1'" -- "${FULL[@]}"
+expect 0 "a public kind verified in the public tarball, the land text private" "" -- "${FULL[@]}"
+expect 1 "pre-0031 with title-only text: it has no private copy" \
+  "ALTER TABLE docs.files DROP COLUMN text_mirror_scope" -- "${FULL[@]}"
+expect 0 "pre-0031 without title-only text" \
+  "ALTER TABLE docs.files DROP COLUMN text_mirror_scope; DELETE FROM docs.files WHERE doc_id = 'd3'" -- "${FULL[@]}"
 
 # other checks
 mkdir -p "$work/empty-inputs"

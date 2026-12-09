@@ -284,10 +284,17 @@ async fn run_text(url: String) {
         copy.put_cas(Ns::Text, Bytes::from_static(b"second gazette text"))
             .await
             .expect("copy");
-        let b = textmirror::build_archive(&pool, &copy, &docs, "2026-09", &w)
-            .await
-            .expect("build")
-            .expect("some");
+        let b = textmirror::build_archive(
+            &pool,
+            &copy,
+            &docs,
+            "2026-09",
+            &w,
+            textmirror::Scope::Public,
+        )
+        .await
+        .expect("build")
+        .expect("some");
         let bytes = std::fs::read(&b.path).expect("tar");
         assert_eq!(b.sha256, tar_sha, "the tarball is reproducible");
         bytes

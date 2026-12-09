@@ -211,6 +211,11 @@ impl Gh for DiskGh {
             .unwrap_or_default())
     }
 
+    async fn rename_asset(&self, _asset_id: u64, _name: &str) -> Result<Asset, GhError> {
+        // the snapshot never renames an asset
+        Err(GhError::NotFound)
+    }
+
     async fn get_asset(&self, asset_id: u64) -> Result<Asset, GhError> {
         self.state()
             .releases

@@ -98,7 +98,7 @@ async fn pdf_verified(pool: &PgPool, n: u32, tag: &str, at: &str) {
 
 async fn text_verified(pool: &PgPool, n: u32, month: &str, at: &str) {
     sqlx::query(
-        "UPDATE docs.files SET text_mirror_month = $2, text_mirror_sha256 = text_sha256,
+        "UPDATE docs.files SET text_mirror_month = $2, text_mirror_scope = 'public', text_mirror_sha256 = text_sha256,
                 text_mirror_verified_at = $3::timestamptz
           WHERE doc_id = $1 AND lang = 'en'",
     )
