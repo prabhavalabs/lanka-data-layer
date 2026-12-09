@@ -924,11 +924,40 @@ export function Inspector({ onRelate }: { onRelate: () => void }) {
       {source && node.type === 'heatmap' && <HeatSections {...p} />}
       {source && node.type === 'polygon' && <PolygonSections {...p} />}
       {node.type === 'line' && <OutlineSection layer={node} data={d} scheme={scheme} bindable dash title={t('section.line')} />}
+      <OpacitySection layer={node} />
       <FilterSection layer={node} data={d} />
       {(node.type === 'line' || node.type === 'polygon' || node.type === 'point') && <SplitSection layer={node} data={d} />}
       {(node.type === 'choropleth' || node.type === 'bivariate' || node.type === 'point' || node.type === 'line' || node.type === 'polygon' || node.type === 'label') && <LabelSection layer={node} data={d} />}
       {node.type !== 'label' && node.type !== 'hillshade' && <LegendSection layer={node} />}
     </div>
+  )
+}
+
+/** The layer's opacity: the same value as the slider under the layer list, so the two move together. */
+function OpacitySection({ layer }: { layer: Layer }) {
+  const { t } = useTranslation('inspector')
+  const { engine } = useWorkspace()
+  const [live, setLive, end] = useLive(Math.round(layer.opacity * 100))
+  const preview = useRafCallback((v: number) => engine.current?.previewOpacity(layer.id, v))
+  return (
+    <Section title={t('section.opacity')}>
+      <div className="flex min-h-8 items-center gap-3 max-md:min-h-11">
+        <NumberSlider
+          value={live}
+          min={0}
+          max={100}
+          label={t('layers.selection.opacityAria')}
+          format={(v) => `${v}%`}
+          onChange={(v) => (setLive(v), preview(v / 100))}
+          onCommit={(v) => {
+            preview.cancel()
+            actions.setOpacity(layer.id, v / 100)
+            engine.current?.previewOpacity(layer.id, null)
+            end()
+          }}
+        />
+      </div>
+    </Section>
   )
 }
 

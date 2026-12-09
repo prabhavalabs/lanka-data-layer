@@ -127,6 +127,7 @@ const inspector = {
     legend: 'Legend',
     group: 'Group',
     relief: 'Relief',
+    opacity: 'Opacity',
   },
   class: {
     official: { label: 'Published', note: 'Values as published by the source' },

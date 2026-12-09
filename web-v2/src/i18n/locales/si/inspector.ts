@@ -128,6 +128,7 @@ const inspector: Namespace<'inspector'> = {
     legend: 'ලකුණු',
     group: 'කණ්ඩායම',
     relief: 'උච්චාවචනය',
+    opacity: 'පාරාන්ධතාව',
   },
   class: {
     official: { label: 'ප්‍රකාශිත', note: 'මූලාශ්‍රය ප්‍රකාශ කළ ලෙසම ඇති අගයන්' },

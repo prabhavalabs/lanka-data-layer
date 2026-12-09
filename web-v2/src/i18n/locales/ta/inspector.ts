@@ -128,6 +128,7 @@ const inspector: Namespace<'inspector'> = {
     legend: 'வரைபட விளக்கம்',
     group: 'குழு',
     relief: 'நில உயர்வு',
+    opacity: 'ஒளிபுகாமை',
   },
   class: {
     official: { label: 'வெளியிடப்பட்டது', note: 'மூலம் வெளியிட்டவாறான மதிப்புகள்' },
