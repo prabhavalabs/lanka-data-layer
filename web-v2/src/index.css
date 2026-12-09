@@ -412,6 +412,34 @@
   }
 }
 
+/* a grid whose last row is short: its last item widens to the end of the row, so no empty cell shows (the gap-px
+   hairline grids paint their gaps, and an empty cell would show as a grey box). Use one per column count, behind the
+   same breakpoint range as that count, e.g. `sm:max-lg:grid-fill-2 lg:grid-fill-3`. */
+@utility grid-fill-2 {
+  & > :last-child:nth-child(2n + 1) {
+    grid-column: 1 / -1;
+  }
+}
+@utility grid-fill-3 {
+  & > :last-child:nth-child(3n + 1) {
+    grid-column: 1 / -1;
+  }
+  & > :last-child:nth-child(3n + 2) {
+    grid-column: span 2 / span 2;
+  }
+}
+@utility grid-fill-4 {
+  & > :last-child:nth-child(4n + 1) {
+    grid-column: 1 / -1;
+  }
+  & > :last-child:nth-child(4n + 2) {
+    grid-column: span 3 / span 3;
+  }
+  & > :last-child:nth-child(4n + 3) {
+    grid-column: span 2 / span 2;
+  }
+}
+
 /* a native scroller with no visible scrollbar (PanArea; the edge fades and the grab cursor say there is more) */
 @utility no-scrollbar {
   scrollbar-width: none;

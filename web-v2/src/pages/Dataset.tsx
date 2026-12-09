@@ -233,7 +233,7 @@ export default function DatasetPage() {
           </Block>
 
           <Block id="method" title={t('page.method')}>
-            <ol className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-2">
+            <ol className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-2 sm:grid-fill-2">
               {d.method.map((m, i) => (
                 <li key={m} lang="en" className="grid grid-cols-[26px_1fr] gap-2 bg-bg2 p-4 text-[14px] leading-relaxed text-ink2">
                   <span className="t-num font-mono text-[11.5px] text-ink3">0{i + 1}</span>

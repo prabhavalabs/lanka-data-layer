@@ -148,9 +148,10 @@ export default function Developers() {
       <Part id="cli" n="03" title={t('cli.title')} lead={t('cli.lead')}>
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1.15fr_0.85fr]">
           <CodeBlock title="zsh" code={CLI_SESSION} />
-          <div className="space-y-4">
+          <div className="flex flex-col gap-4">
             <CodeBlock title={t('cli.installTitle')} code={CLI_INSTALL} />
-            <div className="surface p-5">
+            {/* the last card takes the rest of the column, so it ends level with the session beside it */}
+            <div className="surface flex-1 p-5">
               <div className="t-num text-[34px] leading-none font-semibold tracking-[-0.04em]">{fmtNum(1.34, 2)} M</div>
               <div className="mt-2 text-[13.5px] text-ink2">{t('cli.speed', { value: `${fmtNum(1.34, 2)} M` })}</div>
             </div>
