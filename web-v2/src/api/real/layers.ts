@@ -130,40 +130,51 @@ export async function tilesetOf(dataset: string): Promise<{ tileset: TilesetInfo
   return null
 }
 /* ---------------- what geometries a dataset holds ---------------- */
-const samples = new Map<string, Promise<FeatureCollection>>()
-/**
- * The first features of a dataset (`/v2/features/{id}?limit=…&format=geojson`), read once per page. The engine
- * pages them in the order they were loaded, which interleaves kinds: 500 of them show every geometry and kind
- * a dataset holds (checked for every mixed dataset of the release: rail lines and stations, rivers and tanks).
- */
-export function featureSample(dataset: string, limit = 500): Promise<FeatureCollection> {
-  const key = `${dataset}:${limit}`
-  let p = samples.get(key)
+const pages = new Map<string, Promise<FeatureCollection>>()
+/** One page of `/v2/features` as GeoJSON, read once per page (by its URL): a failed read is tried again next time. */
+function featurePage(url: string): Promise<FeatureCollection> {
+  let p = pages.get(url)
   if (!p) {
-    p = getBytes(`/v2/features/${encodeURIComponent(dataset)}?limit=${limit}&format=geojson`).then((r) => r.json() as Promise<FeatureCollection>)
-    p.catch(() => samples.delete(key))
-    samples.set(key, p)
+    p = getBytes(url).then((r) => r.json() as Promise<FeatureCollection>)
+    p.catch(() => pages.delete(url))
+    pages.set(url, p)
   }
   return p
 }
+const featuresUrl = (dataset: string, q: string[]) => `/v2/features/${encodeURIComponent(dataset)}?${[...q, 'format=geojson'].join('&')}`
+/**
+ * The first features of a dataset (`/v2/features/{id}?limit=…&format=geojson`). The engine pages them by
+ * feature id, that is in the order they were loaded, so which kinds and geometries the first 500 show depends
+ * on that order: today they show every geometry and kind of each mixed dataset of the release (rail lines and
+ * stations, rivers and tanks), but nothing guarantees it. A kind missing from them is asked for on its own.
+ */
+export const featureSample = (dataset: string, limit = 500): Promise<FeatureCollection> => featurePage(featuresUrl(dataset, [`limit=${limit}`]))
 export type GeometrySet = { geometries: Geom[]; byKind: Record<string, Geom[]> }
 /**
  * What geometries a dataset holds, in all and by `kind`, read from the engine's own features: neither the tiles
- * catalogue nor the dataset record says. Null when they cannot be read (the registry's declaration stands in).
+ * catalogue nor the dataset record says. `kinds` the caller needs to know about: each one the sample does not
+ * show is read on its own (one feature of it), so a filter on a rare kind is checked against that kind's own
+ * geometry. Null when the features cannot be read (the registry's declaration stands in).
  */
-export const geometryProbe = (dataset: string): Promise<GeometrySet | null> =>
-  featureSample(dataset).then(
-    (fc) => {
-      const g = geometriesOf(fc.features ?? [])
-      return g.geometries.length ? g : null
-    },
-    () => null,
-  )
-/** The geometries of some kinds of a probed dataset (`featureKind` may list several); undefined when one is not in the sample. */
+export async function geometryProbe(dataset: string, kinds: string[] = []): Promise<GeometrySet | null> {
+  const fc = await featureSample(dataset).catch(() => null)
+  if (!fc) return null
+  const g = geometriesOf(fc.features ?? [])
+  if (!g.geometries.length) return null
+  const missing = [...new Set(kinds)].filter((k) => k && !g.byKind[k])
+  const more = await Promise.all(missing.map((k) => featurePage(featuresUrl(dataset, [`kind=${encodeURIComponent(k)}`, 'limit=1'])).catch(() => null)))
+  const found = geometriesOf(more.flatMap((m) => m?.features ?? []))
+  if (!found.geometries.length) return g
+  return { geometries: GEOMS.filter((x) => g.geometries.includes(x) || found.geometries.includes(x)), byKind: { ...g.byKind, ...found.byKind } }
+}
+/** The kinds a source names (`featureKind` may list several). */
+export const kindsOf = (featureKind: string | undefined): string[] => (featureKind ? featureKind.split(',').map((x) => x.trim()).filter(Boolean) : [])
+/** The geometries of some kinds of a probed dataset; undefined when one of them is unknown. */
 export function kindGeometries(set: GeometrySet, featureKind: string | undefined): Geom[] | undefined {
-  if (!featureKind) return set.geometries
+  const kinds = kindsOf(featureKind)
+  if (!kinds.length) return set.geometries
   const out = new Set<Geom>()
-  for (const k of featureKind.split(',').map((x) => x.trim())) {
+  for (const k of kinds) {
     const g = set.byKind[k]
     if (!g) return undefined
     g.forEach((x) => out.add(x))
@@ -358,7 +369,9 @@ function geometriesIn(source: Extract<Source, { kind: 'features' }>, collection:
 }
 /** The geometries of a tiled source, which has no collection to read them from: the engine's sample of the dataset. */
 async function geometriesTiled(source: Extract<Source, { kind: 'features' }>): Promise<Pick<FeaturesPayload, 'geometries' | 'byKind'>> {
-  const probe = await geometryProbe(source.dataset)
+  // the kinds its filters can name: those the registry declares, and those the source asks for
+  const declaredKinds = featureMeta(source.dataset)?.fields.find((f) => f.id === 'kind')?.categories ?? []
+  const probe = await geometryProbe(source.dataset, [...declaredKinds, ...kindsOf(source.featureKind)])
   const own = probe ? kindGeometries(probe, source.featureKind) : undefined
   return { geometries: own?.length ? own : declared(source.dataset, source.featureKind), ...(probe ? { byKind: probe.byKind } : {}) }
 }
