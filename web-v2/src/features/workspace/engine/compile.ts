@@ -558,7 +558,9 @@ function line(layer: Layer, source: Source | undefined, v: Vector, env: Env, geo
     source: s.id,
     sourceLayer: s.sourceLayer,
     paint: { 'line-color': c.paint, 'line-width': zoomed(w, 0.62, 1.6), ...(dash ? { 'line-dasharray': dash } : {}) },
-    layout: { 'line-join': 'round', 'line-cap': dashKind(stroke.dash) === 'dot' ? 'round' : 'butt' },
+    // a solid line ends round: a short segment zoomed out (a 135 m footpath at the island's zoom) keeps a dot of
+    // ink instead of a sliver narrower than a pixel, so a dense network still shows where it is
+    layout: { 'line-join': 'round', 'line-cap': dashKind(stroke.dash) === 'dash' ? 'butt' : 'round' },
     filter,
     opacity: { 'line-opacity': 1 },
     hit: v.fields.length > 0,
