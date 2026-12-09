@@ -631,6 +631,8 @@ function PointSections({ layer, data, scheme }: P) {
   const patch = setStyle(layer)
   const clustered = layer.type === 'cluster'
   const [radius, setRadius] = useLive(layer.style.radius ?? 44)
+  // clusters are counted from the points whole: a dataset served as vector tiles cannot be clustered
+  const tiled = data?.kind === 'features' && !!data.tiles
   return (
     <>
       {!clustered && (
@@ -643,21 +645,23 @@ function PointSections({ layer, data, scheme }: P) {
           </Section>
         </>
       )}
-      <Section title={t('section.clustering')}>
-        <Field label={t('point.cluster')} htmlFor={`cluster-${layer.id}`} hint={t('point.clusterHint')}>
-          <Switch id={`cluster-${layer.id}`} checked={clustered} onCheckedChange={(v) => actions.setType(layer.id, v ? 'cluster' : 'point', v ? { ...layer.style, radius: 44, aggregate: 'count', fill: typeof layer.style.fill === 'string' ? layer.style.fill : 'ldl.tone.teal' } : undefined)} />
-        </Field>
-        {clustered && (
-          <>
-            <Field label={t('point.reach')}>
-              <NumberSlider value={radius} min={20} max={90} step={2} label={t('point.clusterRadius')} format={(v) => `${v}px`} onChange={setRadius} onCommit={(v) => patch((s) => ({ ...s, radius: v }))} />
-            </Field>
-            <Field label={t('channel.colour')} stack>
-              <TonePicker value={typeof layer.style.fill === 'string' ? layer.style.fill : undefined} scheme={scheme} onChange={(fill) => patch((s) => ({ ...s, fill }))} label={t('point.clusterColour')} />
-            </Field>
-          </>
-        )}
-      </Section>
+      {(clustered || !tiled) && (
+        <Section title={t('section.clustering')}>
+          <Field label={t('point.cluster')} htmlFor={`cluster-${layer.id}`} hint={t('point.clusterHint')}>
+            <Switch id={`cluster-${layer.id}`} checked={clustered} onCheckedChange={(v) => actions.setType(layer.id, v ? 'cluster' : 'point', v ? { ...layer.style, radius: 44, aggregate: 'count', fill: typeof layer.style.fill === 'string' ? layer.style.fill : 'ldl.tone.teal' } : undefined)} />
+          </Field>
+          {clustered && (
+            <>
+              <Field label={t('point.reach')}>
+                <NumberSlider value={radius} min={20} max={90} step={2} label={t('point.clusterRadius')} format={(v) => `${v}px`} onChange={setRadius} onCommit={(v) => patch((s) => ({ ...s, radius: v }))} />
+              </Field>
+              <Field label={t('channel.colour')} stack>
+                <TonePicker value={typeof layer.style.fill === 'string' ? layer.style.fill : undefined} scheme={scheme} onChange={(fill) => patch((s) => ({ ...s, fill }))} label={t('point.clusterColour')} />
+              </Field>
+            </>
+          )}
+        </Section>
+      )}
       {!clustered && <OutlineSection layer={layer} data={data} scheme={scheme} />}
     </>
   )
