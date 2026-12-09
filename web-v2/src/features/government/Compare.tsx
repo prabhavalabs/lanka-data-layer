@@ -117,7 +117,7 @@ function Folded({ id, tone, title, count, open, onOpen, children }: { id: string
         <CollapsibleTrigger asChild>
           <button
             type="button"
-            className="pressable group/f flex min-h-11 w-full items-center justify-between gap-3 rounded-xl border border-line bg-bg2 px-4 py-2 text-left hover:border-line2"
+            className="pressable-flat group/f flex min-h-11 w-full items-center justify-between gap-3 rounded-xl border border-line bg-bg2 px-4 py-2 text-left hover:border-line2"
           >
             <span className="flex items-center gap-2">
               <Icon className={cn('size-4', tone === 'added' ? 'text-ok' : 'text-bad')} aria-hidden />

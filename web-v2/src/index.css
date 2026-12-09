@@ -237,6 +237,14 @@
     margin-right: 0 !important;
     --removed-body-scroll-bar-size: 0px !important;
   }
+  /* ...and for the non-modal locks (Select, dropdown menus) keep the scrollbar itself: the library's
+     `overflow: hidden` would hide the bar and leave an empty lane. Wheel and touch scrolling behind the popup are
+     still blocked by react-remove-scroll's document listeners. Modal dialogs (any open [role=dialog]) keep the
+     overflow lock, because those listeners do not stop keyboard scrolling (Space, PageDown) or dragging the bar. */
+  body[data-scroll-locked][data-scroll-locked]:not(:has([role='dialog'])) {
+    overflow-x: clip !important;
+    overflow-y: visible !important;
+  }
   body {
     font-family: var(--font-sans);
     background: var(--bg);
@@ -398,7 +406,9 @@
   }
 }
 
-/* press feedback — every pressable gets it */
+/* press feedback — every pressable gets it. Controls that open or expand something are left out of the scale: a
+   Select or menu opens on pointerdown, so its trigger would shrink while the popup appears and the popup would be
+   placed against the shrunken box, then spring back (a visible wobble). They keep the colour feedback. */
 @utility pressable {
   transition:
     transform var(--dur-press) var(--ease-out),
@@ -407,9 +417,19 @@
     color var(--dur-fast) ease,
     box-shadow var(--dur-fast) ease,
     opacity var(--dur-fast) ease;
-  &:active {
+  &:active:not([aria-haspopup], [aria-expanded], [role='combobox']) {
     transform: scale(0.97);
   }
+}
+/* colour-only press feedback for wide controls (full-width rows, field-like triggers): a 0.97 scale moves the edges of
+   a wide box by several pixels, which reads as a jolt rather than a press */
+@utility pressable-flat {
+  transition:
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    color var(--dur-fast) ease,
+    box-shadow var(--dur-fast) ease,
+    opacity var(--dur-fast) ease;
 }
 
 /* a grid whose last row is short: its last item widens to the end of the row, so no empty cell shows (the gap-px

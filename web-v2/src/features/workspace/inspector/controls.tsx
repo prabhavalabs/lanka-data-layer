@@ -116,7 +116,7 @@ export function RampPicker({ value, reverse, scheme, onChange, onReverse, diverg
     <div className="flex w-full items-center gap-1.5">
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
-          <button type="button" aria-label={t('ramp.pick', { name: rampLabel(value) })} className="pressable flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg border border-line2 bg-bg2/60 pr-2 pl-1.5 outline-none max-md:h-10 [@media(hover:hover)_and_(pointer:fine)]:hover:border-ink3/60">
+          <button type="button" aria-label={t('ramp.pick', { name: rampLabel(value) })} className="pressable-flat flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg border border-line2 bg-bg2/60 pr-2 pl-1.5 outline-none max-md:h-10 [@media(hover:hover)_and_(pointer:fine)]:hover:border-ink3/60">
             <span className="h-4 min-w-0 flex-1 rounded-[4px]" style={{ background: rampCss(rampStops(value, scheme, reverse)) }} />
             <span className="shrink-0 text-[12.5px] text-ink">{rampLabel(value)}</span>
             <ChevronDown className="size-3.5 shrink-0 text-ink3" />
@@ -131,7 +131,7 @@ export function RampPicker({ value, reverse, scheme, onChange, onReverse, diverg
                 onChange(r)
                 setOpen(false)
               }}
-              className="pressable flex h-9 w-full items-center gap-2.5 rounded-lg px-2 outline-none max-md:h-11 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-bg4"
+              className="pressable-flat flex h-9 w-full items-center gap-2.5 rounded-lg px-2 outline-none max-md:h-11 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-bg4"
             >
               <span className="h-4 flex-1 rounded-[4px]" style={{ background: rampCss(rampStops(r, scheme, reverse)) }} />
               <span className="min-w-[74px] text-left text-[12.5px] text-ink2">{rampLabel(r)}</span>

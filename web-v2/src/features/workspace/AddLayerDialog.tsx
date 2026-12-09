@@ -278,7 +278,7 @@ export function AddLayerDialog({ open, onOpenChange, scheme }: { open: boolean; 
                         setPresetId(null)
                       }}
                       onDoubleClick={() => add(c.presets[0])}
-                      className={cn('pressable flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left outline-none', on ? 'bg-bg4 text-ink shadow-[inset_0_0_0_1px_var(--line2)]' : 'text-ink2 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-bg3')}
+                      className={cn('pressable-flat flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left outline-none', on ? 'bg-bg4 text-ink shadow-[inset_0_0_0_1px_var(--line2)]' : 'text-ink2 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-bg3')}
                     >
                       <Icon className={cn('size-4 shrink-0', on ? 'text-ink2' : 'text-ink3')} strokeWidth={1.7} />
                       <span className="min-w-0 flex-1">
