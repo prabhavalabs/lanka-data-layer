@@ -166,13 +166,23 @@ export async function datasets(): Promise<Dataset[]> {
 }
 
 /* ------------------------------ dataset page ------------------------------ */
+type RawUnit = { pcode: string; level: number; parent: string | null; name_en: string | null; name_si: string | null; name_ta: string | null; area_km2: number | null }
 type FeatureCollection = { features: { properties: { key: string; kind: string | null; name: string | null; unit: string | null } }[] }
 
 async function preview(raw: RawDataset, d: Dataset): Promise<Pick<DatasetDetail, 'columns' | 'preview' | 'previewColumns' | 'previewNote'> | null> {
   if (raw.kind === 'indicators' && raw.indicators.length) {
-    const ind = raw.indicators.find((i) => i.geo_levels.includes('adm2')) ?? raw.indicators[0]
-    const level = ind.geo_levels.includes('adm2') ? 2 : ind.geo_levels.includes('adm1') ? 1 : 0
-    const f = await getJson<RawFrame>('/v2/frame', { indicators: ind.id, level })
+    // declared levels can be empty in a release: the first indicator and level that answer with rows
+    const tries = raw.indicators.flatMap((i) => ([['adm2', 2], ['adm1', 1], ['national', 0], ['adm3', 3]] as const).filter(([g]) => i.geo_levels.includes(g)).map(([, l]) => [i, l] as const)).slice(0, 6)
+    let found: { ind: (typeof raw.indicators)[number]; level: number; f: RawFrame } | null = null
+    for (const [i, l] of tries) {
+      const f = await orNull(getJson<RawFrame>('/v2/frame', { indicators: i.id, level: l }))
+      if (f?.codes.length) {
+        found = { ind: i, level: l, f }
+        break
+      }
+    }
+    if (!found) return null
+    const { ind, level, f } = found
     const cols = f.columns.slice(0, 6)
     const n = Math.min(8, f.codes.length)
     if (!n || !cols.length) return null
@@ -188,6 +198,28 @@ async function preview(raw: RawDataset, d: Dataset): Promise<Pick<DatasetDetail,
       previewColumns: ['pcode', ...cols.map(head)],
       preview: f.codes.slice(0, n).map((code, i) => [code, ...cols.map((c) => (c.values[i] === null || c.values[i] === undefined ? '—' : round(c.values[i] as number)))]),
       previewNote: `first ${n} of ${f.codes.length} units · ${ind.id} · ADM${level}`,
+    }
+  }
+  if (raw.kind === 'boundaries') {
+    // the boundary rows themselves: the districts, the level most people look for first
+    const level = 2
+    const { units, total } = await getJson<{ units: RawUnit[]; total: number }>('/v2/units', { level })
+    if (!units.length) return null
+    const rows = units.slice(0, 10)
+    return {
+      columns: [
+        { name: 'pcode', type: 'text', note: 'OCHA p-code (the join key every other dataset uses)' },
+        { name: 'level', type: 'int', note: 'Admin level: 0 country, 1 province, 2 district, 3 DS division, 4 GN division' },
+        { name: 'parent', type: 'text', note: 'p-code of the unit one level up' },
+        { name: 'name_en', type: 'text', note: 'Name in English' },
+        { name: 'name_si', type: 'text', note: 'Name in Sinhala' },
+        { name: 'name_ta', type: 'text', note: 'Name in Tamil' },
+        { name: 'area_km2', type: 'real', note: 'Area in km², computed in EPSG:5235' },
+        { name: 'geometry', type: 'geometry', note: 'Boundary polygon, simplified for tiles' },
+      ],
+      previewColumns: ['pcode', 'level', 'parent', 'name_en', 'name_si', 'name_ta', 'area_km2'],
+      preview: rows.map((u) => [u.pcode, String(u.level), u.parent ?? '', u.name_en ?? '', u.name_si ?? '', u.name_ta ?? '', u.area_km2 ?? '—']),
+      previewNote: `first ${rows.length} of ${fmtN(total ?? units.length)} districts · ADM${level} · ${fmtN(d.rows)} units in all`,
     }
   }
   if (raw.kind === 'features') {
@@ -214,13 +246,14 @@ export async function dataset(id: string): Promise<DatasetDetail> {
   const { payload: raw, meta } = await detail(id)
   const base = toDataset({ id: raw.id, title: raw.title, description: raw.description, kind: raw.kind, themes: [], published: true }, raw)
   const pv = await orNull(preview(raw, base))
-  const fallback = pv ? null : db.datasetDetail('admin-boundaries')
+  // no rows from the engine: the page says so, rather than showing another dataset's sample rows
+  const noRows = { columns: raw.indicators.map((i) => ({ name: i.id, type: 'real', note: `${i.label} · ${i.unit_label}` })), preview: [], previewColumns: [] as string[] }
   const dataVersion = meta?.data_version ?? db.DATA_VERSION
   const steps = (raw.method ?? '').split(/(?<=[.;])\s+/).filter(Boolean)
   const method = steps.length > 8 ? [...steps.slice(0, 7), steps.slice(7).join(' ')] : steps
   const year = (base.vintage.match(/\d{4}/)?.[0] ?? base.updated.slice(0, 4)) || String(new Date().getFullYear())
   const lic = (id: string | null) => raw.licences.find((l) => l.id === id)
-  const sample = ['downloads', 'sizeMb', ...(pv ? [] : ['preview'])]
+  const sample = ['downloads', 'sizeMb']
   return {
     ...base,
     sample,
@@ -237,9 +270,9 @@ export async function dataset(id: string): Promise<DatasetDetail> {
       const l = lic(s.licence_id)
       return { n: i + 1, title: s.title, publisher: s.publisher, url: s.homepage ?? SITE, licence: l ? (licStatus(l.status) === 'unclear' ? 'No stated licence' : (l.spdx ?? l.id)) : 'Not recorded', status: licStatus(l?.status ?? 'unclear'), retrieved: '', sha256: '' }
     }),
-    columns: pv?.columns ?? fallback!.columns,
-    preview: pv?.preview ?? fallback!.preview,
-    previewColumns: pv?.previewColumns ?? fallback!.columns.map((c) => c.name),
+    columns: pv?.columns ?? noRows.columns,
+    preview: pv?.preview ?? noRows.preview,
+    previewColumns: pv?.previewColumns ?? noRows.previewColumns,
     previewNote: pv?.previewNote,
     downloads: base.formats.map((f) => ({ format: f, label: `${id}.${f === 'GeoJSON' ? 'geojson' : 'json'}`, size: `${base.sizeMb.toFixed(2)} MB`, href: '#' })),
     versions: raw.current ? [{ dsv: raw.current.dsv, date: day(raw.current.published_at), note: 'Current release', added: raw.current.row_count ?? 0, changed: 0, removed: 0 }] : [],
