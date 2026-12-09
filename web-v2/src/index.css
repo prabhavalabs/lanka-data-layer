@@ -222,6 +222,20 @@
     -moz-osx-font-smoothing: grayscale;
     scroll-padding-top: calc(var(--nav-h) + 24px);
     background: var(--bg);
+    /* keep the scrollbar's lane even when an overlay (Select, menu, dialog, palette) locks scroll and hides
+       the bar, so the page and the fixed top nav never move sideways */
+    scrollbar-gutter: stable;
+  }
+  /* the explorer and shared maps fill the window and never scroll: no empty lane beside the map */
+  html[data-immersive] {
+    scrollbar-gutter: auto;
+  }
+  /* react-remove-scroll (Radix's scroll lock) measures the bar and pushes the body in by its width with a
+     margin. With the lane reserved above that push would shift the page a second time, so cancel it. An
+     `!important` declaration in a cascade layer wins over the library's unlayered `!important` runtime rule. */
+  body[data-scroll-locked][data-scroll-locked] {
+    margin-right: 0 !important;
+    --removed-body-scroll-bar-size: 0px !important;
   }
   body {
     font-family: var(--font-sans);

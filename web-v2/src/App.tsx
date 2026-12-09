@@ -41,6 +41,9 @@ function Shell() {
   const { t } = useTranslation('shell')
   const immersive = pathname.startsWith('/explore') || pathname.startsWith('/m/')
   useLayoutEffect(() => applyRouteDefaultTheme(pathname), [pathname])
+  useLayoutEffect(() => {
+    document.documentElement.toggleAttribute('data-immersive', immersive)
+  }, [immersive])
   useEffect(() => {
     if (hash) document.getElementById(hash.slice(1))?.scrollIntoView()
     else window.scrollTo(0, 0)
