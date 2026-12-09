@@ -8,8 +8,9 @@ import { keepPreviousData, queryOptions } from '@tanstack/react-query'
 import { currentLang, i18n } from '@/i18n'
 import { ApiError, apiAvailable, getJson } from './http'
 import { adminLevels, adminTiles, engineSource, loadResolved, resolvedKey, resolveKey, resolveSources, servable, type Resolved, type ResolvedSource } from './real/layers'
+import { datasetMapItem } from './real/mappable'
 import { outputs as engineOutputs, planAnalysis, runAnalysisOnEngine, toEngine, type EngineRequest } from './real/analysis'
-import { realCatalogue, realChoropleth, REAL_INDICATORS } from './real/registry'
+import { realCatalogue } from './real/registry'
 import type { Theme } from '@/lib/hooks'
 import type { AnalysisRequest, GroupCompareRequest, MapDocument, RelateRequest, Source, TimeConfig, Variable } from '@/lib/map-spec'
 import { resolvePeriod } from '@/lib/map-spec'
@@ -49,18 +50,13 @@ export const catalogueQuery = (scheme: Theme) =>
     staleTime: HOUR,
   })
 /**
- * "View on the map" for a catalogue dataset: its map-catalogue presets, or else a choropleth for each of its
- * indicators the map knows, framed on the data's tiles. null when nothing of it can be drawn yet.
+ * "View on the map" for a dataset: its map-catalogue presets when it has some, else default layers built from
+ * what the engine says of it (features from its tiles or as GeoJSON, indicators as choropleths), framed on the
+ * data's extent. null when nothing of it can be drawn (no geometry, not released, withdrawn).
  */
 export async function datasetMapDoc(id: string, catalogue: CatalogueItem[]): Promise<MapDocument | null> {
-  const item = catalogue.find((c) => (c.dataset ?? c.id) === id)
-  const tiles = await getJson<{ id: string; bounds?: [number, number, number, number] }[]>('/v2/tiles').catch(() => [])
-  const bounds = tiles.find((t) => t.id === id)?.bounds ?? null
-  if (item) return maps.datasetMap(item, bounds)
-  const metas = REAL_INDICATORS.filter((m) => m.dataset === id)
-  if (!metas.length) return null
-  const detail = await getJson<{ title?: string; description?: string }>(`/v2/datasets/${encodeURIComponent(id)}`).catch(() => null)
-  return maps.datasetMap({ title: detail?.title ?? id, summary: detail?.description ?? '', presets: metas.slice(0, 6).map((m) => realChoropleth(m.id, m.levels.includes(3) ? 3 : Math.max(...m.levels))) }, null)
+  const made = await datasetMapItem(id, catalogue)
+  return made ? maps.datasetMap(made.item, made.bounds) : null
 }
 export const datasetMapQuery = (id: string | null, scheme: Theme, catalogue: CatalogueItem[] | undefined) =>
   queryOptions({ queryKey: ['dataset-map', id, scheme], queryFn: () => datasetMapDoc(id!, catalogue!), enabled: !!id && !!catalogue, staleTime: Infinity, gcTime: 60_000 })
@@ -120,7 +116,7 @@ async function engineOutput(req: EngineRequest, output: string): Promise<LayerDa
   const out = engineOutputs.get(result.id)
   const frame = output === 'bivariate' ? out?.bivariate : output === 'residuals' ? out?.residuals : null
   const level = req.support.level
-  const empty = { kind: 'features' as const, origin: 'api' as const, geometry: 'point' as const, collection: { type: 'FeatureCollection' as const, features: [] }, fields: [], class: 'estimated' as const }
+  const empty = { kind: 'features' as const, origin: 'api' as const, geometries: ['point' as const], collection: { type: 'FeatureCollection' as const, features: [] }, fields: [], class: 'estimated' as const }
   if (!frame) return empty
   const d = (result as RelateResult)['x-data']
   const num = (k: string) => (frame.columns[k] ?? []).map((v) => (typeof v === 'number' ? v : null))
@@ -144,13 +140,13 @@ async function engineOutput(req: EngineRequest, output: string): Promise<LayerDa
 }
 /** An analysis output, in the delivery shape the layer type expects (`…/analyses/{id}/outputs/{output}`). */
 async function analysisOutput(result: AnalysisResult, output: string): Promise<LayerData> {
-  const empty = { kind: 'features' as const, geometry: 'point' as const, collection: { type: 'FeatureCollection' as const, features: [] }, fields: [], class: 'estimated' as const }
+  const empty = { kind: 'features' as const, geometries: ['point' as const], collection: { type: 'FeatureCollection' as const, features: [] }, fields: [], class: 'estimated' as const }
   if (result.method.id === 'group_compare') {
     const d = (result as CompareResult)['x-data']
     const groups = (result as CompareResult).estimates?.groups ?? []
     if (!d) return empty
     return {
-      kind: 'features', geometry: 'point', collection: d.points, title: 'ring', class: 'synthetic',
+      kind: 'features', geometries: ['point'], collection: d.points, title: 'ring', class: 'synthetic',
       fields: [
         { id: 'ring', label: i18n.t('inspector:data.position'), kind: 'category', categories: groups.slice(0, -1).map((g) => g.id) },
         { id: 'price_per_perch', label: i18n.t('inspector:data.askingPrice'), kind: 'number', unit: 'LKR/perch', domain: [100_000, 12_000_000] },
@@ -166,7 +162,7 @@ async function analysisOutput(result: AnalysisResult, output: string): Promise<L
   const idx = d.table.codes.map((c) => at.get(c)!)
   if (output === 'local_lee')
     return {
-      kind: 'features', geometry: 'polygon', title: 'name', class: 'estimated',
+      kind: 'features', geometries: ['polygon'], title: 'name', class: 'estimated',
       collection: { type: 'FeatureCollection', features: idx.map((i, k) => ({ ...u.features[i], properties: { ...u.features[i].properties, L: +d.local.L[k].toFixed(3), p_fdr: +d.local.pFdr[k].toFixed(4), cluster: d.local.cluster[k] } })) },
       fields: [
         { id: 'cluster', label: i18n.t('inspector:data.cluster'), kind: 'category', categories: ['HH', 'HL', 'LH', 'LL'] },

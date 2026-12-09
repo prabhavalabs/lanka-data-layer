@@ -129,7 +129,7 @@ export function MinistryCard({ p, full, q, theme, onEntity, onMinistry, coverage
         type="button"
         data-ministry={p.portfolio_key}
         onClick={() => onMinistry(p.portfolio_key)}
-        className="pressable flex min-h-[3.75rem] w-full items-center justify-between gap-3 border-t border-line px-5 py-3 text-left text-sm text-ink2 transition-colors duration-[140ms] hover:text-ink focus-visible:text-ink"
+        className="pressable-flat flex min-h-[3.75rem] w-full items-center justify-between gap-3 border-t border-line px-5 py-3 text-left text-sm text-ink2 transition-colors duration-[140ms] hover:text-ink focus-visible:text-ink"
       >
         <span>{footer}</span>
         <ArrowRight className="size-4 shrink-0 transition-transform duration-[140ms] [@media(hover:hover)]:group-hover/card:translate-x-0.5" aria-hidden />

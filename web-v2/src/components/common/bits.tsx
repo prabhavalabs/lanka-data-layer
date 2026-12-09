@@ -55,6 +55,19 @@ export function PcodePlate({ code, size = 'md', className, copyable = false }: {
   )
 }
 
+/**
+ * Two labels for one button (Copy / Copied) laid in the same cell: the button keeps the width of the longer one, so
+ * swapping them never moves the button or what sits beside it. Only the shown label is read out.
+ */
+export function SwapLabel({ on, off, onLabel }: { on: boolean; off: ReactNode; onLabel: ReactNode }) {
+  return (
+    <span className="inline-grid [&>*]:[grid-area:1/1]">
+      <span className={cn(on && 'invisible')}>{off}</span>
+      <span className={cn(!on && 'invisible')}>{onLabel}</span>
+    </span>
+  )
+}
+
 const LIGHT: Record<LicenceStatus, { cls: string; Icon: typeof CircleCheck }> = {
   open: { cls: 'text-ok bg-ok-soft', Icon: CircleCheck },
   attribution: { cls: 'text-ok bg-ok-soft', Icon: CircleCheck },
@@ -68,7 +81,7 @@ export function LicenceLight({ status, label, className }: { status: LicenceStat
   const l = LIGHT[status]
   const shown = label && STATED[label] ? t(`licence.${STATED[label]}`) : label && label !== 'Open' ? label : t(`licence.${status}`)
   return (
-    <span className={cn('inline-flex items-center gap-1.5 rounded-full py-0.5 pr-2 pl-1.5 text-[11.5px] font-medium whitespace-nowrap', l.cls, className)}>
+    <span className={cn('inline-flex shrink-0 items-center gap-1.5 rounded-full py-0.5 pr-2 pl-1.5 text-[11.5px] font-medium whitespace-nowrap', l.cls, className)}>
       <l.Icon className="size-3.5" />
       {shown}
     </span>
@@ -79,8 +92,8 @@ export function FreshnessDot({ state }: { state: 'fresh' | 'due' | 'stale' }) {
   const { t } = useTranslation('dataset')
   const dot = { fresh: 'bg-ok', due: 'bg-warn', stale: 'bg-bad' } as const
   return (
-    <span className="inline-flex items-center gap-1.5 text-xs text-ink2">
-      <span className={cn('size-1.5 rounded-full', dot[state])} />
+    <span className="inline-flex shrink-0 items-center gap-1.5 text-xs whitespace-nowrap text-ink2">
+      <span className={cn('size-1.5 shrink-0 rounded-full', dot[state])} />
       {t(`freshness.${state}`)}
       {state === 'stale' && <CircleAlert className="size-3 text-bad" />}
     </span>
@@ -117,7 +130,7 @@ export function Kbd({ children, className }: { children: ReactNode; className?: 
 export function SampleMark({ className, title }: { className?: string; title?: string }) {
   const { t } = useTranslation('dataset')
   return (
-    <span title={title ?? t('sample.defaultTitle')} className={cn('inline-flex h-[18px] items-center rounded-full border border-dashed border-line2 px-1.5 align-middle font-mono text-[10px] leading-none font-normal tracking-[0.02em] whitespace-nowrap text-ink3', className)}>
+    <span title={title ?? t('sample.defaultTitle')} className={cn('inline-flex h-[18px] shrink-0 items-center rounded-full border border-dashed border-line2 px-1.5 align-middle font-mono text-[10px] leading-none font-normal tracking-[0.02em] whitespace-nowrap text-ink3', className)}>
       {t('sample.mark')}
     </span>
   )

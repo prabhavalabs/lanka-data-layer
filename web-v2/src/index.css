@@ -60,7 +60,7 @@
   --tok-str: #6bd9a5;
   --tok-num: #f0b15c;
   --tok-kw: #f0668a;
-  --tok-com: #5b6875;
+  --tok-com: #7a8794; /* 5.3:1 on --code-bg */
 }
 
 :root.light {
@@ -102,12 +102,12 @@
   --code-line: #e3e6e5;
   --code-ink: #1c2329;
   --code-ink2: #4f5b66;
-  --code-ink3: #8a949c;
+  --code-ink3: #737d86; /* prompts, punctuation: 3.9:1 on --code-bg */
   --tok-key: #1f5fbf;
   --tok-str: #12784a;
   --tok-num: #a35a00;
   --tok-kw: #c22f5a;
-  --tok-com: #8a949c;
+  --tok-com: #68727b; /* 4.5:1 on --code-bg */
 }
 
 :root {
@@ -222,6 +222,28 @@
     -moz-osx-font-smoothing: grayscale;
     scroll-padding-top: calc(var(--nav-h) + 24px);
     background: var(--bg);
+    /* keep the scrollbar's lane even when an overlay (Select, menu, dialog, palette) locks scroll and hides
+       the bar, so the page and the fixed top nav never move sideways */
+    scrollbar-gutter: stable;
+  }
+  /* the explorer and shared maps fill the window and never scroll: no empty lane beside the map */
+  html[data-immersive] {
+    scrollbar-gutter: auto;
+  }
+  /* react-remove-scroll (Radix's scroll lock) measures the bar and pushes the body in by its width with a
+     margin. With the lane reserved above that push would shift the page a second time, so cancel it. An
+     `!important` declaration in a cascade layer wins over the library's unlayered `!important` runtime rule. */
+  body[data-scroll-locked][data-scroll-locked] {
+    margin-right: 0 !important;
+    --removed-body-scroll-bar-size: 0px !important;
+  }
+  /* ...and for the non-modal locks (Select, dropdown menus) keep the scrollbar itself: the library's
+     `overflow: hidden` would hide the bar and leave an empty lane. Wheel and touch scrolling behind the popup are
+     still blocked by react-remove-scroll's document listeners. Modal dialogs (any open [role=dialog]) keep the
+     overflow lock, because those listeners do not stop keyboard scrolling (Space, PageDown) or dragging the bar. */
+  body[data-scroll-locked][data-scroll-locked]:not(:has([role='dialog'])) {
+    overflow-x: clip !important;
+    overflow-y: visible !important;
   }
   body {
     font-family: var(--font-sans);
@@ -384,7 +406,9 @@
   }
 }
 
-/* press feedback — every pressable gets it */
+/* press feedback — every pressable gets it. Controls that open or expand something are left out of the scale: a
+   Select or menu opens on pointerdown, so its trigger would shrink while the popup appears and the popup would be
+   placed against the shrunken box, then spring back (a visible wobble). They keep the colour feedback. */
 @utility pressable {
   transition:
     transform var(--dur-press) var(--ease-out),
@@ -393,8 +417,46 @@
     color var(--dur-fast) ease,
     box-shadow var(--dur-fast) ease,
     opacity var(--dur-fast) ease;
-  &:active {
+  &:active:not([aria-haspopup], [aria-expanded], [role='combobox']) {
     transform: scale(0.97);
+  }
+}
+/* colour-only press feedback for wide controls (full-width rows, field-like triggers): a 0.97 scale moves the edges of
+   a wide box by several pixels, which reads as a jolt rather than a press */
+@utility pressable-flat {
+  transition:
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    color var(--dur-fast) ease,
+    box-shadow var(--dur-fast) ease,
+    opacity var(--dur-fast) ease;
+}
+
+/* a grid whose last row is short: its last item widens to the end of the row, so no empty cell shows (the gap-px
+   hairline grids paint their gaps, and an empty cell would show as a grey box). Use one per column count, behind the
+   same breakpoint range as that count, e.g. `sm:max-lg:grid-fill-2 lg:grid-fill-3`. */
+@utility grid-fill-2 {
+  & > :last-child:nth-child(2n + 1) {
+    grid-column: 1 / -1;
+  }
+}
+@utility grid-fill-3 {
+  & > :last-child:nth-child(3n + 1) {
+    grid-column: 1 / -1;
+  }
+  & > :last-child:nth-child(3n + 2) {
+    grid-column: span 2 / span 2;
+  }
+}
+@utility grid-fill-4 {
+  & > :last-child:nth-child(4n + 1) {
+    grid-column: 1 / -1;
+  }
+  & > :last-child:nth-child(4n + 2) {
+    grid-column: span 3 / span 3;
+  }
+  & > :last-child:nth-child(4n + 3) {
+    grid-column: span 2 / span 2;
   }
 }
 

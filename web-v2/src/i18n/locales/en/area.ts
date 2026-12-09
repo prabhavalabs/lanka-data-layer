@@ -54,6 +54,8 @@ const area = {
     chart: 'Chart',
     table: 'Table',
     viewAria: '{{label}}: chart or table',
+    map: 'Map',
+    viewAriaMap: '{{label}}: map, chart or table',
   },
   headline: {
     population: 'Population',

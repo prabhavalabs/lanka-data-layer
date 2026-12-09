@@ -31,7 +31,7 @@ export function AboutData({ instruments, structure, terms }: AboutDataProps) {
       <h2 id="about-h" className="t-h3">
         {t('about.title')}
       </h2>
-      <Accordion type="multiple" defaultValue={['source']} className="mt-2 max-w-[78ch]">
+      <Accordion type="multiple" defaultValue={['source']} className="mt-2 w-full">
         <AccordionItem value="source">
           <AccordionTrigger>{t('about.source.title')}</AccordionTrigger>
           <AccordionContent className="flex flex-col gap-2">

@@ -3,6 +3,7 @@
 import { ArrowUpRight, CircleAlert, RotateCcw, X } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
+import { DataSummary } from './DataSummary'
 import { MAX_COMPARE, useDatasetSeries, type ChartView } from './useDatasetSeries'
 import { dimLabel, valueLabel, levelPlural, levelShort, levelSingular, periodDate, periodLabel, rankingReadout, td, trendReadout, valueFormat } from './format'
 import { SampleMark } from '@/components/common/bits'
@@ -14,6 +15,7 @@ import { Legend } from '@/components/charts/chartKit'
 import { Badge } from '@/components/ui/badge'
 import { Picker, Seg } from '@/features/workspace/inspector/controls'
 import { MiniTable, ViewToggle, type View } from '@/features/area/SectionCard'
+import type { PreviewLook } from '@/api/real/mappable'
 import { NATIONAL } from '@/api/real/series'
 import { useLang } from '@/i18n'
 import { fmtInt, fmtList, fmtPct } from '@/lib/format'
@@ -67,6 +69,8 @@ export function DatasetChart({
   mapHref,
   sample = false,
   indicator,
+  preview,
+  look = 'features',
   className,
 }: {
   datasetId: string
@@ -76,6 +80,10 @@ export function DatasetChart({
   sample?: boolean
   /** start on this indicator */
   indicator?: string
+  /** a map of the dataset: whenever it has anything to draw, shown first, beside Chart and Table */
+  preview?: ReactNode
+  /** what the map shows first, for its caption */
+  look?: PreviewLook
   className?: string
 }) {
   const s = useDatasetSeries(datasetId, { indicator })
@@ -83,12 +91,39 @@ export function DatasetChart({
   const lang = useLang()
   const [theme] = useTheme()
   const col = palette(theme)
-  const [table, setTable] = useState<View>('chart')
+  const [chosen, setTable] = useState<View | 'map' | null>(null)
+  // a dataset with anything to draw opens on its map; its chart and table are one click away
+  const table = chosen ?? (preview ? 'map' : 'chart')
   const [all, setAll] = useState<{ key: string; on: boolean }>({ key: '', on: false })
   const { ind } = s
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `lang` is in the list so the unit words follow a language switch
   const f = useMemo(() => (ind ? valueFormat(ind) : null), [ind, lang])
 
+  if (preview && table === 'map') {
+    // the chart's controls do not apply to the map; Chart and Table stay offered while there is a chart to show
+    const charted = s.meta ? !!ind : !s.metaError
+    const publishers = [...new Set((s.meta?.sources ?? []).map((x) => x.publisher))]
+    return (
+      <div className={cn('surface overflow-hidden', className)} data-dataset-chart>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line p-4 sm:p-5">
+          <span className="t-label">{t(`chart.preview.hint.${look}`)}</span>
+          {charted && <ViewToggle map value={table} onChange={setTable} label={ind?.label ?? s.meta?.title ?? datasetId} />}
+        </div>
+        <div className="p-4 sm:p-5">{preview}</div>
+        <footer className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 border-t border-line bg-bg3/45 px-4 py-3 sm:px-5">
+          <p className="t-label min-w-0 leading-relaxed break-words">
+            {[t('chart.footer.source', { publishers: publishers.join('; ') || t('chart.footer.sourceNone') }), s.meta?.current ? t('chart.footer.version', { dsv: s.meta.current.dsv }) : ''].filter(Boolean).join(' · ')}
+          </p>
+          {mapHref && (
+            <a href={mapHref} target="_blank" rel="noopener" className="group pressable inline-flex min-h-9 items-center gap-1 text-[13px] font-medium text-brand-ink max-md:min-h-10">
+              <span className="link-draw">{t('chart.footer.openMap')}</span>
+              <ArrowUpRight className="size-3.5" />
+            </a>
+          )}
+        </footer>
+      </div>
+    )
+  }
   if (s.metaError) return <Message title={t('chart.noStatsLive')}>{sample ? <SampleMark /> : t('chart.noStatsLiveHint')}</Message>
   if (!s.loading && !ind) return <Message title={t('chart.noStats')}>{t('chart.noStatsHint')}</Message>
   if (!ind || !f || (s.loading && !s.view)) return <Skeleton />
@@ -114,7 +149,10 @@ export function DatasetChart({
   let body: ReactNode = null
   let empty: string | null = null
 
-  if (view === 'ranking' || view === 'spread') {
+  if (s.noValues) {
+    // the indicator is declared at admin levels but this release holds no value for it at any of them
+    empty = t('chart.empty.noValues', { label })
+  } else if (view === 'ranking' || view === 'spread') {
     const have = s.values.length
     if (!s.rows.length || have === 0) empty = s.period ? t('chart.empty.rankingPeriod', { level: lvlPlural, label, period: periodTxt }) : t('chart.empty.ranking', { level: lvlPlural, label })
     sentence = rankingReadout(s.rows, f, label, s.level, s.national, s.period ?? '')
@@ -276,7 +314,7 @@ export function DatasetChart({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.4fr)_repeat(2,minmax(0,1fr))]">
           {s.levels.length > 1 && (
             <Field label={t('chart.field.showBy')} className={s.levels.length > 3 ? 'sm:col-span-2 lg:col-span-1' : ''}>
-              <Seg value={String(s.level)} onChange={(v) => s.setLevel(Number(v))} label={t('chart.field.adminLevel')} className="max-md:h-12" options={s.levels.map((l) => ({ value: String(l), label: levelShort(l) }))} />
+              <Seg value={String(s.level)} onChange={(v) => s.setLevel(Number(v))} label={t('chart.field.adminLevel')} className="max-md:h-12" options={s.levelStates.map(({ level: l, has }) => ({ value: String(l), label: levelShort(l), disabled: has === false, hint: has === false ? t('chart.levelNoData', { level: levelPlural(l), label }) : undefined }))} />
             </Field>
           )}
           {shownDims.map((d) => (
@@ -301,12 +339,13 @@ export function DatasetChart({
           ) : (
             <span className="t-label">{view ? td(`chart.viewHint.${view}`) : ''}</span>
           )}
-          <ViewToggle value={table} onChange={setTable} label={label} />
+          <ViewToggle map={!!preview} value={table} onChange={setTable} label={label} />
         </div>
       </div>
 
       <div className="p-4 sm:p-5">
-        {sentence && (
+        {/* an empty chart says so in its own message; the sentence above it would only repeat it */}
+        {sentence && !empty && (
           <p className="mb-4 max-w-[70ch] text-[14.5px] leading-relaxed text-ink" aria-live="polite">
             {sentence}
           </p>
@@ -319,9 +358,17 @@ export function DatasetChart({
           ) : s.loading && !body && !empty ? (
             <Skeleton />
           ) : empty ? (
-            <Message icon={<CircleAlert className="size-5 text-ink3" />} title={t('chart.empty.title')}>
-              {empty}
-            </Message>
+            <DataSummary
+              datasetId={datasetId}
+              reason={empty}
+              levels={s.levelStates}
+              level={s.level}
+              onLevel={s.setLevel}
+              others={s.others}
+              onIndicator={s.setIndicator}
+              period={s.coverage ? (Object.values(s.coverage).reduce<string | null>((p, c) => (c?.period && (!p || c.period > p) ? c.period : p), null)) : null}
+              onMap={preview ? () => setTable('map') : undefined}
+            />
           ) : table === 'table' ? (
             <MiniTable head={tableHead} rows={tableRows} caption={caption} />
           ) : (

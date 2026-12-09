@@ -619,7 +619,7 @@ function BasemapRow() {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <button type="button" className={cn('pressable flex h-10 w-full items-center gap-2 border-t border-glass-line px-3.5 text-left outline-none max-md:h-12', HOVER)}>
+        <button type="button" className={cn('pressable-flat flex h-10 w-full items-center gap-2 border-t border-glass-line px-3.5 text-left outline-none max-md:h-12', HOVER)}>
           <span className="grid size-5 shrink-0 place-items-center text-ink3">
             <MapIcon className="size-4" strokeWidth={1.6} />
           </span>

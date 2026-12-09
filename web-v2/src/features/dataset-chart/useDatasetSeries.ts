@@ -3,6 +3,7 @@
 // (the dataset page now, the map workspace's inspector later); it holds no markup.
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
+import { coverageQuery, defaultLevel, indicatorCoverageQuery, unitCounts, type IndicatorCoverage } from '@/api/real/coverage'
 import { dimCombosQuery, dimsKey, datasetMetaQuery, frameQuery, levelsOf, NATIONAL, seriesQuery, unitsQuery, type DimCombos, type Frame, type RawIndicator, type RawSeries } from '@/api/real/series'
 import { useLang } from '@/i18n'
 import { pickLocalized, unitNames } from '@/i18n/localized'
@@ -27,18 +28,30 @@ function startDims(c: DimCombos): Record<string, string> {
   return best
 }
 
-const defaultLevel = (levels: number[]) => (levels.includes(2) ? 2 : (levels.find((l) => l > 0) ?? 0))
+/** Whether a level has values: true, false, or null when the engine could not say. */
+export type LevelState = { level: number; has: boolean | null }
 
 export function useDatasetSeries(datasetId: string, initial: { indicator?: string } = {}) {
   const meta = useQuery(datasetMetaQuery(datasetId))
   const indicators = useMemo(() => (meta.data?.indicators ?? []).filter((i) => levelsOf(i).length > 0), [meta.data])
 
+  // where the indicators actually have values: the chart opens on an indicator and a level that have some
+  const coverageQ = useQuery(coverageQuery(meta.data))
+  const counts = useQuery({ queryKey: ['chart', 'unit-counts'], queryFn: unitCounts, staleTime: Infinity }).data
   const [indId, setIndId] = useState<string | undefined>(initial.indicator)
-  const ind: RawIndicator | undefined = indicators.find((i) => i.id === indId) ?? indicators[0]
+  const ind: RawIndicator | undefined = indicators.find((i) => i.id === indId) ?? indicators.find((i) => i.id === coverageQ.data?.first) ?? indicators[0]
+  const probed = ind ? coverageQ.data?.byIndicator[ind.id] : undefined
+  const indCovQ = useQuery(indicatorCoverageQuery(ind, coverageQ.isSuccess && !probed))
+  const cov: IndicatorCoverage | undefined = probed ?? indCovQ.data
+  // a failed probe is no reason to hide the chart: it then trusts the declared levels
+  const coverageReady = !ind || !!cov || coverageQ.isError || indCovQ.isError
   const levels = useMemo(() => (ind ? levelsOf(ind) : []), [ind])
+  const levelStates: LevelState[] = useMemo(() => levels.map((l) => ({ level: l, has: !cov ? null : cov[l] === null ? false : cov[l] === undefined ? null : true })), [levels, cov])
+  /** the indicator has no value at any level in this release */
+  const noValues = !!cov && levels.length > 0 && levels.every((l) => cov[l] === null)
   const [userLevel, setLevel] = useState<number | null>(null)
-  const level = userLevel !== null && levels.includes(userLevel) ? userLevel : defaultLevel(levels)
-  const hasNational = levels.includes(0)
+  const level = userLevel !== null && levels.includes(userLevel) ? userLevel : defaultLevel(cov, levels, counts)
+  const hasNational = levels.includes(0) && cov?.[0] !== null
 
   /* ------- dimensions ------- */
   const combosQ = useQuery(ind ? dimCombosQuery(ind, levels) : { queryKey: ['chart', 'dims', 'none'], queryFn: async (): Promise<DimCombos> => ({ values: {}, combos: [] }), enabled: false })
@@ -67,7 +80,7 @@ export function useDatasetSeries(datasetId: string, initial: { indicator?: strin
   const sriLanka = td('chart.sriLanka')
   const names = useMemo(() => new Map((unitsQ.data ?? []).map((u) => [u.pcode, pickLocalized(unitNames(u), lang).text])), [unitsQ.data, lang])
   const periodGeos = level === 0 ? [NATIONAL] : (unitsQ.data ?? []).slice(0, 25).map((u) => u.pcode)
-  const periodsQ = useQuery(seriesQuery(ind?.id ?? '', periodGeos, dimStr, !!ind && dimsReady))
+  const periodsQ = useQuery(seriesQuery(ind?.id ?? '', periodGeos, dimStr, !!ind && dimsReady && coverageReady && !noValues))
   const periods = useMemo(() => [...new Set((periodsQ.data ?? []).flatMap((s) => s.points.filter((p) => p.value !== null).map((p) => p.period)))].sort(), [periodsQ.data])
   const [userPeriod, setPeriod] = useState<string | null>(null)
   const period = userPeriod && periods.includes(userPeriod) ? userPeriod : periods[periods.length - 1]
@@ -105,7 +118,7 @@ export function useDatasetSeries(datasetId: string, initial: { indicator?: strin
   const clearSelected = () => setPicked({ level, ids: [] })
 
   /* ------- the frame: one value per unit, for the chosen period ------- */
-  const wantFrame = !!ind && dimsReady && !!period && (view === 'ranking' || view === 'spread' || view === 'number' || view === 'makeup')
+  const wantFrame = !!ind && dimsReady && coverageReady && !noValues && !!period && (view === 'ranking' || view === 'spread' || view === 'number' || view === 'makeup')
   const frameQ = useQuery(frameQuery(ind?.id ?? '', level, dimStr, period, wantFrame))
   const natQ = useQuery(frameQuery(ind?.id ?? '', 0, dimStr, period, wantFrame && level > 0 && hasNational))
   const pick = (f: Frame | undefined) => f?.columns.find((c) => dimsKey(c.dims ?? {}) === dimStr) ?? f?.columns[0]
@@ -168,7 +181,7 @@ export function useDatasetSeries(datasetId: string, initial: { indicator?: strin
   const basis = col?.basis ?? makeNatQ.data?.columns[0]?.basis ?? makeUnitsQ.data?.columns[0]?.basis
   const provisional = (col ?? makeNatQ.data?.columns[0])?.status === 'provisional'
 
-  const loading = meta.isPending || (!!ind && !dimsReady) || periodsQ.isPending || (view === 'trend' ? trendQ.isPending : view === 'makeup' ? makeNatQ.isPending && makeUnitsQ.isPending && wantMakeup : wantFrame && frameQ.isPending)
+  const loading = meta.isPending || !coverageReady || (!noValues && ((!!ind && !dimsReady) || periodsQ.isPending)) || (view === 'trend' ? trendQ.isPending : view === 'makeup' ? makeNatQ.isPending && makeUnitsQ.isPending && wantMakeup : wantFrame && frameQ.isPending)
   const error = meta.isError ? meta.error : unitsQ.isError ? unitsQ.error : periodsQ.isError ? periodsQ.error : frameQ.isError && view !== 'trend' && view !== 'makeup' ? frameQ.error : trendQ.isError && view === 'trend' ? trendQ.error : null
 
   return {
@@ -180,6 +193,11 @@ export function useDatasetSeries(datasetId: string, initial: { indicator?: strin
     ind,
     setIndicator: (id: string) => (setIndId(id), setLevel(null), setPeriod(null), setView(null), setSplit(null), setDimPick(null)),
     levels,
+    levelStates,
+    coverage: cov,
+    /** the other indicators known to have values somewhere */
+    others: indicators.filter((i) => i.id !== ind?.id && Object.values(coverageQ.data?.byIndicator[i.id] ?? {}).some(Boolean)),
+    noValues,
     level,
     setLevel: (l: number) => (setLevel(l), setView(null), setPeriod(null)),
     dims,

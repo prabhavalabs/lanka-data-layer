@@ -15,8 +15,9 @@ import type { Theme } from '@/lib/hooks'
 import { instantiate, LAYER_TYPE_LABEL, type FieldBinding } from '@/lib/map-spec'
 import { toneColor } from '@/lib/palettes'
 import { cn } from '@/lib/utils'
+import { geomOf } from '@/mocks/layers'
 import type { Grid } from '@/mocks/synth'
-import { colorAt, columnAt, compileLayer, isBinding, layerScheme, resolveScale } from './engine/compile'
+import { colorAt, columnAt, compileLayer, isBinding, layerGeometries, layerScheme, resolveScale } from './engine/compile'
 import { paintHillshade } from './engine/raster'
 import { resolvedFor, useResolved } from './context'
 import { actions } from './store'
@@ -149,7 +150,10 @@ function draw(ctx: CanvasRenderingContext2D, preset: Preset, data: LayerData, sc
     })
     return
   }
-  const features = data.kind === 'boundaries' ? data.collection.features : data.collection.features
+  // a source of several geometries shows the one this layer draws: the tanks of the waterways, not their rivers
+  const has = data.kind === 'features' ? layerGeometries(layer, data) : null
+  const want = !has || preset.type === 'label' ? null : preset.type === 'polygon' ? 'polygon' : preset.type === 'line' ? (has.includes('line') ? 'line' : 'polygon') : 'point'
+  const features = data.collection.features.filter((f) => !want || geomOf(f.geometry?.type) === want)
   const fields = data.kind === 'features' ? data.fields : []
   const bound = (c: unknown): ((p: Record<string, unknown> | null) => string) => {
     if (!isBinding(c)) return () => toneColor(typeof c === 'string' && c !== 'none' ? c : 'ink', scheme)
@@ -164,7 +168,8 @@ function draw(ctx: CanvasRenderingContext2D, preset: Preset, data: LayerData, sc
     for (const f of features) {
       const g = f.geometry
       ctx.beginPath()
-      if (g?.type === 'LineString') g.coordinates.forEach(([x, y], i) => (i ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y))))
+      const lines = g?.type === 'LineString' ? [g.coordinates] : g?.type === 'MultiLineString' ? g.coordinates : null
+      if (lines) for (const l of lines) l.forEach(([x, y], i) => (i ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y))))
       else for (const p of polys(g)) p.forEach(ring)
       if (fill) {
         ctx.globalAlpha = 0.75
@@ -184,12 +189,14 @@ function draw(ctx: CanvasRenderingContext2D, preset: Preset, data: LayerData, sc
   const color = preset.type === 'heatmap' ? () => colorAt(heat, 0.7) : bound(preset.style.fill)
   ctx.globalAlpha = preset.type === 'heatmap' ? 0.1 : 0.85
   for (const f of features) {
-    if (f.geometry?.type !== 'Point') continue
-    const [x, y] = f.geometry.coordinates
-    ctx.beginPath()
-    ctx.arc(X(x), Y(y), preset.type === 'heatmap' ? 5 : preset.type === 'cluster' ? 2.2 : 1.5, 0, Math.PI * 2)
-    ctx.fillStyle = color(f.properties)
-    ctx.fill()
+    const g = f.geometry
+    const pts = g?.type === 'Point' ? [g.coordinates] : g?.type === 'MultiPoint' ? g.coordinates : []
+    for (const [x, y] of pts) {
+      ctx.beginPath()
+      ctx.arc(X(x), Y(y), preset.type === 'heatmap' ? 5 : preset.type === 'cluster' ? 2.2 : 1.5, 0, Math.PI * 2)
+      ctx.fillStyle = color(f.properties)
+      ctx.fill()
+    }
   }
   ctx.globalAlpha = 1
 }
@@ -278,7 +285,7 @@ export function AddLayerDialog({ open, onOpenChange, scheme }: { open: boolean; 
                         setPresetId(null)
                       }}
                       onDoubleClick={() => add(c.presets[0])}
-                      className={cn('pressable flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left outline-none', on ? 'bg-bg4 text-ink shadow-[inset_0_0_0_1px_var(--line2)]' : 'text-ink2 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-bg3')}
+                      className={cn('pressable-flat flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left outline-none', on ? 'bg-bg4 text-ink shadow-[inset_0_0_0_1px_var(--line2)]' : 'text-ink2 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-bg3')}
                     >
                       <Icon className={cn('size-4 shrink-0', on ? 'text-ink2' : 'text-ink3')} strokeWidth={1.7} />
                       <span className="min-w-0 flex-1">

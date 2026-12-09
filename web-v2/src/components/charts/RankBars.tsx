@@ -81,7 +81,7 @@ export function RankBars({
       </>
     )
     return onToggle ? (
-      <button type="button" aria-pressed={!!mark} aria-label={t('charts.rank.compare', { name: r.label })} onClick={() => onToggle(r.id)} className={cn(BAR, 'pressable min-h-8 w-full cursor-pointer rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-10', mark && 'bg-bg3/70')}>
+      <button type="button" aria-pressed={!!mark} aria-label={t('charts.rank.compare', { name: r.label })} onClick={() => onToggle(r.id)} className={cn(BAR, 'pressable-flat min-h-8 w-full cursor-pointer rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-10', mark && 'bg-bg3/70')}>
         {inner}
       </button>
     ) : (

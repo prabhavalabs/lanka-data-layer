@@ -2,7 +2,7 @@ import { ArrowUpRight, Check, Copy } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 import { FILE_LANGS, type Gazette, type GazetteFileFull, type GazetteFull, useGazette } from '@/api/gazettes'
-import { SampleMark } from '@/components/common/bits'
+import { SampleMark, SwapLabel } from '@/components/common/bits'
 import { Badge } from '@/components/ui/badge'
 import { DetailModal } from '@/components/ui/dialog'
 import { useLocalizedText } from '@/i18n/localized'
@@ -37,7 +37,7 @@ function Sha({ f }: { f: GazetteFileFull }) {
         className="pressable inline-flex min-h-8 items-center gap-1 rounded-md px-1.5 text-[12px] text-ink3 hover:bg-bg3 hover:text-ink"
       >
         {copied ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
-        {copied ? tc('copied') : tc('copy')}
+        <SwapLabel on={copied} off={tc('copy')} onLabel={tc('copied')} />
       </button>
       <span className="sr-only" aria-live="polite">
         {copied ? t('detail.shaCopied') : ''}

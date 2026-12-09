@@ -368,7 +368,7 @@ function TakedownBody() {
     </div>
     <div>
       <div className="t-label mb-3">What we commit to</div>
-      <ol className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-2">
+      <ol className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-2 sm:grid-fill-2">
         {STEPS.map(([n, title, body]) => (
           <li key={n} className="grid grid-cols-[26px_1fr] gap-2 bg-bg2 p-4 text-[14px] leading-relaxed">
             <span className="t-num font-mono text-[11.5px] text-ink3">{n}</span>

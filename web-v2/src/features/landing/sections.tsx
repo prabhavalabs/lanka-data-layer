@@ -427,7 +427,7 @@ export function AreaTeaser() {
               </div>
             </div>
             <div className="flex items-center justify-between gap-4 border-t border-line px-6 py-3.5 sm:px-7">
-              <div className="flex items-center gap-3 text-[12.5px] text-ink2">
+              <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-[12.5px] text-ink2">
                 {t('area.residents')}
                 {isSample(a?.sample, 'popSeries') && <SampleMark />}
                 {a && <Sparkline data={a.popSeries.map((d) => d.value)} width={110} height={24} color="var(--ink2)" />}

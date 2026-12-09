@@ -25,6 +25,7 @@ import { Field, Picker, Section, Seg } from '../inspector/controls'
 import { levelPlural, levelPluralLc } from '../inspector/levels'
 import { actions, useDoc } from '../store'
 import { Scatter } from './Scatter'
+import { SwapLabel } from '@/components/common/bits'
 
 /** Variables a request can name: the engine's at the support level, or the sample's (Western Province, below districts). */
 const varsFor = (real: boolean, level: number) => INDICATOR_META.filter((m) => (real ? m.real && m.levels.includes(level) : !m.real && m.levels.includes(4)))
@@ -185,7 +186,7 @@ function Explain({ result }: { result: RelateResult | CompareResult }) {
         </Button>
         <Button variant="outline" size="sm" onClick={() => copy(`${result.citation.text}${rev ? ` (${rev})` : ''} ${result.citation.url}`)} className="h-7 gap-1.5 px-2.5 text-[12.5px] max-md:h-9">
           {copied ? <Check className="!size-3.5 text-ok" /> : <Quote className="!size-3.5" />}
-          {copied ? t('explain.copied') : t('explain.cite')}
+          <SwapLabel on={copied} off={t('explain.cite')} onLabel={t('explain.copied')} />
         </Button>
         <span className="t-label ml-auto truncate">{result.id.slice(0, 11)}…</span>
       </div>

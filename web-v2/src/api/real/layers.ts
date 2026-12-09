@@ -3,11 +3,12 @@
 // a frame joined to the admin tileset, value tiles, a raster-dem, GeoJSON, columnar points or vector tiles.
 // A source the engine does not serve resolves to `unavailable`/`denied`, and the caller falls back to the
 // bundled sample data for that one source.
-import type { Feature, FeatureCollection, Geometry } from 'geojson'
+import type { Feature, FeatureCollection } from 'geojson'
 import { absoluteApiUrl, ApiError, apiAvailable, getBytes, getEnvelope, postJson, type Attribution } from '@/api/http'
-import { featureMeta, gridMeta, indicatorMeta, type AdminTiles, type DataClass, type FeaturesPayload, type FieldMeta, type FrameColumn, type FramePayload, type LayerData } from '@/mocks/layers'
+import { featureMeta, GEOMS, geometriesOf, gridMeta, indicatorMeta, type AdminTiles, type DataClass, type FeaturesPayload, type Geom, type FieldMeta, type FrameColumn, type FramePayload, type LayerData } from '@/mocks/layers'
 import type { MapDocument, Source } from '@/lib/map-spec'
-import { POINT_KINDS, REAL_FEATURES, REAL_GRIDS, REAL_INDICATORS } from './registry'
+import { POINT_KINDS, REAL_GRIDS } from './registry'
+import { datasetMeta, withdrawnReason } from './series'
 import { overviewSample } from './valueTiles'
 
 export type FieldInfo = { id: string; label: string | { en: string }; type: 'number' | 'category' | 'string' | 'date'; unit?: string; measure_type?: string }
@@ -54,9 +55,17 @@ export type Resolved = { data_version: string | null; sources: Record<string, Re
 
 /** Is this a source the engine serves (as opposed to the bundled sample data)? Its problems are then the user's to fix. */
 export function engineSource(s: Source): boolean {
-  if (s.kind === 'indicator') return REAL_INDICATORS.some((m) => m.indicator === s.indicator)
+  // an indicator or a feature dataset the bundled samples do not name is the engine's, whether or not the
+  // client has a hand-written description of it: every dataset the engine publishes can be drawn
+  if (s.kind === 'indicator') {
+    const m = indicatorMeta(s.indicator, s.dims)
+    return !m || !!m.real
+  }
   if (s.kind === 'grid') return s.grid === 'dem' || REAL_GRIDS.some((m) => m.id === s.grid)
-  if (s.kind === 'features') return REAL_FEATURES.some((m) => m.id === s.dataset)
+  if (s.kind === 'features') {
+    const m = featureMeta(s.dataset)
+    return !m || !!m.real
+  }
   return s.kind === 'boundaries'
 }
 /** Does this resolved source carry data the client can draw? */
@@ -95,17 +104,197 @@ async function post(doc: unknown): Promise<Resolved> {
   }
   return r
 }
+/* ---------------- resolve on the public plane ---------------- */
+/** One tileset of `GET /v2/tiles`: its layers and the dataset each carries. */
+export type TilesetInfo = {
+  id: string
+  minzoom: number
+  maxzoom: number
+  bounds?: [number, number, number, number]
+  layers: { id: string; dataset?: string; features?: number; fields?: Record<string, string>; minzoom?: number; maxzoom?: number }[]
+}
+let tilesetList: Promise<TilesetInfo[]> | null = null
+/** `GET /v2/tiles`, once per page. */
+export function tilesets(): Promise<TilesetInfo[]> {
+  tilesetList ??= getEnvelope<TilesetInfo[]>('/v2/tiles').then((r) => r.payload)
+  tilesetList.catch(() => (tilesetList = null))
+  return tilesetList
+}
+/** The tileset that carries a dataset's features, and the layers that hold them. */
+export async function tilesetOf(dataset: string): Promise<{ tileset: TilesetInfo; layers: TilesetInfo['layers'] } | null> {
+  const list = await tilesets().catch(() => [])
+  for (const t of list) {
+    const layers = t.layers.filter((l) => (l.dataset ?? t.id) === dataset)
+    if (layers.length) return { tileset: t, layers }
+  }
+  return null
+}
+/* ---------------- what geometries a dataset holds ---------------- */
+const pages = new Map<string, Promise<FeatureCollection>>()
+/** One page of `/v2/features` as GeoJSON, read once per page (by its URL): a failed read is tried again next time. */
+function featurePage(url: string): Promise<FeatureCollection> {
+  let p = pages.get(url)
+  if (!p) {
+    p = getBytes(url).then((r) => r.json() as Promise<FeatureCollection>)
+    p.catch(() => pages.delete(url))
+    pages.set(url, p)
+  }
+  return p
+}
+const featuresUrl = (dataset: string, q: string[]) => `/v2/features/${encodeURIComponent(dataset)}?${[...q, 'format=geojson'].join('&')}`
+/**
+ * The first features of a dataset (`/v2/features/{id}?limit=…&format=geojson`). The engine pages them by
+ * feature id, that is in the order they were loaded, so which kinds and geometries the first 500 show depends
+ * on that order: today they show every geometry and kind of each mixed dataset of the release (rail lines and
+ * stations, rivers and tanks), but nothing guarantees it. A kind missing from them is asked for on its own.
+ */
+export const featureSample = (dataset: string, limit = 500): Promise<FeatureCollection> => featurePage(featuresUrl(dataset, [`limit=${limit}`]))
+export type GeometrySet = { geometries: Geom[]; byKind: Record<string, Geom[]> }
+/**
+ * What geometries a dataset holds, in all and by `kind`, read from the engine's own features: neither the tiles
+ * catalogue nor the dataset record says. `kinds` the caller needs to know about: each one the sample does not
+ * show is read on its own (one feature of it), so a filter on a rare kind is checked against that kind's own
+ * geometry. Null when the features cannot be read (the registry's declaration stands in).
+ */
+export async function geometryProbe(dataset: string, kinds: string[] = []): Promise<GeometrySet | null> {
+  const fc = await featureSample(dataset).catch(() => null)
+  if (!fc) return null
+  const g = geometriesOf(fc.features ?? [])
+  if (!g.geometries.length) return null
+  const missing = [...new Set(kinds)].filter((k) => k && !g.byKind[k])
+  const more = await Promise.all(missing.map((k) => featurePage(featuresUrl(dataset, [`kind=${encodeURIComponent(k)}`, 'limit=1'])).catch(() => null)))
+  const found = geometriesOf(more.flatMap((m) => m?.features ?? []))
+  if (!found.geometries.length) return g
+  return { geometries: GEOMS.filter((x) => g.geometries.includes(x) || found.geometries.includes(x)), byKind: { ...g.byKind, ...found.byKind } }
+}
+/** The kinds a source names (`featureKind` may list several). */
+export const kindsOf = (featureKind: string | undefined): string[] => (featureKind ? featureKind.split(',').map((x) => x.trim()).filter(Boolean) : [])
+/** The geometries of some kinds of a probed dataset; undefined when one of them is unknown. */
+export function kindGeometries(set: GeometrySet, featureKind: string | undefined): Geom[] | undefined {
+  const kinds = kindsOf(featureKind)
+  if (!kinds.length) return set.geometries
+  const out = new Set<Geom>()
+  for (const k of kinds) {
+    const g = set.byKind[k]
+    if (!g) return undefined
+    g.forEach((x) => out.add(x))
+  }
+  return GEOMS.filter((g) => out.has(g))
+}
+
+/** The engine's own threshold (lanka-mapdoc `GEOJSON_MAX`): a dataset this small comes whole as GeoJSON. */
+export const GEOJSON_MAX = 2000
+const enc = encodeURIComponent
+const sizes = new Map<string, Promise<boolean>>()
+/**
+ * Whether a query of a dataset's features (the kinds a source asks for, within its unit) matches no more than
+ * `GEOJSON_MAX`: the engine counts the kind, not the dataset. The columnar points answer it in JSON with their
+ * `count` up to 2,000 rows (the rows come too: no cheaper request counts) and with 413 above. Read once per page;
+ * a 413 is remembered as large, any other failure (5xx, 429, the network) answers large this time only.
+ */
+function smallQuery(dataset: string, q: string[]): Promise<boolean> {
+  const url = `/v2/features/${enc(dataset)}/points?${[...q, 'format=json'].join('&')}`
+  let p = sizes.get(url)
+  if (!p) {
+    p = getEnvelope<{ count?: number; lon?: unknown[] }>(url).then(
+      (r) => (r.payload.count ?? r.payload.lon?.length ?? Infinity) <= GEOJSON_MAX,
+      (e: unknown) => {
+        if (!(e instanceof ApiError && e.status === 413)) sizes.delete(url)
+        return false
+      },
+    )
+    sizes.set(url, p)
+  }
+  return p
+}
+/**
+ * The resolver's answer built from the public `/v2` plane, for an engine whose app plane (`/app/v1`, behind
+ * `LANKA_APP_PLANE`) is off. It covers what `/v2` describes on its own: boundaries, indicator frames and
+ * feature datasets, written as the app plane would write them. A feature source comes whole as GeoJSON when
+ * what it asks for is small: the dataset (by its tileset's or its record's count), or else the kinds it names,
+ * counted on their own (the hospitals of a dataset of 24,888 amenities). Otherwise it comes from the dataset's
+ * tileset, or not at all while it has none. A withdrawn dataset resolves to `unavailable` with the engine's
+ * reason. A source it cannot describe (a grid, a large dataset with no tileset), or whose description fails,
+ * has no entry, and only that source falls back to the sample data.
+ */
+async function resolvePublic(sources: Record<string, Source>): Promise<Resolved> {
+  const list = await tilesets().catch(() => [] as TilesetInfo[])
+  const admin = list.find((t) => t.id === 'admin')
+  const adminLayer = (level: number) => admin?.layers.find((l) => l.id === `adm${level}`)
+  // each source on its own, all at once: a feature source may read its record, its tileset and a sample of its kind
+  const one = async (s: Source): Promise<ResolvedSource | undefined> => {
+    if (s.kind === 'boundaries' && admin && adminLayer(s.level)) {
+      return { access: 'public', shape: 'boundaries', class: 'official', tiles: '/v2/tiles/admin/{z}/{x}/{y}.mvt', tilejson: '/v2/tiles/admin.json', source_layer: `adm${s.level}`, minzoom: adminLayer(s.level)?.minzoom ?? admin.minzoom, maxzoom: admin.maxzoom }
+    } else if (s.kind === 'indicator' && admin && adminLayer(s.level) && engineSource(s)) {
+      const ids = s.indicators?.length ? s.indicators : [s.indicator]
+      const q = [`indicators=${enc(ids.join(','))}`, `level=${s.level}`]
+      if (s.parent) q.push(`parent=${enc(s.parent)}`)
+      if (typeof s.period === 'string' && s.period !== 'latest') q.push(`periods=${enc(s.period)}`)
+      const dims = Object.entries(s.dims ?? {})
+      if (dims.length) q.push(`dims=${enc(dims.map(([k, v]) => `${k}=${v}`).join(';'))}`)
+      return { access: 'public', shape: 'frame', frame: `/v2/frame?${q.join('&')}`, tiles: '/v2/tiles/admin/{z}/{x}/{y}.mvt', tilejson: '/v2/tiles/admin.json', source_layer: `adm${s.level}`, centroids_layer: 'centroids', minzoom: adminLayer(s.level)?.minzoom ?? admin.minzoom, maxzoom: admin.maxzoom }
+    } else if (s.kind === 'features') {
+      if (!engineSource(s)) return undefined
+      // the record says whether the dataset is withdrawn and how many features it has; both requests are cached
+      const [hit, record] = await Promise.all([list.length ? tilesetOf(s.dataset) : null, datasetMeta(s.dataset).then((m) => ({ m, e: null }), (e: unknown) => ({ m: null, e }))])
+      const gone = withdrawnReason(record.e)
+      if (gone) {
+        return { access: 'public', shape: 'unavailable', problem: gone }
+      }
+      if (!hit) {
+        // no tileset: a small dataset still comes whole as GeoJSON; a large one waits for its tiles to be built
+        const n = record.m?.current?.row_count ?? 0
+        const q = [...(s.featureKind ? [`kind=${enc(s.featureKind)}`] : []), ...(s.within ? [`within=${enc(s.within)}`] : [])]
+        const small = n > 0 && (n <= GEOJSON_MAX || (!!s.featureKind && (await smallQuery(s.dataset, q))))
+        return small ? { access: 'public', shape: 'geojson', url: `/v2/features/${enc(s.dataset)}?${[...q, `limit=${GEOJSON_MAX}`, 'format=geojson'].join('&')}`, ...(s.featureKind ? {} : { count: n }) } : undefined
+      }
+      const { tileset: t, layers } = hit
+      const count = layers.reduce((n, l) => n + (l.features ?? 0), 0)
+      const types = Object.assign({}, ...layers.map((l) => l.fields ?? {})) as Record<string, string>
+      const fields: FieldInfo[] = Object.entries(types)
+        .filter(([f]) => !['key', 'kind', 'name', 'feed'].includes(f) && (!s.fields || s.fields.includes(f)))
+        .map(([f, type]) => ({ id: f, label: featureMeta(s.dataset)?.fields.find((x) => x.id === f)?.label ?? f.replace(/_/g, ' '), type: type === 'Number' ? 'number' : 'string' }))
+      const q: string[] = []
+      if (s.featureKind) q.push(`kind=${enc(s.featureKind)}`)
+      if (s.within) q.push(`within=${enc(s.within)}`)
+      // small enough to come whole: its own count, its own categories, and nothing waits on a zoom level
+      if (count && count <= GEOJSON_MAX) return { access: 'public', shape: 'geojson', url: `/v2/features/${enc(s.dataset)}?${[...q, `limit=${GEOJSON_MAX}`, 'format=geojson'].join('&')}`, fields }
+      // a kind of a large dataset (its hospitals) comes whole too when it is small, as the engine decides by the kind's own count
+      if (s.featureKind && (await smallQuery(s.dataset, q)))
+        return { access: 'public', shape: 'geojson', url: `/v2/features/${enc(s.dataset)}?${[...q, `limit=${GEOJSON_MAX}`, 'format=geojson'].join('&')}`, fields }
+      return { access: 'public', shape: 'tiles', tiles: `/v2/tiles/${t.id}/{z}/{x}/{y}.mvt`, tilejson: `/v2/tiles/${t.id}.json`, source_layers: layers.map((l) => l.id), minzoom: t.minzoom, maxzoom: t.maxzoom, count: s.featureKind ? undefined : count, fields }
+    }
+    return undefined
+  }
+  const entries = Object.entries(sources)
+  // one source that cannot be described has no entry: the others are not lost with it
+  const resolved = await Promise.all(entries.map(([, s]) => one(s).catch(() => undefined)))
+  const out: Record<string, ResolvedSource> = {}
+  entries.forEach(([id], i) => {
+    if (resolved[i]) out[id] = resolved[i]
+  })
+  return { ...EMPTY_RESOLVED, sources: out }
+}
+/** Set once the engine has answered that it has no app plane: later documents go straight to `/v2`. */
+let publicOnly = false
+
 /**
  * Resolves the document's sources; null when the engine is unreachable (everything is then sample data).
  * One bad source must not cost the others: when the whole document is refused, each source is resolved alone.
+ * An engine without the app plane answers 404, and the sources are resolved from `/v2` instead.
  */
 export async function resolveSources(sources: Record<string, Source>, pin: MapDocument['pin']): Promise<Resolved | null> {
   if (!(await apiAvailable())) return null
   const { doc, ids } = resolvable(sources, pin)
   if (!ids.length) return EMPTY_RESOLVED
+  if (publicOnly) return resolvePublic(sources)
   try {
     return await post(doc)
   } catch (e) {
+    if (e instanceof ApiError && e.status === 404) {
+      publicOnly = true
+      return resolvePublic(sources)
+    }
     if (!(e instanceof ApiError) || e.status >= 500) return null
     const parts = await Promise.all(ids.map((id) => post(resolvable({ [id]: sources[id] }, pin).doc).catch(() => null)))
     const out: Resolved = { ...EMPTY_RESOLVED, sources: {}, attribution: [], notices: [], problems: [] }
@@ -196,11 +385,20 @@ async function frame(source: Extract<Source, { kind: 'indicator' }>, r: Resolved
   }
 }
 
-const geometryOf = (dataset: string, kind: string | undefined, sample?: Geometry | null): 'point' | 'line' | 'polygon' => {
-  if (kind && POINT_KINDS.has(kind)) return 'point'
-  const t = sample?.type
-  if (t) return t.includes('Point') ? 'point' : t.includes('Line') ? 'line' : 'polygon'
-  return featureMeta(dataset)?.geometry ?? 'point'
+/** What the registry declares a dataset (or one of its kinds) to hold: the fallback when the engine's features cannot be read. */
+const declared = (dataset: string, kind: string | undefined): Geom[] => (kind && kind.split(',').every((k) => POINT_KINDS.has(k.trim())) ? ['point'] : (featureMeta(dataset)?.geometries ?? GEOMS))
+/** The geometries of a loaded collection: exactly what it holds, by kind too. */
+function geometriesIn(source: Extract<Source, { kind: 'features' }>, collection: FeatureCollection): Pick<FeaturesPayload, 'geometries' | 'byKind'> {
+  const g = geometriesOf(collection.features)
+  return g.geometries.length ? g : { geometries: declared(source.dataset, source.featureKind) }
+}
+/** The geometries of a tiled source, which has no collection to read them from: the engine's sample of the dataset. */
+async function geometriesTiled(source: Extract<Source, { kind: 'features' }>): Promise<Pick<FeaturesPayload, 'geometries' | 'byKind'>> {
+  // the kinds its filters can name: those the registry declares, and those the source asks for
+  const declaredKinds = featureMeta(source.dataset)?.fields.find((f) => f.id === 'kind')?.categories ?? []
+  const probe = await geometryProbe(source.dataset, [...declaredKinds, ...kindsOf(source.featureKind)])
+  const own = probe ? kindGeometries(probe, source.featureKind) : undefined
+  return { geometries: own?.length ? own : declared(source.dataset, source.featureKind), ...(probe ? { byKind: probe.byKind } : {}) }
 }
 function fieldsOf(dataset: string, info: FieldInfo[] | undefined, collection?: FeatureCollection): FieldMeta[] {
   const meta = featureMeta(dataset)
@@ -226,12 +424,35 @@ function fieldsOf(dataset: string, info: FieldInfo[] | undefined, collection?: F
   return out
 }
 
+/** The text fields of a source that are not fields of the layer (too many values to colour or split by): shown on hover only. */
+function detailsOf(info: FieldInfo[] | undefined, fields: FieldMeta[]): FeaturesPayload['details'] {
+  const out = (info ?? [])
+    .filter((f) => (f.type === 'string' || f.type === 'category') && !STANDARD.has(f.id) && !fields.some((x) => x.id === f.id))
+    .map((f) => ({ id: f.id, label: (typeof f.label === 'string' ? f.label : f.label.en).replace(/^./, (c) => c.toUpperCase()) }))
+  return out.length ? out : undefined
+}
+
+/** Properties every feature carries (identity, names, the containing unit): not fields of the data. */
+const STANDARD = new Set(['key', 'kind', 'name', 'name_si', 'name_ta', 'unit', 'unit_match', 'cell_id', 'rep', 'flags', 'feed', 'color', 'colour'])
+/** The fields of a collection with no tileset to describe them: each property, typed by its values. */
+function fieldsFromCollection(fc: FeatureCollection): FieldInfo[] {
+  const types = new Map<string, FieldInfo['type']>()
+  for (const f of fc.features.slice(0, 500))
+    for (const [k, v] of Object.entries(f.properties ?? {})) {
+      if (STANDARD.has(k) || v === null || v === undefined || typeof v === 'object') continue
+      if (!types.has(k) || types.get(k) === 'number') types.set(k, typeof v === 'number' ? 'number' : 'string')
+    }
+  return [...types].map(([id, type]) => ({ id, label: id.replace(/_/g, ' '), type }))
+}
+
 async function geojson(source: Extract<Source, { kind: 'features' }>, r: ResolvedSource): Promise<FeaturesPayload> {
   // `format=geojson` is a bare FeatureCollection, not an envelope; its properties are flat (`key, kind, name, …fields`)
   const fc = (await (await getBytes(r.url!)).json()) as FeatureCollection
   const collection: FeatureCollection = { type: 'FeatureCollection', features: (fc.features ?? []).map((f) => ({ ...f, id: (f.properties?.key as string | undefined) ?? f.id })) }
   const meta = featureMeta(source.dataset)
-  return { kind: 'features', origin: 'api', geometry: geometryOf(source.dataset, source.featureKind, collection.features[0]?.geometry), collection, fields: fieldsOf(source.dataset, r.fields, collection), title: 'name', class: meta?.class ?? 'official', count: r.count }
+  const info = r.fields ?? fieldsFromCollection(collection)
+  const fields = fieldsOf(source.dataset, info, collection)
+  return { kind: 'features', origin: 'api', ...geometriesIn(source, collection), collection, fields, details: detailsOf(info, fields), title: 'name', class: meta?.class ?? 'official', count: r.count ?? collection.features.length }
 }
 
 /** `…/points?format=arrow`: lon/lat Float32, key Utf8, then the fields. Apache Arrow loads with the first such layer. */
@@ -251,21 +472,24 @@ async function points(source: Extract<Source, { kind: 'features' }>, r: Resolved
   }
   const collection: FeatureCollection = { type: 'FeatureCollection', features }
   const meta = featureMeta(source.dataset)
-  return { kind: 'features', origin: 'api', geometry: 'point', collection, fields: fieldsOf(source.dataset, r.fields, collection), title: 'name', class: meta?.class ?? 'official', count: r.count ?? features.length }
+  const fields = fieldsOf(source.dataset, r.fields, collection)
+  return { kind: 'features', origin: 'api', geometries: ['point'], collection, fields, details: detailsOf(r.fields, fields), title: 'name', class: meta?.class ?? 'official', count: r.count ?? features.length }
 }
 
-function vectorTiles(source: Extract<Source, { kind: 'features' }>, r: ResolvedSource): FeaturesPayload {
+async function vectorTiles(source: Extract<Source, { kind: 'features' }>, r: ResolvedSource): Promise<FeaturesPayload> {
   const meta = featureMeta(source.dataset)
+  const fields = fieldsOf(source.dataset, r.fields)
   return {
     kind: 'features',
     origin: 'api',
-    geometry: geometryOf(source.dataset, source.featureKind),
+    ...(await geometriesTiled(source)),
     collection: EMPTY,
-    fields: fieldsOf(source.dataset, r.fields),
+    fields,
+    details: detailsOf(r.fields, fields),
     title: 'name',
     class: meta?.class ?? 'official',
     count: r.count,
-    tiles: { tiles: [absoluteApiUrl(r.tiles!)], minzoom: r.minzoom ?? 0, maxzoom: r.maxzoom ?? 14, sourceLayer: r.source_layers?.[0] ?? source.dataset, ...(source.featureKind ? { filter: ['==', ['get', 'kind'], source.featureKind] } : {}) },
+    tiles: { tiles: [absoluteApiUrl(r.tiles!)], minzoom: r.minzoom ?? 0, maxzoom: r.maxzoom ?? 14, sourceLayer: r.source_layers?.[0] ?? source.dataset, ...(source.featureKind ? { filter: ['in', ['get', 'kind'], ['literal', kindsOf(source.featureKind)]] } : {}) },
   }
 }
 

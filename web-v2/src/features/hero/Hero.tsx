@@ -496,7 +496,7 @@ export function Hero() {
               <button
                 type="button"
                 onClick={open}
-                className="pressable glass pointer-events-auto mt-5 flex h-12 w-full sm:mt-7 sm:h-[52px] max-w-[520px] items-center gap-3 rounded-[14px] px-4 text-left [animation-delay:180ms] hover:border-[var(--ink3)]"
+                className="pressable-flat glass pointer-events-auto mt-5 flex h-12 w-full sm:mt-7 sm:h-[52px] max-w-[520px] items-center gap-3 rounded-[14px] px-4 text-left [animation-delay:180ms] hover:border-[var(--ink3)]"
               >
                 <Search className="size-[18px] shrink-0 text-ink3" />
                 <span className="flex-1 truncate text-[15px] text-ink3">{t('hero.searchPrompt')}</span>

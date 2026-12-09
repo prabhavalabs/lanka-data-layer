@@ -29,7 +29,7 @@ export function HeadlineStrip({ profile }: { profile: AreaProfile }) {
   const [obs, setObs] = useState<{ id: string; title: string } | null>(null)
   return (
     <>
-      <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-[14px] border border-line bg-line shadow-[var(--shadow-sm)] lg:grid-cols-4">
+      <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-[14px] border border-line bg-line shadow-[var(--shadow-sm)] max-lg:grid-fill-2 lg:grid-cols-4 lg:grid-fill-4">
         {profile.headline.map((h) => {
           const label = headlineLabel(t, h.id, h.label)
           return (

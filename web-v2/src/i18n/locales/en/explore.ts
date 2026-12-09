@@ -3,6 +3,7 @@ const explore = {
   page: {
     noLayerTitle: 'This dataset has no map layer yet',
     noLayerBody: 'Its tables are on its page and in the API; it is not drawn on the map yet.',
+    withdrawnTitle: 'This dataset was withdrawn',
     failedTitle: 'This map could not be opened',
     badLinkBody: 'The link is incomplete, or it was made by a newer version of the map format.',
     notFoundBody: 'It is not among the starters or the maps saved in this browser.',
