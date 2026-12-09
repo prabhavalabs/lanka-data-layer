@@ -133,15 +133,15 @@ function Withdrawn({ id, reason }: { id: string; reason: string }) {
         <ChevronRight className="size-3" />
         <span className="text-ink2">{id}</span>
       </nav>
-      <div className="surface mt-8 max-w-[68ch] p-6 sm:p-8">
+      <div className="surface mt-8 p-6 sm:p-8">
         <span className="t-label inline-flex items-center gap-2 text-warn">
           <TriangleAlert className="size-4" /> {t('page.withdrawn.kicker')}
         </span>
         <h1 className="t-h2 mt-3">{t('page.withdrawn.title')}</h1>
-        <p lang="en" className="mt-4 text-[14.5px] leading-relaxed text-ink2">
+        <p lang="en" className="mt-4 max-w-[72ch] text-[14.5px] leading-relaxed text-ink2">
           {reason}
         </p>
-        <p className="mt-3 text-[14px] leading-relaxed text-ink3">{t('page.withdrawn.body')}</p>
+        <p className="mt-3 max-w-[72ch] text-[14px] leading-relaxed text-ink3">{t('page.withdrawn.body')}</p>
         <Button className="mt-6" variant="outline" asChild>
           <Link to="/data">{t('page.withdrawn.back')}</Link>
         </Button>
