@@ -539,6 +539,7 @@ const inspector = {
     bivariateNeeds: 'A bivariate layer needs two variables on one support.',
     listings: 'Listings',
     modelledTip: 'Modelled: fewer than three listings',
+    unnamed: 'No name in the source data',
     priceModelled: 'Price modelled: fewer than three listings',
     floodExposure: 'Flood exposure',
     clusterCount: 'Count in the cluster',

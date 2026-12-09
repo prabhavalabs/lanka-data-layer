@@ -47,7 +47,7 @@ export type LegendModel = (
   | { kind: 'heat'; stops: string[] }
   | { kind: 'relief' }
 ) & { note?: string; period?: string }
-export type Tip = { title: string; code?: string; swatch?: string; rows: { label: string; value: string }[]; note?: string }
+export type Tip = { title: string; code?: string; swatch?: string; rows: { label: string; value: string }[]; note?: string; /** a plain remark, not a caution (a feature has no name in the source) */ aside?: string }
 export type Compiled = {
   layers: MlLayer[]
   sources: MlSource[]
@@ -170,7 +170,9 @@ const all = (...fs: (Expr | undefined)[]): Expr | undefined => {
 const textField = (template: string, lang?: 'si' | 'ta'): Expr | string => {
   const parts = template.split(/(\{[^}]+\})/).filter(Boolean)
   // a unit's name in the reader's language when the tile carries it, else English
-  const get = (p: string): Expr => (lang && p === '{name_en}' ? ['coalesce', ['get', `name_${lang}`], ['get', 'name_en']] : ['get', p.slice(1, -1)])
+  // a feature with no name in the source is labelled by its reference ("A4", a route number) where it has one,
+  // and else not at all: never by its kind, which would repeat on every unnamed segment
+  const get = (p: string): Expr => (lang && p === '{name_en}' ? ['coalesce', ['get', `name_${lang}`], ['get', 'name_en']] : p === '{name}' ? ['coalesce', ['get', 'name'], ['get', 'ref'], ''] : ['get', p.slice(1, -1)])
   const exprs = parts.map((p) => (p.startsWith('{') ? (['to-string', get(p)] as Expr) : p))
   return exprs.length === 1 ? (typeof exprs[0] === 'string' ? exprs[0] : exprs[0]) : ['concat', ...exprs]
 }
@@ -403,7 +405,7 @@ function bivariate(layer: Layer, source: Source | undefined, data: FramePayload,
 }
 
 /* ---------------- features: polygons, lines, points, clusters, heat ---------------- */
-type Vector = { collection: FeatureCollection; fields: FieldMeta[]; title?: string; tiles?: FeaturesPayload['tiles'] }
+type Vector = { collection: FeatureCollection; fields: FieldMeta[]; title?: string; tiles?: FeaturesPayload['tiles']; details?: FeaturesPayload['details'] }
 const adminVector = (t: AdminTiles, collection: FeatureCollection): Vector => ({ collection, fields: [], title: 'name_en', tiles: { tiles: t.tiles, minzoom: t.minzoom, maxzoom: t.maxzoom, sourceLayer: t.sourceLayer, filter: parentFilter(t) } })
 const vectorOf = (data: LayerData): Vector | null =>
   data.kind === 'features' ? data : data.kind === 'boundaries' ? (data.tiles ? adminVector(data.tiles, data.collection) : { collection: data.collection, fields: [], title: 'name' }) : data.kind === 'frame' ? (data.tiles ? adminVector(data.tiles, data.geometry) : { collection: data.geometry, fields: [], title: 'name' }) : null
@@ -421,14 +423,30 @@ function boundLegend(v: Vector, b: ReturnType<typeof boundColor>, shape: LegendI
   if (b.scale.kind === 'classes') return { kind: 'classes', colors: b.scale.colors, breaks: b.scale.breaks, unit: meta?.unit ?? '', note: meta?.label }
   return { kind: 'ramp', stops: b.scale.stops, domain: b.scale.domain, unit: meta?.unit ?? '', note: meta?.label }
 }
+/** A code as it reads: `hiking_route` → "hiking route". */
+const humanize = (s: string) => s.replace(/_/g, ' ')
+/** A feature's own name in the reader's language (`name`, and `name_si` / `name_ta` where the source carries them). */
+const featureName = (p: Record<string, unknown>): string | undefined => {
+  const s = (v: unknown) => (typeof v === 'string' && v.trim() ? v : undefined)
+  const en = s(p.name)
+  return en && pickLocalized({ en, si: s(p.name_si), ta: s(p.name_ta) }, currentLang()).text
+}
 const featureTip = (v: Vector, layerName: string, env: Env, colorOf?: (p: Record<string, unknown>) => string | undefined) => (p: Record<string, unknown>): Tip | null => {
-  const title = v.title === 'name_en' && nameOf(p) ? nameOf(p)! : v.title && p[v.title] != null ? String(p[v.title]) : layerName
-  const rows = v.fields
-    .filter((f) => f.id !== v.title && p[f.id] != null)
-    .slice(0, 4)
-    .map((f) => ({ label: f.label, value: f.kind === 'number' ? fmtWith(Number(p[f.id]), f.unit) : String(p[f.id]) }))
+  // a dataset's feature (it has a kind) with no name in the source is called by its reference, else by its kind
+  // ("Path"), and the tip says the name is missing rather than leaving the layer's name to stand in for one
+  const feature = v.title === 'name' && typeof p.kind === 'string'
+  const name = feature ? featureName(p) : undefined
+  const ref = feature && !name && typeof p.ref === 'string' && p.ref.trim() ? p.ref : undefined
+  const byKind = feature && !name && !ref
+  const title = feature ? (name ?? ref ?? humanize(String(p.kind))) : v.title === 'name_en' && nameOf(p) ? nameOf(p)! : v.title && p[v.title] != null ? String(p[v.title]) : layerName
+  const text = (x: unknown) => humanize(String(x))
+  const rows = [
+    ...v.fields.filter((f) => f.id !== v.title && !(byKind && f.id === 'kind') && p[f.id] != null).map((f) => ({ label: f.label, value: f.kind === 'number' ? fmtWith(Number(p[f.id]), f.unit) : text(p[f.id]) })),
+    // what the tiles carry but cannot be styled by (a surface, a difficulty): said, not drawn
+    ...(v.details ?? []).filter((d) => d.id !== v.title && !(ref && d.id === 'ref') && p[d.id] != null && p[d.id] !== '').map((d) => ({ label: d.label, value: text(p[d.id]) })),
+  ].slice(0, 5)
   void env
-  return { title: titleCase(title), code: typeof p.pcode === 'string' ? p.pcode : undefined, rows, swatch: colorOf?.(p) }
+  return { title: titleCase(title), code: typeof p.pcode === 'string' ? p.pcode : undefined, rows, swatch: colorOf?.(p), aside: feature && !name ? i18n.t('inspector:engine.unnamed') : undefined }
 }
 /** A time-bound feature source shows what existed by the cursor. */
 const timeFilter = (source: Source | undefined, env: Env): Expr | undefined => {

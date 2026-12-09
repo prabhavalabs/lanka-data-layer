@@ -540,6 +540,7 @@ const inspector: Namespace<'inspector'> = {
     bivariateNeeds: 'ද්විචල්‍ය ස්තරයකට එකම පදනමක විචල්‍ය දෙකක් අවශ්‍යයි.',
     listings: 'ලැයිස්තුගත කිරීම්',
     modelledTip: 'ආදර්ශනයෙන්: ලැයිස්තුගත කිරීම් තුනකට වඩා අඩුයි',
+    unnamed: 'මූලාශ්‍ර දත්තවල නමක් නැත', // machine-translated, unreviewed
     priceModelled: 'මිල ආදර්ශනයෙන්: ලැයිස්තුගත කිරීම් තුනකට වඩා අඩුයි',
     floodExposure: 'ගංවතුර නිරාවරණය',
     clusterCount: 'පොකුරේ ගණන',

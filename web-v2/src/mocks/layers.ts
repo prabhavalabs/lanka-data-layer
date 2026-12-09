@@ -176,7 +176,7 @@ export type DemPayload = { kind: 'dem'; tiles: string[]; minzoom: number; maxzoo
  * `geometries`: every geometry the source holds (a set: lines and polygons, lines and points); `byKind` the same
  * for each `kind` value when it is known, so a layer filtered to some kinds is checked against theirs alone.
  */
-export type FeaturesPayload = { kind: 'features'; geometries: Geom[]; byKind?: Record<string, Geom[]>; collection: FeatureCollection; fields: FieldMeta[]; title?: string; class: DataClass; tiles?: { url: string; sourceLayer: string; filter: unknown[] } | TileRef; count?: number } & Origin
+export type FeaturesPayload = { kind: 'features'; geometries: Geom[]; byKind?: Record<string, Geom[]>; collection: FeatureCollection; fields: FieldMeta[]; /** text the features carry that cannot style a layer (a surface, a difficulty): said in the tooltip */ details?: { id: string; label: string }[]; title?: string; class: DataClass; tiles?: { url: string; sourceLayer: string; filter: unknown[] } | TileRef; count?: number } & Origin
 export type BoundariesPayload = { kind: 'boundaries'; level: number; collection: FeatureCollection; centroids: FeatureCollection<Point>; tiles?: AdminTiles } & Origin
 export type LayerData = FramePayload | GridPayload | ValuesPayload | DemPayload | FeaturesPayload | BoundariesPayload
 

@@ -281,6 +281,7 @@ export function Workspace({ doc, docActions, initialView, docKey, onView, area, 
                 </div>
               ))}
               {tip.tip.note && <div className="mt-1.5 text-[11px] leading-snug text-warn">{tip.tip.note}</div>}
+              {tip.tip.aside && <div className="mt-1.5 text-[11px] leading-snug text-ink3">{tip.tip.aside}</div>}
               {tipLayer && tipLayer.name !== tip.tip.title && <div className="t-label mt-2 truncate border-t border-glass-line pt-1.5">{tipLayer.name}</div>}
             </>
           )}

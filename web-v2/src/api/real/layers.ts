@@ -424,6 +424,14 @@ function fieldsOf(dataset: string, info: FieldInfo[] | undefined, collection?: F
   return out
 }
 
+/** The text fields of a source that are not fields of the layer (too many values to colour or split by): shown on hover only. */
+function detailsOf(info: FieldInfo[] | undefined, fields: FieldMeta[]): FeaturesPayload['details'] {
+  const out = (info ?? [])
+    .filter((f) => (f.type === 'string' || f.type === 'category') && !STANDARD.has(f.id) && !fields.some((x) => x.id === f.id))
+    .map((f) => ({ id: f.id, label: (typeof f.label === 'string' ? f.label : f.label.en).replace(/^./, (c) => c.toUpperCase()) }))
+  return out.length ? out : undefined
+}
+
 /** Properties every feature carries (identity, names, the containing unit): not fields of the data. */
 const STANDARD = new Set(['key', 'kind', 'name', 'name_si', 'name_ta', 'unit', 'unit_match', 'cell_id', 'rep', 'flags', 'feed', 'color', 'colour'])
 /** The fields of a collection with no tileset to describe them: each property, typed by its values. */
@@ -442,7 +450,9 @@ async function geojson(source: Extract<Source, { kind: 'features' }>, r: Resolve
   const fc = (await (await getBytes(r.url!)).json()) as FeatureCollection
   const collection: FeatureCollection = { type: 'FeatureCollection', features: (fc.features ?? []).map((f) => ({ ...f, id: (f.properties?.key as string | undefined) ?? f.id })) }
   const meta = featureMeta(source.dataset)
-  return { kind: 'features', origin: 'api', ...geometriesIn(source, collection), collection, fields: fieldsOf(source.dataset, r.fields ?? fieldsFromCollection(collection), collection), title: 'name', class: meta?.class ?? 'official', count: r.count ?? collection.features.length }
+  const info = r.fields ?? fieldsFromCollection(collection)
+  const fields = fieldsOf(source.dataset, info, collection)
+  return { kind: 'features', origin: 'api', ...geometriesIn(source, collection), collection, fields, details: detailsOf(info, fields), title: 'name', class: meta?.class ?? 'official', count: r.count ?? collection.features.length }
 }
 
 /** `…/points?format=arrow`: lon/lat Float32, key Utf8, then the fields. Apache Arrow loads with the first such layer. */
@@ -462,17 +472,20 @@ async function points(source: Extract<Source, { kind: 'features' }>, r: Resolved
   }
   const collection: FeatureCollection = { type: 'FeatureCollection', features }
   const meta = featureMeta(source.dataset)
-  return { kind: 'features', origin: 'api', geometries: ['point'], collection, fields: fieldsOf(source.dataset, r.fields, collection), title: 'name', class: meta?.class ?? 'official', count: r.count ?? features.length }
+  const fields = fieldsOf(source.dataset, r.fields, collection)
+  return { kind: 'features', origin: 'api', geometries: ['point'], collection, fields, details: detailsOf(r.fields, fields), title: 'name', class: meta?.class ?? 'official', count: r.count ?? features.length }
 }
 
 async function vectorTiles(source: Extract<Source, { kind: 'features' }>, r: ResolvedSource): Promise<FeaturesPayload> {
   const meta = featureMeta(source.dataset)
+  const fields = fieldsOf(source.dataset, r.fields)
   return {
     kind: 'features',
     origin: 'api',
     ...(await geometriesTiled(source)),
     collection: EMPTY,
-    fields: fieldsOf(source.dataset, r.fields),
+    fields,
+    details: detailsOf(r.fields, fields),
     title: 'name',
     class: meta?.class ?? 'official',
     count: r.count,

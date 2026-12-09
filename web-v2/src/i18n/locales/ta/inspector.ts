@@ -540,6 +540,7 @@ const inspector: Namespace<'inspector'> = {
     bivariateNeeds: 'இருமாறி அடுக்குக்கு ஒரே அடிப்படையில் இரண்டு மாறிகள் தேவை.',
     listings: 'பட்டியலிடல்கள்',
     modelledTip: 'மாதிரியாக்கம்: மூன்றுக்கும் குறைவான பட்டியலிடல்கள்',
+    unnamed: 'மூலத் தரவில் பெயர் இல்லை', // machine-translated, unreviewed
     priceModelled: 'விலை மாதிரியாக்கம்: மூன்றுக்கும் குறைவான பட்டியலிடல்கள்',
     floodExposure: 'வெள்ளப் பாதிப்பு',
     clusterCount: 'கொத்தில் உள்ள எண்ணிக்கை',
