@@ -7,11 +7,11 @@ import { datasetQuery, themesQuery } from '@/api/queries'
 import { datasetMetaQuery, levelsOf } from '@/api/real/series'
 import { realCatalogue, REAL_INDICATORS } from '@/api/real/registry'
 import { isSample, type DatasetDetail, type ThemeId } from '@/api/types'
-import { FreshnessDot, LicenceLight, SampleMark } from '@/components/common/bits'
+import { FreshnessDot, LicenceLight, SampleMark, SwapLabel } from '@/components/common/bits'
 import { CodeBlock } from '@/components/common/CodeBlock'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tabs, TabsContent, TabsList, TabsPanels, TabsTrigger } from '@/components/ui/tabs'
 import { DatasetChart } from '@/features/dataset-chart/DatasetChart'
 import { fmtDay } from '@/features/dataset-chart/format'
 import { fmtInt, fmtNum } from '@/lib/format'
@@ -49,7 +49,7 @@ function Cite({ text }: { text: string }) {
         <span className="t-label">{t('page.citeAs')}</span>
         <button type="button" onClick={() => copy(text)} className="pressable inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[12px] text-ink2 hover:bg-bg3 hover:text-ink">
           {copied ? <Check className="size-3.5 text-ok" /> : <Copy className="size-3.5" />}
-          {copied ? t('actions.copied') : t('actions.copy')}
+          <SwapLabel on={copied} off={t('actions.copy')} onLabel={t('actions.copied')} />
         </button>
       </div>
       <p lang="en" className="mt-2 text-[13px] leading-relaxed text-ink2">
@@ -360,18 +360,20 @@ export default function DatasetPage() {
               <TabsTrigger value="cli">CLI</TabsTrigger>
               <TabsTrigger value="sql">DuckDB</TabsTrigger>
             </TabsList>
-            <TabsContent value="api">
-              <CodeBlock code={s.api} />
-            </TabsContent>
-            <TabsContent value="mcp">
-              <CodeBlock code={s.mcp} lang="json" />
-            </TabsContent>
-            <TabsContent value="cli">
-              <CodeBlock code={s.cli} />
-            </TabsContent>
-            <TabsContent value="sql">
-              <CodeBlock code={s.sql} lang="sql" />
-            </TabsContent>
+            <TabsPanels>
+              <TabsContent value="api" forceMount>
+                <CodeBlock code={s.api} className="h-full" />
+              </TabsContent>
+              <TabsContent value="mcp" forceMount>
+                <CodeBlock code={s.mcp} lang="json" className="h-full" />
+              </TabsContent>
+              <TabsContent value="cli" forceMount>
+                <CodeBlock code={s.cli} className="h-full" />
+              </TabsContent>
+              <TabsContent value="sql" forceMount>
+                <CodeBlock code={s.sql} lang="sql" className="h-full" />
+              </TabsContent>
+            </TabsPanels>
           </Tabs>
 
           <Cite text={d.citation} />

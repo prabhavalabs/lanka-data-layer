@@ -10,6 +10,7 @@ import { fmtDate } from '@/lib/format'
 import { useCopy, useMediaQuery } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 import { RESTRICTED_KINDS } from './kinds'
+import { SwapLabel } from '@/components/common/bits'
 
 /** Free feed readers, in alphabetical order, with no recommendation. The owner confirms the list. */
 const READERS: { name: string; href: string; where?: 'android' | 'apple' | 'computer' }[] = [
@@ -74,7 +75,7 @@ function Body({ params, summary, newest, phone }: Omit<Props, 'open' | 'onOpenCh
                   document.getElementById(field)?.focus()
                 }}
               >
-                {copied ? <Check /> : <Copy />} {copied ? tc('copied') : tc('copy')}
+                {copied ? <Check /> : <Copy />} <SwapLabel on={copied} off={tc('copy')} onLabel={tc('copied')} />
               </Button>
             </div>
             <p className="sr-only" aria-live="polite">

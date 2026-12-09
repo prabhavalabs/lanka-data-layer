@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button'
 import { fmtInt } from '@/lib/format'
 import { useCopy } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
+import { SwapLabel } from '@/components/common/bits'
 
 const LOCAL = /^https?:\/\/(127\.|localhost|0\.0\.0\.0|\[::1\])/
 // the clients whose one-line hint and (for three of them) name are prose; any other client the server adds shows the English text from src/api/mcp.ts
@@ -155,7 +156,7 @@ function ClientRow({ s, compact, disabled, stdio }: { s: ClientSetup; compact: b
           )}
           <Button size="sm" variant={s.href ? 'outline' : 'primary'} disabled={disabled} onClick={() => copy(s.copy)} className="h-7 min-w-[118px] gap-1.5 px-2.5 text-[12px] max-md:h-9">
             {copied ? <Check /> : <Copy />}
-            {copied ? t('connect.copied') : s.kind === 'command' ? t('connect.copyCommand') : s.kind === 'url' ? t('connect.copyUrl') : t('connect.copyConfig')}
+            <SwapLabel on={copied} off={s.kind === 'command' ? t('connect.copyCommand') : s.kind === 'url' ? t('connect.copyUrl') : t('connect.copyConfig')} onLabel={t('connect.copied')} />
           </Button>
         </div>
       </div>

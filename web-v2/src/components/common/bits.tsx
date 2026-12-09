@@ -55,6 +55,19 @@ export function PcodePlate({ code, size = 'md', className, copyable = false }: {
   )
 }
 
+/**
+ * Two labels for one button (Copy / Copied) laid in the same cell: the button keeps the width of the longer one, so
+ * swapping them never moves the button or what sits beside it. Only the shown label is read out.
+ */
+export function SwapLabel({ on, off, onLabel }: { on: boolean; off: ReactNode; onLabel: ReactNode }) {
+  return (
+    <span className="inline-grid [&>*]:[grid-area:1/1]">
+      <span className={cn(on && 'invisible')}>{off}</span>
+      <span className={cn(!on && 'invisible')}>{onLabel}</span>
+    </span>
+  )
+}
+
 const LIGHT: Record<LicenceStatus, { cls: string; Icon: typeof CircleCheck }> = {
   open: { cls: 'text-ok bg-ok-soft', Icon: CircleCheck },
   attribution: { cls: 'text-ok bg-ok-soft', Icon: CircleCheck },

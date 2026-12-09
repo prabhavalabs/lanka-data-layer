@@ -29,4 +29,18 @@ function TabsTrigger({ className, ...props }: React.ComponentProps<typeof TabsPr
 function TabsContent({ className, ...props }: React.ComponentProps<typeof TabsPrimitive.Content>) {
   return <TabsPrimitive.Content data-slot="tabs-content" className={cn('outline-none', className)} {...props} />
 }
-export { Tabs, TabsList, TabsTrigger, TabsContent }
+/**
+ * Holds a tab set's panels in one grid cell, so the set is as tall as its tallest panel and switching tabs never moves
+ * what comes after it. Give each TabsContent `forceMount`: the panels not shown stay laid out but invisible (and so out
+ * of the tab order and the accessibility tree).
+ */
+function TabsPanels({ className, ...props }: React.ComponentProps<'div'>) {
+  return (
+    <div
+      data-slot="tabs-panels"
+      className={cn('grid [&>[data-slot=tabs-content]]:[grid-area:1/1] [&>[data-slot=tabs-content][data-state=inactive]]:invisible', className)}
+      {...props}
+    />
+  )
+}
+export { Tabs, TabsList, TabsTrigger, TabsContent, TabsPanels }
