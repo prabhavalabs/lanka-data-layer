@@ -199,6 +199,9 @@ impl Gh for FakeGh {
             });
         }
         st.deleted_assets.extend(gone);
+        // a deleted asset is gone for downloads too: GitHub answers 404
+        st.blobs.remove(&asset_id);
+        st.download_override.remove(&asset_id);
         Ok(())
     }
 

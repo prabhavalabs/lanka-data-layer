@@ -27,7 +27,7 @@
 //! job, twice) must reach a state that `--check` passes.
 //!
 //! Gated like the other Postgres tests (`LANKA_TEST_DATABASE_URL`).
-//! `LANKA_SPLIT_HARNESS_SEQUENCES` (default 12) and `LANKA_SPLIT_HARNESS_SEED`
+//! `LANKA_SPLIT_HARNESS_SEQUENCES` (default 16) and `LANKA_SPLIT_HARNESS_SEED`
 //! scale it; `LANKA_SPLIT_HARNESS_JOBS` (default 6) runs cases in parallel.
 
 mod common;
@@ -397,11 +397,22 @@ fn sequences(n: usize, seed: u64) -> Vec<Vec<Op>> {
             Op::Daily,
         ],
     ];
+    // a file no longer ok when its month is first staged: its text is in the
+    // old public tarball only, which the promote deletes (one per file)
+    out.extend((0..4).map(|i| vec![Op::Unok(i), Op::Stage, Op::Promote, Op::Reok(0)]));
+    // re-stages after the staged tarball changed (the restage path when the
+    // recorded `.next` asset is gone, now that a deleted asset answers 404)
+    out.extend([
+        vec![Op::Stage, Op::NewPdf(0, Class::Public), Op::Stage],
+        vec![Op::Stage, Op::ToPrivate(0), Op::Stage],
+        vec![Op::Stage, Op::ToPublic(0), Op::Stage],
+    ]);
+    let fixed = out.len();
     while out.len() < n {
         let len = 4 + rng.below(3);
         out.push((0..len).map(|_| draw(&mut rng)).collect());
     }
-    out.truncate(n.max(5));
+    out.truncate(n.max(fixed));
     out
 }
 
@@ -897,9 +908,29 @@ async fn run_case(
             c.secret = secret;
             c.fail_at = fail.and_then(|(s, n, m)| (s == i).then_some((n, m)));
         }
+        // only the owner promotes: no other step deletes the stable public
+        // tarball of a staged month
+        let mut staged = Vec::new();
+        for m in MONTHS {
+            if textmirror::month_staged(&w.pool, m).await.expect("staged") {
+                staged.push(textmirror::tar_name(m));
+            }
+        }
+        let deleted_before = w.pub_fake.state().deleted_assets.len();
         local_urls(&w).await;
         let out = run_op(&mut w, *op).await;
         local_urls(&w).await;
+        if *op != Op::Promote {
+            let st = w.pub_fake.state();
+            for name in st.deleted_assets[deleted_before..]
+                .iter()
+                .filter(|n| staged.contains(n))
+            {
+                violations.push(format!(
+                    "{op:?} deleted {name}, the stable tarball of a staged month"
+                ));
+            }
+        }
         let n = {
             let mut c = w.ctl.lock().expect("ctl");
             c.fail_at = None;
@@ -1035,7 +1066,7 @@ async fn every_text_tarball_replace_keeps_a_readable_copy_and_publishes_no_title
         db::migrate(&pool).await.expect("migrate");
         pool.close().await;
     }
-    let n = usize::try_from(env_num("LANKA_SPLIT_HARNESS_SEQUENCES", 12)).expect("n");
+    let n = usize::try_from(env_num("LANKA_SPLIT_HARNESS_SEQUENCES", 16)).expect("n");
     let seed = env_num("LANKA_SPLIT_HARNESS_SEED", 0x5eed_0031);
     let jobs = usize::try_from(env_num("LANKA_SPLIT_HARNESS_JOBS", 6)).expect("jobs");
     let mut seqs = sequences(n, seed);
