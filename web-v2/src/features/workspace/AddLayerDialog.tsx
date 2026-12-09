@@ -168,7 +168,8 @@ function draw(ctx: CanvasRenderingContext2D, preset: Preset, data: LayerData, sc
     for (const f of features) {
       const g = f.geometry
       ctx.beginPath()
-      if (g?.type === 'LineString') g.coordinates.forEach(([x, y], i) => (i ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y))))
+      const lines = g?.type === 'LineString' ? [g.coordinates] : g?.type === 'MultiLineString' ? g.coordinates : null
+      if (lines) for (const l of lines) l.forEach(([x, y], i) => (i ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y))))
       else for (const p of polys(g)) p.forEach(ring)
       if (fill) {
         ctx.globalAlpha = 0.75
@@ -188,12 +189,14 @@ function draw(ctx: CanvasRenderingContext2D, preset: Preset, data: LayerData, sc
   const color = preset.type === 'heatmap' ? () => colorAt(heat, 0.7) : bound(preset.style.fill)
   ctx.globalAlpha = preset.type === 'heatmap' ? 0.1 : 0.85
   for (const f of features) {
-    if (f.geometry?.type !== 'Point') continue
-    const [x, y] = f.geometry.coordinates
-    ctx.beginPath()
-    ctx.arc(X(x), Y(y), preset.type === 'heatmap' ? 5 : preset.type === 'cluster' ? 2.2 : 1.5, 0, Math.PI * 2)
-    ctx.fillStyle = color(f.properties)
-    ctx.fill()
+    const g = f.geometry
+    const pts = g?.type === 'Point' ? [g.coordinates] : g?.type === 'MultiPoint' ? g.coordinates : []
+    for (const [x, y] of pts) {
+      ctx.beginPath()
+      ctx.arc(X(x), Y(y), preset.type === 'heatmap' ? 5 : preset.type === 'cluster' ? 2.2 : 1.5, 0, Math.PI * 2)
+      ctx.fillStyle = color(f.properties)
+      ctx.fill()
+    }
   }
   ctx.globalAlpha = 1
 }
