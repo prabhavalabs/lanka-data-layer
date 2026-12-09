@@ -184,8 +184,6 @@ export function kindGeometries(set: GeometrySet, featureKind: string | undefined
 
 /** The engine's own threshold (lanka-mapdoc `GEOJSON_MAX`): a dataset this small comes whole as GeoJSON. */
 export const GEOJSON_MAX = 2000
-/** The engine's cap on columnar points (lanka-mapdoc `POINTS_MAX`): a larger dataset comes as tiles. */
-const POINTS_MAX = 250_000
 const enc = encodeURIComponent
 /**
  * The resolver's answer built from the public `/v2` plane, for an engine whose app plane (`/app/v1`, behind
@@ -198,10 +196,10 @@ async function resolvePublic(sources: Record<string, Source>): Promise<Resolved>
   const list = await tilesets().catch(() => [] as TilesetInfo[])
   const admin = list.find((t) => t.id === 'admin')
   const adminLayer = (level: number) => admin?.layers.find((l) => l.id === `adm${level}`)
-  const out: Record<string, ResolvedSource> = {}
-  for (const [id, s] of Object.entries(sources)) {
+  // each source on its own, all at once: a feature source may read its record, its tileset and a sample of its kind
+  const one = async (s: Source): Promise<ResolvedSource | undefined> => {
     if (s.kind === 'boundaries' && admin && adminLayer(s.level)) {
-      out[id] = { access: 'public', shape: 'boundaries', class: 'official', tiles: '/v2/tiles/admin/{z}/{x}/{y}.mvt', tilejson: '/v2/tiles/admin.json', source_layer: `adm${s.level}`, minzoom: adminLayer(s.level)?.minzoom ?? admin.minzoom, maxzoom: admin.maxzoom }
+      return { access: 'public', shape: 'boundaries', class: 'official', tiles: '/v2/tiles/admin/{z}/{x}/{y}.mvt', tilejson: '/v2/tiles/admin.json', source_layer: `adm${s.level}`, minzoom: adminLayer(s.level)?.minzoom ?? admin.minzoom, maxzoom: admin.maxzoom }
     } else if (s.kind === 'indicator' && admin && adminLayer(s.level) && engineSource(s)) {
       const ids = s.indicators?.length ? s.indicators : [s.indicator]
       const q = [`indicators=${enc(ids.join(','))}`, `level=${s.level}`]
@@ -209,22 +207,20 @@ async function resolvePublic(sources: Record<string, Source>): Promise<Resolved>
       if (typeof s.period === 'string' && s.period !== 'latest') q.push(`periods=${enc(s.period)}`)
       const dims = Object.entries(s.dims ?? {})
       if (dims.length) q.push(`dims=${enc(dims.map(([k, v]) => `${k}=${v}`).join(';'))}`)
-      out[id] = { access: 'public', shape: 'frame', frame: `/v2/frame?${q.join('&')}`, tiles: '/v2/tiles/admin/{z}/{x}/{y}.mvt', tilejson: '/v2/tiles/admin.json', source_layer: `adm${s.level}`, centroids_layer: 'centroids', minzoom: adminLayer(s.level)?.minzoom ?? admin.minzoom, maxzoom: admin.maxzoom }
+      return { access: 'public', shape: 'frame', frame: `/v2/frame?${q.join('&')}`, tiles: '/v2/tiles/admin/{z}/{x}/{y}.mvt', tilejson: '/v2/tiles/admin.json', source_layer: `adm${s.level}`, centroids_layer: 'centroids', minzoom: adminLayer(s.level)?.minzoom ?? admin.minzoom, maxzoom: admin.maxzoom }
     } else if (s.kind === 'features') {
-      if (!engineSource(s)) continue
+      if (!engineSource(s)) return undefined
       // the record says whether the dataset is withdrawn and how many features it has; both requests are cached
       const [hit, record] = await Promise.all([list.length ? tilesetOf(s.dataset) : null, datasetMeta(s.dataset).then((m) => ({ m, e: null }), (e: unknown) => ({ m: null, e }))])
       const gone = withdrawnReason(record.e)
       if (gone) {
-        out[id] = { access: 'public', shape: 'unavailable', problem: gone }
-        continue
+        return { access: 'public', shape: 'unavailable', problem: gone }
       }
       if (!hit) {
         // no tileset: a small dataset still comes whole as GeoJSON; a large one waits for its tiles to be built
         const n = record.m?.current?.row_count ?? 0
         const q = [...(s.featureKind ? [`kind=${enc(s.featureKind)}`] : []), ...(s.within ? [`within=${enc(s.within)}`] : []), `limit=${GEOJSON_MAX}`, 'format=geojson']
-        if (n > 0 && n <= GEOJSON_MAX) out[id] = { access: 'public', shape: 'geojson', url: `/v2/features/${enc(s.dataset)}?${q.join('&')}`, ...(s.featureKind ? {} : { count: n }) }
-        continue
+        return n > 0 && n <= GEOJSON_MAX ? { access: 'public', shape: 'geojson', url: `/v2/features/${enc(s.dataset)}?${q.join('&')}`, ...(s.featureKind ? {} : { count: n }) } : undefined
       }
       const { tileset: t, layers } = hit
       const count = layers.reduce((n, l) => n + (l.features ?? 0), 0)
@@ -235,19 +231,27 @@ async function resolvePublic(sources: Record<string, Source>): Promise<Resolved>
       const q: string[] = []
       if (s.featureKind) q.push(`kind=${enc(s.featureKind)}`)
       if (s.within) q.push(`within=${enc(s.within)}`)
-      // points only (by the engine's own features): columnar points, as the app plane resolves them, so they cluster and heat
-      const probe = count && (count <= GEOJSON_MAX || (!s.featureKind && count > POINTS_MAX)) ? null : await geometryProbe(s.dataset)
-      const own = probe ? kindGeometries(probe, s.featureKind) : undefined
-      const pointsOnly = own?.length === 1 && own[0] === 'point'
       // small enough to come whole: its own count, its own categories, and nothing waits on a zoom level
-      out[id] =
-        count && count <= GEOJSON_MAX
-          ? { access: 'public', shape: 'geojson', url: `/v2/features/${enc(s.dataset)}?${[...q, `limit=${GEOJSON_MAX}`, 'format=geojson'].join('&')}`, fields }
-          : pointsOnly
-            ? { access: 'public', shape: 'points', points: `/v2/features/${enc(s.dataset)}/points?${[`fields=${enc(['kind', 'name', ...(s.fields ? fields.map((f) => f.id) : [])].join(','))}`, ...q, 'format=arrow'].join('&')}`, count: s.featureKind ? undefined : count, fields: s.fields ? fields : [] }
-            : { access: 'public', shape: 'tiles', tiles: `/v2/tiles/${t.id}/{z}/{x}/{y}.mvt`, tilejson: `/v2/tiles/${t.id}.json`, source_layers: layers.map((l) => l.id), minzoom: t.minzoom, maxzoom: t.maxzoom, count: s.featureKind ? undefined : count, fields }
+      if (count && count <= GEOJSON_MAX) return { access: 'public', shape: 'geojson', url: `/v2/features/${enc(s.dataset)}?${[...q, `limit=${GEOJSON_MAX}`, 'format=geojson'].join('&')}`, fields }
+      // a kind of a large dataset (its hospitals) comes whole too when it is small, as the engine decides by the
+      // kind's own count: the columnar points answer in JSON up to 2,000 rows (and 413 above), so asking costs little
+      if (s.featureKind) {
+        const small = await getEnvelope<{ lon: number[] }>(`/v2/features/${enc(s.dataset)}/points?${[...q, 'format=json'].join('&')}`).then(
+          (r) => r.payload.lon.length <= GEOJSON_MAX,
+          () => false,
+        )
+        if (small) return { access: 'public', shape: 'geojson', url: `/v2/features/${enc(s.dataset)}?${[...q, `limit=${GEOJSON_MAX}`, 'format=geojson'].join('&')}`, fields }
+      }
+      return { access: 'public', shape: 'tiles', tiles: `/v2/tiles/${t.id}/{z}/{x}/{y}.mvt`, tilejson: `/v2/tiles/${t.id}.json`, source_layers: layers.map((l) => l.id), minzoom: t.minzoom, maxzoom: t.maxzoom, count: s.featureKind ? undefined : count, fields }
     }
+    return undefined
   }
+  const entries = Object.entries(sources)
+  const resolved = await Promise.all(entries.map(([, s]) => one(s)))
+  const out: Record<string, ResolvedSource> = {}
+  entries.forEach(([id], i) => {
+    if (resolved[i]) out[id] = resolved[i]
+  })
   return { ...EMPTY_RESOLVED, sources: out }
 }
 /** Set once the engine has answered that it has no app plane: later documents go straight to `/v2`. */
