@@ -544,3 +544,37 @@ The price data in this example is the **synthetic sample** `@demo/property-askin
 Calls 4–7 go through the app plane because one input (`@demo/…`) is workspace data; the same analysis on public inputs only would be `POST /v2/analyses` and world-cacheable. The direct frames for `exposure` and `prices` are not fetched: no layer draws them directly (the analysis output carries both columns).
 
 What the reader sees first: GN divisions in a 3×3 palette (dark = high exposure and high price, the off-diagonal colours = the pattern in question), the flood raster multiplied on top, outlines around divisions where the local association is significant, a scatter with OLS and robust fits, and a stats card whose first lines are the guard-rail messages.
+
+## 8. Visualisation first
+
+**Rule.** Visualisation is a primary function of the product. Every dataset that can be drawn on a map (points, lines or polygons, or values joined to boundaries) is visualised: its dataset page shows a map preview, or for indicators the area chart that opens the map, and "View on the map" opens it in Explore. "No map layer" is shown only when the dataset truly has nothing to draw, and the page then says why.
+
+### 8.1 How the client decides a dataset is mappable
+
+The decision is made from the engine, never from a list kept in the web client (`web-v2/src/api/real/mappable.ts`). Its inputs are the dataset's record, `GET /v2/datasets/{id}` (kind, released row count, the indicators' `geo_levels`, or 410 Gone), and the tiles catalogue, `GET /v2/tiles`, which is small and read once per page. Both requests run in parallel and are cached; the preview frame holds its size from the moment the record says the dataset has features, so the page does not move while the decision completes.
+
+| Dataset | Drawn as | Otherwise |
+|---|---|---|
+| Hand-tuned presets in the client registry (`registry.ts`) | those presets | — |
+| `features` with a tileset in `/v2/tiles` | vector tiles; GeoJSON when ≤ 2,000 features | — |
+| `features` without a tileset, ≤ 2,000 released features | GeoJSON from `GET /v2/features/{id}` | — |
+| `features` without a tileset, > 2,000 features | — | "Map tiles not built yet": declare `tiles:` in the registry entry and run `lanka tiles build --tileset {id}` |
+| `indicators` with values on an admin level (`adm1`–`adm4`) | choropleth on the admin tiles, at DS divisions where available | — |
+| `indicators` with national values only | — | "No map layer": no geometry |
+| No released version | — | "Not released yet" |
+| Withdrawn (410) | — | the page states the withdrawal and the engine's reason; Explore opens no map |
+
+### 8.2 Default styling
+
+A dataset without hand-tuned presets is styled from its own data. Hand-tuned presets in `registry.ts` override these defaults and are added for datasets that merit them.
+
+- **Points** are circles with a paper-coloured outline, sized down as the count grows. Sets of up to 400 named points also get a label layer, from zoom 7.5 for small sets and zoom 10 otherwise.
+- **Lines** are strokes, cased when the set is small. **Polygons** are a fill at half opacity with a stroke in the same colour.
+- **Colour** comes from the features' own `color` when every feature carries one (a route's livery), else from a categorical scale on `kind` when there are 2–10 kinds, else from one tone per geometry.
+- **Mixed geometries** (stops and routes) are split into one layer per `kind`, so each loads as the geometry it is; points are drawn over lines over areas, and stops beside routes are ink dots.
+- **Choropleths** use five quantile classes on a sequential ramp chosen by unit (shares blue, people violet, money orange, otherwise teal). An indicator with dimensions is drawn at its total, else at its first combination.
+- Tooltips use `name`. The map is framed on the tileset's bounds, or on the features' extent when it is small.
+
+### 8.3 A dataset without a tileset
+
+Up to 2,000 features are served whole as GeoJSON, which is the engine's own threshold (`GEOJSON_MAX`). A larger dataset is not approximated by a sample. It needs a `tiles:` block in its registry entry and a tile build (`lanka tiles build --tileset {id}`). Until then its page says "Map tiles not built yet".
