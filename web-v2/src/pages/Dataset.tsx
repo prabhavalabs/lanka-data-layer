@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { Link, useParams } from 'react-router'
 import { datasetQuery, themesQuery } from '@/api/queries'
 import { drawable, drawsFeatures, planOf, tilesQuery, type MapPlan } from '@/api/real/mappable'
-import { datasetMetaQuery, levelsOf } from '@/api/real/series'
+import { datasetMetaQuery, levelsOf, withdrawnReason } from '@/api/real/series'
 import { isSample, type DatasetDetail, type ThemeId } from '@/api/types'
 import { FreshnessDot, LicenceLight, SampleMark, SwapLabel } from '@/components/common/bits'
 import { CodeBlock } from '@/components/common/CodeBlock'
@@ -97,14 +97,45 @@ function NoMapButton({ plan }: { plan: Extract<MapPlan, { mode: 'none' }> }) {
   )
 }
 
+/** A dataset the engine withdrew (410 Gone): said plainly, with the engine's reason, and nothing drawn. */
+function Withdrawn({ id, reason }: { id: string; reason: string }) {
+  const { t } = useTranslation('dataset')
+  return (
+    <article className="mx-auto max-w-[1240px] px-5 pt-28 pb-24 sm:px-8 sm:pt-32">
+      <nav aria-label={t('page.breadcrumb')} className="flex flex-wrap items-center gap-1.5 font-mono text-[12px] text-ink3">
+        <Link to="/data" className="hover:text-ink">
+          {t('page.data')}
+        </Link>
+        <ChevronRight className="size-3" />
+        <span className="text-ink2">{id}</span>
+      </nav>
+      <div className="surface mt-8 max-w-[68ch] p-6 sm:p-8">
+        <span className="t-label inline-flex items-center gap-2 text-warn">
+          <TriangleAlert className="size-4" /> {t('page.withdrawn.kicker')}
+        </span>
+        <h1 className="t-h2 mt-3">{t('page.withdrawn.title')}</h1>
+        <p lang="en" className="mt-4 text-[14.5px] leading-relaxed text-ink2">
+          {reason}
+        </p>
+        <p className="mt-3 text-[14px] leading-relaxed text-ink3">{t('page.withdrawn.body')}</p>
+        <Button className="mt-6" variant="outline" asChild>
+          <Link to="/data">{t('page.withdrawn.back')}</Link>
+        </Button>
+      </div>
+    </article>
+  )
+}
+
 export default function DatasetPage() {
   const { t } = useTranslation('dataset')
   const { id = '' } = useParams()
-  const { data: d, isPending } = useQuery(datasetQuery(id))
+  const { data: d, isPending, error } = useQuery(datasetQuery(id))
   const plan = useMapPlan(id)
   const mapHref = drawable(plan) ? `/explore?dataset=${encodeURIComponent(id)}` : undefined
   const { data: themes = [] } = useQuery(themesQuery())
 
+  const gone = withdrawnReason(error)
+  if (gone) return <Withdrawn id={id} reason={gone} />
   if (isPending || !d)
     return (
       <div className="mx-auto max-w-[1240px] px-5 pt-32 pb-24 sm:px-8">

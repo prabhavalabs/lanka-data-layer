@@ -56,6 +56,8 @@ export async function get<T>(path: string, params: Params = {}): Promise<T> {
     } catch (e) {
       // an area the engine does not know is not an area the mocks should invent
       if (e instanceof ApiError && e.status === 404 && /^\/v2\/areas\//.test(path)) throw e
+      // nor is a withdrawn dataset one to stand in for: the page says it was withdrawn
+      if (e instanceof ApiError && e.status === 410) throw e
     }
   }
   for (const [re, handler] of routes) {

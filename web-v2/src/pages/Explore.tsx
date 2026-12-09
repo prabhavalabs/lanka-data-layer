@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { ApiError, apiAvailable } from '@/api/http'
+import { datasetMetaQuery, withdrawnReason } from '@/api/real/series'
 import { createSnapshot } from '@/api/real/share'
 import { BASE_MAP, baseMap, catalogueQuery, datasetMapQuery, DEFAULT_MAP, glance, isStarter, mapQuery, saveMap } from '@/api/workspace'
 import type { DocActions } from '@/features/workspace/DocBar'
@@ -65,6 +66,9 @@ export default function Explore({ shared }: { shared?: MapDocument } = {}) {
   const stored = useQuery({ ...mapQuery(id, theme), enabled: !shared && !imported && !inline && !datasetParam && mapParam !== 'new' && !(id === 'm_glance' && !!legacy) })
   const catalogue = useQuery({ ...catalogueQuery(theme), enabled: !!datasetParam && !shared && !imported && !inline })
   const ofDataset = useQuery(datasetMapQuery(datasetParam, theme, catalogue.data))
+  // a withdrawn dataset (410) opens no map: the page says so, with the engine's reason
+  const record = useQuery({ ...datasetMetaQuery(datasetParam ?? ''), enabled: !!datasetParam && !shared && !imported && !inline })
+  const gone = withdrawnReason(record.error)
   const linked = useQuery({ queryKey: ['map-link', inline], queryFn: () => decodeDocument(inline!), enabled: !!inline && !imported, staleTime: Infinity, retry: false })
   const opened = useMemo<Opened | null>(() => {
     if (shared && !imported) return { doc: shared, origin: 'link' }
@@ -239,8 +243,8 @@ export default function Explore({ shared }: { shared?: MapDocument } = {}) {
       <div className="grid h-[100dvh] place-items-center bg-bg px-6">
         {failed ? (
           <div className="max-w-sm text-center">
-            <h1 className="t-h3">{noLayers ? tr('page.noLayerTitle') : tr('page.failedTitle')}</h1>
-            <p className="mt-2 text-[14px] leading-[1.55] text-ink2">{noLayers ? tr('page.noLayerBody') : inline ? tr('page.badLinkBody') : tr('page.notFoundBody')}</p>
+            <h1 className="t-h3">{noLayers ? (gone ? tr('page.withdrawnTitle') : tr('page.noLayerTitle')) : tr('page.failedTitle')}</h1>
+            <p className="mt-2 text-[14px] leading-[1.55] text-ink2">{noLayers ? (gone ?? tr('page.noLayerBody')) : inline ? tr('page.badLinkBody') : tr('page.notFoundBody')}</p>
             <button type="button" onClick={() => navigate('/explore')} className="pressable mt-5 h-9 rounded-lg bg-ink px-4 text-[13.5px] font-medium text-bg">
               {tr('page.openDefault')}
             </button>

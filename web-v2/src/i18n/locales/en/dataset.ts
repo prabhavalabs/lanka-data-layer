@@ -141,6 +141,7 @@ const dataset = {
       withdrawn: { label: 'Withdrawn', title: 'This dataset was withdrawn and is no longer served' },
       unavailable: { label: 'Map unavailable', title: 'The data service cannot be reached, so the map cannot be drawn' },
     },
+    withdrawn: { kicker: 'Withdrawn', title: 'This dataset was withdrawn', body: 'It is no longer served: the API answers 410 Gone for its records, features and map layers.', back: 'Back to the data catalogue' },
     sampleAll: 'Every value on this page is illustrative: the live API is not reachable or does not hold this dataset',
     chartTitle: 'The data at a glance',
     chartKicker: 'from the live API',
