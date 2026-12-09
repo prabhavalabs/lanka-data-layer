@@ -514,7 +514,34 @@ async fn stage_month(
         )
     };
 
-    // 3. every upload is verified: record both in one transaction
+    // 3. every upload is verified: record both in one transaction. Recording
+    // clears the mark of every row of the month verified in that scope that
+    // is not a member of the new tarball (a file no longer ok, a text that
+    // changed, a kind that moved scope). On a first stage the public tarball
+    // is the `.next` one, so the guard in `put_verified_text_tar` (which only
+    // runs when the recorded asset is replaced) never saw those rows: put
+    // their text in the store now, while the old tarball still exists, or
+    // `--promote` would delete its only copy
+    tm::keep_scope_texts(
+        ctx.pool,
+        ctx.store,
+        month,
+        Scope::Public,
+        None,
+        Some(&have),
+        Some(&public_built.members),
+    )
+    .await?;
+    tm::keep_scope_texts(
+        ctx.pool,
+        ctx.store,
+        month,
+        Scope::Private,
+        Some(&src),
+        Some(&have),
+        Some(&private_built.members),
+    )
+    .await?;
     let mut tx = ctx.pool.begin().await?;
     tm::record_tx(
         &mut tx,

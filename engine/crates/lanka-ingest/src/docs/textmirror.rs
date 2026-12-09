@@ -433,7 +433,10 @@ pub(crate) async fn clear_scope_marks(pool: &PgPool, month: &str, scope: Scope) 
 /// private tarball (the archive's GitHub client). Fails, before anything is
 /// deleted, when one cannot be read. `have` (members of the recorded tarball
 /// by text sha256, already verified by the caller) is used before GitHub.
-/// Returns how many texts were read back.
+/// `staying` (the members of a new tarball of `scope`, already verified on
+/// GitHub, that the caller is about to record) skips every row it holds with
+/// the same text: [`record_tx`] marks those again. Returns how many texts
+/// were read back.
 pub(crate) async fn keep_scope_texts(
     pool: &PgPool,
     store: &dyn BlobStore,
@@ -441,6 +444,7 @@ pub(crate) async fn keep_scope_texts(
     scope: Scope,
     private: Option<&PrivateSource<'_>>,
     have: Option<&HashMap<String, Vec<u8>>>,
+    staying: Option<&[Member]>,
 ) -> Result<usize> {
     let rows: Vec<MemberRow> = sqlx::query_as(
         "SELECT doc_id, lang, text_sha256 FROM docs.files
@@ -451,8 +455,17 @@ pub(crate) async fn keep_scope_texts(
     .bind(scope.as_str())
     .fetch_all(pool)
     .await?;
+    let stays = |r: &MemberRow| {
+        staying.is_some_and(|ms| {
+            ms.iter().any(|m| {
+                m.doc_id == r.doc_id
+                    && m.lang == r.lang
+                    && m.text_sha256.eq_ignore_ascii_case(&r.text_sha256)
+            })
+        })
+    };
     let mut read = 0;
-    for r in &rows {
+    for r in rows.iter().filter(|r| !stays(r)) {
         if store
             .exists(Ns::Text, &text_ref(&r.text_sha256)?.key)
             .await?
