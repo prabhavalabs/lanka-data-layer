@@ -1,4 +1,4 @@
-import { ArrowRight, BarChart3, Table2 } from 'lucide-react'
+import { ArrowRight, BarChart3, Map as MapIcon, Table2 } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
@@ -8,10 +8,17 @@ import { cn } from '@/lib/utils'
 
 export type View = 'chart' | 'table'
 
-export function ViewToggle({ value, onChange, label }: { value: View; onChange: (v: View) => void; label: string }) {
+/** Chart or table; with `map`, a map first (a dataset of features, say). */
+export function ViewToggle<V extends string = View>({ value, onChange, label, map = false }: { value: V; onChange: (v: V) => void; label: string; map?: boolean }) {
   const { t } = useTranslation('area')
   return (
-    <ToggleGroup type="single" value={value} onValueChange={(v) => v && onChange(v as View)} aria-label={t('card.viewAria', { label })} className="shrink-0 max-md:h-12">
+    <ToggleGroup type="single" value={value} onValueChange={(v) => v && onChange(v as V)} aria-label={t(map ? 'card.viewAriaMap' : 'card.viewAria', { label })} className="shrink-0 max-md:h-12">
+      {map && (
+        <ToggleGroupItem value="map">
+          <MapIcon />
+          {t('card.map')}
+        </ToggleGroupItem>
+      )}
       <ToggleGroupItem value="chart">
         <BarChart3 />
         {t('card.chart')}

@@ -273,6 +273,11 @@ const dataset = {
       sentencePeriod: 'In {{name}} ({{period}}), {{top}} is the largest {{dim}} group at {{topPct}} ({{value}}), followed by {{second}} at {{secondPct}}.',
       sentence: 'In {{name}}, {{top}} is the largest {{dim}} group at {{topPct}} ({{value}}), followed by {{second}} at {{secondPct}}.',
     },
+    preview: {
+      hint: 'The published features, framed on their extent',
+      label: 'Map of {{title}}',
+      showMap: 'Show the map',
+    },
     footer: {
       source: 'Source: {{publishers}}',
       sourceNone: 'see below',

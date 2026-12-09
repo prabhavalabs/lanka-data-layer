@@ -1,6 +1,6 @@
 // A chart for a statistical dataset: the right chart for the data (ranking, trend, spread, makeup), a plain
 // sentence about it, the numbers as a table, and where they come from. Data comes from `useDatasetSeries`.
-import { ArrowUpRight, CircleAlert, RotateCcw, X } from 'lucide-react'
+import { ArrowUpRight, CircleAlert, Map as MapIcon, RotateCcw, X } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { MAX_COMPARE, useDatasetSeries, type ChartView } from './useDatasetSeries'
@@ -67,6 +67,7 @@ export function DatasetChart({
   mapHref,
   sample = false,
   indicator,
+  preview,
   className,
 }: {
   datasetId: string
@@ -76,6 +77,8 @@ export function DatasetChart({
   sample?: boolean
   /** start on this indicator */
   indicator?: string
+  /** a map of the dataset (a dataset of features): shown first, beside Chart and Table */
+  preview?: ReactNode
   className?: string
 }) {
   const s = useDatasetSeries(datasetId, { indicator })
@@ -83,12 +86,39 @@ export function DatasetChart({
   const lang = useLang()
   const [theme] = useTheme()
   const col = palette(theme)
-  const [table, setTable] = useState<View>('chart')
+  const [chosen, setTable] = useState<View | 'map' | null>(null)
+  // a dataset of features opens on its map: the map is what it is, the counts by area are one click away
+  const table = chosen ?? (preview ? 'map' : 'chart')
   const [all, setAll] = useState<{ key: string; on: boolean }>({ key: '', on: false })
   const { ind } = s
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `lang` is in the list so the unit words follow a language switch
   const f = useMemo(() => (ind ? valueFormat(ind) : null), [ind, lang])
 
+  if (preview && table === 'map') {
+    // the chart's controls do not apply to the map; Chart and Table stay offered while there is a chart to show
+    const charted = s.meta ? !!ind : !s.metaError
+    const publishers = [...new Set((s.meta?.sources ?? []).map((x) => x.publisher))]
+    return (
+      <div className={cn('surface overflow-hidden', className)} data-dataset-chart>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line p-4 sm:p-5">
+          <span className="t-label">{t('chart.preview.hint')}</span>
+          {charted && <ViewToggle map value={table} onChange={setTable} label={ind?.label ?? s.meta?.title ?? datasetId} />}
+        </div>
+        <div className="p-4 sm:p-5">{preview}</div>
+        <footer className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 border-t border-line bg-bg3/45 px-4 py-3 sm:px-5">
+          <p className="t-label min-w-0 leading-relaxed break-words">
+            {[t('chart.footer.source', { publishers: publishers.join('; ') || t('chart.footer.sourceNone') }), s.meta?.current ? t('chart.footer.version', { dsv: s.meta.current.dsv }) : ''].filter(Boolean).join(' · ')}
+          </p>
+          {mapHref && (
+            <a href={mapHref} target="_blank" rel="noopener" className="group pressable inline-flex min-h-9 items-center gap-1 text-[13px] font-medium text-brand-ink max-md:min-h-10">
+              <span className="link-draw">{t('chart.footer.openMap')}</span>
+              <ArrowUpRight className="size-3.5" />
+            </a>
+          )}
+        </footer>
+      </div>
+    )
+  }
   if (s.metaError) return <Message title={t('chart.noStatsLive')}>{sample ? <SampleMark /> : t('chart.noStatsLiveHint')}</Message>
   if (!s.loading && !ind) return <Message title={t('chart.noStats')}>{t('chart.noStatsHint')}</Message>
   if (!ind || !f || (s.loading && !s.view)) return <Skeleton />
@@ -301,7 +331,7 @@ export function DatasetChart({
           ) : (
             <span className="t-label">{view ? td(`chart.viewHint.${view}`) : ''}</span>
           )}
-          <ViewToggle value={table} onChange={setTable} label={label} />
+          <ViewToggle map={!!preview} value={table} onChange={setTable} label={label} />
         </div>
       </div>
 
@@ -320,7 +350,18 @@ export function DatasetChart({
           ) : s.loading && !body && !empty ? (
             <Skeleton />
           ) : empty ? (
-            <Message icon={<CircleAlert className="size-5 text-ink3" />} title={t('chart.empty.title')}>
+            <Message
+              icon={<CircleAlert className="size-5 text-ink3" />}
+              title={t('chart.empty.title')}
+              action={
+                preview ? (
+                  <button type="button" onClick={() => setTable('map')} className="pressable mt-1 inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-line2 px-3 text-[13px] text-ink hover:bg-bg3 max-md:min-h-10">
+                    <MapIcon className="size-3.5" />
+                    {t('chart.preview.showMap')}
+                  </button>
+                ) : undefined
+              }
+            >
               {empty}
             </Message>
           ) : table === 'table' ? (

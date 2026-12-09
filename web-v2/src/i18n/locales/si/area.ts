@@ -55,6 +55,8 @@ const area: Namespace<'area'> = {
     chart: 'ප්‍රස්තාරය',
     table: 'වගුව',
     viewAria: '{{label}}: ප්‍රස්තාරය හෝ වගුව',
+    map: 'සිතියම',
+    viewAriaMap: '{{label}}: සිතියම, ප්‍රස්තාරය හෝ වගුව',
   },
   headline: {
     population: 'ජනගහනය',

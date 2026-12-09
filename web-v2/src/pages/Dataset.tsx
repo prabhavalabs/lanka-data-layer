@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { Link, useParams } from 'react-router'
 import { datasetQuery, themesQuery } from '@/api/queries'
 import { datasetMetaQuery, levelsOf } from '@/api/real/series'
-import { realCatalogue, REAL_INDICATORS } from '@/api/real/registry'
+import { realCatalogue, REAL_FEATURES, REAL_INDICATORS } from '@/api/real/registry'
 import { isSample, type DatasetDetail, type ThemeId } from '@/api/types'
 import { FreshnessDot, LicenceLight, SampleMark, SwapLabel } from '@/components/common/bits'
 import { CodeBlock } from '@/components/common/CodeBlock'
@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsPanels, TabsTrigger } from '@/components/ui/tabs'
 import { DatasetChart } from '@/features/dataset-chart/DatasetChart'
 import { fmtDay } from '@/features/dataset-chart/format'
+import { MapPreview } from '@/features/dataset-map/MapPreview'
 import { fmtInt, fmtNum } from '@/lib/format'
 import { useCopy } from '@/lib/hooks'
 import { API, DOWNLOADS } from '@/lib/site'
@@ -60,18 +61,21 @@ function Cite({ text }: { text: string }) {
 }
 
 /** The chart block: only for datasets the engine holds statistics for (not places, boundaries or the bundled samples). */
-function ChartBlock({ id, mapHref, sample }: { id: string; mapHref?: string; sample: boolean }) {
+function ChartBlock({ id, title, mapHref, sample }: { id: string; title: string; mapHref?: string; sample: boolean }) {
   const { t } = useTranslation('dataset')
   const { data, isError } = useQuery(datasetMetaQuery(id))
-  if (isError || (data && !data.indicators.some((i) => levelsOf(i).length > 0))) return null
+  // a dataset of features the map draws gets a preview of that map, whether or not its counts chart
+  const features = !!mapHref && FEATURES.has(id)
+  if (!features && (isError || (data && !data.indicators.some((i) => levelsOf(i).length > 0)))) return null
   return (
     <Block id="chart" title={t('page.chartTitle')} kicker={t('page.chartKicker')}>
-      <DatasetChart datasetId={id} mapHref={mapHref} sample={sample} />
+      <DatasetChart datasetId={id} mapHref={mapHref} sample={sample} preview={features ? <MapPreview id={id} title={title} /> : undefined} />
     </Block>
   )
 }
 
 const MAPPABLE = new Set([...realCatalogue('light').map((c) => c.dataset ?? c.id), ...REAL_INDICATORS.map((m) => m.dataset)])
+const FEATURES = new Set(REAL_FEATURES.map((m) => m.id))
 
 export default function DatasetPage() {
   const { t } = useTranslation('dataset')
@@ -164,7 +168,7 @@ export default function DatasetPage() {
 
       <div className="mt-12 grid grid-cols-1 gap-12 lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-14">
         <div className="min-w-0 space-y-12">
-          <ChartBlock id={d.id} mapHref={mappable ? `/explore?dataset=${encodeURIComponent(d.id)}` : undefined} sample={isSample(d.sample, '*')} />
+          <ChartBlock id={d.id} title={d.title} mapHref={mappable ? `/explore?dataset=${encodeURIComponent(d.id)}` : undefined} sample={isSample(d.sample, '*')} />
 
           <section id="preview" className="scroll-mt-28">
             <Tabs defaultValue="preview">

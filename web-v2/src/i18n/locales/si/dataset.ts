@@ -274,6 +274,11 @@ const dataset: Namespace<'dataset'> = {
       sentencePeriod: '{{name}} ({{period}}) හි විශාලතම {{dim}} කණ්ඩායම {{top}} වන අතර එය {{topPct}} ({{value}}) කි; ඊළඟට {{second}} {{secondPct}} කි.',
       sentence: '{{name}} හි විශාලතම {{dim}} කණ්ඩායම {{top}} වන අතර එය {{topPct}} ({{value}}) කි; ඊළඟට {{second}} {{secondPct}} කි.',
     },
+    preview: {
+      hint: 'ප්‍රකාශිත දත්ත, ඒවා පිහිටි ප්‍රදේශයට රාමු කර',
+      label: '{{title}} සිතියම',
+      showMap: 'සිතියම පෙන්වන්න',
+    },
     footer: {
       source: 'මූලාශ්‍රය: {{publishers}}',
       sourceNone: 'පහත බලන්න',

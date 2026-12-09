@@ -274,6 +274,11 @@ const dataset: Namespace<'dataset'> = {
       sentencePeriod: '{{name}} இல் ({{period}}), {{top}} மிகப்பெரிய {{dim}} குழுவாகும்; அது {{topPct}} ({{value}}); அடுத்து {{second}} {{secondPct}}.',
       sentence: '{{name}} இல், {{top}} மிகப்பெரிய {{dim}} குழுவாகும்; அது {{topPct}} ({{value}}); அடுத்து {{second}} {{secondPct}}.',
     },
+    preview: {
+      hint: 'வெளியிடப்பட்ட அம்சங்கள், அவை உள்ள பரப்புக்குள்',
+      label: '{{title}} நிலப்படம்',
+      showMap: 'நிலப்படத்தைக் காட்டு',
+    },
     footer: {
       source: 'மூலம்: {{publishers}}',
       sourceNone: 'கீழே பாருங்கள்',
