@@ -136,6 +136,7 @@ const dataset = {
     viewMap: 'View on the map',
     noMapWhy: {
       'no-geometry': { label: 'No map layer', title: 'This dataset has no geometry to draw: its values are national figures or records with no place attached' },
+      'no-values': { label: 'No mapped values yet', title: 'Its indicators are meant to have values by area, but this release holds none at any admin level' },
       unreleased: { label: 'Not released yet', title: 'This dataset is catalogued but has no released version yet, so there is nothing to draw' },
       'needs-tiles': { label: 'Map tiles not built yet', title: 'Too many features to draw whole: the map draws them once their vector tiles are built' },
       withdrawn: { label: 'Withdrawn', title: 'This dataset was withdrawn and is no longer served' },
@@ -172,6 +173,8 @@ const dataset = {
     notInBundle: 'Not part of the open bundle: the publisher states no licence.',
     citeAs: 'Cite as',
     usedIn: 'Used in',
+    noPreviewRows: 'The live API returned no rows to preview for this dataset.',
+    noColumns: 'No column list is published for this dataset yet.',
   },
   chart: {
     quarter: 'Q{{q}} {{year}}',
@@ -280,7 +283,14 @@ const dataset = {
       sentence: 'In {{name}}, {{top}} is the largest {{dim}} group at {{topPct}} ({{value}}), followed by {{second}} at {{secondPct}}.',
     },
     preview: {
-      hint: 'The published features, framed on their extent',
+      hint: {
+        features: 'The published features, framed on their extent',
+        boundaries: 'The boundaries from the boundary tiles, one level at a time',
+        choropleth: 'The values joined to the admin boundaries',
+        grid: 'The grid layer on the basemap',
+      },
+      levelNote: 'Outlines and names from the boundary tiles. Open the map to zoom in.',
+      gnNote: 'GN divisions are drawn from street zoom, so the preview opens on Colombo. Open the map for the rest.',
       label: 'Map of {{title}}',
       showMap: 'Show the map',
     },

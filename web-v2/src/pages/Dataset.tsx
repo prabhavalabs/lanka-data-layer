@@ -1,10 +1,11 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQueries, useQuery } from '@tanstack/react-query'
 import { ArrowUpRight, Check, ChevronRight, CircleHelp, Copy, Download, Minus, Plus, TriangleAlert } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useParams } from 'react-router'
 import { datasetQuery, themesQuery } from '@/api/queries'
-import { drawable, drawsFeatures, planOf, tilesQuery, type MapPlan } from '@/api/real/mappable'
+import { indicatorCoverageQuery } from '@/api/real/coverage'
+import { choroplethCandidates, drawable, planOf, previewLook, registryHas, tilesQuery, type MapPlan } from '@/api/real/mappable'
 import { datasetMetaQuery, levelsOf, withdrawnReason } from '@/api/real/series'
 import { isSample, type DatasetDetail, type ThemeId } from '@/api/types'
 import { FreshnessDot, LicenceLight, SampleMark, SwapLabel } from '@/components/common/bits'
@@ -13,8 +14,9 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsPanels, TabsTrigger } from '@/components/ui/tabs'
 import { DatasetChart } from '@/features/dataset-chart/DatasetChart'
-import { fmtDay } from '@/features/dataset-chart/format'
+import { fmtDay, levelShort } from '@/features/dataset-chart/format'
 import { MapPreview } from '@/features/dataset-map/MapPreview'
+import { Seg } from '@/features/workspace/inspector/controls'
 import { fmtInt, fmtNum } from '@/lib/format'
 import { useCopy } from '@/lib/hooks'
 import { API, DOWNLOADS } from '@/lib/site'
@@ -67,23 +69,45 @@ function Cite({ text }: { text: string }) {
 function useMapPlan(id: string): MapPlan | undefined {
   const meta = useQuery(datasetMetaQuery(id))
   const tiles = useQuery(tilesQuery())
-  return planOf(id, meta.data, meta.error, tiles.data ?? (tiles.isError ? [] : undefined))
+  // indicators: where they actually have values, so a map is never offered for levels the release left empty
+  const candidates = registryHas(id) ? [] : choroplethCandidates(meta.data)
+  const covs = useQueries({ queries: candidates.map((i) => indicatorCoverageQuery(i)) })
+  const settled = covs.every((q) => !q.isPending)
+  const byId = settled ? Object.fromEntries(candidates.map((i, k) => [i.id, covs[k].data])) : undefined
+  return planOf(id, meta.data, meta.error, tiles.data ?? (tiles.isError ? [] : undefined), true, byId)
 }
 
-/** The chart block: a map preview for features, the area chart for indicators with values by unit. */
+/**
+ * "The data at a glance": a map of the dataset whenever it has anything to draw, and that map is the view the
+ * block opens on; the chart and the table of its indicators are one click away. The plan is known before the
+ * page paints (the page waits for the record and the tiles catalogue), so the block never swaps chart for map.
+ */
 function ChartBlock({ id, title, plan, mapHref, sample }: { id: string; title: string; plan: MapPlan | undefined; mapHref?: string; sample: boolean }) {
   const { t } = useTranslation('dataset')
   const { data, isError } = useQuery(datasetMetaQuery(id))
-  // a dataset of features gets a preview of its map, whether or not its counts chart; the preview's frame is
-  // held from the moment the record says features, so the page does not move when the tiles catalogue answers
-  const released = data?.kind === 'features' && (data.current?.row_count ?? 0) > 0
-  const features = drawsFeatures(plan) || (!plan && released)
+  const look = previewLook(plan)
   if (plan?.mode === 'none' && plan.reason === 'withdrawn') return null
-  if (!features && (isError || (data && !data.indicators.some((i) => levelsOf(i).length > 0)))) return null
+  if (!look && (isError || (data && !data.indicators.some((i) => levelsOf(i).length > 0)))) return null
+  const levels = plan?.mode === 'boundaries' ? plan.levels : look === 'boundaries' ? [1, 2, 3, 4] : null
   return (
     <Block id="chart" title={t('page.chartTitle')} kicker={t('page.chartKicker')}>
-      <DatasetChart datasetId={id} mapHref={mapHref} sample={sample} preview={features ? <MapPreview id={id} title={title} /> : undefined} />
+      <DatasetChart datasetId={id} mapHref={mapHref} sample={sample} look={look ?? undefined} preview={look ? levels ? <BoundaryPreview id={id} title={title} levels={levels} /> : <MapPreview id={id} title={title} /> : undefined} />
     </Block>
+  )
+}
+
+/** Boundaries, one level at a time: districts first, with a switch to provinces, DS and GN divisions. */
+function BoundaryPreview({ id, title, levels }: { id: string; title: string; levels: number[] }) {
+  const { t } = useTranslation('dataset')
+  const shown = levels.filter((l) => l > 0)
+  const [level, setLevel] = useState(shown.includes(2) ? 2 : (shown[0] ?? 1))
+  return (
+    <div className="space-y-3">
+      <Seg value={String(level)} onChange={(v) => setLevel(Number(v))} label={t('chart.field.adminLevel')} className="sm:w-auto sm:min-w-[360px]" options={shown.map((l) => ({ value: String(l), label: levelShort(l) }))} />
+      <MapPreview id={id} title={title} boundaryLevel={level} />
+      {/* always one line, so switching level moves nothing below */}
+      <p className="text-[12px] text-ink3">{t(level === 4 ? 'chart.preview.gnNote' : 'chart.preview.levelNote')}</p>
+    </div>
   )
 }
 
@@ -131,12 +155,15 @@ export default function DatasetPage() {
   const { id = '' } = useParams()
   const { data: d, isPending, error } = useQuery(datasetQuery(id))
   const plan = useMapPlan(id)
+  // the record and the tiles catalogue decide map or chart; the page waits for both so nothing swaps after paint
+  const metaSettled = !useQuery(datasetMetaQuery(id)).isPending
+  const tilesSettled = !useQuery(tilesQuery()).isPending
   const mapHref = drawable(plan) ? `/explore?dataset=${encodeURIComponent(id)}` : undefined
   const { data: themes = [] } = useQuery(themesQuery())
 
   const gone = withdrawnReason(error)
   if (gone) return <Withdrawn id={id} reason={gone} />
-  if (isPending || !d)
+  if (isPending || !d || !metaSettled || !tilesSettled || (!plan && !error))
     return (
       <div className="mx-auto max-w-[1240px] px-5 pt-32 pb-24 sm:px-8">
         <div className="skeleton h-4 w-40" />
@@ -222,7 +249,7 @@ export default function DatasetPage() {
 
       <div className="mt-12 grid grid-cols-1 gap-12 lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-14">
         <div className="min-w-0 space-y-12">
-          <ChartBlock id={d.id} title={d.title} plan={plan} mapHref={mapHref} sample={isSample(d.sample, '*')} />
+          <ChartBlock key={d.id} id={d.id} title={d.title} plan={plan} mapHref={mapHref} sample={isSample(d.sample, '*')} />
 
           <section id="preview" className="scroll-mt-28">
             <Tabs defaultValue="preview">
@@ -237,6 +264,9 @@ export default function DatasetPage() {
                 </span>
               </div>
               <TabsContent value="preview">
+                {d.preview.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-line2 px-5 py-8 text-center text-[13.5px] text-ink2">{t('page.noPreviewRows')}</p>
+                ) : (
                 <div className="scroll-thin overflow-x-auto rounded-xl border border-line bg-bg2">
                   <table className="w-full min-w-[720px] border-collapse text-[12.5px]">
                     <thead>
@@ -261,8 +291,12 @@ export default function DatasetPage() {
                     </tbody>
                   </table>
                 </div>
+                )}
               </TabsContent>
               <TabsContent value="schema">
+                {d.columns.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-line2 px-5 py-8 text-center text-[13.5px] text-ink2">{t('page.noColumns')}</p>
+                ) : (
                 <div className="overflow-hidden rounded-xl border border-line bg-bg2">
                   {d.columns.map((c) => (
                     <div key={c.name} className="grid grid-cols-[150px_70px_1fr] gap-3 border-b border-line px-4 py-2.5 text-[13px] last:border-0">
@@ -272,6 +306,7 @@ export default function DatasetPage() {
                     </div>
                   ))}
                 </div>
+                )}
               </TabsContent>
             </Tabs>
           </section>

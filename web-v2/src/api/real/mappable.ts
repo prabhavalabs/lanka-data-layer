@@ -12,13 +12,18 @@ import type { FieldBinding, Source } from '@/lib/map-spec'
 import type { RampName } from '@/lib/palettes'
 import { describeFeatureSet, describeIndicator, type CatalogueItem, type Preset } from '@/mocks/layers'
 import { GEOJSON_MAX, tilesetOf, tilesets, type TilesetInfo } from './layers'
-import { POINT_KINDS, realCatalogue, realChoropleth, REAL_INDICATORS } from './registry'
+import { POINT_KINDS, REAL_PRESET, realCatalogue, realChoropleth, REAL_INDICATORS } from './registry'
+import { indicatorCoverage, mappedLevels, type IndicatorCoverage } from './coverage'
 import { datasetMeta, dimCombos, levelsOf, withdrawnReason, type DatasetMeta, type RawIndicator } from './series'
 
+/** What a dataset's map preview first shows, which words its caption uses. */
+export type PreviewLook = 'features' | 'boundaries' | 'choropleth' | 'grid'
 /** How a dataset reaches the map, or why it does not. */
 export type MapPlan =
   /** the registry's hand-tuned presets */
-  | { mode: 'presets'; features: boolean }
+  | { mode: 'presets'; features: boolean; look: PreviewLook }
+  /** admin boundaries from the boundary tiles, at the levels the tileset holds */
+  | { mode: 'boundaries'; levels: number[] }
   /** features from the dataset's tileset */
   | { mode: 'tiles'; count: number }
   /** features whole as GeoJSON: no tileset, and no more than `GEOJSON_MAX` of them */
@@ -26,28 +31,46 @@ export type MapPlan =
   /** indicator values joined to the admin boundaries */
   | { mode: 'choropleth'; indicators: RawIndicator[] }
   | { mode: 'none'; reason: NoMapReason; detail?: string }
-export type NoMapReason = 'withdrawn' | 'unreleased' | 'needs-tiles' | 'no-geometry' | 'unavailable'
+export type NoMapReason = 'withdrawn' | 'unreleased' | 'needs-tiles' | 'no-geometry' | 'no-values' | 'unavailable'
 
 /** Datasets the registry has hand-tuned presets for. */
 const PRESET_DATASETS = new Set(realCatalogue('light').map((c) => c.dataset ?? c.id))
 const PRESET_FEATURES = new Set(realCatalogue('light').filter((c) => c.presets.some((p) => p.source.kind === 'features')).map((c) => c.dataset ?? c.id))
+const LOOK: Record<string, PreviewLook> = { features: 'features', boundaries: 'boundaries', indicator: 'choropleth', grid: 'grid' }
+/** The look of a registry dataset's preview: that of its first preset, the one its map opens on. */
+const PRESET_LOOK = new Map(realCatalogue('light').map((c) => [c.dataset ?? c.id, LOOK[c.presets[0]?.source.kind ?? ''] ?? 'features']))
+/** The registry has hand-tuned presets for this dataset. */
+export const registryHas = (id: string) => PRESET_DATASETS.has(id)
+const presetPlan = (id: string): MapPlan => ({ mode: 'presets', features: PRESET_FEATURES.has(id), look: PRESET_LOOK.get(id) ?? 'features' })
 
 /** The tiles catalogue as a query: small, read once, shared by the dataset page and the map. */
 export const tilesQuery = () => queryOptions({ queryKey: ['tiles-catalogue'], queryFn: () => tilesets(), staleTime: Infinity, retry: 1 })
 
+/** The indicators a choropleth is drawn from: those with admin levels, the ones without dimensions first, six at most. */
+export const choroplethCandidates = (meta: DatasetMeta | undefined): RawIndicator[] =>
+  meta?.kind === 'indicators' ? [...meta.indicators.filter((i) => levelsOf(i).some((l) => l > 0))].sort((a, b) => a.dims.length - b.dims.length).slice(0, 6) : []
+
 /**
- * The plan for one dataset from its record (or the error reading it) and the tiles catalogue. Undefined while
- * an input it needs is still loading.
+ * The plan for one dataset from its record (or the error reading it), the tiles catalogue and, for indicators,
+ * where they actually have values (`covs`, by indicator: a level the release holds nothing on is not drawn).
+ * Undefined while an input it needs is still loading.
  */
-export function planOf(id: string, meta: DatasetMeta | undefined, error: unknown, tiles: TilesetInfo[] | undefined, registry = true): MapPlan | undefined {
+export function planOf(id: string, meta: DatasetMeta | undefined, error: unknown, tiles: TilesetInfo[] | undefined, registry = true, covs?: Record<string, IndicatorCoverage | undefined>): MapPlan | undefined {
   const gone = withdrawnReason(error)
   if (gone) return { mode: 'none', reason: 'withdrawn', detail: gone }
   if (!meta) {
     if (!error) return undefined
     // the engine is unreachable: the bundled sample map still has the registry's datasets
-    return registry && PRESET_DATASETS.has(id) ? { mode: 'presets', features: PRESET_FEATURES.has(id) } : { mode: 'none', reason: 'unavailable' }
+    return registry && PRESET_DATASETS.has(id) ? presetPlan(id) : { mode: 'none', reason: 'unavailable' }
   }
-  if (registry && PRESET_DATASETS.has(id)) return { mode: 'presets', features: PRESET_FEATURES.has(id) }
+  if (registry && PRESET_DATASETS.has(id)) return presetPlan(id)
+  if (meta.kind === 'boundaries') {
+    if (!meta.current) return { mode: 'none', reason: 'unreleased' }
+    if (!tiles) return undefined
+    // the boundary tiles name the dataset each level layer comes from (adm1 … adm4)
+    const levels = tiles.flatMap((t) => t.layers.filter((l) => (l.dataset ?? t.id) === id).map((l) => /^adm([0-4])$/.exec(l.id)?.[1])).filter((x): x is string => !!x).map(Number)
+    return levels.length ? { mode: 'boundaries', levels: [...new Set(levels)].sort() } : { mode: 'none', reason: 'needs-tiles' }
+  }
   if (meta.kind === 'features') {
     const n = meta.current?.row_count ?? 0
     if (!meta.current || n <= 0) return { mode: 'none', reason: 'unreleased' }
@@ -57,9 +80,13 @@ export function planOf(id: string, meta: DatasetMeta | undefined, error: unknown
     return n <= GEOJSON_MAX ? { mode: 'geojson', count: n } : { mode: 'none', reason: 'needs-tiles' }
   }
   if (meta.kind === 'indicators') {
-    const mapped = meta.indicators.filter((i) => levelsOf(i).some((l) => l > 0))
+    const candidates = choroplethCandidates(meta)
+    if (!candidates.length) return { mode: 'none', reason: meta.current ? 'no-geometry' : 'unreleased' }
+    if (!covs) return undefined
+    // declared levels the release holds nothing on draw an empty map: those indicators are left out
+    const mapped = candidates.filter((i) => mappedLevels(i, covs[i.id]).length > 0)
     if (mapped.length) return { mode: 'choropleth', indicators: mapped }
-    return { mode: 'none', reason: meta.current ? 'no-geometry' : 'unreleased' }
+    return { mode: 'none', reason: meta.current ? 'no-values' : 'unreleased' }
   }
   return { mode: 'none', reason: 'no-geometry' }
 }
@@ -67,11 +94,22 @@ export function planOf(id: string, meta: DatasetMeta | undefined, error: unknown
 /** The plan, read from the engine (for code outside React). */
 export async function mapPlan(id: string, registry = true): Promise<MapPlan> {
   const [m, tiles] = await Promise.all([datasetMeta(id).then((v) => ({ v, e: null }), (e: unknown) => ({ v: undefined, e })), tilesets().catch(() => [] as TilesetInfo[])])
-  return planOf(id, m.v, m.e, tiles, registry) ?? { mode: 'none', reason: 'unavailable' }
+  const inds = registry && PRESET_DATASETS.has(id) ? [] : choroplethCandidates(m.v)
+  const covs = Object.fromEntries(await Promise.all(inds.map(async (i) => [i.id, await indicatorCoverage(i).catch(() => undefined)] as const)))
+  return planOf(id, m.v, m.e, tiles, registry, covs) ?? { mode: 'none', reason: 'unavailable' }
 }
 export const drawable = (p: MapPlan | undefined) => !!p && p.mode !== 'none'
-/** A plan whose first picture is features (a preview map), rather than a choropleth (the area chart). */
-export const drawsFeatures = (p: MapPlan | undefined) => !!p && (p.mode === 'tiles' || p.mode === 'geojson' || (p.mode === 'presets' && p.features))
+/**
+ * What the dataset page's preview map first shows, or null when there is nothing to draw. Every drawable
+ * dataset gets one, and it is the view the page opens on (10-map-composition.md §8).
+ */
+export function previewLook(p: MapPlan | undefined): PreviewLook | null {
+  if (!p || p.mode === 'none') return null
+  if (p.mode === 'presets') return p.look
+  if (p.mode === 'boundaries') return 'boundaries'
+  if (p.mode === 'choropleth') return 'choropleth'
+  return 'features'
+}
 
 /* ---------------- default styles: features ---------------- */
 type Geom = 'point' | 'line' | 'polygon'
@@ -187,22 +225,22 @@ function rampFor(ind: RawIndicator): RampName {
   return 'ldl.seq.teal'
 }
 /** The level a choropleth opens at: DS divisions where there are values, else the finest level up to them. */
-const levelFor = (ind: RawIndicator) => {
-  const l = levelsOf(ind).filter((x) => x > 0)
+const levelFor = (ind: RawIndicator, cov?: IndicatorCoverage) => {
+  const l = mappedLevels(ind, cov)
   return l.includes(3) ? 3 : l.includes(2) ? 2 : l.includes(1) ? 1 : Math.max(...l)
 }
 /** One series of an indicator with dimensions: each dimension at its total, else at its first value. */
-async function totalDims(ind: RawIndicator): Promise<Record<string, string> | undefined> {
+async function totalDims(ind: RawIndicator, level: number): Promise<Record<string, string> | undefined> {
   if (!ind.dims.length) return undefined
-  const { combos } = await dimCombos(ind, [levelFor(ind)])
+  const { combos } = await dimCombos(ind, [level])
   if (!combos.length) return undefined
   return combos.find((c) => Object.values(c).every((v) => /^(total|all|_t|_z)$/i.test(v))) ?? combos.find((c) => Object.values(c).some((v) => /^(total|all)$/i.test(v))) ?? combos[0]
 }
 async function indicatorPreset(ind: RawIndicator): Promise<Preset> {
-  const level = levelFor(ind)
+  const level = levelFor(ind, await indicatorCoverage(ind).catch(() => undefined))
   const own = REAL_INDICATORS.find((m) => m.indicator === ind.id && m.levels.includes(level))
   if (own) return realChoropleth(own.id, level)
-  const dims = await totalDims(ind).catch(() => undefined)
+  const dims = await totalDims(ind, level).catch(() => undefined)
   const label = dims ? `${ind.label} (${Object.values(dims).map(humanize).join(', ')})` : ind.label
   const ramp = rampFor(ind)
   describeIndicator({ id: ind.id, indicator: ind.id, ...(dims ? { dims } : {}), label, short: label, unit: ind.unit_label === 'count' ? '' : ind.unit_label, ramp, periods: [], levels: levelsOf(ind).filter((l) => l > 0), description: '', dataset: ind.dataset_id, class: ind.class === 'official' ? 'official' : 'estimated', real: true })
@@ -235,10 +273,16 @@ export async function datasetMapItem(id: string, catalogue: CatalogueItem[]): Pr
     const { presets, bounds } = await featurePresets(id, head.title, plan.count, hit?.tileset ?? null)
     return presets.length ? { item: { ...head, presets }, bounds } : null
   }
+  if (plan.mode === 'boundaries') {
+    // districts outlined and named first; the other levels are there to switch on
+    const first = plan.levels.includes(2) ? 2 : plan.levels[0]
+    const rest = plan.levels.filter((l) => l !== first && l > 0)
+    const presets = [REAL_PRESET.boundaryLines(first), ...rest.map((l) => REAL_PRESET.boundaryLines(l)), ...[first, ...rest].filter((l) => l > 0 && l < 4).map((l) => REAL_PRESET.boundaryLabels(l))]
+    return { item: { ...head, presets }, bounds: hit?.tileset.bounds ?? null }
+  }
   if (plan.mode === 'choropleth') {
-    // the indicators with no dimensions first: they draw as they are; then up to six in all
-    const picked = [...plan.indicators].sort((a, b) => a.dims.length - b.dims.length).slice(0, 6)
-    return { item: { ...head, presets: await Promise.all(picked.map(indicatorPreset)) }, bounds: null }
+    // the indicators with no dimensions first: they draw as they are (the plan keeps that order)
+    return { item: { ...head, presets: await Promise.all(plan.indicators.map(indicatorPreset)) }, bounds: null }
   }
   return null
 }

@@ -14,6 +14,7 @@ import { Legend } from '@/components/charts/chartKit'
 import { Badge } from '@/components/ui/badge'
 import { Picker, Seg } from '@/features/workspace/inspector/controls'
 import { MiniTable, ViewToggle, type View } from '@/features/area/SectionCard'
+import type { PreviewLook } from '@/api/real/mappable'
 import { NATIONAL } from '@/api/real/series'
 import { useLang } from '@/i18n'
 import { fmtInt, fmtList, fmtPct } from '@/lib/format'
@@ -68,6 +69,7 @@ export function DatasetChart({
   sample = false,
   indicator,
   preview,
+  look = 'features',
   className,
 }: {
   datasetId: string
@@ -77,8 +79,10 @@ export function DatasetChart({
   sample?: boolean
   /** start on this indicator */
   indicator?: string
-  /** a map of the dataset (a dataset of features): shown first, beside Chart and Table */
+  /** a map of the dataset: whenever it has anything to draw, shown first, beside Chart and Table */
   preview?: ReactNode
+  /** what the map shows first, for its caption */
+  look?: PreviewLook
   className?: string
 }) {
   const s = useDatasetSeries(datasetId, { indicator })
@@ -87,7 +91,7 @@ export function DatasetChart({
   const [theme] = useTheme()
   const col = palette(theme)
   const [chosen, setTable] = useState<View | 'map' | null>(null)
-  // a dataset of features opens on its map: the map is what it is, the counts by area are one click away
+  // a dataset with anything to draw opens on its map; its chart and table are one click away
   const table = chosen ?? (preview ? 'map' : 'chart')
   const [all, setAll] = useState<{ key: string; on: boolean }>({ key: '', on: false })
   const { ind } = s
@@ -101,7 +105,7 @@ export function DatasetChart({
     return (
       <div className={cn('surface overflow-hidden', className)} data-dataset-chart>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line p-4 sm:p-5">
-          <span className="t-label">{t('chart.preview.hint')}</span>
+          <span className="t-label">{t(`chart.preview.hint.${look}`)}</span>
           {charted && <ViewToggle map value={table} onChange={setTable} label={ind?.label ?? s.meta?.title ?? datasetId} />}
         </div>
         <div className="p-4 sm:p-5">{preview}</div>
