@@ -240,7 +240,6 @@ const dataset = {
       truncated: 'The first {{n}} rows. The full series is in the download.',
     },
     empty: {
-      title: 'Nothing to draw here',
       rankingPeriod: 'No {{level}} have a value for {{label}} in {{period}}.',
       ranking: 'No {{level}} have a value for {{label}}.',
       numberPeriod: 'There is no national value for {{label}} in {{period}}.',
@@ -249,6 +248,7 @@ const dataset = {
       makeupPeriod: 'No {{dim}} breakdown is available for {{label}} in {{period}} here.',
       makeup: 'No {{dim}} breakdown is available for {{label}} here.',
       notAdditive: 'The shares of {{label}} by {{dim}} do not add up to a whole, so they are not stacked. See the table.',
+      noValues: 'This release holds no values for {{label}}, at any level.',
     },
     error: {
       title: 'These values could not be loaded',
@@ -264,6 +264,7 @@ const dataset = {
       makeupBar: '{{name}}: {{segments}}',
     },
     rankHint: 'Click a bar to compare units in the {{views}} view.',
+    levelNoData: 'No values for {{label}} by {{level}} in this release',
     number: {
       sentencePeriod: '{{label}} for Sri Lanka, {{period}}: {{value}}.',
       sentence: '{{label}} for Sri Lanka: {{value}}.',
@@ -293,6 +294,22 @@ const dataset = {
       gnNote: 'GN divisions are drawn from street zoom, so the preview opens on Colombo. Open the map for the rest.',
       label: 'Map of {{title}}',
       showMap: 'Show the map',
+    },
+    fallback: {
+      features: 'Features',
+      units: 'Boundary units',
+      rows: 'Rows',
+      extent: 'Extent',
+      extentValue: '{{w}}° to {{e}}° E, {{s}}° to {{n}}° N',
+      released: 'Released',
+      levels: 'Levels with values',
+      levelsNone: 'none in this release',
+      period: 'Latest period',
+      byKind: 'Features by kind',
+      featuresUnit: 'features',
+      kindsSample: 'Kinds in a sample of {{n}}:',
+      showLevel: 'Show by {{level}}',
+      showIndicator: 'Show {{label}}',
     },
     footer: {
       source: 'Source: {{publishers}}',

@@ -241,7 +241,6 @@ const dataset: Namespace<'dataset'> = {
       truncated: 'පළමු පේළි {{n}}. සම්පූර්ණ ශ්‍රේණිය බාගත කිරීමේ ඇත.',
     },
     empty: {
-      title: 'මෙහි ඇඳීමට කිසිවක් නැත',
       rankingPeriod: '{{period}} සඳහා {{label}} අගයක් ඇති {{level}} නැත.',
       ranking: '{{label}} අගයක් ඇති {{level}} නැත.',
       numberPeriod: '{{period}} සඳහා {{label}} හි ජාතික අගයක් නැත.',
@@ -250,6 +249,7 @@ const dataset: Namespace<'dataset'> = {
       makeupPeriod: '{{period}} සඳහා {{label}} හි {{dim}} අනුව බෙදීමක් මෙහි නැත.',
       makeup: '{{label}} හි {{dim}} අනුව බෙදීමක් මෙහි නැත.',
       notAdditive: '{{dim}} අනුව {{label}} හි කොටස් එකතු වී සම්පූර්ණයක් නොවන බැවින් ඒවා ගොඩගසා නැත. වගුව බලන්න.',
+      noValues: 'මෙම නිකුතුවේ කිසිදු මට්ටමක {{label}} සඳහා අගයන් නැත.',
     },
     error: {
       title: 'මෙම අගයන් පූරණය කළ නොහැකි විය',
@@ -265,6 +265,7 @@ const dataset: Namespace<'dataset'> = {
       makeupBar: '{{name}}: {{segments}}',
     },
     rankHint: 'ඒකක සැසඳීමට තීරුවක් ක්ලික් කරන්න ({{views}} දසුනේ).',
+    levelNoData: 'මෙම නිකුතුවේ {{level}} අනුව {{label}} සඳහා අගයන් නැත',
     number: {
       sentencePeriod: 'ශ්‍රී ලංකාව සඳහා {{label}}, {{period}}: {{value}}.',
       sentence: 'ශ්‍රී ලංකාව සඳහා {{label}}: {{value}}.',
@@ -294,6 +295,22 @@ const dataset: Namespace<'dataset'> = {
       gnNote: 'ග්‍රාම නිලධාරී වසම් ඇඳෙන්නේ වීදි මට්ටමේ විශාලනයේ සිට බැවින් පෙරදසුන කොළඹින් ආරම්භ වේ. ඉතිරිය සඳහා සිතියම විවෘත කරන්න.',
       label: '{{title}} සිතියම',
       showMap: 'සිතියම පෙන්වන්න',
+    },
+    fallback: {
+      features: 'ලක්ෂණ',
+      units: 'මායිම් ඒකක',
+      rows: 'පේළි',
+      extent: 'ව්‍යාප්තිය',
+      extentValue: 'නැ. {{w}}° සිට {{e}}° දක්වා, උ. {{s}}° සිට {{n}}° දක්වා',
+      released: 'නිකුත් කළේ',
+      levels: 'අගයන් ඇති මට්ටම්',
+      levelsNone: 'මෙම නිකුතුවේ කිසිවක් නැත',
+      period: 'නවතම කාලපරිච්ඡේදය',
+      byKind: 'වර්ගය අනුව ලක්ෂණ',
+      featuresUnit: 'ලක්ෂණ',
+      kindsSample: '{{n}} ක නියැදියක ඇති වර්ග:',
+      showLevel: '{{level}} අනුව පෙන්වන්න',
+      showIndicator: '{{label}} පෙන්වන්න',
     },
     footer: {
       source: 'මූලාශ්‍රය: {{publishers}}',

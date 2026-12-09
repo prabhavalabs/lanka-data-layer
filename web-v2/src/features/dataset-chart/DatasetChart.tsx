@@ -1,8 +1,9 @@
 // A chart for a statistical dataset: the right chart for the data (ranking, trend, spread, makeup), a plain
 // sentence about it, the numbers as a table, and where they come from. Data comes from `useDatasetSeries`.
-import { ArrowUpRight, CircleAlert, Map as MapIcon, RotateCcw, X } from 'lucide-react'
+import { ArrowUpRight, CircleAlert, RotateCcw, X } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
+import { DataSummary } from './DataSummary'
 import { MAX_COMPARE, useDatasetSeries, type ChartView } from './useDatasetSeries'
 import { dimLabel, valueLabel, levelPlural, levelShort, levelSingular, periodDate, periodLabel, rankingReadout, td, trendReadout, valueFormat } from './format'
 import { SampleMark } from '@/components/common/bits'
@@ -148,7 +149,10 @@ export function DatasetChart({
   let body: ReactNode = null
   let empty: string | null = null
 
-  if (view === 'ranking' || view === 'spread') {
+  if (s.noValues) {
+    // the indicator is declared at admin levels but this release holds no value for it at any of them
+    empty = t('chart.empty.noValues', { label })
+  } else if (view === 'ranking' || view === 'spread') {
     const have = s.values.length
     if (!s.rows.length || have === 0) empty = s.period ? t('chart.empty.rankingPeriod', { level: lvlPlural, label, period: periodTxt }) : t('chart.empty.ranking', { level: lvlPlural, label })
     sentence = rankingReadout(s.rows, f, label, s.level, s.national, s.period ?? '')
@@ -310,7 +314,7 @@ export function DatasetChart({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.4fr)_repeat(2,minmax(0,1fr))]">
           {s.levels.length > 1 && (
             <Field label={t('chart.field.showBy')} className={s.levels.length > 3 ? 'sm:col-span-2 lg:col-span-1' : ''}>
-              <Seg value={String(s.level)} onChange={(v) => s.setLevel(Number(v))} label={t('chart.field.adminLevel')} className="max-md:h-12" options={s.levels.map((l) => ({ value: String(l), label: levelShort(l) }))} />
+              <Seg value={String(s.level)} onChange={(v) => s.setLevel(Number(v))} label={t('chart.field.adminLevel')} className="max-md:h-12" options={s.levelStates.map(({ level: l, has }) => ({ value: String(l), label: levelShort(l), disabled: has === false, hint: has === false ? t('chart.levelNoData', { level: levelPlural(l), label }) : undefined }))} />
             </Field>
           )}
           {shownDims.map((d) => (
@@ -354,20 +358,17 @@ export function DatasetChart({
           ) : s.loading && !body && !empty ? (
             <Skeleton />
           ) : empty ? (
-            <Message
-              icon={<CircleAlert className="size-5 text-ink3" />}
-              title={t('chart.empty.title')}
-              action={
-                preview ? (
-                  <button type="button" onClick={() => setTable('map')} className="pressable mt-1 inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-line2 px-3 text-[13px] text-ink hover:bg-bg3 max-md:min-h-10">
-                    <MapIcon className="size-3.5" />
-                    {t('chart.preview.showMap')}
-                  </button>
-                ) : undefined
-              }
-            >
-              {empty}
-            </Message>
+            <DataSummary
+              datasetId={datasetId}
+              reason={empty}
+              levels={s.levelStates}
+              level={s.level}
+              onLevel={s.setLevel}
+              others={s.others}
+              onIndicator={s.setIndicator}
+              period={s.coverage ? (Object.values(s.coverage).reduce<string | null>((p, c) => (c?.period && (!p || c.period > p) ? c.period : p), null)) : null}
+              onMap={preview ? () => setTable('map') : undefined}
+            />
           ) : table === 'table' ? (
             <MiniTable head={tableHead} rows={tableRows} caption={caption} />
           ) : (

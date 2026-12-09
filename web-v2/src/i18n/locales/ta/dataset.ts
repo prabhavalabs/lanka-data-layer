@@ -241,7 +241,6 @@ const dataset: Namespace<'dataset'> = {
       truncated: 'முதல் {{n}} வரிசைகள். முழுத் தொடர் பதிவிறக்கத்தில் உள்ளது.',
     },
     empty: {
-      title: 'இங்கே வரைவதற்கு எதுவும் இல்லை',
       rankingPeriod: '{{period}} இல் {{label}} மதிப்பைக் கொண்ட {{level}} இல்லை.',
       ranking: '{{label}} மதிப்பைக் கொண்ட {{level}} இல்லை.',
       numberPeriod: '{{period}} இல் {{label}} க்குத் தேசிய மதிப்பு இல்லை.',
@@ -250,6 +249,7 @@ const dataset: Namespace<'dataset'> = {
       makeupPeriod: '{{period}} இல் {{label}} க்கு {{dim}} வாரியான பிரிவு இங்கே இல்லை.',
       makeup: '{{label}} க்கு {{dim}} வாரியான பிரிவு இங்கே இல்லை.',
       notAdditive: '{{dim}} வாரியாக {{label}} இன் பங்குகள் கூடி முழுமையாகவில்லை, எனவே அவை அடுக்கப்படவில்லை. அட்டவணையைப் பாருங்கள்.',
+      noValues: 'இந்த வெளியீட்டில் எந்த மட்டத்திலும் {{label}} இற்கு மதிப்புகள் இல்லை.',
     },
     error: {
       title: 'இந்த மதிப்புகளை ஏற்ற முடியவில்லை',
@@ -265,6 +265,7 @@ const dataset: Namespace<'dataset'> = {
       makeupBar: '{{name}}: {{segments}}',
     },
     rankHint: 'அலகுகளை ஒப்பிட ஒரு பட்டையை அழுத்துங்கள் ({{views}} காட்சியில்).',
+    levelNoData: 'இந்த வெளியீட்டில் {{level}} வாரியாக {{label}} இற்கு மதிப்புகள் இல்லை',
     number: {
       sentencePeriod: 'இலங்கைக்கான {{label}}, {{period}}: {{value}}.',
       sentence: 'இலங்கைக்கான {{label}}: {{value}}.',
@@ -294,6 +295,22 @@ const dataset: Namespace<'dataset'> = {
       gnNote: 'கிராம அலுவலர் பிரிவுகள் தெரு அளவு பெரிதாக்கலில் இருந்தே வரையப்படுவதால், முன்னோட்டம் கொழும்பில் திறக்கிறது. மீதியைப் பார்க்க வரைபடத்தைத் திறவுங்கள்.',
       label: '{{title}} நிலப்படம்',
       showMap: 'நிலப்படத்தைக் காட்டு',
+    },
+    fallback: {
+      features: 'அம்சங்கள்',
+      units: 'எல்லை அலகுகள்',
+      rows: 'வரிசைகள்',
+      extent: 'பரப்பு',
+      extentValue: 'கி. {{w}}° முதல் {{e}}° வரை, வ. {{s}}° முதல் {{n}}° வரை',
+      released: 'வெளியிடப்பட்டது',
+      levels: 'மதிப்புகள் உள்ள மட்டங்கள்',
+      levelsNone: 'இந்த வெளியீட்டில் எதுவும் இல்லை',
+      period: 'அண்மைய காலம்',
+      byKind: 'வகை வாரியாக அம்சங்கள்',
+      featuresUnit: 'அம்சங்கள்',
+      kindsSample: '{{n}} மாதிரியில் உள்ள வகைகள்:',
+      showLevel: '{{level}} வாரியாகக் காட்டு',
+      showIndicator: '{{label}} ஐக் காட்டு',
     },
     footer: {
       source: 'மூலம்: {{publishers}}',
