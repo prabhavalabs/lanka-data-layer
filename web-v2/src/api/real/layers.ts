@@ -185,12 +185,37 @@ export function kindGeometries(set: GeometrySet, featureKind: string | undefined
 /** The engine's own threshold (lanka-mapdoc `GEOJSON_MAX`): a dataset this small comes whole as GeoJSON. */
 export const GEOJSON_MAX = 2000
 const enc = encodeURIComponent
+const sizes = new Map<string, Promise<boolean>>()
+/**
+ * Whether a query of a dataset's features (the kinds a source asks for, within its unit) matches no more than
+ * `GEOJSON_MAX`: the engine counts the kind, not the dataset. The columnar points answer it in JSON with their
+ * `count` up to 2,000 rows (the rows come too: no cheaper request counts) and with 413 above. Read once per page;
+ * a 413 is remembered as large, any other failure (5xx, 429, the network) answers large this time only.
+ */
+function smallQuery(dataset: string, q: string[]): Promise<boolean> {
+  const url = `/v2/features/${enc(dataset)}/points?${[...q, 'format=json'].join('&')}`
+  let p = sizes.get(url)
+  if (!p) {
+    p = getEnvelope<{ count?: number; lon?: unknown[] }>(url).then(
+      (r) => (r.payload.count ?? r.payload.lon?.length ?? Infinity) <= GEOJSON_MAX,
+      (e: unknown) => {
+        if (!(e instanceof ApiError && e.status === 413)) sizes.delete(url)
+        return false
+      },
+    )
+    sizes.set(url, p)
+  }
+  return p
+}
 /**
  * The resolver's answer built from the public `/v2` plane, for an engine whose app plane (`/app/v1`, behind
  * `LANKA_APP_PLANE`) is off. It covers what `/v2` describes on its own: boundaries, indicator frames and
- * feature datasets (from their tileset, or whole as GeoJSON when they have none and are small enough),
- * written as the app plane would write them. A withdrawn dataset resolves to `unavailable` with the engine's
- * reason. A source it cannot describe (a grid, a large dataset with no tileset) has no entry.
+ * feature datasets, written as the app plane would write them. A feature source comes whole as GeoJSON when
+ * what it asks for is small: the dataset (by its tileset's or its record's count), or else the kinds it names,
+ * counted on their own (the hospitals of a dataset of 24,888 amenities). Otherwise it comes from the dataset's
+ * tileset, or not at all while it has none. A withdrawn dataset resolves to `unavailable` with the engine's
+ * reason. A source it cannot describe (a grid, a large dataset with no tileset), or whose description fails,
+ * has no entry, and only that source falls back to the sample data.
  */
 async function resolvePublic(sources: Record<string, Source>): Promise<Resolved> {
   const list = await tilesets().catch(() => [] as TilesetInfo[])
@@ -219,8 +244,9 @@ async function resolvePublic(sources: Record<string, Source>): Promise<Resolved>
       if (!hit) {
         // no tileset: a small dataset still comes whole as GeoJSON; a large one waits for its tiles to be built
         const n = record.m?.current?.row_count ?? 0
-        const q = [...(s.featureKind ? [`kind=${enc(s.featureKind)}`] : []), ...(s.within ? [`within=${enc(s.within)}`] : []), `limit=${GEOJSON_MAX}`, 'format=geojson']
-        return n > 0 && n <= GEOJSON_MAX ? { access: 'public', shape: 'geojson', url: `/v2/features/${enc(s.dataset)}?${q.join('&')}`, ...(s.featureKind ? {} : { count: n }) } : undefined
+        const q = [...(s.featureKind ? [`kind=${enc(s.featureKind)}`] : []), ...(s.within ? [`within=${enc(s.within)}`] : [])]
+        const small = n > 0 && (n <= GEOJSON_MAX || (!!s.featureKind && (await smallQuery(s.dataset, q))))
+        return small ? { access: 'public', shape: 'geojson', url: `/v2/features/${enc(s.dataset)}?${[...q, `limit=${GEOJSON_MAX}`, 'format=geojson'].join('&')}`, ...(s.featureKind ? {} : { count: n }) } : undefined
       }
       const { tileset: t, layers } = hit
       const count = layers.reduce((n, l) => n + (l.features ?? 0), 0)
@@ -233,21 +259,16 @@ async function resolvePublic(sources: Record<string, Source>): Promise<Resolved>
       if (s.within) q.push(`within=${enc(s.within)}`)
       // small enough to come whole: its own count, its own categories, and nothing waits on a zoom level
       if (count && count <= GEOJSON_MAX) return { access: 'public', shape: 'geojson', url: `/v2/features/${enc(s.dataset)}?${[...q, `limit=${GEOJSON_MAX}`, 'format=geojson'].join('&')}`, fields }
-      // a kind of a large dataset (its hospitals) comes whole too when it is small, as the engine decides by the
-      // kind's own count: the columnar points answer in JSON up to 2,000 rows (and 413 above), so asking costs little
-      if (s.featureKind) {
-        const small = await getEnvelope<{ lon: number[] }>(`/v2/features/${enc(s.dataset)}/points?${[...q, 'format=json'].join('&')}`).then(
-          (r) => r.payload.lon.length <= GEOJSON_MAX,
-          () => false,
-        )
-        if (small) return { access: 'public', shape: 'geojson', url: `/v2/features/${enc(s.dataset)}?${[...q, `limit=${GEOJSON_MAX}`, 'format=geojson'].join('&')}`, fields }
-      }
+      // a kind of a large dataset (its hospitals) comes whole too when it is small, as the engine decides by the kind's own count
+      if (s.featureKind && (await smallQuery(s.dataset, q)))
+        return { access: 'public', shape: 'geojson', url: `/v2/features/${enc(s.dataset)}?${[...q, `limit=${GEOJSON_MAX}`, 'format=geojson'].join('&')}`, fields }
       return { access: 'public', shape: 'tiles', tiles: `/v2/tiles/${t.id}/{z}/{x}/{y}.mvt`, tilejson: `/v2/tiles/${t.id}.json`, source_layers: layers.map((l) => l.id), minzoom: t.minzoom, maxzoom: t.maxzoom, count: s.featureKind ? undefined : count, fields }
     }
     return undefined
   }
   const entries = Object.entries(sources)
-  const resolved = await Promise.all(entries.map(([, s]) => one(s)))
+  // one source that cannot be described has no entry: the others are not lost with it
+  const resolved = await Promise.all(entries.map(([, s]) => one(s).catch(() => undefined)))
   const out: Record<string, ResolvedSource> = {}
   entries.forEach(([id], i) => {
     if (resolved[i]) out[id] = resolved[i]
