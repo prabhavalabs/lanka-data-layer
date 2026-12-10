@@ -158,13 +158,25 @@ pub struct Portrait {
     pub height: i32,
     pub alt: String,
     pub artist: String,
-    /// `PD`, `CC0`, `CC-BY-4.0`, `CC-BY-SA-2.0`, `GODL-India`, …
+    /// `PD`, `CC0`, `CC-BY-4.0`, `CC-BY-SA-2.0`, `GODL-India`, … for a
+    /// Commons file; `All-rights-reserved` for an official photo.
     pub licence: String,
-    pub licence_url: String,
-    /// The Commons file page.
+    /// Null for an official photo: it has no licence.
+    pub licence_url: Option<String>,
+    /// The Commons file page, or the member's page on parliament.lk.
     pub source_url: String,
     pub credit: Option<String>,
     pub taken_on: Option<NaiveDate>,
+    /// `free_licence` (a Commons file under a free licence) or
+    /// `official_all_rights_reserved` (an official photo with no reuse
+    /// licence, used by the project owner's decision).
+    pub rights_class: String,
+    /// `Wikimedia Commons`, or `Parliament of Sri Lanka (parliament.lk)`.
+    pub publisher: String,
+    /// For an official photo: `© Parliament of Sri Lanka, all rights reserved; no reuse licence stated`.
+    pub rights_statement: Option<String>,
+    /// For an official photo: why the project uses it.
+    pub rights_basis: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -288,10 +300,27 @@ pub(crate) struct MediaRow {
     derivatives: serde_json::Value,
     source_url: String,
     licence: String,
-    licence_url: String,
+    licence_url: Option<String>,
     artist: String,
     credit: Option<String>,
     taken_on: Option<NaiveDate>,
+    rights_class: String,
+    publisher: Option<String>,
+    rights_statement: Option<String>,
+    rights_basis: Option<String>,
+}
+
+/// `rights_class` of an official photo with no reuse licence.
+pub const OFFICIAL_RIGHTS: &str = "official_all_rights_reserved";
+
+/// The rows of `civic.person_media` that may be served: a rights class whose
+/// switch is off (`civic.media_switches`) is hidden, and an official photo is
+/// hidden unless its switch is explicitly on. Nothing is deleted.
+macro_rules! served {
+    () => {
+        "coalesce((SELECT s.shown FROM civic.media_switches s WHERE s.rights_class = m.rights_class),
+                  m.rights_class = 'free_licence')"
+    };
 }
 
 pub(crate) fn portrait_of(m: &MediaRow, name: &str) -> Portrait {
@@ -318,15 +347,24 @@ pub(crate) fn portrait_of(m: &MediaRow, name: &str) -> Portrait {
         source_url: m.source_url.clone(),
         credit: m.credit.clone(),
         taken_on: m.taken_on,
+        rights_class: m.rights_class.clone(),
+        publisher: m
+            .publisher
+            .clone()
+            .unwrap_or_else(|| "Wikimedia Commons".to_owned()),
+        rights_statement: m.rights_statement.clone(),
+        rights_basis: m.rights_basis.clone(),
     }
 }
 
 pub(crate) async fn media(pool: &PgPool, keys: &[String]) -> CoreResult<Vec<MediaRow>> {
-    Ok(sqlx::query_as::<_, MediaRow>(
+    Ok(sqlx::query_as::<_, MediaRow>(concat!(
         "SELECT person_key, sha256, derivatives, source_url, licence, licence_url,
-                artist, credit, taken_on
-         FROM civic.person_media WHERE role = 'portrait' AND person_key = ANY($1)",
-    )
+                artist, credit, taken_on, rights_class, publisher, rights_statement, rights_basis
+         FROM civic.person_media m
+         WHERE role = 'portrait' AND person_key = ANY($1) AND ",
+        served!()
+    ))
     .bind(keys)
     .fetch_all(pool)
     .await?)
@@ -646,21 +684,33 @@ pub struct PortraitFile {
     pub sha256: String,
     pub source_url: String,
     pub licence: String,
-    pub licence_url: String,
+    pub licence_url: Option<String>,
     pub artist: String,
+    pub rights_class: String,
+    pub rights_statement: Option<String>,
 }
 
 /// The `size` (96 or 256) derivative of a person's portrait. A missing person
 /// or portrait is `NotFound`: the web then shows the initials.
 pub async fn portrait_file(pool: &PgPool, key: &str, size: u16) -> CoreResult<PortraitFile> {
-    let row: Option<(serde_json::Value, String, String, String, String)> = sqlx::query_as(
-        "SELECT derivatives, source_url, licence, licence_url, artist
-         FROM civic.person_media WHERE person_key = $1 AND role = 'portrait'",
-    )
+    #[allow(clippy::type_complexity)]
+    let row: Option<(
+        serde_json::Value,
+        String,
+        String,
+        Option<String>,
+        String,
+        String,
+        Option<String>,
+    )> = sqlx::query_as(concat!(
+        "SELECT derivatives, source_url, licence, licence_url, artist, rights_class, rights_statement
+         FROM civic.person_media m WHERE person_key = $1 AND role = 'portrait' AND ",
+        served!()
+    ))
     .bind(key)
     .fetch_optional(pool)
     .await?;
-    let (d, source_url, licence, licence_url, artist) =
+    let (d, source_url, licence, licence_url, artist, rights_class, rights_statement) =
         row.ok_or_else(|| CoreError::not_found(format!("no portrait for {key}")))?;
     let sha256 = d
         .get(size.to_string())
@@ -673,6 +723,8 @@ pub async fn portrait_file(pool: &PgPool, key: &str, size: u16) -> CoreResult<Po
         licence,
         licence_url,
         artist,
+        rights_class,
+        rights_statement,
     })
 }
 
@@ -680,7 +732,8 @@ pub async fn portrait_file(pool: &PgPool, key: &str, size: u16) -> CoreResult<Po
 
 /// Adds the sources of the offices layer to a response: the hand-reviewed
 /// seed when a seed term is in it, and each portrait's Commons file with its
-/// licence and artist.
+/// licence and artist, or the official Parliament photo with its rights
+/// statement (licence `All-rights-reserved`, status `restricted`).
 pub fn offices_meta(meta: &mut crate::Meta, seed_used: bool, portraits: &[&Portrait]) {
     const SEED_ATTRIBUTION: &str = "Lanka Data Layer contributors (hand-reviewed seed, drafted from Wikidata, CC0); terms before 2010 are not yet verified against a gazette";
     if seed_used {
@@ -704,10 +757,36 @@ pub fn offices_meta(meta: &mut crate::Meta, seed_used: bool, portraits: &[&Portr
         }
     }
     for p in portraits {
-        let attribution = format!("{}, {}", p.artist, p.licence);
         if meta.source.iter().any(|s| s.url == p.source_url) {
             continue;
         }
+        if p.rights_class == OFFICIAL_RIGHTS {
+            let statement = p.rights_statement.clone().unwrap_or_default();
+            meta.source.push(SourceRef {
+                id: format!(
+                    "parliament:member-{}",
+                    p.source_url.rsplit('/').next().unwrap_or("member")
+                ),
+                publisher: p.publisher.clone(),
+                title: p.alt.clone(),
+                url: p.source_url.clone(),
+                licence: p.licence.clone(),
+                attribution: statement.clone(),
+            });
+            if !meta.licences.iter().any(|l| l.id == p.licence) {
+                meta.licences.push(LicenceRef {
+                    id: p.licence.clone(),
+                    status: "restricted".to_owned(),
+                    url: None,
+                    attribution: Some(format!(
+                        "{statement}. {}",
+                        p.rights_basis.clone().unwrap_or_default()
+                    )),
+                });
+            }
+            continue;
+        }
+        let attribution = format!("{}, {}", p.artist, p.licence);
         meta.source.push(SourceRef {
             id: format!(
                 "commons:{}",
@@ -733,7 +812,7 @@ pub fn offices_meta(meta: &mut crate::Meta, seed_used: bool, portraits: &[&Portr
                 } else {
                     "attribution".to_owned()
                 },
-                url: Some(p.licence_url.clone()),
+                url: p.licence_url.clone(),
                 attribution: Some(attribution),
             }),
         }

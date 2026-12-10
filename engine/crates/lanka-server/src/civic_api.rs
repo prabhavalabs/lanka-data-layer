@@ -17,7 +17,7 @@
 //! | `GET /v2/civic/lineage?from=&to=` | one column per full list of ministries and the ribbons between consecutive lists |
 //! | `GET /v2/civic/eras?from=&to=` | the spine: intervals of constant president, prime minister and structure |
 //! | `GET /v2/civic/persons/{key}` | one person: portrait and every tenure |
-//! | `GET /v2/civic/persons/{key}/portrait/{96\|256}.webp` | the portrait, `Link: <Commons page>; rel="via"`; 404 = show initials |
+//! | `GET /v2/civic/persons/{key}/portrait/{96\|256}.webp` | the portrait, `Link: <Commons page or parliament.lk member page>; rel="via"`; 404 = show initials (also while official photos are withdrawn) |
 //! | `GET /v2/documents/{doc_id}` | an archived gazette: files, pages, hashes, the publisher's URL |
 //! | `GET /v2/documents/{doc_id}/{lang}.pdf` | the archived PDF from the store, or a 302 to its stable GitHub URL once pruned (13 §1.4) |
 //!
@@ -682,7 +682,11 @@ async fn portrait(
     };
     let etag = format!("\"{}\"", f.sha256);
     const IMMUTABLE: &str = "public, max-age=31536000, immutable";
-    if let Some(r) = crate::not_modified(&headers, &etag, IMMUTABLE) {
+    // an official photo can be withdrawn at any time: caches keep it a day at most
+    const WITHDRAWABLE: &str = "public, max-age=86400";
+    let official = f.rights_class == civic_offices::OFFICIAL_RIGHTS;
+    let cache = if official { WITHDRAWABLE } else { IMMUTABLE };
+    if let Some(r) = crate::not_modified(&headers, &etag, cache) {
         return Ok(r);
     }
     let path = blob_path(root, &f.sha256);
@@ -697,7 +701,7 @@ async fn portrait(
     let mut res = Response::new(Body::from(bytes));
     let h = res.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/webp"));
-    h.insert(header::CACHE_CONTROL, HeaderValue::from_static(IMMUTABLE));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
     let mut put = |name: header::HeaderName, v: String| {
         if let Ok(v) = HeaderValue::from_str(&v) {
             h.insert(name, v);
@@ -706,10 +710,15 @@ async fn portrait(
     put(header::ETAG, etag);
     put(header::LINK, format!("<{}>; rel=\"via\"", f.source_url));
     put(header::HeaderName::from_static("x-licence"), f.licence);
-    put(
-        header::HeaderName::from_static("x-licence-url"),
-        f.licence_url,
-    );
+    if let Some(u) = f.licence_url {
+        put(header::HeaderName::from_static("x-licence-url"), u);
+    }
+    if let Some(r) = f.rights_statement {
+        put(
+            header::HeaderName::from_static("x-rights"),
+            civic::percent_encode(&r),
+        );
+    }
     put(
         header::HeaderName::from_static("x-artist"),
         civic::percent_encode(&f.artist),
@@ -1607,6 +1616,81 @@ mod tests {
             assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
             assert_eq!(json(&body)["success"], false, "{uri}");
         }
+        // an official Parliament photo: all rights reserved, hidden until its switch is on
+        sql("INSERT INTO civic.person_media (person_key, role, sha256, derivatives, width, height, source_url, licence,
+                licence_url, artist, credit, taken_on, verified_at, rights_class, publisher, original_url,
+                rights_statement, rights_basis) VALUES
+              ('plain-person', 'portrait', $1, $2, 300, 364, 'https://www.parliament.lk/en/members-of-parliament/mp-profile/1',
+               'All-rights-reserved', NULL, 'Parliament of Sri Lanka', 'Photo: Parliament of Sri Lanka', NULL, now(),
+               'official_all_rights_reserved', 'Parliament of Sri Lanka (parliament.lk)',
+               'https://www.parliament.lk/uploads/images/members/profile_images/thumbs/1.jpg',
+               '\u{a9} Parliament of Sri Lanka, all rights reserved; no reuse licence stated', 'the owner''s decision')")
+            .bind(&pic)
+            .bind(serde_json::json!({"96": pic96, "256": pic}))
+            .execute(&app_pool(&url).await).await.expect("official media");
+        // it may never pose as a free licence
+        assert!(
+            sql("UPDATE civic.person_media SET licence = 'PD' WHERE person_key = 'plain-person'")
+                .execute(&app_pool(&url).await)
+                .await
+                .is_err()
+        );
+        let official = "/v2/civic/persons/plain-person/portrait/96.webp";
+        assert_eq!(
+            get(&app, official).await.0,
+            StatusCode::NOT_FOUND,
+            "no switch row: hidden"
+        );
+        let (_, _, body) = get(&app, "/v2/civic/persons/plain-person").await;
+        assert!(json(&body)["payload"]["portrait"].is_null());
+        sql("INSERT INTO civic.media_switches (rights_class, shown) VALUES ('official_all_rights_reserved', true)")
+            .execute(&app_pool(&url).await).await.expect("switch on");
+        let (status, h, _) = get(&app, official).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            h.get(header::CACHE_CONTROL).expect("cache"),
+            "public, max-age=86400"
+        );
+        assert_eq!(h.get("x-licence").expect("licence"), "All-rights-reserved");
+        assert!(h.get("x-licence-url").is_none());
+        assert!(h.get("x-rights").is_some());
+        let (_, _, body) = get(&app, "/v2/civic/persons/plain-person").await;
+        let v = json(&body);
+        let por = &v["payload"]["portrait"];
+        assert_eq!(por["rights_class"], "official_all_rights_reserved");
+        assert_eq!(por["licence"], "All-rights-reserved");
+        assert!(por["licence_url"].is_null());
+        assert_eq!(por["publisher"], "Parliament of Sri Lanka (parliament.lk)");
+        assert_eq!(por["credit"], "Photo: Parliament of Sri Lanka");
+        let src = &v["meta"]["source"].as_array().expect("sources");
+        assert!(
+            src.iter()
+                .any(|s| s["id"] == "parliament:member-1" && s["licence"] == "All-rights-reserved")
+        );
+        let lic = v["meta"]["licences"].as_array().expect("licences");
+        assert!(
+            lic.iter()
+                .any(|l| l["id"] == "All-rights-reserved" && l["status"] == "restricted")
+        );
+        // the one switch withdraws it again; the row stays
+        sql("UPDATE civic.media_switches SET shown = false")
+            .execute(&app_pool(&url).await)
+            .await
+            .expect("switch off");
+        assert_eq!(get(&app, official).await.0, StatusCode::NOT_FOUND);
+        let (_, _, body) = get(&app, "/v2/civic/persons/plain-person").await;
+        assert!(json(&body)["payload"]["portrait"].is_null());
+        // the Commons portrait is not touched by the official switch
+        assert_eq!(
+            get(&app, "/v2/civic/persons/new-president/portrait/96.webp")
+                .await
+                .0,
+            StatusCode::OK
+        );
+        sql("DELETE FROM civic.person_media WHERE person_key = 'plain-person'")
+            .execute(&app_pool(&url).await)
+            .await
+            .expect("cleanup");
         // instruments carry the person behind the printed head of state
         sql("UPDATE civic.instruments SET head_of_state_key = 'new-president' WHERE doc_id = 'gze-2000-01'")
             .execute(&app_pool(&url).await).await.expect("link");
