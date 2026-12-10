@@ -6,7 +6,7 @@ import { isApplied, type Instrument, type Structure } from '@/api/civic'
 import { fmtInt } from '@/lib/format'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
 import { PresidentAvatar } from './PresidentAvatar'
-import type { MergedTerm } from './shared'
+import { licenceLabel, type MergedTerm } from './shared'
 
 export type AboutDataProps = {
   instruments: Instrument[]
@@ -81,6 +81,9 @@ export function AboutData({ instruments, structure, terms }: AboutDataProps) {
           <AccordionTrigger>{t('about.photos.title')}</AccordionTrigger>
           <AccordionContent className="flex flex-col gap-3">
             <P>{t('about.photos.body')}</P>
+            <P>
+              <Trans t={t} i18nKey="about.photos.official" components={{ 1: <a href="https://www.parliament.lk/en/members-of-parliament/mp-listing" target="_blank" rel="noreferrer" className="text-brand-ink underline-offset-2 hover:underline" /> }} />
+            </P>
             {credits.length > 0 && (
               <ul className="flex flex-col divide-y divide-line rounded-xl border border-line">
                 {credits.map((c) => (
@@ -94,7 +97,7 @@ export function AboutData({ instruments, structure, terms }: AboutDataProps) {
                           {c.portrait.licence}
                         </a>
                       ) : (
-                        <span className="text-ink2">{c.portrait?.licence}</span>
+                        <span className="text-ink2">{c.portrait && licenceLabel(c.portrait)}</span>
                       )}
                       {c.portrait?.source_url && (
                         <a href={c.portrait.source_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-brand-ink underline-offset-2 hover:underline">

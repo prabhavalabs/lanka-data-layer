@@ -129,7 +129,11 @@ const government = {
     aria: '{{name}} (opens the PDF in a new tab)',
     page: 'p.{{page}}',
   },
-  credit: { none: 'No licensed photo yet.' },
+  credit: {
+    none: 'No licensed photo yet.',
+    official: 'Parliament of Sri Lanka · © all rights reserved',
+    allRights: '© all rights reserved',
+  },
 
   about: {
     title: 'About this data',
@@ -158,7 +162,8 @@ const government = {
     },
     photos: {
       title: 'Photos',
-      body: 'Portraits are freely licensed photographs, cropped to a square and shown in greyscale so that every president is treated the same way. Where no licensed photograph exists we show initials.',
+      body: 'Portraits are freely licensed photographs where one exists, cropped to a square and shown in greyscale so that everyone is treated the same way. Where no photograph exists we show initials.',
+      official: 'For Members of Parliament with no freely licensed photo we show the official photo the Parliament of Sri Lanka publishes on <1>parliament.lk</1>. These are © Parliament of Sri Lanka, all rights reserved: Parliament states no licence to reuse them. We show them by our own decision, as official portraits of public office holders, credit them “Photo: Parliament of Sri Lanka” with a link to the member’s page, and will take them down if Parliament asks.',
       source: 'Source',
     },
     use: {
