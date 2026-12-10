@@ -1620,7 +1620,7 @@ mod tests {
         sql("INSERT INTO civic.person_media (person_key, role, sha256, derivatives, width, height, source_url, licence,
                 licence_url, artist, credit, taken_on, verified_at, rights_class, publisher, original_url,
                 rights_statement, rights_basis) VALUES
-              ('plain-person', 'portrait', $1, $2, 300, 364, 'https://www.parliament.lk/en/members-of-parliament/mp-profile/1',
+              ('old-president', 'portrait', $1, $2, 300, 364, 'https://www.parliament.lk/en/members-of-parliament/mp-profile/1',
                'All-rights-reserved', NULL, 'Parliament of Sri Lanka', 'Photo: Parliament of Sri Lanka', NULL, now(),
                'official_all_rights_reserved', 'Parliament of Sri Lanka (parliament.lk)',
                'https://www.parliament.lk/uploads/images/members/profile_images/thumbs/1.jpg',
@@ -1630,18 +1630,19 @@ mod tests {
             .execute(&app_pool(&url).await).await.expect("official media");
         // it may never pose as a free licence
         assert!(
-            sql("UPDATE civic.person_media SET licence = 'PD' WHERE person_key = 'plain-person'")
+            sql("UPDATE civic.person_media SET licence = 'PD' WHERE person_key = 'old-president'")
                 .execute(&app_pool(&url).await)
                 .await
                 .is_err()
         );
-        let official = "/v2/civic/persons/plain-person/portrait/96.webp";
+        let official = "/v2/civic/persons/old-president/portrait/96.webp";
         assert_eq!(
             get(&app, official).await.0,
             StatusCode::NOT_FOUND,
             "no switch row: hidden"
         );
-        let (_, _, body) = get(&app, "/v2/civic/persons/plain-person").await;
+        let (status, _, body) = get(&app, "/v2/civic/persons/old-president").await;
+        assert_eq!(status, StatusCode::OK);
         assert!(json(&body)["payload"]["portrait"].is_null());
         sql("INSERT INTO civic.media_switches (rights_class, shown) VALUES ('official_all_rights_reserved', true)")
             .execute(&app_pool(&url).await).await.expect("switch on");
@@ -1654,7 +1655,8 @@ mod tests {
         assert_eq!(h.get("x-licence").expect("licence"), "All-rights-reserved");
         assert!(h.get("x-licence-url").is_none());
         assert!(h.get("x-rights").is_some());
-        let (_, _, body) = get(&app, "/v2/civic/persons/plain-person").await;
+        let (status, _, body) = get(&app, "/v2/civic/persons/old-president").await;
+        assert_eq!(status, StatusCode::OK);
         let v = json(&body);
         let por = &v["payload"]["portrait"];
         assert_eq!(por["rights_class"], "official_all_rights_reserved");
@@ -1678,7 +1680,8 @@ mod tests {
             .await
             .expect("switch off");
         assert_eq!(get(&app, official).await.0, StatusCode::NOT_FOUND);
-        let (_, _, body) = get(&app, "/v2/civic/persons/plain-person").await;
+        let (status, _, body) = get(&app, "/v2/civic/persons/old-president").await;
+        assert_eq!(status, StatusCode::OK);
         assert!(json(&body)["payload"]["portrait"].is_null());
         // the Commons portrait is not touched by the official switch
         assert_eq!(
@@ -1687,7 +1690,7 @@ mod tests {
                 .0,
             StatusCode::OK
         );
-        sql("DELETE FROM civic.person_media WHERE person_key = 'plain-person'")
+        sql("DELETE FROM civic.person_media WHERE person_key = 'old-president'")
             .execute(&app_pool(&url).await)
             .await
             .expect("cleanup");
