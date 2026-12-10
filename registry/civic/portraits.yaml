@@ -5,20 +5,61 @@
 # shows another man). Prefer a neutral, single-subject, official-setting photo
 # of similar framing for everyone.
 #
-#   person_key    a person of persons.yaml
-#   commons_file  the file name on Wikimedia Commons, without `File:`
-#   crop          [x, y, w, h] of the square to keep, in pixels of the
-#                 original; omitted = the largest square at the top centre
-#                 of a portrait-shaped photo, at the centre of a landscape one.
-#                 Every portrait is cut to the same shape (square) and served
-#                 at 96 and 256 px.
-#   skip          a reason; the person stays on initials
-#   note          why this file
+#   person_key            a person of persons.yaml, or an approved key of person-suggestions.yaml
+#   commons_file          the file name on Wikimedia Commons, without `File:`
+#   parliament_member_id  the member id of the official photo on parliament.lk
+#                         (https://www.parliament.lk/en/members-of-parliament/mp-profile/{id});
+#                         see "Official photos" below
+#   crop                  [x, y, w, h] of the square to keep, in pixels of the
+#                         original; omitted = the largest square at the top centre
+#                         of a portrait-shaped Commons photo, at the centre of a
+#                         landscape one. A passport-style official photo is kept
+#                         whole instead, centred on a square of its height filled
+#                         with its own background, so it shows the head and
+#                         shoulders like the Commons portraits. Every portrait is
+#                         square and served at 96 and 256 px.
+#   skip                  a reason; the person stays on initials
+#   note                  why this file
 #
-# `lanka civic portraits fetch` reads the licence from the file's Commons
-# metadata and keeps only PD, CC0, CC BY-*, CC BY-SA-* and GODL-India, with an
-# artist and a licence URL. Anything else (NC, ND, fair use, no licence)
-# leaves the person on initials. The licence is read again on every fetch.
+# Exactly one of commons_file, parliament_member_id and skip. A Commons file is
+# preferred whenever one exists; an official photo is pinned only for people
+# with no usable free-licence photo.
+#
+# Commons files: `lanka civic portraits fetch` reads the licence from the
+# file's Commons metadata and keeps only PD, CC0, CC BY-*, CC BY-SA-* and
+# GODL-India, with an artist and a licence URL. Anything else (NC, ND, fair
+# use, no licence) leaves the person on initials. The licence is read again on
+# every fetch.
+#
+# Official photos: the official member photos the Parliament of Sri Lanka
+# publishes on parliament.lk. The site says "Copyright © The Parliament of Sri
+# Lanka. All Rights Reserved." and states no reuse licence. They are used by
+# the project owner's decision and recorded as exactly that, never as public
+# domain or CC: rights class `official_all_rights_reserved`, licence
+# `All-rights-reserved`, no licence URL, publisher "Parliament of Sri Lanka
+# (parliament.lk)", rights "© Parliament of Sri Lanka, all rights reserved; no
+# reuse licence stated", basis "official portrait of a public office holder,
+# used by the project owner's decision", source = the member's page. The site
+# credits them "Photo: Parliament of Sri Lanka" with a link to that page.
+# `lanka civic portraits parliament-review --apply` pins them from the member
+# directory; matches it is not sure of are left in parliament-members.yaml.
+#
+# THE SWITCH. `official_portraits` shows or withdraws every official photo at
+# once (Commons portraits are not affected):
+#
+#   official_portraits: shown      served on the site and in the API
+#   official_portraits: withdrawn  hidden everywhere; the site shows initials
+#
+# To withdraw them all (if Parliament objects): set `withdrawn`, deploy, and
+# run `lanka civic portraits switch` on the server. It takes effect at once in
+# the API; nothing is deleted (the photos and their records stay in the store),
+# so setting `shown` and running the switch again brings them back without a
+# download. Official images are served with a one-day cache (Commons ones are
+# immutable), so cached copies expire within a day; purge the CDN cache for
+# /v2/civic/persons/*/portrait/* to drop them sooner. A missing key means
+# `withdrawn`.
+official_portraits: shown
+
 portraits:
   - person_key: jr-jayewardene
     commons_file: "J. R. Jayawardene, President of the Democratic Socialist Republic of Sri Lanka on June 20, 1984.jpg"
@@ -62,104 +103,228 @@ portraits:
 
   # The government in office from November 2024 (cabinet and deputy ministers), curated 2026-12.
   - person_key: anura-karunathilaka
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 3604
+    note: "Official parliament.lk photo (member 3604, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: kuragamage-don-lal-kantha
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 304
+    note: "Official parliament.lk photo (member 304, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: harshana-nanayakkara
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 3464
+    note: "Official parliament.lk photo (member 3464, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: saroja-savithri-paulraj
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 3522
+    note: "Official parliament.lk photo (member 3522, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: herath-mudiyanselage-wasantha-samarasingha
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 1495
+    note: "Official parliament.lk photo (member 1495, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: appuhamilage-nalinda-jayathissa
-    skip: "Nalinda Jayatissa.jpg is an \"own work\" CC0 upload of what looks like a press photo (licence not credible); the public-domain Bangladesh PID photos are group shots where his face is too small to use."
+    parliament_member_id: 3227
+    note: "Official parliament.lk photo (member 3227, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: Nalinda Jayatissa.jpg is an \"own work\" CC0 upload of what looks like a press photo (licence not credible); the public-domain Bangladesh PID photos are group shots where his face is too small to use."
   - person_key: hiniduma-sunil-senevi
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 3590
+    note: "Official parliament.lk photo (member 3590, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: k-m-ananda-wijepala
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 3549
+    note: "Official parliament.lk photo (member 3549, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: herath-mudiyanselage-vijitha-herath
     commons_file: "Vijitha Herath meets Muhammad Yunus in 2026 (cropped).jpg"
     crop: [36, 110, 600, 600]
     note: "Bangladesh Press Information Department photo (public domain, 2026), already a single-subject crop; replaces the 202 px Wikidata image."
   - person_key: hettithanthri-patabendige-dammika
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 3597
+    note: "Official parliament.lk photo (member 3597, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: ramalingam-chandrasekar
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 275
+    note: "Official parliament.lk photo (member 275, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: abayarathna-abayarathna
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 3560
+    note: "Official parliament.lk photo (member 3560, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: anthonige-anil-jayantha-fernando
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 3472
+    note: "Official parliament.lk photo (member 3472, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: h-abeysena
-    skip: "The only Commons file (Prof.Chrishantha Abeysena.jpg) carries a \"Parliament Media\" watermark but is uploaded as own work under CC0; the licence is not credible, so it is not used."
+    parliament_member_id: 3474
+    note: "Official parliament.lk photo (member 3474, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: The only Commons file (Prof.Chrishantha Abeysena.jpg) carries a \"Parliament Media\" watermark but is uploaded as own work under CC0; the licence is not credible, so it is not used."
   - person_key: upali-pannilage
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 3606
+    note: "Official parliament.lk photo (member 3606, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: sunil-handunneththi
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 201
+    note: "Official parliament.lk photo (member 201, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: k-v-samantha-vidyarathna
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 1477
+    note: "Official parliament.lk photo (member 1477, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: sunil-kumara-gamage
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 3615
+    note: "Official parliament.lk photo (member 3615, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: aruna-jayasekara
     commons_file: "Adm Steve Koehler, commander, U S Pacific Fleet, meets with Sri Lanka Deputy Minister of Defence during travel to Colombo, Sri Lanka (9530857).jpg"
     crop: [3943, 466, 2311, 2311]
     note: "US Navy photo (public domain, 2026); cut to the Deputy Minister alone, facing the camera."
   - person_key: muhammadu-ilyas-muhammadu-arkam
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 3524
+    note: "Official parliament.lk photo (member 3524, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: namal-karunarathne
-    skip: "The only Commons file found is an \"own work\" upload of what looks like a professional studio or press photo; its free licence cannot be verified, so it is not used."
+    parliament_member_id: 1465
+    note: "Official parliament.lk photo (member 1465, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: The only Commons file found is an \"own work\" upload of what looks like a professional studio or press photo; its free licence cannot be verified, so it is not used."
   - person_key: aravinda-senarath-vitharana
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 3530
+    note: "Official parliament.lk photo (member 3530, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: naligama-lal
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 3514
+    note: "Official parliament.lk photo (member 3514, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: namal-sudarshana-lakshamana
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 3553
+    note: "Official parliament.lk photo (member 3553, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: rathnayaka-hettige-upali-samarasingha
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 3619
+    note: "Official parliament.lk photo (member 3619, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: r-m-jayawardhana
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 3583
+    note: "Official parliament.lk photo (member 3583, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: muditha-hansaka-wijemuni
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 3498
+    note: "Official parliament.lk photo (member 3498, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: kaushalya-ariyarathna
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 3465
+    note: "Official parliament.lk photo (member 3465, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: gamagedara-dissanayake
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 3505
+    note: "Official parliament.lk photo (member 3505, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: m-m-mohamad-muneer
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 3475
+    note: "Official parliament.lk photo (member 3475, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: janith-ruwan-kodithuwakku
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 3610
+    note: "Official parliament.lk photo (member 3610, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: medage-gunasena
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 3497
+    note: "Official parliament.lk photo (member 3497, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: sunil-watagala
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 3461
+    note: "Official parliament.lk photo (member 3461, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: arun-hemachandra
     commons_file: "Adm Steve Koehler, commander, U S Pacific Fleet, meets with Sri Lanka Deputy Minister of Foreign Affairs during travel to Colombo, Sri Lanka (9530815).jpg"
     crop: [3760, 450, 2290, 2290]
     note: "US Navy photo (public domain, 2026); cut to the Deputy Minister alone."
   - person_key: ruwan-chaminda-ranasingha
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 3616
+    note: "Official parliament.lk photo (member 3616, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: anton-sarath-jayakodi
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 3564
+    note: "Official parliament.lk photo (member 3564, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: eranga-gunasekara
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 3463
+    note: "Official parliament.lk photo (member 3463, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: thiththagalla-gamage-rathna-gamage
-    skip: "The only Commons file found is an \"own work\" upload of what looks like a professional studio or press photo; its free licence cannot be verified, so it is not used."
+    parliament_member_id: 3515
+    note: "Official parliament.lk photo (member 3515, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: The only Commons file found is an \"own work\" upload of what looks like a professional studio or press photo; its free licence cannot be verified, so it is not used."
   - person_key: prabha-ruwan-senarath
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 3531
+    note: "Official parliament.lk photo (member 3531, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: s-jayasinghe
-    skip: "Mahinda Jayasinghe.jpg is an \"own work\" CC0 upload of what looks like a social-media photo (licence not credible), and it is not confirmed to show this Deputy Minister."
+    parliament_member_id: 3473
+    note: "Official parliament.lk photo (member 3473, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: Mahinda Jayasinghe.jpg is an \"own work\" CC0 upload of what looks like a social-media photo (licence not credible), and it is not confirmed to show this Deputy Minister."
   - person_key: lankapeli-gedara-wasantha-piyathissa
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 3541
+    note: "Official parliament.lk photo (member 3541, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: chathuranga-abeysingha
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 3460
+    note: "Official parliament.lk photo (member 3460, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: eranga-udesh-weerarathna
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 3607
+    note: "Official parliament.lk photo (member 3607, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: sundaralingam-pradeep
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 3589
+    note: "Official parliament.lk photo (member 3589, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: sugath-thilakarathna
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 3613
+    note: "Official parliament.lk photo (member 3613, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: h-kumara
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 3582
+    note: "Official parliament.lk photo (member 3582, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: senanayake-senevirathna
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 3510
+    note: "Official parliament.lk photo (member 3510, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
   - person_key: tikiri-bandalage-sarath
-    skip: "No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+    parliament_member_id: 3574
+    note: "Official parliament.lk photo (member 3574, matched by office); © Parliament of Sri Lanka, all rights reserved. No Commons photo: No photo of this person found on Wikimedia Commons (searched the name and its spellings, Wikidata and Commons categories, 2026-12)."
+
+  # Members of the current Parliament not yet curated for Commons, pinned to their official
+  # parliament.lk photo by `lanka civic portraits parliament-review --apply` (2026-12). Replace a pin
+  # with a commons_file when a usable free-licence photo is found: Commons is preferred.
+  - person_key: ajith-pathmakantha-perera
+    parliament_member_id: 3143
+    note: "Official parliament.lk photo (member 3143, matched by exact name); © Parliament of Sri Lanka, all rights reserved."
+  - person_key: anuradha-jayaratne
+    parliament_member_id: 3232
+    note: "Official parliament.lk photo (member 3232, matched by exact name); © Parliament of Sri Lanka, all rights reserved."
+  - person_key: arjuna-sujeewa-senasinghe
+    parliament_member_id: 3132
+    note: "Official parliament.lk photo (member 3132, matched by exact name); © Parliament of Sri Lanka, all rights reserved."
+  - person_key: don-dasanayake
+    parliament_member_id: 3309
+    note: "Official parliament.lk photo (member 3309, matched by surname and given name); © Parliament of Sri Lanka, all rights reserved."
+  - person_key: denagama-vitharanage-chanaka
+    parliament_member_id: 3240
+    note: "Official parliament.lk photo (member 3240, matched by exact name); © Parliament of Sri Lanka, all rights reserved."
+  - person_key: dayasiri-jayasekara
+    parliament_member_id: 1468
+    note: "Official parliament.lk photo (member 1468, matched by exact name); © Parliament of Sri Lanka, all rights reserved."
+  - person_key: dilip-wedaarachchi
+    parliament_member_id: 181
+    note: "Official parliament.lk photo (member 181, matched by exact name); © Parliament of Sri Lanka, all rights reserved."
+  - person_key: mohomod-faiszer-musthapha
+    parliament_member_id: 1432
+    note: "Official parliament.lk photo (member 1432, matched by exact name); © Parliament of Sri Lanka, all rights reserved."
+  - person_key: gayantha-karunatilake
+    parliament_member_id: 71
+    note: "Official parliament.lk photo (member 71, matched by surname and given name); © Parliament of Sri Lanka, all rights reserved."
+  - person_key: harsha-de-silva
+    parliament_member_id: 3201
+    note: "Official parliament.lk photo (member 3201, matched by exact name); © Parliament of Sri Lanka, all rights reserved."
+  - person_key: j-c-alawathuwala
+    parliament_member_id: 2869
+    note: "Official parliament.lk photo (member 2869, matched by exact name); © Parliament of Sri Lanka, all rights reserved."
+  - person_key: jeevan-thondaman
+    parliament_member_id: 3329
+    note: "Official parliament.lk photo (member 3329, matched by exact name); © Parliament of Sri Lanka, all rights reserved."
+  - person_key: cader-cader-masthan
+    parliament_member_id: 3249
+    note: "Official parliament.lk photo (member 3249, matched by surname and given name); © Parliament of Sri Lanka, all rights reserved."
+  - person_key: m-hizbullah
+    parliament_member_id: 228
+    note: "Official parliament.lk photo (member 228, matched by exact name); © Parliament of Sri Lanka, all rights reserved."
+  - person_key: mano-ganesan
+    parliament_member_id: 271
+    note: "Official parliament.lk photo (member 271, matched by exact name); © Parliament of Sri Lanka, all rights reserved."
+  - person_key: nalin-bandara-jayamaha
+    parliament_member_id: 3208
+    note: "Official parliament.lk photo (member 3208, matched by exact name); © Parliament of Sri Lanka, all rights reserved."
+  - person_key: namal-rajapaksa
+    parliament_member_id: 3179
+    note: "Official parliament.lk photo (member 3179, matched by exact name); © Parliament of Sri Lanka, all rights reserved."
+  - person_key: udeiappan-palani-digambaram
+    parliament_member_id: 3160
+    note: "Official parliament.lk photo (member 3160, matched by surname and given name); © Parliament of Sri Lanka, all rights reserved."
+  - person_key: rathnayaka-bandara
+    parliament_member_id: 148
+    note: "Official parliament.lk photo (member 148, matched by surname and given name); © Parliament of Sri Lanka, all rights reserved."
+  - person_key: abathul-rauf-hakeem
+    parliament_member_id: 200
+    note: "Official parliament.lk photo (member 200, matched by surname and given name); © Parliament of Sri Lanka, all rights reserved."
+  - person_key: ravi-karunanayaka
+    parliament_member_id: 72
+    note: "Official parliament.lk photo (member 72, matched by exact name); © Parliament of Sri Lanka, all rights reserved."
+  - person_key: abdul-rishad-bathiudeen
+    parliament_member_id: 293
+    note: "Official parliament.lk photo (member 293, matched by surname and given name); © Parliament of Sri Lanka, all rights reserved."
+  - person_key: rohitha-abegunawardhana
+    parliament_member_id: 234
+    note: "Official parliament.lk photo (member 234, matched by surname and given name); © Parliament of Sri Lanka, all rights reserved."
+  - person_key: sajith-premadasa
+    parliament_member_id: 140
+    note: "Official parliament.lk photo (member 140, matched by exact name); © Parliament of Sri Lanka, all rights reserved."
+  - person_key: herath-mudiyanselage-susil-ranasingha
+    parliament_member_id: 3568
+    note: "Official parliament.lk photo (member 3568, matched by surname and given name); © Parliament of Sri Lanka, all rights reserved."

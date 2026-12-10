@@ -1,7 +1,9 @@
-# Names read in appointment gazettes that matched nobody in persons.yaml (13 §2.4).
+# Names read in appointment gazettes that matched nobody in persons.yaml (13 §2.4),
+# and members of Parliament on parliament.lk we hold no person for (their `note` says so).
 #
-# `lanka civic persons suggest` writes this file; a person decides each entry,
-# nothing is applied automatically. Public office holders only.
+# `lanka civic persons suggest` and `lanka civic portraits parliament-review --apply`
+# write this file; a person decides each entry, nothing is applied automatically.
+# Public office holders only.
 #
 #   decision: approve   a new person: `key` and `name` become a person, `aliases` their other printed forms
 #             alias     the same person as `alias_of` (a person_key): name and aliases are added to them
@@ -2509,3 +2511,718 @@
   rows: 1
   decision: alias
   alias_of: sathasivam-viyalendran
+- key: a-m-m-m-rathwaththe
+  name: A.M.M.M. Rathwaththe
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3544 (Jathika Jana balawegaya, Digamadulla); we hold no person record for them yet'
+- key: aboobucker-athambawa
+  name: Aboobucker Athambawa
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3618 (Jathika Jana balawegaya, National List); we hold no person record for them yet'
+- key: ajantha-gammeddage
+  name: Ajantha Gammeddage
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3525 (Jathika Jana balawegaya, Matara); we hold no person record for them yet'
+- key: ajith-agalakada
+  name: Ajith Agalakada
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3584 (Jathika Jana balawegaya, Monaragala); we hold no person record for them yet'
+- key: ajith-gihan
+  name: Ajith Gihan
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3561 (Jathika Jana balawegaya, Puttalam); we hold no person record for them yet'
+- key: ambika-samivel
+  name: Ambika Samivel
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3579 (Jathika Jana balawegaya, Badulla); we hold no person record for them yet'
+- key: amila-prasad
+  name: Amila Prasad
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3487 (Samagi Jana Balawegaya (SJB), Gampaha); we hold no person record for them yet'
+- key: amirthanathan-adaikkalanathan
+  name: Amirthanathan Adaikkalanathan
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 1247 (Democratic Tamil National Alliance, Vanni); we hold no person record for them yet'
+- key: anushka-thilakarathne
+  name: Anushka Thilakarathne
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3512 (Jathika Jana balawegaya, Nuwara - Eliya); we hold no person record for them yet'
+- key: aruna-panagoda
+  name: Aruna Panagoda
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3462 (Jathika Jana balawegaya, Colombo); we hold no person record for them yet'
+- key: ashoka-gunasena
+  name: Ashoka Gunasena
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3555 (Jathika Jana balawegaya, Kurunegala); we hold no person record for them yet'
+- key: asitha-niroshana-egoda-vithana
+  name: Asitha Niroshana Egoda Vithana
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3466 (Jathika Jana balawegaya, Colombo); we hold no person record for them yet'
+- key: asoka-sapumal-ranwala
+  name: Asoka Sapumal Ranwala
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3476 (Jathika Jana balawegaya, Gampaha); we hold no person record for them yet'
+- key: athula-welandagoda
+  name: Athula Welandagoda
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3528 (Jathika Jana balawegaya, Hambantota); we hold no person record for them yet'
+- key: b-ariyawansha
+  name: B. Ariyawansha
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3596 (Samagi Jana Balawegaya (SJB), Ratnapura); we hold no person record for them yet'
+- key: bhagya-sri-herath
+  name: Bhagya Sri Herath
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3570 (Jathika Jana balawegaya, Anuradhapura); we hold no person record for them yet'
+- key: chaminda-lalith-kumara
+  name: Chaminda Lalith Kumara
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3486 (Jathika Jana balawegaya, Gampaha); we hold no person record for them yet'
+- key: chaminda-wijesiri
+  name: Chaminda Wijesiri
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3265 (Samagi Jana Balawegaya (SJB), Badulla); we hold no person record for them yet'
+- key: chamindranee-kiriella
+  name: Chamindranee Kiriella
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3504 (Samagi Jana Balawegaya (SJB), Mahanuwara); we hold no person record for them yet'
+- key: champika-hettiarachchi
+  name: Champika Hettiarachchi
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3481 (Jathika Jana balawegaya, Gampaha); we hold no person record for them yet'
+- key: chanaka-madugoda
+  name: Chanaka Madugoda
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3521 (Sri Lanka Podujana Peramuna (SLPP), Galle); we hold no person record for them yet'
+- key: chandana-sooriyaarachchi
+  name: Chandana Sooriyaarachchi
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3469 (Jathika Jana balawegaya, Colombo); we hold no person record for them yet'
+- key: chandana-thennakoon
+  name: Chandana Thennakoon
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3557 (Jathika Jana balawegaya, Kurunegala); we hold no person record for them yet'
+- key: chandima-hettiaratchi
+  name: Chandima Hettiaratchi
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3493 (Jathika Jana balawegaya, Kalutara); we hold no person record for them yet'
+- key: chathura-galappaththi
+  name: Chathura Galappaththi
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3527 (Samagi Jana Balawegaya (SJB), Matara); we hold no person record for them yet'
+- key: chithral-fernando
+  name: Chithral Fernando
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3566 (Samagi Jana Balawegaya (SJB), Puttalam); we hold no person record for them yet'
+- key: danushka-ranganath
+  name: Danushka Ranganath
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3491 (Jathika Jana balawegaya, Kalutara); we hold no person record for them yet'
+- key: darmapriya-wijesinghe
+  name: Darmapriya Wijesinghe
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3477 (Jathika Jana balawegaya, Gampaha); we hold no person record for them yet'
+- key: deepthi-wasalage
+  name: Deepthi Wasalage
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3507 (Jathika Jana balawegaya, Matale); we hold no person record for them yet'
+- key: dewananda-suraweera
+  name: Dewananda Suraweera
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3471 (Jathika Jana balawegaya, Colombo); we hold no person record for them yet'
+- key: dharmapriya-dissanayake
+  name: Dharmapriya Dissanayake
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3558 (Jathika Jana balawegaya, Kurunegala); we hold no person record for them yet'
+- key: dilith-jayaweera
+  name: Dilith Jayaweera
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3620 (Sarvajana Balaya, National List); we hold no person record for them yet'
+- key: dinesh-hemantha
+  name: Dinesh Hemantha
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3508 (Jathika Jana balawegaya, Matale); we hold no person record for them yet'
+- key: e-m-basnayaka
+  name: E.M. Basnayaka
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3500 (Jathika Jana balawegaya, Mahanuwara); we hold no person record for them yet'
+- key: elayathamby-srinath
+  name: Elayathamby Srinath
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3539 (Illankai Tamil Arasu Kadchi (ITAK), Batticaloa); we hold no person record for them yet'
+- key: fasmin-sharif
+  name: Fasmin Sharif
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3503 (Jathika Jana balawegaya, Mahanuwara); we hold no person record for them yet'
+- key: g-g-ponnambalam
+  name: G.G. Ponnambalam
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 291 (All Ceylon Tamil Congress (ACTC), Jaffna); we hold no person record for them yet'
+- key: gayan-janaka
+  name: Gayan Janaka
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3562 (Jathika Jana balawegaya, Puttalam); we hold no person record for them yet'
+- key: geetha-herath
+  name: Geetha Herath
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3552 (Jathika Jana balawegaya, Kurunegala); we hold no person record for them yet'
+- key: gnanamuththu-srineshan
+  name: Gnanamuththu Srineshan
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3250 (Illankai Tamil Arasu Kadchi (ITAK), Batticaloa); we hold no person record for them yet'
+- key: habeeb-rifan
+  name: Habeeb Rifan
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3629 (Sri Lanka Muslim Congress (SLMC), National List); we hold no person record for them yet'
+- key: harshana-rajakaruna
+  name: Harshana Rajakaruna
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3217 (Samagi Jana Balawegaya (SJB), Gampaha); we hold no person record for them yet'
+- key: hasara-liyanage
+  name: Hasara Liyanage
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3516 (Jathika Jana balawegaya, Galle); we hold no person record for them yet'
+- key: hector-appuhamy
+  name: Hector Appuhamy
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3258 (Samagi Jana Balawegaya (SJB), Puttalam); we hold no person record for them yet'
+- key: hemali-weerasekara
+  name: Hemali Weerasekara
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3483 (Jathika Jana balawegaya, Gampaha); we hold no person record for them yet'
+- key: hesha-withanage-ankumbura-arachchi
+  name: Hesha Withanage Ankumbura Arachchi
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3268 (Samagi Jana Balawegaya (SJB), Ratnapura); we hold no person record for them yet'
+- key: hiruni-wijesinghe
+  name: Hiruni Wijesinghe
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3563 (Jathika Jana balawegaya, Puttalam); we hold no person record for them yet'
+- key: imran-maharoof
+  name: Imran Maharoof
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3279 (Samagi Jana Balawegaya (SJB), Trincomalee); we hold no person record for them yet'
+- key: jagath-gunawardana
+  name: Jagath Gunawardana
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3554 (Jathika Jana balawegaya, Kurunegala); we hold no person record for them yet'
+- key: jagath-manuwarna
+  name: Jagath Manuwarna
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3496 (Jathika Jana balawegaya, Mahanuwara); we hold no person record for them yet'
+- key: jagath-vithana
+  name: Jagath Vithana
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3495 (Samagi Jana Balawegaya (SJB), Kalutara); we hold no person record for them yet'
+- key: jagath-wickramaratne
+  name: Jagath Wickramaratne
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3575 (Jathika Jana balawegaya, Polonnaruwa); we hold no person record for them yet'
+- key: janaka-senarathna
+  name: Janaka Senarathna
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3591 (Jathika Jana balawegaya, Ratnapura); we hold no person record for them yet'
+- key: k-ilankumaran
+  name: K. Ilankumaran
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3532 (Jathika Jana balawegaya, Jaffna); we hold no person record for them yet'
+- key: k-sujith-sanjaya-perera
+  name: K. Sujith Sanjaya Perera
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3270 (Samagi Jana Balawegaya (SJB), Kegalle); we hold no person record for them yet'
+- key: kanchana-welipitiya
+  name: Kanchana Welipitiya
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3602 (Jathika Jana balawegaya, Kegalle); we hold no person record for them yet'
+- key: kanthasamy-prabu
+  name: Kanthasamy Prabu
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3540 (Jathika Jana balawegaya, Batticaloa); we hold no person record for them yet'
+- key: kathiravelu-shanmugam-kugathasan
+  name: Kathiravelu Shanmugam Kugathasan
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3458 (Illankai Tamil Arasu Kadchi (ITAK), Trincomalee); we hold no person record for them yet'
+- key: kaveenthiran-kodeeswaran
+  name: Kaveenthiran Kodeeswaran
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3255 (Illankai Tamil Arasu Kadchi (ITAK), Digamadulla); we hold no person record for them yet'
+- key: kavinda-heshan-jayawardhana
+  name: Kavinda Heshan Jayawardhana
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3276 (Samagi Jana Balawegaya (SJB), Gampaha); we hold no person record for them yet'
+- key: kins-nelson
+  name: Kins Nelson
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3307 (Samagi Jana Balawegaya (SJB), Polonnaruwa); we hold no person record for them yet'
+- key: kitnan-selvaraj
+  name: Kitnan Selvaraj
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3578 (Jathika Jana balawegaya, Badulla); we hold no person record for them yet'
+- key: kowsalya-narenthiran
+  name: Kowsalya Narenthiran
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3631 (Independent Group 17 - Jaffna, Jaffna); we hold no person record for them yet'
+- key: krishnan-kalaichelvi
+  name: Krishnan Kalaichelvi
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3513 (Jathika Jana balawegaya, Nuwara - Eliya); we hold no person record for them yet'
+- key: l-m-abeywickrama
+  name: L.M. Abeywickrama
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3523 (Jathika Jana balawegaya, Matara); we hold no person record for them yet'
+- key: lakmali-hemachandra
+  name: Lakmali Hemachandra
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3614 (Jathika Jana balawegaya, National List); we hold no person record for them yet'
+- key: lakshman-nipuna-arachchi
+  name: Lakshman Nipuna Arachchi
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 1418 (Jathika Jana balawegaya, Colombo); we hold no person record for them yet'
+- key: lal-premanath
+  name: Lal Premanath
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3526 (Jathika Jana balawegaya, Matara); we hold no person record for them yet'
+- key: lasith-bhashana-gamage
+  name: Lasith Bhashana Gamage
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3479 (Jathika Jana balawegaya, Gampaha); we hold no person record for them yet'
+- key: commander-prageeth-madhuranga
+  name: Commander Prageeth Madhuranga
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3480 (Jathika Jana balawegaya, Gampaha); we hold no person record for them yet'
+- key: m-nizam-kariapper
+  name: M. Nizam Kariapper
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3623 (Samagi Jana Balawegaya (SJB), National List); we hold no person record for them yet'
+- key: m-a-c-s-chathuri-gangani
+  name: M.A.C.S. Chathuri Gangani
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3585 (Jathika Jana balawegaya, Monaragala); we hold no person record for them yet'
+- key: m-a-m-thahir
+  name: M.A.M. Thahir
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3546 (All Ceylon Makkal Congress (ACMC), Digamadulla); we hold no person record for them yet'
+- key: m-k-m-aslam
+  name: M.K.M. Aslam
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3559 (Jathika Jana balawegaya, Kurunegala); we hold no person record for them yet'
+- key: m-s-uthumalebbe
+  name: M.S. Uthumalebbe
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3545 (Sri Lanka Muslim Congress (SLMC), Digamadulla); we hold no person record for them yet'
+- key: g-d-sooriyabandara
+  name: G.D. Sooriyabandara
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3556 (Jathika Jana balawegaya, Kurunegala); we hold no person record for them yet'
+- key: manjula-sugath-rathnayaka
+  name: Manjula Sugath Rathnayaka
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3542 (Jathika Jana balawegaya, Digamadulla); we hold no person record for them yet'
+- key: manjula-suraweera-arachchi
+  name: Manjula Suraweera Arachchi
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3509 (Jathika Jana balawegaya, Nuwara - Eliya); we hold no person record for them yet'
+- key: mayilvaganam-jegatheeswaran
+  name: Mayilvaganam Jegatheeswaran
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3537 (Jathika Jana balawegaya, Vanni); we hold no person record for them yet'
+- key: mujibur-rahman
+  name: Mujibur Rahman
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3213 (Samagi Jana Balawegaya (SJB), Colombo); we hold no person record for them yet'
+- key: najith-indika
+  name: Najith Indika
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3612 (Jathika Jana balawegaya, National List); we hold no person record for them yet'
+- key: nanda-bandara
+  name: Nanda Bandara
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3603 (Jathika Jana balawegaya, Kegalle); we hold no person record for them yet'
+- key: nandana-millagala
+  name: Nandana Millagala
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3601 (Jathika Jana balawegaya, Kegalle); we hold no person record for them yet'
+- key: nandana-pathmakumara
+  name: Nandana Pathmakumara
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3494 (Jathika Jana balawegaya, Kalutara); we hold no person record for them yet'
+- key: nayana-wasalathilaka
+  name: Nayana Wasalathilaka
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3455 (Samagi Jana Balawegaya (SJB), Badulla); we hold no person record for them yet'
+- key: nihal-abeysinghe
+  name: Nihal Abeysinghe
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3489 (Jathika Jana balawegaya, Kalutara); we hold no person record for them yet'
+- key: nihal-galappaththi
+  name: Nihal Galappaththi
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 83 (Jathika Jana balawegaya, Hambantota); we hold no person record for them yet'
+- key: nilanthi-kottahachchi
+  name: Nilanthi Kottahachchi
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3488 (Jathika Jana balawegaya, Kalutara); we hold no person record for them yet'
+- key: nilusha-lakmali-gamage
+  name: Nilusha Lakmali Gamage
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3595 (Jathika Jana balawegaya, Ratnapura); we hold no person record for them yet'
+- key: nimal-palihena
+  name: Nimal Palihena
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3571 (Jathika Jana balawegaya, Anuradhapura); we hold no person record for them yet'
+- key: nishantha-jayaweera
+  name: Nishantha Jayaweera
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3627 (Jathika Jana balawegaya, National List); we hold no person record for them yet'
+- key: nishantha-perera
+  name: Nishantha Perera
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3519 (Jathika Jana balawegaya, Galle); we hold no person record for them yet'
+- key: nishantha-samaraweera
+  name: Nishantha Samaraweera
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3517 (Jathika Jana balawegaya, Galle); we hold no person record for them yet'
+- key: oshani-umanga
+  name: Oshani Umanga
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3492 (Jathika Jana balawegaya, Kalutara); we hold no person record for them yet'
+- key: padmasiri-bandara
+  name: Padmasiri Bandara
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3577 (Jathika Jana balawegaya, Polonnaruwa); we hold no person record for them yet'
+- key: pathmanathan-sathiyalingam
+  name: Pathmanathan Sathiyalingam
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3621 (Illankai Tamil Arasu Kadchi (ITAK), National List); we hold no person record for them yet'
+- key: priyantha-wijerathna
+  name: Priyantha Wijerathna
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3543 (Jathika Jana balawegaya, Digamadulla); we hold no person record for them yet'
+- key: r-g-wijerathna
+  name: R.G. Wijerathna
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3511 (Jathika Jana balawegaya, Nuwara - Eliya); we hold no person record for them yet'
+- key: r-m-gamini-rathnayake
+  name: R.M. Gamini Rathnayake
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 298 (Jathika Jana balawegaya, National List); we hold no person record for them yet'
+- key: rajeevan-jeyachandramoorthy
+  name: Rajeevan Jeyachandramoorthy
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3534 (Jathika Jana balawegaya, Jaffna); we hold no person record for them yet'
+- key: ravindra-bandara
+  name: Ravindra Bandara
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3580 (Jathika Jana balawegaya, Badulla); we hold no person record for them yet'
+- key: riyas-farook
+  name: Riyas Farook
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3501 (Jathika Jana balawegaya, Mahanuwara); we hold no person record for them yet'
+- key: rizvie-salih
+  name: Rizvie Salih
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3467 (Jathika Jana balawegaya, Colombo); we hold no person record for them yet'
+- key: rohana-bandara
+  name: Rohana Bandara
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3305 (Samagi Jana Balawegaya (SJB), Anuradhapura); we hold no person record for them yet'
+- key: rohini-kumari-wijerathna
+  name: Rohini Kumari Wijerathna
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3233 (Samagi Jana Balawegaya (SJB), Matale); we hold no person record for them yet'
+- key: roshan-akmeemana
+  name: Roshan Akmeemana
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3548 (Jathika Jana balawegaya, Trincomalee); we hold no person record for them yet'
+- key: ruwan-mapalagama
+  name: Ruwan Mapalagama
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3478 (Jathika Jana balawegaya, Gampaha); we hold no person record for them yet'
+- key: ruwan-wijeweera
+  name: Ruwan Wijeweera
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3586 (Jathika Jana balawegaya, Monaragala); we hold no person record for them yet'
+- key: ruwanthilaka-jayakody
+  name: Ruwanthilaka Jayakody
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3482 (Jathika Jana balawegaya, Gampaha); we hold no person record for them yet'
+- key: s-sri-bavanandarajah
+  name: S. Sri Bavanandarajah
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3533 (Jathika Jana balawegaya, Jaffna); we hold no person record for them yet'
+- key: s-m-marikkar
+  name: S.M. Marikkar
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3212 (Samagi Jana Balawegaya (SJB), Colombo); we hold no person record for them yet'
+- key: sagarika-athauda
+  name: Sagarika Athauda
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3599 (Jathika Jana balawegaya, Kegalle); we hold no person record for them yet'
+- key: samanmali-gunasingha
+  name: Samanmali Gunasingha
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3470 (Jathika Jana balawegaya, Colombo); we hold no person record for them yet'
+- key: sandaruwan-madarasinghe
+  name: Sandaruwan Madarasinghe
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3529 (Jathika Jana balawegaya, Hambantota); we hold no person record for them yet'
+- key: sanjeewa-ranasingha
+  name: Sanjeewa Ranasingha
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3490 (Jathika Jana balawegaya, Kalutara); we hold no person record for them yet'
+- key: sarath-kumara
+  name: Sarath Kumara
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3587 (Jathika Jana balawegaya, Monaragala); we hold no person record for them yet'
+- key: sellaththamby-thilaganathan
+  name: Sellaththamby Thilaganathan
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3536 (Jathika Jana balawegaya, Vanni); we hold no person record for them yet'
+- key: sena-nanayakkara
+  name: Sena Nanayakkara
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3567 (Jathika Jana balawegaya, Anuradhapura); we hold no person record for them yet'
+- key: shanakiyan-rajaputhiran-rasamanickam
+  name: Shanakiyan Rajaputhiran Rasamanickam
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3394 (Illankai Tamil Arasu Kadchi (ITAK), Batticaloa); we hold no person record for them yet'
+- key: shantha-pathma-kumara-subasingha
+  name: Shantha Pathma Kumara Subasingha
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3588 (Jathika Jana balawegaya, Ratnapura); we hold no person record for them yet'
+- key: sivagnanam-shritharan
+  name: Sivagnanam Shritharan
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3183 (Illankai Tamil Arasu Kadchi (ITAK), Jaffna); we hold no person record for them yet'
+- key: stepni-fernando
+  name: Stepni Fernando
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3485 (Jathika Jana balawegaya, Gampaha); we hold no person record for them yet'
+- key: sudath-balagalla
+  name: Sudath Balagalla
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3581 (Jathika Jana balawegaya, Badulla); we hold no person record for them yet'
+- key: sugath-wasantha-de-silva
+  name: Sugath Wasantha de Silva
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3617 (Jathika Jana balawegaya, National List); we hold no person record for them yet'
+- key: sunil-biyanwila
+  name: Sunil Biyanwila
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3506 (Jathika Jana balawegaya, Matale); we hold no person record for them yet'
+- key: sunil-rajapaksha
+  name: Sunil Rajapaksha
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3592 (Jathika Jana balawegaya, Ratnapura); we hold no person record for them yet'
+- key: sunil-rathnasiri
+  name: Sunil Rathnasiri
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3576 (Jathika Jana balawegaya, Polonnaruwa); we hold no person record for them yet'
+- key: suranga-rathnayaka
+  name: Suranga Rathnayaka
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3573 (Samagi Jana Balawegaya (SJB), Anuradhapura); we hold no person record for them yet'
+- key: susantha-dodawatta
+  name: Susantha Dodawatta
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3468 (Jathika Jana balawegaya, Colombo); we hold no person record for them yet'
+- key: susantha-kumara-nawarathna
+  name: Susantha Kumara Nawarathna
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3569 (Jathika Jana balawegaya, Anuradhapura); we hold no person record for them yet'
+- key: t-k-jayasundara
+  name: T.K. Jayasundara
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3520 (Jathika Jana balawegaya, Galle); we hold no person record for them yet'
+- key: thahir-marrikkar
+  name: Thahir Marrikkar
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3628 (Samagi Jana Balawegaya (SJB), National List); we hold no person record for them yet'
+- key: thanura-dissanayake
+  name: Thanura Dissanayake
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3499 (Jathika Jana balawegaya, Mahanuwara); we hold no person record for them yet'
+- key: thilanka-u-gamage
+  name: Thilanka U. Gamage
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3518 (Jathika Jana balawegaya, Galle); we hold no person record for them yet'
+- key: thilina-samarakoon
+  name: Thilina Samarakoon
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3572 (Jathika Jana balawegaya, Anuradhapura); we hold no person record for them yet'
+- key: thurairasa-ravikaran
+  name: Thurairasa Ravikaran
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3538 (Illankai Tamil Arasu Kadchi (ITAK), Vanni); we hold no person record for them yet'
+- key: thushari-jayasingha
+  name: Thushari Jayasingha
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3502 (Jathika Jana balawegaya, Mahanuwara); we hold no person record for them yet'
+- key: u-p-abeywickrama
+  name: U.P. Abeywickrama
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3484 (Jathika Jana balawegaya, Gampaha); we hold no person record for them yet'
+- key: upul-kithsiri
+  name: Upul Kithsiri
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3593 (Jathika Jana balawegaya, Ratnapura); we hold no person record for them yet'
+- key: w-h-m-dharmasena
+  name: W. H. M. Dharmasena
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3294 (Samagi Jana Balawegaya (SJB), Monaragala); we hold no person record for them yet'
+- key: waruna-liyanage
+  name: Waruna Liyanage
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3287 (Samagi Jana Balawegaya (SJB), Ratnapura); we hold no person record for them yet'
+- key: wasantha-pushpa-kumara
+  name: Wasantha Pushpa Kumara
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3594 (Jathika Jana balawegaya, Ratnapura); we hold no person record for them yet'
+- key: wijesiri-basnayake
+  name: Wijesiri Basnayake
+  rows: 0
+  decision: pending
+  note: 'Member of Parliament: parliament.lk member 3551 (Jathika Jana balawegaya, Kurunegala); we hold no person record for them yet'
