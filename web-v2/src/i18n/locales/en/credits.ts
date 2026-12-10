@@ -79,7 +79,7 @@ const credits = {
     },
     portraits: {
       title: 'Portraits',
-      intro: 'Photographs of office holders on the Government page, from Wikimedia Commons. We keep only images under licences that allow reuse, and credit the artist on every one. This table is built from the live record.',
+      intro: 'Photographs of office holders on the Government page, from Wikimedia Commons. We keep only images under licences that allow reuse, and credit the artist on every one. This table is built from the live record. Members of Parliament with no such photo are shown with the official photo the Parliament of Sri Lanka publishes on parliament.lk: those are © Parliament of Sri Lanka, all rights reserved, with no reuse licence, and are credited “Photo: Parliament of Sri Lanka” on each person’s page.',
     },
     maps: {
       title: 'Maps and tiles',

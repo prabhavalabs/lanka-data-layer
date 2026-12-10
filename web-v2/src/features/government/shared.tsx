@@ -183,9 +183,19 @@ export function termLanding(term: MergedTerm, instruments: Pick<Instrument, 'kin
   return hit ? hit.effective_from : term.from > first ? term.from : first
 }
 
-/** "Artist · licence" for a portrait, built from the two reliable fields (never `credit`). The artist is cut at 60 characters. */
+/** An official Parliament photo: all rights reserved, no reuse licence (never shown as PD or CC). */
+export const isOfficialPortrait = (portrait: Portrait | null | undefined): boolean => portrait?.rights_class === 'official_all_rights_reserved'
+
+/** The licence as shown: the Commons licence id, or "© all rights reserved" for an official photo. */
+export const licenceLabel = (portrait: Portrait): string => (isOfficialPortrait(portrait) ? i18n.t('government:credit.allRights') : portrait.licence)
+
+/**
+ * "Artist · licence" for a portrait, built from the two reliable fields (never `credit`). The artist is cut at 60 characters.
+ * An official photo reads "Parliament of Sri Lanka · © all rights reserved".
+ */
 export function creditLine(portrait: Portrait | null | undefined): string {
   if (!portrait) return i18n.t('government:credit.none')
+  if (isOfficialPortrait(portrait)) return i18n.t('government:credit.official')
   const artist = portrait.artist.length > 60 ? `${portrait.artist.slice(0, 59).trimEnd()}…` : portrait.artist
   return [artist, portrait.licence].filter(Boolean).join(' · ')
 }

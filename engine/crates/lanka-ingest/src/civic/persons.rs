@@ -92,20 +92,47 @@ struct TermsFile {
     terms: Vec<Term>,
 }
 
-/// A curator's pin: the Commons file and optionally the square to keep.
+/// A curator's pin: a Commons file or an official Parliament photo, and
+/// optionally the square to keep.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PortraitDef {
     pub person_key: String,
     pub commons_file: Option<String>,
+    /// The member id of the official photo on parliament.lk
+    /// (`/uploads/images/members/profile_images/thumbs/{id}.jpg`). All rights
+    /// reserved: stored as `official_all_rights_reserved`, shown only while
+    /// `official_portraits` is `shown`.
+    pub parliament_member_id: Option<u32>,
     pub crop: Option<[u32; 4]>,
     pub skip: Option<String>,
     pub note: Option<String>,
 }
 
+/// The one switch for every official (all rights reserved) portrait.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OfficialPortraits {
+    /// Served on the site and in the API.
+    Shown,
+    /// Hidden everywhere (initials instead); the stored photos are kept.
+    #[default]
+    Withdrawn,
+}
+
+impl OfficialPortraits {
+    #[must_use]
+    pub fn shown(self) -> bool {
+        self == Self::Shown
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PortraitsFile {
+    /// Missing = `withdrawn`: an official photo is never shown by default.
+    #[serde(default)]
+    official_portraits: OfficialPortraits,
     portraits: Vec<PortraitDef>,
 }
 
@@ -114,6 +141,8 @@ pub struct Registry {
     pub persons: Vec<PersonDef>,
     pub terms: Vec<Term>,
     pub portraits: Vec<PortraitDef>,
+    /// `official_portraits` of `portraits.yaml`.
+    pub official_portraits: OfficialPortraits,
     /// Keys of the people approved in `person-suggestions.yaml`: they become
     /// persons when appointments are matched, so a portrait may name them too.
     pub approved_keys: BTreeSet<String>,
@@ -175,6 +204,7 @@ impl Registry {
             persons,
             terms: terms.terms,
             portraits: portraits.portraits,
+            official_portraits: portraits.official_portraits,
             approved_keys,
         };
         let problems = r.problems();
@@ -275,16 +305,40 @@ impl Registry {
                 }
             }
         }
+        let mut pinned = BTreeSet::new();
+        let mut members: HashMap<u32, &str> = HashMap::new();
         for p in &self.portraits {
             if !keys.contains(p.person_key.as_str()) && !self.approved_keys.contains(&p.person_key)
             {
                 out.push(format!("portraits: unknown person {}", p.person_key));
             }
-            if p.commons_file.is_none() == p.skip.is_none() {
+            if !pinned.insert(p.person_key.as_str()) {
+                out.push(format!("portraits: {} is listed twice", p.person_key));
+            }
+            let sources = [
+                p.commons_file.is_some(),
+                p.parliament_member_id.is_some(),
+                p.skip.is_some(),
+            ];
+            if sources.iter().filter(|s| **s).count() != 1 {
                 out.push(format!(
-                    "portraits: {} needs exactly one of commons_file and skip",
+                    "portraits: {} needs exactly one of commons_file, parliament_member_id and skip",
                     p.person_key
                 ));
+            }
+            if let Some(id) = p.parliament_member_id {
+                if id == 0 {
+                    out.push(format!(
+                        "portraits: {} parliament_member_id must be positive",
+                        p.person_key
+                    ));
+                }
+                if let Some(other) = members.insert(id, p.person_key.as_str()) {
+                    out.push(format!(
+                        "portraits: parliament member {id} is pinned to both {other} and {}",
+                        p.person_key
+                    ));
+                }
             }
             if let Some([_, _, w, h]) = p.crop
                 && (w != h || w == 0)
@@ -725,6 +779,7 @@ mod tests {
             persons,
             terms: terms.terms,
             portraits: Vec::new(),
+            official_portraits: OfficialPortraits::Withdrawn,
             approved_keys: BTreeSet::new(),
         }
     }
@@ -772,6 +827,59 @@ mod tests {
         );
         r.approved_keys.insert("c".to_owned());
         assert!(r.problems().is_empty(), "{:?}", r.problems());
+    }
+
+    #[test]
+    fn a_portrait_names_exactly_one_source() {
+        let portrait = |body: &str| -> PortraitDef {
+            serde_yaml_ng::from_str(&format!("{{person_key: a, {body}}}")).expect("portrait")
+        };
+        let mut r = reg("terms: []\n");
+        for ok in [
+            "commons_file: A.jpg",
+            "parliament_member_id: 3560",
+            "parliament_member_id: 3560, crop: [0, 20, 300, 300]",
+            "skip: none found",
+        ] {
+            r.portraits = vec![portrait(ok)];
+            assert!(r.problems().is_empty(), "{ok}: {:?}", r.problems());
+        }
+        for bad in [
+            "commons_file: A.jpg, parliament_member_id: 3560",
+            "parliament_member_id: 3560, skip: no",
+            "note: nothing",
+            "parliament_member_id: 0",
+        ] {
+            r.portraits = vec![portrait(bad)];
+            assert!(!r.problems().is_empty(), "{bad} must be refused");
+        }
+        // one member photo cannot be two people, and one person is pinned once
+        let mut b: PortraitDef =
+            serde_yaml_ng::from_str("{person_key: b, parliament_member_id: 3560}").expect("b");
+        r.portraits = vec![portrait("parliament_member_id: 3560"), b.clone()];
+        assert!(
+            r.problems().iter().any(|m| m.contains("pinned to both")),
+            "{:?}",
+            r.problems()
+        );
+        b.person_key = "a".to_owned();
+        b.parliament_member_id = Some(1);
+        r.portraits = vec![portrait("parliament_member_id: 3560"), b];
+        assert!(r.problems().iter().any(|m| m.contains("listed twice")));
+    }
+
+    #[test]
+    fn the_official_switch_defaults_to_withdrawn() {
+        let f: PortraitsFile = serde_yaml_ng::from_str("portraits: []").expect("file");
+        assert_eq!(f.official_portraits, OfficialPortraits::Withdrawn);
+        assert!(!f.official_portraits.shown());
+        let f: PortraitsFile =
+            serde_yaml_ng::from_str("official_portraits: shown\nportraits: []").expect("file");
+        assert!(f.official_portraits.shown());
+        assert!(
+            serde_yaml_ng::from_str::<PortraitsFile>("official_portraits: maybe\nportraits: []")
+                .is_err()
+        );
     }
 
     #[test]

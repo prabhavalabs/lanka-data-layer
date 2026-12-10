@@ -142,6 +142,15 @@ export type Portrait = {
   /** unreliable (a Commons licence-tag blurb): credit with `artist` and `licence` instead */
   credit: string | null
   taken_on: string | null
+  /**
+   * `free_licence`: a Wikimedia Commons file under a free licence. `official_all_rights_reserved`: the official photo the
+   * Parliament of Sri Lanka publishes on parliament.lk, with no reuse licence (`licence` is `All-rights-reserved`, `licence_url`
+   * null, `source_url` the member's page), used by the project owner's decision. Absent on older payloads: treat as free.
+   */
+  rights_class?: 'free_licence' | 'official_all_rights_reserved'
+  publisher?: string
+  rights_statement?: string | null
+  rights_basis?: string | null
 }
 export type EvidenceRef = { doc_id: string; number: string; page: number | null; quote: string | null }
 export type PresidentBasis = 'elected' | 'elected_by_parliament' | 'succession' | 'acting'

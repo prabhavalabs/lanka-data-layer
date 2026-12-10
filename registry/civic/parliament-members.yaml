@@ -1,0 +1,1288 @@
+# The members of the current Parliament on parliament.lk, matched to our people (13 §2.3).
+#
+# `lanka civic portraits parliament-review` writes this file; it is a record of the
+# match, not an input. `matched` were pinned in portraits.yaml by `--apply`
+# (a Commons file is kept); `review` need a person to decide (pin by hand, or
+# add an alias to the person); `no_person` are members we hold no person for:
+# they are `pending` in person-suggestions.yaml.
+#
+# The directory's party and district are printed for the reviewer; we hold
+# neither per person, so they decide nothing.
+source: https://www.parliament.lk/en/members-of-parliament/mp-listing
+read_on: 2026-12-09
+members: 225
+matched:
+- member_id: 3560
+  printed: Hon. (Prof.) A.H.M.H. Abayarathna, M.P.
+  office: Minister of Public Administration, Provincial Councils and Local Government
+  party: Jathika Jana balawegaya
+  district: Puttalam
+  person_key: abayarathna-abayarathna
+  basis: office
+- member_id: 3143
+  printed: Hon. Ajith P. Perera, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: Kalutara
+  person_key: ajith-pathmakantha-perera
+  basis: exact name
+- member_id: 3549
+  printed: Hon. Ananda Wijepala, M.P.
+  office: Minister of Public Security and Parliamentary Affairs
+  party: Jathika Jana balawegaya
+  district: Kurunegala
+  person_key: k-m-ananda-wijepala
+  basis: office
+- member_id: 3472
+  printed: Hon. (Dr.) Anil Jayantha, M.P.
+  office: Minister of Labour and Deputy Minister of Finance and Planning
+  party: Jathika Jana balawegaya
+  district: Gampaha
+  person_key: anthonige-anil-jayantha-fernando
+  basis: office
+- member_id: 3564
+  printed: Hon. Anton Jayakody, M.P.
+  office: Deputy Minister of Environment
+  party: Jathika Jana balawegaya
+  district: Puttalam
+  person_key: anton-sarath-jayakodi
+  basis: office
+- member_id: 3604
+  printed: Hon. Anura Karunathilaka, M.P.
+  office: Minister of Ports and Civil Aviation and Minister of Energy
+  party: Jathika Jana balawegaya
+  district: National List
+  person_key: anura-karunathilaka
+  basis: office
+- member_id: 3232
+  printed: Hon. Anuradha Jayaratne, Attorney at Law, M.P.
+  party: New Democratic Front
+  district: Mahanuwara
+  person_key: anuradha-jayaratne
+  basis: exact name
+- member_id: 3530
+  printed: Hon. Aravinda Senarath, M.P.
+  office: Deputy Minister of Land and Irrigation
+  party: Jathika Jana balawegaya
+  district: Hambantota
+  person_key: aravinda-senarath-vitharana
+  basis: office
+- member_id: 3132
+  printed: Hon. Arjuna Sujeewa Senasinghe, Attorney at Law, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: National List
+  person_key: arjuna-sujeewa-senasinghe
+  basis: exact name
+- member_id: 3524
+  printed: Hon. Arkam Ilyas, M.P.
+  office: Deputy Minister of Power
+  party: Jathika Jana balawegaya
+  district: Matara
+  person_key: muhammadu-ilyas-muhammadu-arkam
+  basis: office
+- member_id: 3547
+  printed: Hon. Arun Hemachandra, M.P.
+  office: Deputy Minister of Foreign Affairs and Foreign Employment
+  party: Jathika Jana balawegaya
+  district: Trincomalee
+  person_key: arun-hemachandra
+  basis: office
+- member_id: 3309
+  printed: Hon. Chamara Sampath Dasanayake, M.P.
+  party: New Democratic Front
+  district: Badulla
+  person_key: don-dasanayake
+  basis: surname and given name
+- member_id: 3460
+  printed: Hon. Chathuranga Abeysinghe, M.P.
+  office: Deputy Minister of Industry and Entrepreneurship Development
+  party: Jathika Jana balawegaya
+  district: Colombo
+  person_key: chathuranga-abeysingha
+  basis: office
+- member_id: 3474
+  printed: Hon. (Prof.) Chrishantha Abeysena, M.P.
+  office: Minister of Science and Technology
+  party: Jathika Jana balawegaya
+  district: Gampaha
+  person_key: h-abeysena
+  basis: office
+- member_id: 3240
+  printed: Hon. D. V. Chanaka, M.P.
+  party: Sri Lanka Podujana Peramuna (SLPP)
+  district: Hambantota
+  person_key: denagama-vitharanage-chanaka
+  basis: exact name
+- member_id: 3597
+  printed: Hon. (Dr.) Dammika Patabendi, M.P.
+  office: Minister of Environment
+  party: Jathika Jana balawegaya
+  district: Kegalle
+  person_key: hettithanthri-patabendige-dammika
+  basis: office
+- member_id: 1468
+  printed: Hon. Dayasiri Jayasekara, Attorney at Law, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: Kurunegala
+  person_key: dayasiri-jayasekara
+  basis: exact name
+- member_id: 181
+  printed: Hon. Dilip Wedaarachchi, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: Hambantota
+  person_key: dilip-wedaarachchi
+  basis: exact name
+- member_id: 3582
+  printed: Hon. Dinindu Saman Hennayake, M.P.
+  office: Deputy Minister of Youth Affairs
+  party: Jathika Jana balawegaya
+  district: Badulla
+  person_key: h-kumara
+  basis: office
+- member_id: 3463
+  printed: Hon. Eranga Gunasekara, M.P.
+  office: Deputy Minister of Urban Development
+  party: Jathika Jana balawegaya
+  district: Colombo
+  person_key: eranga-gunasekara
+  basis: office
+- member_id: 3607
+  printed: Hon. Eranga Weeraratne, M.P.
+  office: Deputy Minister of Digital Economy
+  party: Jathika Jana balawegaya
+  district: National List
+  person_key: eranga-udesh-weerarathna
+  basis: office
+- member_id: 1432
+  printed: Hon. Faiszer Musthapha, PC, M.P.
+  party: New Democratic Front
+  district: National List
+  person_key: mohomod-faiszer-musthapha
+  basis: exact name
+- member_id: 3505
+  printed: Hon. Gamagedara Dissanayake, M.P.
+  office: Deputy Minister of Buddhasasana, Religious and Cultural Affairs
+  party: Jathika Jana balawegaya
+  district: Matale
+  person_key: gamagedara-dissanayake
+  basis: office
+- member_id: 71
+  printed: Hon. Gayantha Karunathilleka, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: Galle
+  person_key: gayantha-karunatilake
+  basis: surname and given name
+- member_id: 3498
+  printed: Hon. (Dr.) Hansaka Wijemuni, M.P.
+  office: Deputy Minister of Health
+  party: Jathika Jana balawegaya
+  district: Mahanuwara
+  person_key: muditha-hansaka-wijemuni
+  basis: office
+- member_id: 3449
+  printed: Hon. Dr. Harini Amarasuriya, M.P.
+  office: Prime Minister and Minister of Education, Higher Education and Vocational Education
+  party: Jathika Jana balawegaya
+  district: Colombo
+  person_key: harini-amarasuriya
+  basis: office
+- member_id: 3201
+  printed: Hon. (Dr.) Harsha de Silva, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: Colombo
+  person_key: harsha-de-silva
+  basis: exact name
+- member_id: 3464
+  printed: Hon. Harshana Nanayakkara, Attorney at Law, M.P.
+  office: Minister of Justice and National Integration
+  party: Jathika Jana balawegaya
+  district: Colombo
+  person_key: harshana-nanayakkara
+  basis: office
+- member_id: 3590
+  printed: Hon. (Dr.) Hiniduma Sunil Senevi, M.P.
+  office: Minister of Buddhasasana, Religious and Cultural Affairs
+  party: Jathika Jana balawegaya
+  district: Ratnapura
+  person_key: hiniduma-sunil-senevi
+  basis: office
+- member_id: 2869
+  printed: Hon. J.C. Alawathuwala, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: Kurunegala
+  person_key: j-c-alawathuwala
+  basis: exact name
+- member_id: 3610
+  printed: Hon. Janitha Ruwan Kodithuwakku, M.P.
+  office: Deputy Minister of Ports and Civil Aviation
+  party: Jathika Jana balawegaya
+  district: National List
+  person_key: janith-ruwan-kodithuwakku
+  basis: office
+- member_id: 3329
+  printed: Hon. Jeevan Thondaman, M.P.
+  party: United National Party (UNP)
+  district: Nuwara - Eliya
+  person_key: jeevan-thondaman
+  basis: exact name
+- member_id: 3249
+  printed: Hon. K. Kader Masthan, M.P.
+  party: Sri Lanka Labour Party
+  district: Vanni
+  person_key: cader-cader-masthan
+  basis: surname and given name
+- member_id: 304
+  printed: Hon. K.D. Lal Kantha, M.P.
+  office: Minister of Agriculture, Livestock, Land and Irrigation
+  party: Jathika Jana balawegaya
+  district: Mahanuwara
+  person_key: kuragamage-don-lal-kantha
+  basis: office
+- member_id: 1477
+  printed: Hon. K.V. Samantha Viddyarathna, M.P.
+  office: Minister of Plantation and Community Infrastructure
+  party: Jathika Jana balawegaya
+  district: Badulla
+  person_key: k-v-samantha-vidyarathna
+  basis: office
+- member_id: 3465
+  printed: Hon. (Dr.)(Ms.) Kaushalya Ariyarathne, M.P.
+  office: Deputy Minister of Mass Media
+  party: Jathika Jana balawegaya
+  district: Colombo
+  person_key: kaushalya-ariyarathna
+  basis: office
+- member_id: 228
+  printed: Hon. (Dr.) M.L.A.M. Hizbullah, M.P.
+  party: Sri Lanka Muslim Congress (SLMC)
+  district: Batticaloa
+  person_key: m-hizbullah
+  basis: exact name
+- member_id: 3510
+  printed: Hon. (Dr.) Madhura Senevirathna, M.P.
+  office: Deputy Minister of Education and Higher Education
+  party: Jathika Jana balawegaya
+  district: Nuwara - Eliya
+  person_key: senanayake-senevirathna
+  basis: office
+- member_id: 3473
+  printed: Hon. Mahinda Jayasinghe, M.P.
+  office: Deputy Minister of Labour
+  party: Jathika Jana balawegaya
+  district: Gampaha
+  person_key: s-jayasinghe
+  basis: office
+- member_id: 3608
+  printed: Hon. Major General (Rtd.) Aruna Jayasekera, M.P.
+  office: Deputy Minister of Defence
+  party: Jathika Jana balawegaya
+  district: National List
+  person_key: aruna-jayasekara
+  basis: office
+- member_id: 271
+  printed: Hon. Mano Ganesan, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: National List
+  person_key: mano-ganesan
+  basis: exact name
+- member_id: 3475
+  printed: Hon. Muneer Mulaffer, M.P.
+  office: Deputy Minister of Religious and Cultural Affairs
+  party: Jathika Jana balawegaya
+  district: Gampaha
+  person_key: m-m-mohamad-muneer
+  basis: office
+- member_id: 3208
+  printed: Hon. Nalin Bandara Jayamaha, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: Kurunegala
+  person_key: nalin-bandara-jayamaha
+  basis: exact name
+- member_id: 3514
+  printed: Hon. Nalin Hewage, M.P.
+  office: Deputy Minister of Vocational Education
+  party: Jathika Jana balawegaya
+  district: Galle
+  person_key: naligama-lal
+  basis: office
+- member_id: 3227
+  printed: Hon. (Dr.) Nalinda Jayatissa, M.P.
+  office: Minister of Health and Mass Media and Chief Government Whip
+  party: Jathika Jana balawegaya
+  district: Kalutara
+  person_key: appuhamilage-nalinda-jayathissa
+  basis: office
+- member_id: 1465
+  printed: Hon. Namal Karunaratne, M.P.
+  office: Deputy Minister of Agriculture and Livestock
+  party: Jathika Jana balawegaya
+  district: Kurunegala
+  person_key: namal-karunarathne
+  basis: office
+- member_id: 3179
+  printed: Hon. Namal Rajapaksa, Attorney at Law, M.P.
+  party: Sri Lanka Podujana Peramuna (SLPP)
+  district: National List
+  person_key: namal-rajapaksa
+  basis: exact name
+- member_id: 3553
+  printed: Hon. (Dr.) Namal Sudarshana, M.P.
+  office: Deputy Minister of Women and Child Affairs
+  party: Jathika Jana balawegaya
+  district: Kurunegala
+  person_key: namal-sudarshana-lakshamana
+  basis: office
+- member_id: 3531
+  printed: Hon. P. Ruwan Senarath, M.P.
+  office: Deputy Minister of Provincial Councils and Local Government
+  party: Jathika Jana balawegaya
+  district: Hambantota
+  person_key: prabha-ruwan-senarath
+  basis: office
+- member_id: 3160
+  printed: Hon. Palani Thigambaram, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: Nuwara - Eliya
+  person_key: udeiappan-palani-digambaram
+  basis: surname and given name
+- member_id: 3497
+  printed: Hon. (Dr.) Prasanna Gunasena, M.P.
+  office: Deputy Minister of Transport and Highways
+  party: Jathika Jana balawegaya
+  district: Mahanuwara
+  person_key: medage-gunasena
+  basis: office
+- member_id: 148
+  printed: Hon. R. M. Ranjith Madduma Bandara, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: National List
+  person_key: rathnayaka-bandara
+  basis: surname and given name
+- member_id: 3583
+  printed: Hon. R.M. Jayawardhana, M.P.
+  office: Deputy Minister of Trade, Commerce and Food Security
+  party: Jathika Jana balawegaya
+  district: Monaragala
+  person_key: r-m-jayawardhana
+  basis: office
+- member_id: 275
+  printed: Hon. Ramalingam Chandrasekar, M.P.
+  office: Minister of Fisheries, Aquatic and Ocean Resources
+  party: Jathika Jana balawegaya
+  district: National List
+  person_key: ramalingam-chandrasekar
+  basis: office
+- member_id: 3515
+  printed: Hon. Rathna Gamage, M.P.
+  office: Deputy Minister of Fisheries, Aquatic and Ocean Resources
+  party: Jathika Jana balawegaya
+  district: Galle
+  person_key: thiththagalla-gamage-rathna-gamage
+  basis: office
+- member_id: 200
+  printed: Hon. Rauff Hakeem, Attorney at Law, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: Mahanuwara
+  person_key: abathul-rauf-hakeem
+  basis: surname and given name
+- member_id: 72
+  printed: Hon. Ravi Karunanayake, M.P.
+  party: New Democratic Front
+  district: National List
+  person_key: ravi-karunanayaka
+  basis: exact name
+- member_id: 293
+  printed: Hon. Rishad Bathiudeen, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: Vanni
+  person_key: abdul-rishad-bathiudeen
+  basis: surname and given name
+- member_id: 234
+  printed: Hon. Rohitha Abeygunawardhana, M.P.
+  party: New Democratic Front
+  district: Kalutara
+  person_key: rohitha-abegunawardhana
+  basis: surname and given name
+- member_id: 3616
+  printed: Hon. (Prof.) Ruwan Ranasinghe, M.P.
+  office: Deputy Minister of Tourism
+  party: Jathika Jana balawegaya
+  district: National List
+  person_key: ruwan-chaminda-ranasingha
+  basis: office
+- member_id: 140
+  printed: Hon. Sajith Premadasa, M.P.
+  office: Leader of the Opposition in Parliament
+  party: Samagi Jana Balawegaya (SJB)
+  district: Colombo
+  person_key: sajith-premadasa
+  basis: exact name
+- member_id: 3522
+  printed: Hon. (Mrs.) Saroja Savithri Paulraj, M.P.
+  office: Minister of Women and Child Affairs
+  party: Jathika Jana balawegaya
+  district: Matara
+  person_key: saroja-savithri-paulraj
+  basis: office
+- member_id: 3613
+  printed: Hon. Sugath Thilakaratne, M.P.
+  office: Deputy Minister of Sports
+  party: Jathika Jana balawegaya
+  district: National List
+  person_key: sugath-thilakarathna
+  basis: office
+- member_id: 3589
+  printed: Hon. Sundaralingam Pradeep, M.P.
+  office: Deputy Minister of Plantation and Community Infrastructure
+  party: Jathika Jana balawegaya
+  district: Ratnapura
+  person_key: sundaralingam-pradeep
+  basis: office
+- member_id: 201
+  printed: Hon. Sunil Handunnetti, M.P.
+  office: Minister of Industry and Entrepreneurship Development
+  party: Jathika Jana balawegaya
+  district: Matara
+  person_key: sunil-handunneththi
+  basis: office
+- member_id: 3615
+  printed: Hon. Sunil Kumara Gamage, M.P.
+  office: Minister of Youth Affairs and Sports
+  party: Jathika Jana balawegaya
+  district: National List
+  person_key: sunil-kumara-gamage
+  basis: office
+- member_id: 3461
+  printed: Hon. Sunil Watagala, Attorney at Law, M.P.
+  office: Deputy Minister of Public Security and Parliamentary Affairs
+  party: Jathika Jana balawegaya
+  district: Colombo
+  person_key: sunil-watagala
+  basis: office
+- member_id: 3568
+  printed: Hon. (Dr.) Susil Ranasinghe, M.P.
+  office: Minister of Housing, Construction and Water Supply
+  party: Jathika Jana balawegaya
+  district: Anuradhapura
+  person_key: herath-mudiyanselage-susil-ranasingha
+  basis: surname and given name
+- member_id: 3574
+  printed: Hon. T. B. Sarath, M.P.
+  office: Deputy Minister of Housing, Construction and Water Supply
+  party: Jathika Jana balawegaya
+  district: Polonnaruwa
+  person_key: tikiri-bandalage-sarath
+  basis: office
+- member_id: 3606
+  printed: Hon. (Dr.) Upali Pannilage, M.P.
+  office: Minister of Rural Development, Social Security and Community Empowerment
+  party: Jathika Jana balawegaya
+  district: National List
+  person_key: upali-pannilage
+  basis: office
+- member_id: 3619
+  printed: Hon. Upali Samarasingha, M.P.
+  office: Deputy Minister of Cooperative Development
+  party: Jathika Jana balawegaya
+  district: National List
+  person_key: rathnayaka-hettige-upali-samarasingha
+  basis: office
+- member_id: 205
+  printed: Hon. Vijitha Herath, M.P.
+  office: Minister of Foreign Affairs, Foreign Employment and Tourism
+  party: Jathika Jana balawegaya
+  district: Gampaha
+  person_key: herath-mudiyanselage-vijitha-herath
+  basis: office
+- member_id: 3541
+  printed: Hon. Wasantha Piyathissa, M.P.
+  office: Deputy Minister of Rural Development, Social Security and Community Empowerment
+  party: Jathika Jana balawegaya
+  district: Digamadulla
+  person_key: lankapeli-gedara-wasantha-piyathissa
+  basis: office
+- member_id: 1495
+  printed: Hon. Wasantha Samarasinghe, M.P.
+  office: Minister of Trade, Commerce, Food Security and Cooperative Development
+  party: Jathika Jana balawegaya
+  district: Anuradhapura
+  person_key: herath-mudiyanselage-wasantha-samarasingha
+  basis: office
+review:
+- member_id: 161
+  printed: Hon. Bimal Rathnayake, M.P.
+  office: Minister of Transport, Highways and Urban Development and Leader of the House of Parliament
+  party: Jathika Jana balawegaya
+  district: National List
+  candidates:
+  - bimal-niroshan-rathnayaka
+  - r-rathnayake
+  why: the printed name fits these people, but not uniquely by surname and given name
+- member_id: 259
+  printed: Hon. Kabir Hashim, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: Kegalle
+  candidates:
+  - mohamed-hashim-mohamed-kabir
+  why: the printed name fits these people, but not uniquely by surname and given name
+- member_id: 3611
+  printed: Hon. Kumara Jayakody, M.P.
+  party: Jathika Jana balawegaya
+  district: National List
+  candidates:
+  - punya-sri-kumara-jayakodi
+  why: the name matches by initials or a common given name only, or fits more than one person
+- member_id: 3600
+  printed: Hon. Manoj Rajapaksha, M.P.
+  party: Jathika Jana balawegaya
+  district: Kegalle
+  candidates:
+  - mahinda-rajapaksa
+  why: the printed name fits these people, but not uniquely by surname and given name
+- member_id: 3565
+  printed: Hon. Muhammad Faizal, M.P.
+  party: Jathika Jana balawegaya
+  district: Puttalam
+  candidates:
+  - mohomed-casim-mohomed-faizal
+  why: the name matches by initials or a common given name only, or fits more than one person
+- member_id: 3625
+  printed: Hon. R.M. Samantha Ranasinghe, M.P.
+  party: Jathika Jana balawegaya
+  district: Kegalle
+  candidates:
+  - roshan-ranasinghe
+  why: the printed name fits these people, but not uniquely by surname and given name
+- member_id: 3550
+  printed: Hon. Sujeewa Dissanayake, M.P.
+  party: Jathika Jana balawegaya
+  district: Kurunegala
+  candidates:
+  - s-b-dissanayake
+  why: the printed name fits these people, but not uniquely by surname and given name
+- member_id: 3153
+  printed: Hon. (Dr.) V.S. Radhakrishnan, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: Nuwara - Eliya
+  candidates:
+  - v-radhakrishnan
+  why: the printed name fits these people, but not uniquely by surname and given name
+no_person:
+- member_id: 3544
+  printed: Hon. (Mrs.) A.M.M.M. Rathwaththe, M.P.
+  party: Jathika Jana balawegaya
+  district: Digamadulla
+  suggestion_key: a-m-m-m-rathwaththe
+- member_id: 3618
+  printed: Hon. Aboobucker Athambawa, M.P.
+  party: Jathika Jana balawegaya
+  district: National List
+  suggestion_key: aboobucker-athambawa
+- member_id: 3525
+  printed: Hon. Ajantha Gammeddage, M.P.
+  party: Jathika Jana balawegaya
+  district: Matara
+  suggestion_key: ajantha-gammeddage
+- member_id: 3584
+  printed: Hon. Ajith Agalakada, M.P.
+  party: Jathika Jana balawegaya
+  district: Monaragala
+  suggestion_key: ajith-agalakada
+- member_id: 3561
+  printed: Hon. Ajith Gihan, M.P.
+  party: Jathika Jana balawegaya
+  district: Puttalam
+  suggestion_key: ajith-gihan
+- member_id: 3579
+  printed: Hon. (Ms.) Ambika Samivel, M.P.
+  party: Jathika Jana balawegaya
+  district: Badulla
+  suggestion_key: ambika-samivel
+- member_id: 3487
+  printed: Hon. Amila Prasad, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: Gampaha
+  suggestion_key: amila-prasad
+- member_id: 1247
+  printed: Hon. Amirthanathan Adaikkalanathan, M.P.
+  party: Democratic Tamil National Alliance
+  district: Vanni
+  suggestion_key: amirthanathan-adaikkalanathan
+- member_id: 3512
+  printed: Hon. (Mrs.) Anushka Thilakarathne, Attorney at Law, M.P.
+  party: Jathika Jana balawegaya
+  district: Nuwara - Eliya
+  suggestion_key: anushka-thilakarathne
+- member_id: 3462
+  printed: Hon. Aruna Panagoda, M.P.
+  party: Jathika Jana balawegaya
+  district: Colombo
+  suggestion_key: aruna-panagoda
+- member_id: 3555
+  printed: Hon. Ashoka Gunasena, M.P.
+  party: Jathika Jana balawegaya
+  district: Kurunegala
+  suggestion_key: ashoka-gunasena
+- member_id: 3466
+  printed: Hon. Asitha Niroshana Egoda Vithana, M.P.
+  party: Jathika Jana balawegaya
+  district: Colombo
+  suggestion_key: asitha-niroshana-egoda-vithana
+- member_id: 3476
+  printed: Hon. Asoka Sapumal Ranwala, M.P.
+  party: Jathika Jana balawegaya
+  district: Gampaha
+  suggestion_key: asoka-sapumal-ranwala
+- member_id: 3528
+  printed: Hon. Athula Welandagoda, M.P.
+  party: Jathika Jana balawegaya
+  district: Hambantota
+  suggestion_key: athula-welandagoda
+- member_id: 3596
+  printed: Hon. B. Ariyawansha, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: Ratnapura
+  suggestion_key: b-ariyawansha
+- member_id: 3570
+  printed: Hon. Bhagya Sri Herath, Attorney at Law, M.P.
+  party: Jathika Jana balawegaya
+  district: Anuradhapura
+  suggestion_key: bhagya-sri-herath
+- member_id: 3486
+  printed: Hon. Chaminda Lalith Kumara, M.P.
+  party: Jathika Jana balawegaya
+  district: Gampaha
+  suggestion_key: chaminda-lalith-kumara
+- member_id: 3265
+  printed: Hon. Chaminda Wijesiri, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: Badulla
+  suggestion_key: chaminda-wijesiri
+- member_id: 3504
+  printed: Hon. (Mrs.) Chamindranee Kiriella, Attorney at Law, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: Mahanuwara
+  suggestion_key: chamindranee-kiriella
+- member_id: 3481
+  printed: Hon. Champika Hettiarachchi, M.P.
+  party: Jathika Jana balawegaya
+  district: Gampaha
+  suggestion_key: champika-hettiarachchi
+- member_id: 3521
+  printed: Hon. Chanaka Madugoda, M.P.
+  party: Sri Lanka Podujana Peramuna (SLPP)
+  district: Galle
+  suggestion_key: chanaka-madugoda
+- member_id: 3469
+  printed: Hon. Chandana Sooriyaarachchi, M.P.
+  party: Jathika Jana balawegaya
+  district: Colombo
+  suggestion_key: chandana-sooriyaarachchi
+- member_id: 3557
+  printed: Hon. Chandana Thennakoon, M.P.
+  party: Jathika Jana balawegaya
+  district: Kurunegala
+  suggestion_key: chandana-thennakoon
+- member_id: 3493
+  printed: Hon. Chandima Hettiaratchi, M.P.
+  party: Jathika Jana balawegaya
+  district: Kalutara
+  suggestion_key: chandima-hettiaratchi
+- member_id: 3527
+  printed: Hon. Chathura Galappaththi, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: Matara
+  suggestion_key: chathura-galappaththi
+- member_id: 3566
+  printed: Hon. Chithral Fernando, Attorney at Law, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: Puttalam
+  suggestion_key: chithral-fernando
+- member_id: 3491
+  printed: Hon. Danushka Ranganath, M.P.
+  party: Jathika Jana balawegaya
+  district: Kalutara
+  suggestion_key: danushka-ranganath
+- member_id: 3477
+  printed: Hon. Darmapriya Wijesinghe, M.P.
+  party: Jathika Jana balawegaya
+  district: Gampaha
+  suggestion_key: darmapriya-wijesinghe
+- member_id: 3507
+  printed: Hon. (Mrs.) Deepthi Wasalage, M.P.
+  party: Jathika Jana balawegaya
+  district: Matale
+  suggestion_key: deepthi-wasalage
+- member_id: 3471
+  printed: Hon. Dewananda Suraweera, M.P.
+  party: Jathika Jana balawegaya
+  district: Colombo
+  suggestion_key: dewananda-suraweera
+- member_id: 3558
+  printed: Hon. Dharmapriya Dissanayake, M.P.
+  party: Jathika Jana balawegaya
+  district: Kurunegala
+  suggestion_key: dharmapriya-dissanayake
+- member_id: 3620
+  printed: Hon. Dilith Jayaweera, M.P.
+  party: Sarvajana Balaya
+  district: National List
+  suggestion_key: dilith-jayaweera
+- member_id: 3508
+  printed: Hon. Dinesh Hemantha, M.P.
+  party: Jathika Jana balawegaya
+  district: Matale
+  suggestion_key: dinesh-hemantha
+- member_id: 3500
+  printed: Hon. E.M. Basnayaka, M.P.
+  party: Jathika Jana balawegaya
+  district: Mahanuwara
+  suggestion_key: e-m-basnayaka
+- member_id: 3539
+  printed: Hon. (Dr.) Elayathamby Srinath, M.P.
+  party: Illankai Tamil Arasu Kadchi (ITAK)
+  district: Batticaloa
+  suggestion_key: elayathamby-srinath
+- member_id: 3503
+  printed: Hon. Fasmin Sharif, M.P.
+  party: Jathika Jana balawegaya
+  district: Mahanuwara
+  suggestion_key: fasmin-sharif
+- member_id: 291
+  printed: Hon. G.G. Ponnambalam, M.P.
+  party: All Ceylon Tamil Congress (ACTC)
+  district: Jaffna
+  suggestion_key: g-g-ponnambalam
+- member_id: 3562
+  printed: Hon. Gayan Janaka, M.P.
+  party: Jathika Jana balawegaya
+  district: Puttalam
+  suggestion_key: gayan-janaka
+- member_id: 3552
+  printed: Hon. (Mrs.) Geetha Herath, Attorney at Law, M.P.
+  party: Jathika Jana balawegaya
+  district: Kurunegala
+  suggestion_key: geetha-herath
+- member_id: 3250
+  printed: Hon. Gnanamuththu Srineshan, M.P.
+  party: Illankai Tamil Arasu Kadchi (ITAK)
+  district: Batticaloa
+  suggestion_key: gnanamuththu-srineshan
+- member_id: 3629
+  printed: Hon. Habeeb Rifan, Attorney at Law, M.P.
+  party: Sri Lanka Muslim Congress (SLMC)
+  district: National List
+  suggestion_key: habeeb-rifan
+- member_id: 3217
+  printed: Hon. Harshana Rajakaruna, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: Gampaha
+  suggestion_key: harshana-rajakaruna
+- member_id: 3516
+  printed: Hon. (Mrs.) Hasara Liyanage, Attorney at Law, M.P.
+  party: Jathika Jana balawegaya
+  district: Galle
+  suggestion_key: hasara-liyanage
+- member_id: 3258
+  printed: Hon. Hector Appuhamy, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: Puttalam
+  suggestion_key: hector-appuhamy
+- member_id: 3483
+  printed: Hon. (Mrs.) Hemali Weerasekara, M.P.
+  office: Deputy Chairperson of Committees
+  party: Jathika Jana balawegaya
+  district: Gampaha
+  suggestion_key: hemali-weerasekara
+- member_id: 3268
+  printed: Hon. Hesha Withanage Ankumbura Arachchi, Attorney at Law, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: Ratnapura
+  suggestion_key: hesha-withanage-ankumbura-arachchi
+- member_id: 3563
+  printed: Hon. (Mrs.) Hiruni Wijesinghe, Attorney at Law, M.P.
+  party: Jathika Jana balawegaya
+  district: Puttalam
+  suggestion_key: hiruni-wijesinghe
+- member_id: 3279
+  printed: Hon. Imran Maharoof, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: Trincomalee
+  suggestion_key: imran-maharoof
+- member_id: 3554
+  printed: Hon. (Dr.) Jagath Gunawardana, M.P.
+  party: Jathika Jana balawegaya
+  district: Kurunegala
+  suggestion_key: jagath-gunawardana
+- member_id: 3496
+  printed: Hon. Jagath Manuwarna, M.P.
+  party: Jathika Jana balawegaya
+  district: Mahanuwara
+  suggestion_key: jagath-manuwarna
+- member_id: 3495
+  printed: Hon. Jagath Vithana, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: Kalutara
+  suggestion_key: jagath-vithana
+- member_id: 3575
+  printed: Hon. (Dr.) Jagath Wickramaratne, M.P.
+  office: Speaker
+  party: Jathika Jana balawegaya
+  district: Polonnaruwa
+  suggestion_key: jagath-wickramaratne
+- member_id: 3591
+  printed: Hon. (Dr.) Janaka Senarathna, M.P.
+  party: Jathika Jana balawegaya
+  district: Ratnapura
+  suggestion_key: janaka-senarathna
+- member_id: 3532
+  printed: Hon. K. Ilankumaran, M.P.
+  party: Jathika Jana balawegaya
+  district: Jaffna
+  suggestion_key: k-ilankumaran
+- member_id: 3270
+  printed: Hon. K. Sujith Sanjaya Perera, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: Kegalle
+  suggestion_key: k-sujith-sanjaya-perera
+- member_id: 3602
+  printed: Hon. Kanchana Welipitiya, M.P.
+  party: Jathika Jana balawegaya
+  district: Kegalle
+  suggestion_key: kanchana-welipitiya
+- member_id: 3540
+  printed: Hon. Kanthasamy Prabu, M.P.
+  party: Jathika Jana balawegaya
+  district: Batticaloa
+  suggestion_key: kanthasamy-prabu
+- member_id: 3458
+  printed: Hon. Kathiravelu Shanmugam Kugathasan, M.P.
+  party: Illankai Tamil Arasu Kadchi (ITAK)
+  district: Trincomalee
+  suggestion_key: kathiravelu-shanmugam-kugathasan
+- member_id: 3255
+  printed: Hon. Kaveenthiran Kodeeswaran, M.P.
+  party: Illankai Tamil Arasu Kadchi (ITAK)
+  district: Digamadulla
+  suggestion_key: kaveenthiran-kodeeswaran
+- member_id: 3276
+  printed: Hon. (Dr.) Kavinda Heshan Jayawardhana, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: Gampaha
+  suggestion_key: kavinda-heshan-jayawardhana
+- member_id: 3307
+  printed: Hon. Kins Nelson, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: Polonnaruwa
+  suggestion_key: kins-nelson
+- member_id: 3578
+  printed: Hon. Kitnan Selvaraj, M.P.
+  party: Jathika Jana balawegaya
+  district: Badulla
+  suggestion_key: kitnan-selvaraj
+- member_id: 3631
+  printed: Hon. (Ms.) Kowsalya Narenthiran, Attorney at Law, M.P.
+  party: Independent Group 17 - Jaffna
+  district: Jaffna
+  suggestion_key: kowsalya-narenthiran
+- member_id: 3513
+  printed: Hon. (Ms.) Krishnan Kalaichelvi, M.P.
+  party: Jathika Jana balawegaya
+  district: Nuwara - Eliya
+  suggestion_key: krishnan-kalaichelvi
+- member_id: 3523
+  printed: Hon. (Prof.) L.M. Abeywickrama, M.P.
+  party: Jathika Jana balawegaya
+  district: Matara
+  suggestion_key: l-m-abeywickrama
+- member_id: 3614
+  printed: Hon. (Ms.) Lakmali Hemachandra, Attorney at Law, M.P.
+  party: Jathika Jana balawegaya
+  district: National List
+  suggestion_key: lakmali-hemachandra
+- member_id: 1418
+  printed: Hon. Lakshman Nipuna Arachchi, M.P.
+  party: Jathika Jana balawegaya
+  district: Colombo
+  suggestion_key: lakshman-nipuna-arachchi
+- member_id: 3526
+  printed: Hon. Lal Premanath, M.P.
+  party: Jathika Jana balawegaya
+  district: Matara
+  suggestion_key: lal-premanath
+- member_id: 3479
+  printed: Hon. Lasith Bhashana Gamage, M.P.
+  party: Jathika Jana balawegaya
+  district: Gampaha
+  suggestion_key: lasith-bhashana-gamage
+- member_id: 3480
+  printed: Hon. Lieutenant Commander (Rtd.) Prageeth Madhuranga, M.P.
+  party: Jathika Jana balawegaya
+  district: Gampaha
+  suggestion_key: commander-prageeth-madhuranga
+- member_id: 3623
+  printed: Hon. M. Nizam Kariapper, PC, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: National List
+  suggestion_key: m-nizam-kariapper
+- member_id: 3585
+  printed: Hon. (Mrs.) M.A.C.S. Chathuri Gangani, M.P.
+  party: Jathika Jana balawegaya
+  district: Monaragala
+  suggestion_key: m-a-c-s-chathuri-gangani
+- member_id: 3546
+  printed: Hon. M.A.M. Thahir, M.P.
+  party: All Ceylon Makkal Congress (ACMC)
+  district: Digamadulla
+  suggestion_key: m-a-m-thahir
+- member_id: 3559
+  printed: Hon. M.K.M. Aslam, M.P.
+  party: Jathika Jana balawegaya
+  district: Kurunegala
+  suggestion_key: m-k-m-aslam
+- member_id: 3545
+  printed: Hon. M.S. Uthumalebbe, M.P.
+  party: Sri Lanka Muslim Congress (SLMC)
+  district: Digamadulla
+  suggestion_key: m-s-uthumalebbe
+- member_id: 3556
+  printed: Hon. Major General (Rtd.) G.D. Sooriyabandara, M.P.
+  party: Jathika Jana balawegaya
+  district: Kurunegala
+  suggestion_key: g-d-sooriyabandara
+- member_id: 3542
+  printed: Hon. Manjula Sugath Rathnayaka, M.P.
+  party: Jathika Jana balawegaya
+  district: Digamadulla
+  suggestion_key: manjula-sugath-rathnayaka
+- member_id: 3509
+  printed: Hon. Manjula Suraweera Arachchi, M.P.
+  party: Jathika Jana balawegaya
+  district: Nuwara - Eliya
+  suggestion_key: manjula-suraweera-arachchi
+- member_id: 3537
+  printed: Hon. Mayilvaganam Jegatheeswaran, M.P.
+  party: Jathika Jana balawegaya
+  district: Vanni
+  suggestion_key: mayilvaganam-jegatheeswaran
+- member_id: 3213
+  printed: Hon. Mujibur Rahman, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: Colombo
+  suggestion_key: mujibur-rahman
+- member_id: 3612
+  printed: Hon. (Dr.) Najith Indika, M.P.
+  party: Jathika Jana balawegaya
+  district: National List
+  suggestion_key: najith-indika
+- member_id: 3603
+  printed: Hon. Nanda Bandara, M.P.
+  party: Jathika Jana balawegaya
+  district: Kegalle
+  suggestion_key: nanda-bandara
+- member_id: 3601
+  printed: Hon. (Dr.) Nandana Millagala, M.P.
+  party: Jathika Jana balawegaya
+  district: Kegalle
+  suggestion_key: nandana-millagala
+- member_id: 3494
+  printed: Hon. Nandana Pathmakumara, M.P.
+  party: Jathika Jana balawegaya
+  district: Kalutara
+  suggestion_key: nandana-pathmakumara
+- member_id: 3455
+  printed: Hon. Nayana Wasalathilaka, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: Badulla
+  suggestion_key: nayana-wasalathilaka
+- member_id: 3489
+  printed: Hon. (Dr.) Nihal Abeysinghe, M.P.
+  party: Jathika Jana balawegaya
+  district: Kalutara
+  suggestion_key: nihal-abeysinghe
+- member_id: 83
+  printed: Hon. Nihal Galappaththi, M.P.
+  party: Jathika Jana balawegaya
+  district: Hambantota
+  suggestion_key: nihal-galappaththi
+- member_id: 3488
+  printed: Hon. (Mrs.) Nilanthi Kottahachchi, Attorney at Law, M.P.
+  party: Jathika Jana balawegaya
+  district: Kalutara
+  suggestion_key: nilanthi-kottahachchi
+- member_id: 3595
+  printed: Hon. (Mrs.) Nilusha Lakmali Gamage, Attorney at Law, M.P.
+  party: Jathika Jana balawegaya
+  district: Ratnapura
+  suggestion_key: nilusha-lakmali-gamage
+- member_id: 3571
+  printed: Hon. Nimal Palihena, M.P.
+  party: Jathika Jana balawegaya
+  district: Anuradhapura
+  suggestion_key: nimal-palihena
+- member_id: 3627
+  printed: Hon. Nishantha Jayaweera, M.P.
+  office: Deputy Minister of Economic Development
+  party: Jathika Jana balawegaya
+  district: National List
+  suggestion_key: nishantha-jayaweera
+- member_id: 3519
+  printed: Hon. Nishantha Perera, M.P.
+  party: Jathika Jana balawegaya
+  district: Galle
+  suggestion_key: nishantha-perera
+- member_id: 3517
+  printed: Hon. (Dr.) Nishantha Samaraweera, M.P.
+  party: Jathika Jana balawegaya
+  district: Galle
+  suggestion_key: nishantha-samaraweera
+- member_id: 3492
+  printed: Hon. (Mrs.) Oshani Umanga, M.P.
+  party: Jathika Jana balawegaya
+  district: Kalutara
+  suggestion_key: oshani-umanga
+- member_id: 3577
+  printed: Hon. Padmasiri Bandara, M.P.
+  party: Jathika Jana balawegaya
+  district: Polonnaruwa
+  suggestion_key: padmasiri-bandara
+- member_id: 3621
+  printed: Hon. (Dr.) Pathmanathan Sathiyalingam, M.P.
+  party: Illankai Tamil Arasu Kadchi (ITAK)
+  district: National List
+  suggestion_key: pathmanathan-sathiyalingam
+- member_id: 3543
+  printed: Hon. Priyantha Wijerathna , Attorney at Law, M.P.
+  party: Jathika Jana balawegaya
+  district: Digamadulla
+  suggestion_key: priyantha-wijerathna
+- member_id: 3511
+  printed: Hon. R.G. Wijerathna, M.P.
+  party: Jathika Jana balawegaya
+  district: Nuwara - Eliya
+  suggestion_key: r-g-wijerathna
+- member_id: 298
+  printed: Hon. R.M. Gamini Rathnayake, M.P.
+  party: Jathika Jana balawegaya
+  district: National List
+  suggestion_key: r-m-gamini-rathnayake
+- member_id: 3534
+  printed: Hon. Rajeevan Jeyachandramoorthy, M.P.
+  party: Jathika Jana balawegaya
+  district: Jaffna
+  suggestion_key: rajeevan-jeyachandramoorthy
+- member_id: 3580
+  printed: Hon. Ravindra Bandara, M.P.
+  party: Jathika Jana balawegaya
+  district: Badulla
+  suggestion_key: ravindra-bandara
+- member_id: 3501
+  printed: Hon. Riyas Farook, M.P.
+  party: Jathika Jana balawegaya
+  district: Mahanuwara
+  suggestion_key: riyas-farook
+- member_id: 3467
+  printed: Hon. (Dr.) Rizvie Salih, M.P.
+  office: Deputy Speaker and the Chair of Committees
+  party: Jathika Jana balawegaya
+  district: Colombo
+  suggestion_key: rizvie-salih
+- member_id: 3305
+  printed: Hon. Rohana Bandara, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: Anuradhapura
+  suggestion_key: rohana-bandara
+- member_id: 3233
+  printed: Hon. (Mrs.) Rohini Kumari Wijerathna, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: Matale
+  suggestion_key: rohini-kumari-wijerathna
+- member_id: 3548
+  printed: Hon. Roshan Akmeemana, M.P.
+  party: Jathika Jana balawegaya
+  district: Trincomalee
+  suggestion_key: roshan-akmeemana
+- member_id: 3478
+  printed: Hon. Ruwan Mapalagama, M.P.
+  party: Jathika Jana balawegaya
+  district: Gampaha
+  suggestion_key: ruwan-mapalagama
+- member_id: 3586
+  printed: Hon. Ruwan Wijeweera, M.P.
+  party: Jathika Jana balawegaya
+  district: Monaragala
+  suggestion_key: ruwan-wijeweera
+- member_id: 3482
+  printed: Hon. Ruwanthilaka Jayakody, M.P.
+  party: Jathika Jana balawegaya
+  district: Gampaha
+  suggestion_key: ruwanthilaka-jayakody
+- member_id: 3533
+  printed: Hon. (Dr.) S. Sri Bavanandarajah, M.P.
+  party: Jathika Jana balawegaya
+  district: Jaffna
+  suggestion_key: s-sri-bavanandarajah
+- member_id: 3212
+  printed: Hon. S.M. Marikkar, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: Colombo
+  suggestion_key: s-m-marikkar
+- member_id: 3599
+  printed: Hon. (Mrs.) Sagarika Athauda, Attorney at Law, M.P.
+  party: Jathika Jana balawegaya
+  district: Kegalle
+  suggestion_key: sagarika-athauda
+- member_id: 3470
+  printed: Hon. (Mrs.) Samanmali Gunasingha, M.P.
+  party: Jathika Jana balawegaya
+  district: Colombo
+  suggestion_key: samanmali-gunasingha
+- member_id: 3529
+  printed: Hon. (Dr.) Sandaruwan Madarasinghe, M.P.
+  party: Jathika Jana balawegaya
+  district: Hambantota
+  suggestion_key: sandaruwan-madarasinghe
+- member_id: 3490
+  printed: Hon. Sanjeewa Ranasingha, M.P.
+  party: Jathika Jana balawegaya
+  district: Kalutara
+  suggestion_key: sanjeewa-ranasingha
+- member_id: 3587
+  printed: Hon. Sarath Kumara, Attorney at Law, M.P.
+  party: Jathika Jana balawegaya
+  district: Monaragala
+  suggestion_key: sarath-kumara
+- member_id: 3536
+  printed: Hon. (Dr.) Sellaththamby Thilaganathan, M.P.
+  party: Jathika Jana balawegaya
+  district: Vanni
+  suggestion_key: sellaththamby-thilaganathan
+- member_id: 3567
+  printed: Hon. (Prof.) Sena Nanayakkara, M.P.
+  party: Jathika Jana balawegaya
+  district: Anuradhapura
+  suggestion_key: sena-nanayakkara
+- member_id: 3394
+  printed: Hon. Shanakiyan Rajaputhiran Rasamanickam, M.P.
+  party: Illankai Tamil Arasu Kadchi (ITAK)
+  district: Batticaloa
+  suggestion_key: shanakiyan-rajaputhiran-rasamanickam
+- member_id: 3588
+  printed: Hon. Shantha Pathma Kumara Subasingha, M.P.
+  party: Jathika Jana balawegaya
+  district: Ratnapura
+  suggestion_key: shantha-pathma-kumara-subasingha
+- member_id: 3183
+  printed: Hon. Sivagnanam Shritharan, M.P.
+  party: Illankai Tamil Arasu Kadchi (ITAK)
+  district: Jaffna
+  suggestion_key: sivagnanam-shritharan
+- member_id: 3485
+  printed: Hon. Stepni Fernando, M.P.
+  party: Jathika Jana balawegaya
+  district: Gampaha
+  suggestion_key: stepni-fernando
+- member_id: 3581
+  printed: Hon. Sudath Balagalla, M.P.
+  party: Jathika Jana balawegaya
+  district: Badulla
+  suggestion_key: sudath-balagalla
+- member_id: 3617
+  printed: Hon. Sugath Wasantha de Silva, M.P.
+  party: Jathika Jana balawegaya
+  district: National List
+  suggestion_key: sugath-wasantha-de-silva
+- member_id: 3506
+  printed: Hon. Sunil Biyanwila, M.P.
+  party: Jathika Jana balawegaya
+  district: Matale
+  suggestion_key: sunil-biyanwila
+- member_id: 3592
+  printed: Hon. Sunil Rajapaksha, M.P.
+  party: Jathika Jana balawegaya
+  district: Ratnapura
+  suggestion_key: sunil-rajapaksha
+- member_id: 3576
+  printed: Hon. Sunil Rathnasiri, M.P.
+  party: Jathika Jana balawegaya
+  district: Polonnaruwa
+  suggestion_key: sunil-rathnasiri
+- member_id: 3573
+  printed: Hon. Suranga Rathnayaka, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: Anuradhapura
+  suggestion_key: suranga-rathnayaka
+- member_id: 3468
+  printed: Hon. Susantha Dodawatta, Attorney at Law, M.P.
+  party: Jathika Jana balawegaya
+  district: Colombo
+  suggestion_key: susantha-dodawatta
+- member_id: 3569
+  printed: Hon. Susantha Kumara Nawarathna, M.P.
+  party: Jathika Jana balawegaya
+  district: Anuradhapura
+  suggestion_key: susantha-kumara-nawarathna
+- member_id: 3520
+  printed: Hon. T.K. Jayasundara, M.P.
+  party: Jathika Jana balawegaya
+  district: Galle
+  suggestion_key: t-k-jayasundara
+- member_id: 3628
+  printed: Hon. Thahir Marrikkar, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: National List
+  suggestion_key: thahir-marrikkar
+- member_id: 3499
+  printed: Hon. Thanura Dissanayake, M.P.
+  party: Jathika Jana balawegaya
+  district: Mahanuwara
+  suggestion_key: thanura-dissanayake
+- member_id: 3518
+  printed: Hon. Thilanka U. Gamage, M.P.
+  party: Jathika Jana balawegaya
+  district: Galle
+  suggestion_key: thilanka-u-gamage
+- member_id: 3572
+  printed: Hon. Thilina Samarakoon, M.P.
+  party: Jathika Jana balawegaya
+  district: Anuradhapura
+  suggestion_key: thilina-samarakoon
+- member_id: 3538
+  printed: Hon. Thurairasa Ravikaran, M.P.
+  party: Illankai Tamil Arasu Kadchi (ITAK)
+  district: Vanni
+  suggestion_key: thurairasa-ravikaran
+- member_id: 3502
+  printed: Hon. (Mrs.) Thushari Jayasingha, Attorney at Law, M.P.
+  party: Jathika Jana balawegaya
+  district: Mahanuwara
+  suggestion_key: thushari-jayasingha
+- member_id: 3484
+  printed: Hon. U.P. Abeywickrama, Attorney at Law, M.P.
+  party: Jathika Jana balawegaya
+  district: Gampaha
+  suggestion_key: u-p-abeywickrama
+- member_id: 3593
+  printed: Hon. Upul Kithsiri, M.P.
+  party: Jathika Jana balawegaya
+  district: Ratnapura
+  suggestion_key: upul-kithsiri
+- member_id: 3294
+  printed: Hon. W. H. M. Dharmasena, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: Monaragala
+  suggestion_key: w-h-m-dharmasena
+- member_id: 3287
+  printed: Hon. Waruna Liyanage, M.P.
+  party: Samagi Jana Balawegaya (SJB)
+  district: Ratnapura
+  suggestion_key: waruna-liyanage
+- member_id: 3594
+  printed: Hon. Wasantha Pushpa Kumara, M.P.
+  party: Jathika Jana balawegaya
+  district: Ratnapura
+  suggestion_key: wasantha-pushpa-kumara
+- member_id: 3551
+  printed: Hon. Wijesiri Basnayake, M.P.
+  party: Jathika Jana balawegaya
+  district: Kurunegala
+  suggestion_key: wijesiri-basnayake

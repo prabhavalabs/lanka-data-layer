@@ -206,6 +206,7 @@ const people = {
     title: 'About this page',
     body: 'Only public offices printed in the Gazette are listed here. We hold no private details about anyone.',
     photo: 'Photo: {{credit}}. Shown in greyscale.',
+    photoOfficial: 'Photo: <1>Parliament of Sri Lanka</1>. © Parliament of Sri Lanka, all rights reserved; no reuse licence is stated. Shown as the official portrait of a public office holder, in greyscale.',
     report: 'Report a mistake',
     request: 'Ask for a change or removal',
   },

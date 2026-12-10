@@ -260,7 +260,7 @@ function LicensingBody() {
       The Intellectual Property Act No. 36 of 2003, section 8(b), excludes “any official text of a legislative, administrative or legal nature, as well as any official translation thereof” from copyright. That is why we can republish gazettes. Each gazette also states that it can be downloaded from <A href={GOVERNMENT_PRINTER_URL}>www.documents.gov.lk</A>.
     </p>
     <p>
-      The same exclusion covers only the official text itself. It does not cover everything on a page about it: our compiled metadata is CC BY 4.0, portraits have their own licences, and every other dataset keeps the licence its publisher gave it.
+      The same exclusion covers only the official text itself. It does not cover everything on a page about it: our compiled metadata is CC BY 4.0, portraits have their own licences (the official Parliament photos of Members of Parliament are © Parliament of Sri Lanka, all rights reserved, and are not ours to license), and every other dataset keeps the licence its publisher gave it.
     </p>
     <Sub>Every other dataset keeps its own licence</Sub>
     <p>
