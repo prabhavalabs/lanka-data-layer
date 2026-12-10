@@ -1,13 +1,21 @@
 //! `lanka civic portraits fetch` (13 §2.3, track C3): the curator's pinned
-//! Wikimedia Commons photos, through a licence allow-list, into the blob
-//! store as an original and two square WebP derivatives.
+//! photos into the blob store as an original and two square WebP derivatives.
+//! Two rights classes, never mixed:
 //!
-//! The licence is read from the file's Commons metadata (`imageinfo` with
-//! `extmetadata`) on every fetch, never assumed. Allowed: public domain, CC0,
-//! CC BY, CC BY-SA and GODL-India, each with an artist and a licence URL.
-//! Anything else (NC, ND, fair use, no licence, no artist) leaves the person
-//! on initials, and removes a portrait that was stored under a licence that
-//! has since changed.
+//! - **`free_licence`**: a Wikimedia Commons file. The licence is read from
+//!   the file's Commons metadata (`imageinfo` with `extmetadata`) on every
+//!   fetch, never assumed. Allowed: public domain, CC0, CC BY, CC BY-SA and
+//!   GODL-India, each with an artist and a licence URL. Anything else (NC,
+//!   ND, fair use, no licence, no artist) leaves the person on initials, and
+//!   removes a portrait that was stored under a licence that has since
+//!   changed.
+//! - **`official_all_rights_reserved`**: the official member photo the
+//!   Parliament of Sri Lanka publishes on parliament.lk. The site states no
+//!   reuse licence ("Copyright © The Parliament of Sri Lanka. All Rights
+//!   Reserved."), so it is stored as exactly that, with the publisher, a
+//!   rights statement and the basis for using it (the owner's decision), and
+//!   served only while `official_portraits` in `portraits.yaml` is `shown`
+//!   ([`apply_switch`]). It is never labelled public domain or CC.
 
 use std::io::Cursor;
 use std::sync::LazyLock;
@@ -26,6 +34,58 @@ use super::persons::{PortraitDef, Registry};
 
 /// Sizes of the derivatives, in pixels (square).
 pub const SIZES: [u32; 2] = [96, 256];
+
+/// `civic.person_media.rights_class` of a Commons file under a free licence.
+pub const FREE_LICENCE: &str = "free_licence";
+/// `civic.person_media.rights_class` of an official photo with no reuse licence.
+pub const OFFICIAL: &str = "official_all_rights_reserved";
+/// The `licence` of an official photo: no licence, all rights reserved.
+pub const ALL_RIGHTS_RESERVED: &str = "All-rights-reserved";
+
+/// How an official Parliament photo is recorded.
+pub mod parliament {
+    /// `publisher` of the stored row.
+    pub const PUBLISHER: &str = "Parliament of Sri Lanka (parliament.lk)";
+    /// `artist`: the photographer is not named; the publisher is.
+    pub const ARTIST: &str = "Parliament of Sri Lanka";
+    /// `credit`, as the site prints it.
+    pub const CREDIT: &str = "Photo: Parliament of Sri Lanka";
+    pub const RIGHTS: &str =
+        "© Parliament of Sri Lanka, all rights reserved; no reuse licence stated";
+    pub const BASIS: &str = "Official portrait of a public office holder, published by the Parliament of Sri Lanka; used by the project owner's decision";
+    const HOST: &str = "https://www.parliament.lk";
+
+    /// The member's page on parliament.lk (the source page and the credit link).
+    #[must_use]
+    pub fn page_url(id: u32) -> String {
+        format!("{HOST}/en/members-of-parliament/mp-profile/{id}")
+    }
+
+    /// The photo, as most members have it. The "thumbs" file is the largest
+    /// the site publishes: the member page shows the same file, and there is
+    /// no larger one. Some members' files end in `.JPG`, `.jpeg` or `.gif`
+    /// instead ([`photo_in_page`]).
+    #[must_use]
+    pub fn photo_url(id: u32) -> String {
+        format!("{HOST}/uploads/images/members/profile_images/thumbs/{id}.jpg")
+    }
+
+    /// The URL of member `id`'s photo as their page (or the directory) prints it.
+    #[must_use]
+    pub fn photo_in_page(html: &str, id: u32) -> Option<String> {
+        let needle = format!("/uploads/images/members/profile_images/thumbs/{id}.");
+        let at = html.find(&needle)?;
+        let ext: String = html[at + needle.len()..]
+            .chars()
+            .take_while(char::is_ascii_alphanumeric)
+            .collect();
+        let ok = matches!(
+            ext.to_ascii_lowercase().as_str(),
+            "jpg" | "jpeg" | "png" | "gif" | "webp"
+        );
+        ok.then(|| format!("{HOST}{needle}{ext}"))
+    }
+}
 
 const API: &str = "https://commons.wikimedia.org/w/api.php";
 /// The biggest original taken (some Commons files are tens of megapixels).
@@ -119,10 +179,28 @@ pub fn classify(short: &str, url: Option<&str>, non_free: bool) -> Result<Licenc
     Err(format!("{s}: not on the allow-list"))
 }
 
+/// Where the default square sits in a portrait-shaped photo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Framing {
+    /// At the top (a Commons photo: the head is near the top of a tall shot).
+    Top,
+    /// The whole photo, centred on a square of its height whose sides are
+    /// filled with the photo's own background (a passport-style official
+    /// photo: the face fills the frame, and a cut square would lose the hair
+    /// or the chin; the whole photo gives the head and shoulders the Commons
+    /// portraits have). The circle the site draws hides the filled corners.
+    Contain,
+}
+
 /// The square to keep, `[x, y, side, side]`: the pinned one, else the largest
 /// square at the top centre of a portrait-shaped photo (heads are near the
 /// top) or at the centre of a landscape one.
 pub fn square(w: u32, h: u32, pin: Option<[u32; 4]>) -> Result<[u32; 4]> {
+    square_framed(w, h, pin, Framing::Top)
+}
+
+/// [`square`] with the framing of a portrait-shaped photo chosen.
+pub fn square_framed(w: u32, h: u32, pin: Option<[u32; 4]>, framing: Framing) -> Result<[u32; 4]> {
     if let Some([x, y, cw, ch]) = pin {
         if cw != ch || cw == 0 {
             bail!("crop {cw}x{ch} is not a square");
@@ -134,7 +212,10 @@ pub fn square(w: u32, h: u32, pin: Option<[u32; 4]>) -> Result<[u32; 4]> {
     }
     let side = w.min(h);
     Ok(if h > w {
-        [0, 0, side, side]
+        let y = match framing {
+            Framing::Top | Framing::Contain => 0,
+        };
+        [0, y, side, side]
     } else {
         [(w - side) / 2, (h - side) / 2, side, side]
     })
@@ -225,14 +306,23 @@ pub struct Derived {
 /// (the pure-Rust encoder has no lossy mode; a 256 px portrait is about
 /// 100 KB). Returns `(size, bytes)` pairs and the decoded size of the original.
 pub fn derive(original: &[u8], pin: Option<[u32; 4]>) -> Result<Derived> {
+    derive_framed(original, pin, Framing::Top)
+}
+
+/// [`derive`] with the default framing chosen.
+pub fn derive_framed(original: &[u8], pin: Option<[u32; 4]>, framing: Framing) -> Result<Derived> {
     let reader = ImageReader::new(Cursor::new(original)).with_guessed_format()?;
     let mut decoder = reader.into_decoder().context("not a readable image")?;
     let orientation = decoder.orientation()?;
     let mut img = DynamicImage::from_decoder(decoder).context("decoding the image")?;
     img.apply_orientation(orientation);
     let (w, h) = (img.width(), img.height());
-    let [x, y, side, _] = square(w, h, pin)?;
-    let cropped = img.crop_imm(x, y, side, side);
+    let (cropped, side) = if framing == Framing::Contain && pin.is_none() && h > w {
+        (contain(&img), h)
+    } else {
+        let [x, y, side, _] = square_framed(w, h, pin, framing)?;
+        (img.crop_imm(x, y, side, side), side)
+    };
     let mut out = Vec::new();
     for size in SIZES {
         let scaled = cropped
@@ -251,11 +341,39 @@ pub fn derive(original: &[u8], pin: Option<[u32; 4]>) -> Result<Derived> {
     })
 }
 
+/// The background of a photo: the mean of a few pixels in its two top corners.
+fn background(img: &image::RgbImage) -> image::Rgb<u8> {
+    let (w, h) = img.dimensions();
+    let n = 4.min(w).min(h);
+    let mut sum = [0u32; 3];
+    let mut count = 0u32;
+    for y in 0..n {
+        for x in (0..n).chain(w.saturating_sub(n)..w) {
+            let p = img.get_pixel(x, y);
+            for c in 0..3 {
+                sum[c] += u32::from(p[c]);
+            }
+            count += 1;
+        }
+    }
+    let avg = |c: usize| u8::try_from(sum[c] / count.max(1)).unwrap_or(255);
+    image::Rgb([avg(0), avg(1), avg(2)])
+}
+
+/// A tall photo, whole, centred on a square of its height ([`Framing::Contain`]).
+fn contain(img: &DynamicImage) -> DynamicImage {
+    let rgb = img.to_rgb8();
+    let (w, h) = rgb.dimensions();
+    let mut canvas = image::RgbImage::from_pixel(h, h, background(&rgb));
+    image::imageops::replace(&mut canvas, &rgb, i64::from((h - w) / 2), 0);
+    DynamicImage::ImageRgb8(canvas)
+}
+
 /// What one person's fetch came to.
 #[derive(Debug, Serialize)]
 pub struct PortraitOutcome {
     pub person_key: String,
-    /// `stored` | `rejected` | `skipped` | `failed`
+    /// `stored` | `rejected` | `skipped` | `withdrawn` | `failed`
     pub result: String,
     pub detail: String,
 }
@@ -326,6 +444,181 @@ async fn download(client: &reqwest::Client, url: &str) -> Result<Bytes> {
     bail!("the server kept refusing {url}")
 }
 
+/// One portrait row, whatever its rights class (the table's check refuses a
+/// row whose licence does not fit its class).
+const UPSERT: &str = "INSERT INTO civic.person_media
+       (person_key, role, sha256, derivatives, width, height, source_url, licence, licence_url,
+        artist, credit, taken_on, crop, verified_at,
+        rights_class, publisher, original_url, rights_statement, rights_basis)
+     VALUES ($1, 'portrait', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now(), $13, $14, $15, $16, $17)
+     ON CONFLICT (person_key, role) DO UPDATE SET
+        sha256 = EXCLUDED.sha256, derivatives = EXCLUDED.derivatives, width = EXCLUDED.width,
+        height = EXCLUDED.height, source_url = EXCLUDED.source_url, licence = EXCLUDED.licence,
+        licence_url = EXCLUDED.licence_url, artist = EXCLUDED.artist, credit = EXCLUDED.credit,
+        taken_on = EXCLUDED.taken_on, crop = EXCLUDED.crop, verified_at = EXCLUDED.verified_at,
+        rights_class = EXCLUDED.rights_class, publisher = EXCLUDED.publisher,
+        original_url = EXCLUDED.original_url, rights_statement = EXCLUDED.rights_statement,
+        rights_basis = EXCLUDED.rights_basis";
+
+/// Writes the registry's `official_portraits` into `civic.media_switches`.
+/// Fast (no network): this is how every official photo is withdrawn or
+/// shown again. Nothing is deleted either way. Returns whether they are shown.
+pub async fn apply_switch(pool: &PgPool, reg: &Registry) -> Result<bool> {
+    let shown = reg.official_portraits.shown();
+    sqlx::query(
+        "INSERT INTO civic.media_switches (rights_class, shown, set_at, note)
+         VALUES ($1, $2, now(), $3)
+         ON CONFLICT (rights_class) DO UPDATE SET
+           shown = EXCLUDED.shown, note = EXCLUDED.note,
+           set_at = CASE WHEN civic.media_switches.shown = EXCLUDED.shown
+                         THEN civic.media_switches.set_at ELSE now() END",
+    )
+    .bind(OFFICIAL)
+    .bind(shown)
+    .bind("official_portraits in registry/civic/portraits.yaml")
+    .execute(pool)
+    .await?;
+    Ok(shown)
+}
+
+/// Downloads an official photo, refusing anything that is not an image from
+/// parliament.lk (a redirect to an error page, say).
+async fn download_official(client: &reqwest::Client, url: &str) -> Result<Bytes> {
+    let res = client.get(url).send().await?.error_for_status()?;
+    if res.url().host_str() != Some("www.parliament.lk") {
+        bail!("{url} redirected to {}", res.url());
+    }
+    let ct = res
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    if !ct.starts_with("image/") {
+        bail!("{url} is {ct:?}, not an image");
+    }
+    let b = res.bytes().await?;
+    if b.len() as u64 > MAX_BYTES {
+        bail!("{url} is larger than {MAX_BYTES} bytes");
+    }
+    Ok(b)
+}
+
+/// The member's photo and where it came from. The file is
+/// `thumbs/{id}.jpg` for most members, but some are `.JPG`, `.jpeg` or `.gif`:
+/// when `.jpg` is not there, the member's page names the file.
+async fn download_member_photo(client: &reqwest::Client, id: u32) -> Result<(Bytes, String)> {
+    let first = parliament::photo_url(id);
+    match download_official(client, &first).await {
+        Ok(b) => return Ok((b, first)),
+        Err(e) if !e.to_string().contains("404") => return Err(e),
+        Err(_) => {}
+    }
+    let html = client
+        .get(parliament::page_url(id))
+        .send()
+        .await?
+        .error_for_status()?
+        .text()
+        .await?;
+    let url = parliament::photo_in_page(&html, id)
+        .with_context(|| format!("no photo of member {id} on their parliament.lk page"))?;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    Ok((download_official(client, &url).await?, url))
+}
+
+async fn one_official(
+    pool: &PgPool,
+    store: &dyn BlobStore,
+    client: &reqwest::Client,
+    def: &PortraitDef,
+    id: u32,
+    refresh: bool,
+) -> Result<PortraitOutcome> {
+    let key = def.person_key.clone();
+    let page = parliament::page_url(id);
+    // the original already stored for this member is cut again, not downloaded again
+    let held: Option<(String, Option<String>)> = sqlx::query_as(
+        "SELECT sha256, original_url FROM civic.person_media
+         WHERE person_key = $1 AND role = 'portrait' AND source_url = $2 AND rights_class = $3",
+    )
+    .bind(&key)
+    .bind(&page)
+    .bind(OFFICIAL)
+    .fetch_optional(pool)
+    .await?;
+    let stored = match &held {
+        Some((sha, Some(url))) if !refresh => store
+            .get(&crate::docs::files::blob_ref(sha, 0)?)
+            .await
+            .ok()
+            .map(|b| (b, url.clone())),
+        _ => None,
+    };
+    let reused = stored.is_some();
+    let (original, url) = match stored {
+        Some(s) => s,
+        None => {
+            let s = download_member_photo(client, id).await?;
+            // sequential and unhurried: one member at a time
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            s
+        }
+    };
+    let Derived {
+        webp: derived,
+        original: (w, h),
+        side,
+    } = derive_framed(&original, def.crop, Framing::Contain)?;
+    let (orig_ref, _) = store.put_cas(Ns::Raw, original).await?;
+    let mut shas = serde_json::Map::new();
+    for (size, bytes) in derived {
+        let (r, _) = store.put_cas(Ns::Raw, Bytes::from(bytes)).await?;
+        shas.insert(size.to_string(), serde_json::Value::String(r.hex()));
+    }
+    let pin = def
+        .crop
+        .map(|[x, y, cw, ch]| serde_json::json!([x, y, cw, ch]));
+    sqlx::query(UPSERT)
+        .bind(&key)
+        .bind(orig_ref.hex())
+        .bind(sqlx::types::Json(serde_json::Value::Object(shas)))
+        .bind(i32::try_from(w)?)
+        .bind(i32::try_from(h)?)
+        .bind(&page)
+        .bind(ALL_RIGHTS_RESERVED)
+        .bind(None::<&str>)
+        .bind(parliament::ARTIST)
+        .bind(parliament::CREDIT)
+        .bind(None::<NaiveDate>)
+        .bind(pin.map(sqlx::types::Json))
+        .bind(OFFICIAL)
+        .bind(parliament::PUBLISHER)
+        .bind(&url)
+        .bind(parliament::RIGHTS)
+        .bind(parliament::BASIS)
+        .execute(pool)
+        .await?;
+    let low = if side < SIZES[1] {
+        format!(" (low resolution: the square is {side} px, scaled up)")
+    } else {
+        String::new()
+    };
+    Ok(PortraitOutcome {
+        person_key: key,
+        result: "stored".to_owned(),
+        detail: format!(
+            "parliament.lk member {id}: {ALL_RIGHTS_RESERVED}, {}{}{low}",
+            parliament::ARTIST,
+            if reused {
+                " (stored original re-cut)"
+            } else {
+                ""
+            }
+        ),
+    })
+}
+
 async fn one(
     pool: &PgPool,
     store: &dyn BlobStore,
@@ -366,31 +659,26 @@ async fn one(
     let pin = def
         .crop
         .map(|[x, y, cw, ch]| serde_json::json!([x, y, cw, ch]));
-    sqlx::query(
-        "INSERT INTO civic.person_media
-           (person_key, role, sha256, derivatives, width, height, source_url, licence, licence_url,
-            artist, credit, taken_on, crop, verified_at)
-         VALUES ($1, 'portrait', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now())
-         ON CONFLICT (person_key, role) DO UPDATE SET
-            sha256 = EXCLUDED.sha256, derivatives = EXCLUDED.derivatives, width = EXCLUDED.width,
-            height = EXCLUDED.height, source_url = EXCLUDED.source_url, licence = EXCLUDED.licence,
-            licence_url = EXCLUDED.licence_url, artist = EXCLUDED.artist, credit = EXCLUDED.credit,
-            taken_on = EXCLUDED.taken_on, crop = EXCLUDED.crop, verified_at = EXCLUDED.verified_at",
-    )
-    .bind(&key)
-    .bind(orig_ref.hex())
-    .bind(sqlx::types::Json(serde_json::Value::Object(shas)))
-    .bind(i32::try_from(w)?)
-    .bind(i32::try_from(h)?)
-    .bind(&info.page_url)
-    .bind(&licence.id)
-    .bind(&licence.url)
-    .bind(&info.artist)
-    .bind(&info.credit)
-    .bind(info.taken_on)
-    .bind(pin.map(sqlx::types::Json))
-    .execute(pool)
-    .await?;
+    sqlx::query(UPSERT)
+        .bind(&key)
+        .bind(orig_ref.hex())
+        .bind(sqlx::types::Json(serde_json::Value::Object(shas)))
+        .bind(i32::try_from(w)?)
+        .bind(i32::try_from(h)?)
+        .bind(&info.page_url)
+        .bind(&licence.id)
+        .bind(&licence.url)
+        .bind(&info.artist)
+        .bind(&info.credit)
+        .bind(info.taken_on)
+        .bind(pin.map(sqlx::types::Json))
+        .bind(FREE_LICENCE)
+        .bind(None::<&str>)
+        .bind(&info.original_url)
+        .bind(None::<&str>)
+        .bind(None::<&str>)
+        .execute(pool)
+        .await?;
     let low = if side < SIZES[1] {
         format!(" (low resolution: the square is {side} px, scaled up)")
     } else {
@@ -404,13 +692,17 @@ async fn one(
 }
 
 /// Fetches the pinned portraits (all, or only `only`). A failure of one does
-/// not stop the others.
+/// not stop the others. Applies the official switch first; while official
+/// photos are withdrawn none is downloaded, and the stored ones are kept.
+/// `refresh` downloads an official photo again even when its original is held.
 pub async fn fetch(
     pool: &PgPool,
     store: &dyn BlobStore,
     reg: &Registry,
     only: Option<&str>,
+    refresh: bool,
 ) -> Result<Vec<PortraitOutcome>> {
+    let official_shown = apply_switch(pool, reg).await?;
     let client = reqwest::Client::builder()
         .user_agent(crate::http::USER_AGENT)
         .connect_timeout(Duration::from_secs(15))
@@ -419,6 +711,29 @@ pub async fn fetch(
     let mut out = Vec::new();
     for def in &reg.portraits {
         if only.is_some_and(|k| k != def.person_key) {
+            continue;
+        }
+        if let Some(id) = def.parliament_member_id {
+            if !official_shown {
+                out.push(PortraitOutcome {
+                    person_key: def.person_key.clone(),
+                    result: "withdrawn".to_owned(),
+                    detail: format!(
+                        "parliament.lk member {id}: official_portraits is withdrawn; not fetched, nothing deleted"
+                    ),
+                });
+                continue;
+            }
+            out.push(
+                match one_official(pool, store, &client, def, id, refresh).await {
+                    Ok(o) => o,
+                    Err(e) => PortraitOutcome {
+                        person_key: def.person_key.clone(),
+                        result: "failed".to_owned(),
+                        detail: format!("parliament.lk member {id}: {e:#}"),
+                    },
+                },
+            );
             continue;
         }
         let Some(file) = def.commons_file.as_deref() else {
@@ -497,6 +812,78 @@ mod tests {
         assert_eq!(l.url, "https://creativecommons.org/licenses/by/4.0");
         let l = classify("CC BY-SA 3.0", None, false).expect("licence");
         assert_eq!(l.url, "https://creativecommons.org/licenses/by-sa/3.0/");
+    }
+
+    #[test]
+    fn official_photos_are_kept_whole_on_their_own_background() {
+        // a 30x40 photo: white background, a dark "face" in the middle
+        let img = image::RgbImage::from_fn(30, 40, |x, y| {
+            if (8..22).contains(&x) && (5..35).contains(&y) {
+                image::Rgb([20, 20, 20])
+            } else {
+                image::Rgb([250, 250, 250])
+            }
+        });
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgb8(img)
+            .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+            .expect("png");
+        let d = derive_framed(&png, None, Framing::Contain).expect("derive");
+        assert_eq!((d.original, d.side), ((30, 40), 40));
+        let big = image::load_from_memory(&d.webp[1].1)
+            .expect("decodes")
+            .to_rgb8();
+        assert_eq!(big.dimensions(), (256, 256));
+        // the added sides are the background, the middle is the photo
+        assert!(big.get_pixel(3, 128)[0] > 240, "left fill");
+        assert!(big.get_pixel(252, 128)[0] > 240, "right fill");
+        assert!(big.get_pixel(128, 128)[0] < 40, "the face");
+        // a pin still cuts the square it names
+        let d = derive_framed(&png, Some([0, 5, 30, 30]), Framing::Contain).expect("derive");
+        assert_eq!(d.side, 30);
+        // Commons photos keep the top square
+        assert_eq!(
+            square_framed(300, 364, None, Framing::Top).expect("sq"),
+            [0, 0, 300, 300]
+        );
+    }
+
+    #[test]
+    fn official_photos_are_labelled_all_rights_reserved() {
+        assert_eq!(
+            parliament::photo_url(3560),
+            "https://www.parliament.lk/uploads/images/members/profile_images/thumbs/3560.jpg"
+        );
+        assert_eq!(
+            parliament::page_url(3560),
+            "https://www.parliament.lk/en/members-of-parliament/mp-profile/3560"
+        );
+        assert_eq!(
+            parliament::photo_in_page(
+                "<img src='https://www.parliament.lk/uploads/images/members/profile_images/thumbs/3473.JPG' class='x'>",
+                3473
+            )
+            .as_deref(),
+            Some("https://www.parliament.lk/uploads/images/members/profile_images/thumbs/3473.JPG")
+        );
+        assert_eq!(
+            parliament::photo_in_page(
+                "/uploads/images/members/profile_images/thumbs/3473.exe",
+                3473
+            ),
+            None,
+            "only image files"
+        );
+        assert_eq!(parliament::photo_in_page("thumbs/3474.jpg", 3473), None);
+        assert_eq!(ALL_RIGHTS_RESERVED, "All-rights-reserved");
+        assert!(parliament::RIGHTS.contains("all rights reserved"));
+        assert!(parliament::RIGHTS.contains("no reuse licence"));
+        // the all-rights-reserved label is never a licence the Commons allow-list takes
+        assert!(classify(ALL_RIGHTS_RESERVED, None, false).is_err());
+        assert!(classify(parliament::RIGHTS, None, false).is_err());
+        for free in ["PD", "CC0", "CC-BY-4.0"] {
+            assert_ne!(free, ALL_RIGHTS_RESERVED);
+        }
     }
 
     #[test]

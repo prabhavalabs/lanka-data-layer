@@ -22,7 +22,8 @@
 //! | [`place_offices`] | §2.5: pure parser of the Governor and Chief Secretary gazettes |
 //! | [`issuers`] | §2.5: the body a gazette's title opens with (pure) |
 //! | [`place_run`] | §2.5: place office rows, place tenures, gazette issuers |
-//! | [`portraits`] | C3: pinned Commons portraits through a licence allow-list, as square WebP |
+//! | [`portraits`] | C3: pinned portraits as square WebP: Commons files through a licence allow-list, official Parliament photos under their own rights class and switch |
+//! | [`parliament`] | C3: the parliament.lk member directory matched to our people, for official portraits |
 
 pub mod amend;
 pub mod apply;
@@ -39,6 +40,7 @@ pub mod exceptions;
 pub mod extract;
 pub mod instrument;
 pub mod issuers;
+pub mod parliament;
 pub mod persons;
 pub mod place_offices;
 pub mod place_run;
