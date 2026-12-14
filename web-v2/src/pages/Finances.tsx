@@ -1,0 +1,49 @@
+import { useCallback } from 'react'
+import { useTranslation } from 'react-i18next'
+import { About } from '@/features/finances/About'
+import { Composition } from '@/features/finances/Composition'
+import { FunctionSplit } from '@/features/finances/Function'
+import { Headline } from '@/features/finances/Headline'
+import { Ministries } from '@/features/finances/Ministries'
+import { Overview } from '@/features/finances/Overview'
+import { Performance } from '@/features/finances/Performance'
+import { useBudgetState } from '@/features/finances/useBudget'
+
+const JUMPS = ['now', 'balance', 'spending', 'function', 'ministries', 'performance'] as const
+
+/** /finances: what the government earns, spends and owes, and how each ministry's money was used. */
+export default function Finances() {
+  const { t } = useTranslation('finances')
+  const { set } = useBudgetState()
+  // choosing a head in the table or the bars opens its history, further down the page
+  const pick = useCallback(
+    (head: string) => {
+      set({ head })
+      document.getElementById('performance')?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+    },
+    [set],
+  )
+  return (
+    <div className="mx-auto max-w-[1240px] px-5 pt-28 pb-16 sm:px-8 sm:pt-32">
+      <header className="max-w-[72ch]">
+        <p className="t-label">{t('page.eyebrow')}</p>
+        <h1 className="t-h1 mt-2">{t('page.title')}</h1>
+        <p className="t-lead mt-3">{t('page.lead')}</p>
+        <nav aria-label={t('page.jumpLabel')} className="mt-5 flex flex-wrap gap-2">
+          {JUMPS.map((id) => (
+            <a key={id} href={`#${id}`} className="pressable inline-flex h-8 items-center rounded-full border border-line2 bg-bg2/60 px-3 text-[12.5px] text-ink2 hover:text-ink">
+              {t(`page.jump.${id}`)}
+            </a>
+          ))}
+        </nav>
+      </header>
+      <Headline />
+      <Overview />
+      <Composition />
+      <FunctionSplit />
+      <Ministries onPickHead={pick} />
+      <Performance />
+      <About />
+    </div>
+  )
+}

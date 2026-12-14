@@ -11,10 +11,11 @@ import { cn } from '@/lib/utils'
 import { useCommandPalette } from './CommandPalette'
 import { LanguageSwitcher } from './LanguageSwitcher'
 
-const LINKS: readonly { to: string; key: 'explore' | 'areas' | 'data' | 'government' | 'gazettes' | 'developers'; match?: string }[] = [
+const LINKS: readonly { to: string; key: 'explore' | 'areas' | 'data' | 'finances' | 'government' | 'gazettes' | 'developers'; match?: string }[] = [
   { to: '/explore', key: 'explore' },
   { to: '/area/LK11', key: 'areas', match: '/area' },
   { to: '/data', key: 'data' },
+  { to: '/finances', key: 'finances' },
   { to: '/government', key: 'government' },
   { to: '/gazettes', key: 'gazettes' },
   { to: '/developers', key: 'developers' },

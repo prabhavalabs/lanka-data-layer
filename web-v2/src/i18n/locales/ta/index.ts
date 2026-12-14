@@ -17,5 +17,6 @@ import inspector from './inspector'
 import status from './status'
 import i18n from './i18n'
 import people from './people'
+import finances from './finances'
 
-export default { common, shell, landing, explore, workspace, catalogue, dataset, area, government, govdetail, gazettes, credits, terms, developers, shared, inspector, status, i18n, people }
+export default { common, shell, landing, explore, workspace, catalogue, dataset, area, government, govdetail, gazettes, credits, terms, developers, shared, inspector, status, i18n, people, finances }

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { BookOpen, Database, FileText, LineChart, Map as MapIcon, MapPin, Moon, Scale, Sun, Terminal } from 'lucide-react'
+import { BookOpen, Database, FileText, Landmark, LineChart, Map as MapIcon, MapPin, Moon, Scale, Sun, Terminal } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
@@ -96,6 +96,9 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
                   </CommandItem>
                   <CommandItem value="go-data" onSelect={() => go('/data')}>
                     <Database /> {t('palette.dataCatalogue')}
+                  </CommandItem>
+                  <CommandItem value={`go-finances ${t('palette.financesKeywords')}`} onSelect={() => go('/finances')}>
+                    <Landmark /> {t('palette.publicFinances')}
                   </CommandItem>
                   <CommandItem value="go-gazettes" onSelect={() => go('/gazettes')}>
                     <FileText /> {t('palette.searchGazettes')}
