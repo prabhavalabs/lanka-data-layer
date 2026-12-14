@@ -1,9 +1,17 @@
-# CBSL statistical tables, fiscal sector (Central Bank of Sri Lanka). Three annual workbooks,
+# CBSL statistical tables, fiscal sector (Central Bank of Sri Lanka). Five annual workbooks,
 # one row per year from 1990, figures in Rs. million:
 #   3.1  Summary of Government Fiscal Operations: revenue, grants, expenditure, balances,
 #        deficit financing and three ratios to GDP (two-row merged header);
 #   3.2  Economic Classification of Government Revenue: direct / indirect / total tax and
 #        non-tax revenue (the share columns are ratios of the printed figures: not loaded);
+#   3.3  Functional Classification of Expenditure: four groups (general public services, social
+#        services, economic services, other) for recurrent, capital and total, 1990-2023 (the
+#        year 2020 is printed "n.a." and CBSL has stopped publishing the table). The block of
+#        shares of GDP below the values is not loaded;
+#   3.4  Economic Classification of Government Expenditure: recurrent (salaries and wages, other
+#        goods and services, interest, current transfers and subsidies, arrears adjustment) and
+#        capital (real assets, capital transfers, other), lending minus repayments and the capital
+#        arrears adjustment, 1990-2025; only the components are loaded, the sub-totals are 3.1;
 #   3.5  Central Government Debt: domestic by instrument, foreign, total, and ratios to GDP.
 # File names carry a revision date (table3.01_20260720.xlsx): discovery takes the newest
 # link on the fiscal-sector index page. The last year carries a "provisional" note marker,
@@ -12,13 +20,15 @@
 source: cbsl-fiscal-tables
 driver: xlsx_table
 version: 1.0.0
-description: CBSL fiscal-sector tables 3.1, 3.2 and 3.5 (annual, 1990 onwards).
+description: CBSL fiscal-sector tables 3.1 to 3.5 (annual, 1990 onwards).
 discover:
   kind: listing_page
   page: https://www.cbsl.gov.lk/en/statistics/statistical-tables/fiscal-sector
   links:
     - { key: table3.01, pattern: "/table3\\.01_(\\d{8})(?:_e)?\\.xlsx$", pick: latest }
     - { key: table3.02, pattern: "/table3\\.02_(\\d{8})(?:_e)?\\.xlsx$", pick: latest }
+    - { key: table3.03, pattern: "/table3\\.03_(\\d{8})(?:_e)?\\.xlsx$", pick: latest }
+    - { key: table3.04, pattern: "/table3\\.04_(\\d{8})(?:_e)?\\.xlsx$", pick: latest }
     - { key: table3.05, pattern: "/table3\\.05_(\\d{8})(?:_e)?\\.xlsx$", pick: latest }
 standardise:
   dataset: cbsl-fiscal-operations
@@ -29,6 +39,14 @@ standardise:
       rows: { until_blank: 2, stop: ["^Source", "^\\(a\\)"] }
     - id: revenue
       artifact: ^table3\.02$
+      header: { anchor: "^Year$", rows: 2, fill_right: true }
+      rows: { until_blank: 2, stop: ["^Source", "^\\(a\\)"] }
+    - id: function
+      artifact: ^table3\.03$
+      header: { anchor: "^Year$", rows: 2, fill_right: true }
+      rows: { until_blank: 2, stop: ["^As a percent", "^Source", "^\\(a\\)"] }
+    - id: economic
+      artifact: ^table3\.04$
       header: { anchor: "^Year$", rows: 2, fill_right: true }
       rows: { until_blank: 2, stop: ["^Source", "^\\(a\\)"] }
     - id: debt
@@ -114,6 +132,48 @@ standardise:
           map: { "Tax Revenue Direct Tax": direct_tax, "Tax Revenue Indirect Tax": indirect_tax, "Non-Tax Revenue": non_tax }
       value: *num
       status: { column: Year, regex: "(\\(a\\))", unmapped: keep, codes: { "(a)": [reported, provisional] } }
+    - table: economic
+      indicator: { value: fisc.expenditure }
+      melt: { columns: "^(Recurrent Expenditure (Salaries|Other Goods|Interest|Current Transfers|Adjustment)|Capital Expenditure (Acquisition|Capital Transfers|Other)|Lending Minus|Adjustment for arrears on capital)" }
+      geo: { root: true }
+      period: *year
+      dims:
+        expenditure_type:
+          melt: true
+          map:
+            "Recurrent Expenditure Salaries and Wages": salaries_wages
+            "Recurrent Expenditure Other Goods and Services": other_goods_services
+            "Recurrent Expenditure Interest Payments": interest
+            "Recurrent Expenditure Current Transfers and Subsidies": transfers_subsidies
+            "Recurrent Expenditure Adjustment for arrears as per the Ministry of Finance": arrears_recurrent
+            "Capital Expenditure Acquisition of Real Assets": public_investment
+            "Capital Expenditure Capital Transfers": capital_transfers
+            "Capital Expenditure Other": capital_other
+            "Lending Minus Repayments": net_lending
+            "Adjustment for arrears on capital expenditure as per the Ministry of Finance": arrears_capital
+      value: { number: { missing: ["-", ""] } }
+      status: { column: Year, regex: "(\\(a\\))", unmapped: keep, codes: { "(a)": [reported, provisional] } }
+    - table: function
+      indicator: { value: fisc.expenditure_function }
+      melt: { columns: "^(Recurrent|Capital Expenditure and lending|Total Expenditure)" }
+      geo: { root: true }
+      period: *year
+      dims:
+        expenditure_type:
+          melt: true
+          regex: "^(Recurrent|Capital|Total Expenditure)"
+          map: { Recurrent: recurrent, Capital: capital, "Total Expenditure": total }
+        expenditure_function:
+          melt: true
+          regex: "^(?:Recurrent |Capital Expenditure and lending )?(General Public Services|Social Services|Economic Services|Other|Total Expenditure|Total)$"
+          map:
+            "General Public Services": general_public_services
+            "Social Services": social_services
+            "Economic Services": economic_services
+            "Other": other
+            "Total": total
+            "Total Expenditure": total
+      value: { number: { missing: ["-", "", "n.a.", "…"] } }
     - table: debt
       indicator: { value: fisc.cg_debt }
       melt: { columns: "^(Domestic Debt|Foreign Debt|Total Debt)" }
@@ -147,14 +207,19 @@ standardise:
       status: *prov35
 expect:
   - { check: no_future }
-  - { check: row_count, min: 700 }
+  - { check: row_count, min: 1600 }
   - { check: period_continuity, indicator: fisc.revenue }
+  - { check: period_continuity, indicator: fisc.expenditure }
   - { check: range, indicator: fisc.revenue, min: 0, max: 100000000 }
+  - { check: range, indicator: fisc.expenditure, min: -1000000, max: 100000000 }
+  - { check: range, indicator: fisc.expenditure_function, min: 0, max: 100000000 }
   - { check: range, indicator: fisc.cg_debt, min: 0, max: 100000000 }
   - { check: range, indicator: fisc.revenue_grants_gdp, min: 0, max: 60 }
   - { check: range, indicator: fisc.cg_debt_gdp, min: 0, max: 200 }
   - { check: sum_dims, indicator: fisc.expenditure, dim: expenditure_type, tol_pct: 0.5,
       note: "Recurrent + capital and net lending = total expenditure." }
+  - { check: sum_dims, indicator: fisc.expenditure_function, dim: expenditure_function, tol_pct: 0.5,
+      note: "General public services + social + economic + other = the printed total, for recurrent and for capital (table 3.3). No period_continuity: 2020 is printed n.a." }
   - { check: sum_dims, indicator: fisc.financing, dim: financing_source, tol_pct: 0.5,
       note: "Foreign + domestic + privatisation = total financing." }
   - check: sql
@@ -173,3 +238,50 @@ expect:
       JOIN stage_obs f ON f.period_start = t.period_start AND f.indicator_id = 'fisc.cg_debt' AND f.dims = 'debt_type=foreign'
       WHERE t.indicator_id = 'fisc.cg_debt' AND t.dims = 'debt_type=total'
         AND abs(d.value + f.value - t.value) > 0.005 * abs(t.value)
+  - check: sql
+    note: >-
+      Recurrent components of table 3.4 (salaries and wages, other goods and services, interest, current
+      transfers and subsidies, arrears adjustment) add up to the recurrent expenditure of table 3.1, within
+      0.5 %. 2011 is left out: table 3.1 prints 1,024,906 and table 3.4 (and 3.3) 1,006,633 million.
+    query: >-
+      SELECT t.period_start FROM stage_obs t
+      JOIN (SELECT period_start, sum(value) s FROM stage_obs WHERE indicator_id = 'fisc.expenditure'
+            AND dims IN ('expenditure_type=salaries_wages', 'expenditure_type=other_goods_services', 'expenditure_type=interest',
+                         'expenditure_type=transfers_subsidies', 'expenditure_type=arrears_recurrent')
+            GROUP BY period_start) l ON l.period_start = t.period_start
+      WHERE t.indicator_id = 'fisc.expenditure' AND t.dims = 'expenditure_type=recurrent'
+        AND t.period_start <> DATE '2011-01-01' AND abs(l.s - t.value) > 0.005 * abs(t.value)
+  - check: sql
+    note: >-
+      Capital components of table 3.4 (real assets, capital transfers, other, lending minus repayments,
+      arrears adjustment) add up to the capital and net lending of table 3.1, within 1 %. Table 3.4 prints
+      "Other" for 2014-2018 but leaves it out of its own capital total (up to 0.6 % of capital). 2011 is
+      left out: table 3.1 prints 408,276 and table 3.4 363,001 + 30,464 million.
+    query: >-
+      SELECT t.period_start FROM stage_obs t
+      JOIN (SELECT period_start, sum(value) s FROM stage_obs WHERE indicator_id = 'fisc.expenditure'
+            AND dims IN ('expenditure_type=public_investment', 'expenditure_type=capital_transfers', 'expenditure_type=capital_other',
+                         'expenditure_type=net_lending', 'expenditure_type=arrears_capital')
+            GROUP BY period_start) l ON l.period_start = t.period_start
+      WHERE t.indicator_id = 'fisc.expenditure' AND t.dims = 'expenditure_type=capital'
+        AND t.period_start <> DATE '2011-01-01' AND abs(l.s - t.value) > 0.01 * abs(t.value)
+  - check: sql
+    note: "Recurrent plus capital by function = total expenditure by function (table 3.3), within 0.5 %."
+    query: >-
+      SELECT t.period_start FROM stage_obs t
+      JOIN (SELECT period_start, sum(value) s FROM stage_obs WHERE indicator_id = 'fisc.expenditure_function'
+            AND dims IN ('expenditure_function=total;expenditure_type=recurrent', 'expenditure_function=total;expenditure_type=capital')
+            GROUP BY period_start) l ON l.period_start = t.period_start
+      WHERE t.indicator_id = 'fisc.expenditure_function' AND t.dims = 'expenditure_function=total;expenditure_type=total'
+        AND abs(l.s - t.value) > 0.005 * abs(t.value)
+  - check: sql
+    severity: warn
+    note: >-
+      Total expenditure by function (table 3.3) against total expenditure (table 3.1), within 0.5 %.
+      The recurrent totals agree (bar 2005, 2011, 2019) but table 3.3 capital differs from table 3.1,
+      by up to 3.3 % in 1990-2018, 12 % in 2019 and 5 % in 2023; the workbook gives no reason.
+    query: >-
+      SELECT t.period_start FROM stage_obs t
+      JOIN stage_obs e ON e.period_start = t.period_start AND e.indicator_id = 'fisc.expenditure' AND e.dims = 'expenditure_type=total'
+      WHERE t.indicator_id = 'fisc.expenditure_function' AND t.dims = 'expenditure_function=total;expenditure_type=total'
+        AND abs(t.value - e.value) > 0.005 * abs(e.value)

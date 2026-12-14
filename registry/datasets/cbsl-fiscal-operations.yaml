@@ -1,7 +1,7 @@
 id: cbsl-fiscal-operations
-title: Government fiscal operations, revenue and debt (CBSL)
-description: Annual summary of government revenue by tax type, expenditure, budget balances, deficit financing and central
-  government debt stock (CBSL statistical tables 3.1, 3.2 and 3.5).
+title: Government fiscal operations, revenue, expenditure and debt (CBSL)
+description: Annual summary of government revenue by tax type, expenditure by economic type and by function, budget
+  balances, deficit financing and central government debt stock (CBSL statistical tables 3.1 to 3.5).
 source_ids:
 - cbsl-fiscal-tables
 indicators:
@@ -25,6 +25,19 @@ indicators:
   aggregation: sum
   class: official
   dims:
+  - expenditure_type
+  geo_levels:
+  - national
+  period_type: year
+- id: fisc.expenditure_function
+  label: Government expenditure by function
+  unit: LKR
+  unit_mult: 6
+  measure_type: sum
+  aggregation: none
+  class: official
+  dims:
+  - expenditure_function
   - expenditure_type
   geo_levels:
   - national
@@ -106,10 +119,18 @@ indicators:
 time_coverage:
   from: '1990'
   to: '2025'
-method: CBSL statistical tables 3.1, 3.2 and 3.5 (Excel), read cell by cell.
+method: CBSL statistical tables 3.1 to 3.5 (Excel), read cell by cell.
 limits:
 - Annual; for in-year use treasury-fiscal-performance.
 - The latest year is provisional (marked (a)/(b) in the workbook).
+- fisc.expenditure by economic type (table 3.4) splits recurrent spending into salaries and wages, other goods and
+  services, interest payments, current transfers and subsidies and an arrears adjustment, and capital spending into real
+  assets, capital transfers and other, plus lending minus repayments. It has no domestic/foreign split of interest and
+  no split of transfers by recipient. The arrears adjustments are the Ministry of Finance's, non-zero only for 2019-2020.
+- fisc.expenditure_function (table 3.3) has four groups only (general public services, social services, economic
+  services, other), for recurrent, capital and total. It does not separate defence, education or health, ends in 2023, has
+  no value for 2020 (printed n.a.), and CBSL has announced it will no longer publish it. Its capital and total columns
+  differ from table 3.1 in several years (the recurrent total matches); use fisc.expenditure for the total.
 - Debt is on a net basis (net of deposits) following the IMF Public Sector Debt Statistics framework; from 2023 domestic
   debt is compiled from data confirmed by the Ministry of Finance (break in series).
 - GDP shares use DCS GDP (base year 2015 from 2010); the share columns are CBSL's, not recomputed.
