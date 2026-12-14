@@ -1,0 +1,107 @@
+id: derived-budget-sector-totals
+title: Government expenditure by sector (budget estimates and actual, from the expenditure heads)
+description: Original estimate, revised estimate and actual expenditure of the central government by sector (health,
+  education, defence, transport, agriculture, social protection and others, on the COFOG divisions), for each year, split
+  into recurrent, capital and public debt repayment. Derived by putting every expenditure head of the Ministry of
+  Finance's Detailed Budget Estimates in one sector and adding the heads up.
+source_ids:
+- lanka-data-layer-derived
+- treasury-budget-estimates
+indicators:
+- id: budget.sector_estimate
+  label: Budget estimate (original, by sector)
+  unit: LKR
+  unit_mult: 3
+  measure_type: sum
+  aggregation: sum
+  class: derived
+  dims:
+  - id: budget_sector
+    codelist: budget_sector
+  - id: head
+    codelist: budget_head
+  - id: expenditure_type
+    codelist: expenditure_type
+  geo_levels:
+  - national
+  period_type: year
+- id: budget.sector_revised_estimate
+  label: Revised budget estimate (by sector)
+  unit: LKR
+  unit_mult: 3
+  measure_type: sum
+  aggregation: sum
+  class: derived
+  dims:
+  - id: budget_sector
+    codelist: budget_sector
+  - id: head
+    codelist: budget_head
+  - id: expenditure_type
+    codelist: expenditure_type
+  geo_levels:
+  - national
+  period_type: year
+- id: budget.sector_actual
+  label: Actual expenditure (by sector)
+  unit: LKR
+  unit_mult: 3
+  measure_type: sum
+  aggregation: sum
+  class: derived
+  dims:
+  - id: budget_sector
+    codelist: budget_sector
+  - id: head
+    codelist: budget_head
+  - id: expenditure_type
+    codelist: expenditure_type
+  geo_levels:
+  - national
+  period_type: year
+time_coverage:
+  from: '2015'
+  to: '2027'
+method: >-
+  Every head (ministry, state ministry, special spending unit, provincial council) of table 4.4 of each book is put in one
+  sector by registry/crosswalks/budget-head-sector.csv, matched on the book, the head number and the name that book
+  prints, because a head number denotes different institutions in different books. The sectors follow the COFOG divisions,
+  with economic affairs split into agriculture, transport, energy, industry/trade/tourism and other; a ministry with a
+  mixed mandate goes to its dominant function, and the judgment calls are marked in the crosswalk. Public debt
+  amortization is its own sector. Rows with head=total are the sector totals (sector total = all heads); rows with a head
+  number are that sector's members, for drill-down. A year or book with a head the crosswalk does not name fails the
+  recipe. The sectors add up to the printed Total Expenditure of each year within the rounding of the printed rows.
+limits:
+- 'Head-level approximation: COFOG is properly applied to programmes and objects of expenditure, which are not loaded.
+  A whole ministry goes to one sector, so health and mass media is all health, and highways with higher education
+  (2017-2018) is all transport. University, pension, subsidy and welfare money paid by another ministry is counted in
+  that ministry''s sector.'
+- 'Provincial councils are a sector of their own: their block grants pay for provincial hospitals, schools, roads and
+  farm services, so the health, education, transport and agriculture sectors hold only the central government''s own
+  spending. Not every book lists the grants separately: the 2023 book holds them inside head 130 (Public
+  Administration), so there they are general public services. The 2023 estimate and revised 2022, and the actual of
+  2021 (both restated in that book), are therefore not comparable, in general public services and provincial councils,
+  with the other stages of the same year, which list the councils.'
+- 'Public pensions are paid from the Public Administration head and are counted in general public services, not social
+  protection. Interest, and central votes the Ministry of Finance holds (some welfare transfers and subsidies among
+  them), are in the finance sector, so social protection is understated.'
+- 'Not comparable with the sector figures of the Citizens'' Budget, which the Ministry of Finance assembles from
+  programmes across ministries. For 2026 it quotes (Final Budget Position Report 2025) health Rs 657 billion,
+  education Rs 708 billion, transport Rs 477 billion and agriculture Rs 284 billion; this dataset has Rs 555, 304, 501
+  and 266 billion. Provincial councils (Rs 618 billion) are a separate sector here, which is most of the gap in health
+  and education; the transport head also carries urban development in the 2026 book.'
+- 'The actual of year Y is restated two years later under that book''s head structure and classified by that book''s
+  names. After a reorganisation (2020, 2022, 2025) a sector''s actual and estimate can cover different institutions, so
+  an execution rate (actual / estimate) is an indication, not an audit.'
+- 'Estimates 2027 and the figures of the 2027 draft book are provisional. Actual expenditure lags two years. Recurrent,
+  capital and debt repayment are added; supplementary estimates are not loaded.'
+- The closed heads the books print as one "Discontinued Spending Heads" line cannot be classified and are shown as
+  unclassified.
+enrichment:
+  derived_from:
+  - budget-estimates-heads
+  joins:
+  - 'head rows joined to registry/crosswalks/budget-head-sector.csv on (book edition, head number, printed name)'
+  aggregations:
+  - head -> sector -> total expenditure
+publication_class: B

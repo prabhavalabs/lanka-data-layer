@@ -1,0 +1,34 @@
+id: derived-budget-sector-totals
+output: derived-budget-sector-totals
+title: Government expenditure by sector, from the Budget Estimates heads
+stability: experimental
+inputs:
+  budget:
+    dataset: budget-estimates-heads
+    indicators: [budget.estimate, budget.revised_estimate, budget.actual]
+steps:
+  - id: sectors
+    method: crosswalk_sum@^1
+    with:
+      input: budget
+      code_dim: head
+      group_dim: budget_sector
+      split_dim: expenditure_type
+      exclude: "head=total" # the printed block and section totals
+      by_split: { debt_amortization: debt_repayment }
+      crosswalk: crosswalks/budget-head-sector.csv
+emit:
+  - from: sectors
+    map:
+      budget.estimate: budget.sector_estimate
+      budget.revised_estimate: budget.sector_revised_estimate
+      budget.actual: budget.sector_actual
+# The sectors add up to the printed Total Expenditure of every year, within the rounding of the printed rows.
+qa:
+  - { check: non_negative }
+  - { check: sum_matches, indicator: budget.sector_estimate, level: 0, dims: "budget_sector=total;expenditure_type=total;head=total",
+      input: budget, input_indicator: budget.estimate, input_level: 0, input_dims: "expenditure_type=total;head=total", tol_pct: 0.001 }
+  - { check: sum_matches, indicator: budget.sector_revised_estimate, level: 0, dims: "budget_sector=total;expenditure_type=total;head=total",
+      input: budget, input_indicator: budget.revised_estimate, input_level: 0, input_dims: "expenditure_type=total;head=total", tol_pct: 0.001 }
+  - { check: sum_matches, indicator: budget.sector_actual, level: 0, dims: "budget_sector=total;expenditure_type=total;head=total",
+      input: budget, input_indicator: budget.actual, input_level: 0, input_dims: "expenditure_type=total;head=total", tol_pct: 0.001 }

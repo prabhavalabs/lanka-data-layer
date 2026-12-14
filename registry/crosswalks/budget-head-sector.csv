@@ -1,0 +1,256 @@
+code,label,editions,group,reason
+001,His Excellency the President,2017 2018 2019 2020 2021 2022 2023 2024 2025 2026 2027,general_public_services,"keyword rule: executive, legislature, fiscal or oversight body"
+002,Office of the Prime Minister,2017 2018 2019 2020 2021 2022 2023 2024 2025 2026 2027,general_public_services,"keyword rule: executive, legislature, fiscal or oversight body"
+004,Judges of the Superior Courts,2017 2018 2019 2020 2021 2022 2023 2024 2025 2026 2027,public_order,judiciary (law courts)
+005,Office of the Cabinet of Ministers,2017 2018 2019 2020 2021 2022 2023 2024 2025 2026 2027,general_public_services,"keyword rule: executive, legislature, fiscal or oversight body"
+006,Public Service Commission,2017 2018 2019,general_public_services,"keyword rule: executive, legislature, fiscal or oversight body"
+006,Office of the Public Service Commission,2020 2021 2022 2023 2024 2025 2026 2027,general_public_services,"keyword rule: executive, legislature, fiscal or oversight body"
+007,Judicial Service Commission,2017 2018 2019 2020 2021 2022 2023 2024 2025 2026 2027,public_order,judiciary (law courts)
+008,National Police Commission,2017 2018 2019 2020 2021 2022 2023 2024 2025 2026 2027,public_order,police oversight
+009,Administrative Appeals Tribunal,2017 2018 2019 2020 2021 2022 2023 2024 2025 2026 2027,public_order,tribunal (law courts)
+010,Commision to Investigate Allegations of Bribery or Corruption,2017 2018,public_order,anti-corruption investigation and prosecution
+010,Commission to Investigate Allegations of Bribery or Corruption,2019 2020 2021 2022 2023 2024 2025 2026 2027,public_order,anti-corruption investigation and prosecution
+011,Office of the Finance Commission,2017 2018 2019 2020 2021 2022 2023 2024 2025 2026 2027,general_public_services,"keyword rule: executive, legislature, fiscal or oversight body"
+012,National Education Commission,2017 2018 2019,education,education policy commission
+013,Human Rights Commission of Sri Lanka,2017 2018 2019 2020 2021 2022 2023 2024 2025 2026 2027,public_order,"judgment: rights protection, placed with justice"
+016,Parliament,2017 2018 2019 2020 2021 2022 2023 2024 2025 2026 2027,general_public_services,"keyword rule: executive, legislature, fiscal or oversight body"
+017,Office of the Leader of the House of Parliament,2017 2018 2019 2020 2021 2022 2023 2024 2025 2026 2027,general_public_services,"keyword rule: executive, legislature, fiscal or oversight body"
+018,Office of the Chief Govt. Whip of Parliament,2017 2018,general_public_services,"keyword rule: executive, legislature, fiscal or oversight body"
+018,Office of the Chief Government Whip of Parliament,2019 2020 2021 2022 2023 2024 2025 2026 2027,general_public_services,"keyword rule: executive, legislature, fiscal or oversight body"
+019,Office of the Leader of the Opposition of Parliament,2017 2018 2019 2020 2021 2022 2023 2024 2025 2026 2027,general_public_services,"keyword rule: executive, legislature, fiscal or oversight body"
+020,Elections Commission,2017,general_public_services,"keyword rule: executive, legislature, fiscal or oversight body"
+020,Election Commission,2018 2019 2020 2021 2022 2023 2024 2025 2026 2027,general_public_services,"keyword rule: executive, legislature, fiscal or oversight body"
+021,Auditor General,2017,general_public_services,"keyword rule: executive, legislature, fiscal or oversight body"
+021,Auditor General's Department,2018,general_public_services,"keyword rule: executive, legislature, fiscal or oversight body"
+021,National Audit Office,2019 2020 2021 2022 2023 2024 2025 2026 2027,general_public_services,"keyword rule: executive, legislature, fiscal or oversight body"
+022,Office of the Parliamentary Commissioner for Administration,2017 2018 2019 2020 2021 2022 2023 2024 2025 2026 2027,general_public_services,"keyword rule: executive, legislature, fiscal or oversight body"
+023,Audit Service Commission,2017 2018 2019 2020 2021 2024 2025 2026 2027,general_public_services,"keyword rule: executive, legislature, fiscal or oversight body"
+024,National Procurement Commission,2017 2018 2019 2020 2021 2024 2025 2026 2027,general_public_services,"keyword rule: executive, legislature, fiscal or oversight body"
+025,Delimitation Commission,2017 2018 2019 2020 2021 2022 2023 2024 2025 2026 2027,general_public_services,"keyword rule: executive, legislature, fiscal or oversight body"
+026,Right to Information Commission,2018,general_public_services,"keyword rule: executive, legislature, fiscal or oversight body"
+051,Non Cabinet Ministry of Digital Infrastructure and Information Technology,2019,other_economic_affairs,"keyword rule: labour, communications, science or state enterprise"
+052,"Non Cabinet Ministry of Science, Technology & Research",2019,other_economic_affairs,"keyword rule: labour, communications, science or state enterprise"
+053,Non Cabinet Ministry of Economic Reforms and Public Distribution,2019,other_economic_affairs,economic reform; also public distribution
+054,Non Cabinet Ministry of Labour and Trade Union Relations,2019,other_economic_affairs,"keyword rule: labour, communications, science or state enterprise"
+055,Non Cabinet Ministry of Mass Media,2019,recreation_culture_religion,"keyword rule: culture, religion, media or sport"
+056,Non Cabinet Ministry of Special Areas Development,2019,housing_community,"keyword rule: housing, urban development or water supply"
+101,Ministry of Buddhasasana,2017 2018,recreation_culture_religion,"keyword rule: culture, religion, media or sport"
+101,Ministry of Buddhasasana and Wayamba Development,2019,recreation_culture_religion,judgment: Buddhasasana with a regional portfolio; religion is dominant
+101,"Ministry of Buddhasasana, Religious and Cultural Affairs",2020 2021 2022 2023 2024 2025 2026 2027,recreation_culture_religion,"keyword rule: culture, religion, media or sport"
+102,Ministry of Finance,2017 2019 2020 2021 2022,public_debt_and_finance,keyword rule: Ministry of Finance: interest and central transfers (principal repayments are split off by expenditure type)
+102,Ministry of Finance and Mass Media,2018,public_debt_and_finance,keyword rule: Ministry of Finance: interest and central transfers (principal repayments are split off by expenditure type)
+102,"Ministry of Finance, Economic Stabilization and National Policies",2023 2024,public_debt_and_finance,keyword rule: Ministry of Finance: interest and central transfers (principal repayments are split off by expenditure type)
+102,"Ministry of Finance, Planning and Economic Development",2025 2026 2027,public_debt_and_finance,keyword rule: Ministry of Finance: interest and central transfers (principal repayments are split off by expenditure type)
+103,Ministry of Defence,2017 2018 2019 2020 2021 2022 2023 2024 2025 2026 2027,defence,keyword rule: defence
+104,Ministry of National Policies and Economic Affairs,2017 2018,general_public_services,"judgment: economic planning and policy coordination; the 2019 ministry also held resettlement, northern development and youth"
+104,"Ministry of National Policies, Economic Affairs, Resettlement & Rehabilitation, Northern Province Development and Vocational 7UDLQLQJ 6NLOOV'HYHORSPHQWDQG<RXWK$IIDLUV",2019,general_public_services,"judgment: economic planning and policy coordination; the 2019 ministry also held resettlement, northern development and youth"
+104,Ministry of Economic Policies & Plan Implementation,2022,general_public_services,"judgment: economic planning and policy coordination; the 2019 ministry also held resettlement, northern development and youth"
+105,Ministry of Mass Media,2020 2021 2022 2023 2024,recreation_culture_religion,broadcasting and publishing (COFOG 08.3)
+105,Minister of Mass Media,2025 2026,recreation_culture_religion,broadcasting and publishing (COFOG 08.3)
+106,Ministry of Disaster Management,2017 2018,public_order,judgment: civil protection
+108,"Ministry of Posts, Postal Services and Muslim Religious Affairs",2017 2018,other_economic_affairs,judgment: postal services are the larger part; also Muslim religious affairs
+108,Ministry of Postal Services & Muslim Religious Affairs,2019,other_economic_affairs,judgment: postal services are the larger part; also Muslim religious affairs
+110,Ministry of Justice,2017 2018 2020 2021 2022,public_order,"keyword rule: police, courts or prisons"
+110,Ministry of Justice and Prison Reforms,2019,public_order,"keyword rule: police, courts or prisons"
+110,"Ministry of Justice, Prisons Affairs and Constitutional Reforms",2023 2024,public_order,"keyword rule: police, courts or prisons"
+110,Ministry of Justice and National Integration,2025 2026 2027,public_order,"keyword rule: police, courts or prisons"
+111,"Ministry of Health, Nutrition and Indigenous Medicine",2017 2018 2019,health,health; the head also holds mass media from the 2025 book
+111,Ministry of Health,2020 2021 2022 2023 2024,health,health; the head also holds mass media from the 2025 book
+111,Ministry of Health and Mass Media,2025 2026 2027,health,health; the head also holds mass media from the 2025 book
+112,Ministry of Foreign Affairs,2017 2018 2019 2023 2024,general_public_services,external affairs; foreign employment and tourism are small parts
+112,Foreign Ministry,2020 2021 2022,general_public_services,external affairs; foreign employment and tourism are small parts
+112,"Ministry of Foreign Affairs, Foreign Employment and Tourism",2025 2026 2027,general_public_services,external affairs; foreign employment and tourism are small parts
+114,Ministry of Transport and Civil Aviation,2017 2018 2019,transport,keyword rule: transport
+114,Ministry of Transport,2020 2021 2022,transport,keyword rule: transport
+115,Ministry of Energy,2020 2021 2022,energy,keyword rule: fuel and energy
+116,Ministry of Trade,2020 2021 2022,industry_trade_tourism,trade and commerce; food security and co-operatives are small parts
+116,"Ministry of Trade, Commerce and Food Security",2023 2024,industry_trade_tourism,trade and commerce; food security and co-operatives are small parts
+116,"Ministry of Trade, Commerce, Food Security and Co-operative Development",2025 2026 2027,industry_trade_tourism,trade and commerce; food security and co-operatives are small parts
+117,Ministry of Higher Education and Highways,2017 2018,transport,judgment: highway capital is larger than the university grants under the same head
+117,Ministry of Highways & Road Development and Petroleum 5HVRXUFHV'HYHORSPHQW,2019,transport,keyword rule: transport
+117,Ministry of Highways & Road Development and Petroleum Resources Development,2019,transport,keyword rule: transport
+117,Ministry of Highways,2020 2021 2022,transport,keyword rule: transport
+117,Ministry of Transport and Highways,2023 2024,transport,keyword rule: transport
+117,"Ministry of Transport, Highways, Ports and Civil Aviation",2025,transport,keyword rule: transport
+117,"Ministry of Transport, Highways and Urban Development",2026 2027,transport,keyword rule: transport
+118,Ministry of Agriculture,2017 2018 2020 2021 2022 2023,agriculture,"agriculture; 2019 and later combine irrigation, livestock, lands or fisheries"
+118,"Ministry of Agriculture, Rural Economic Affairs, Livestock Development,UULJDWLRQDQG)LVKHULHV $TXDWLF5HVRXUFHV'HYHORSPHQW",2019,agriculture,"agriculture; 2019 and later combine irrigation, livestock, lands or fisheries"
+118,Ministry of Agriculture and Plantation Industries,2024,agriculture,"agriculture; 2019 and later combine irrigation, livestock, lands or fisheries"
+118,"Ministry of Agriculture, Livestock, Land and Irrigation",2025 2026 2027,agriculture,"agriculture; 2019 and later combine irrigation, livestock, lands or fisheries"
+119,Ministry of Power and Renewable Energy,2017 2018,energy,keyword rule: fuel and energy
+119,"Ministry of Power, Energy and Business Development",2019,energy,keyword rule: fuel and energy
+119,Ministry of Power,2020 2021 2022,energy,keyword rule: fuel and energy
+119,Ministry of Power & Energy,2023 2024,energy,keyword rule: fuel and energy
+119,Ministry of Energy,2025 2026 2027,energy,keyword rule: fuel and energy
+120,Ministry of Women and Child Affairs,2017 2018,social_protection,"keyword rule: social welfare, women and children"
+120,Ministry of Women & Child Affairs and Dry Zone Development,2019,social_protection,"keyword rule: social welfare, women and children"
+121,Ministry of Home Affairs,2017 2018,general_public_services,"keyword rule: central administration, external affairs or coordination"
+122,Ministry of Parliamentary Reforms and Mass Media,2017,recreation_culture_religion,judgment: parliamentary reforms with mass media; the media vote is the larger
+122,Ministry of Lands and Parliamentary Reforms,2018 2019,agriculture,"judgment: lands (land settlement, COFOG 04.2) with parliamentary reforms"
+122,Ministry of Lands,2020 2021 2022,agriculture,judgment: land administration and settlement (COFOG 04.2)
+122,Ministry of Tourism and Lands,2023 2024,industry_trade_tourism,judgment: tourism with lands
+122,Minister of Tourism and Lands,2025 2026,industry_trade_tourism,judgment: tourism with lands
+123,Ministry of Housing and Construction,2017 2018,housing_community,housing and urban development; water supply or cultural affairs in some books
+123,"Ministry of Housing, Construction and Cultural Affairs",2019,housing_community,housing and urban development; water supply or cultural affairs in some books
+123,Ministry of Urban Development and Housing,2020 2021 2022 2023 2024,housing_community,housing and urban development; water supply or cultural affairs in some books
+123,"Ministry of Urban Development, Construction and Housing",2025,housing_community,housing and urban development; water supply or cultural affairs in some books
+123,"Ministry of Housing, Construction and Water Supply",2026 2027,housing_community,housing and urban development; water supply or cultural affairs in some books
+124,Ministry of Social Empowerment and Welfare,2017,social_protection,social welfare
+124,"Ministry of Social Empowerment, Welfare and Kandyan Heritage",2018,social_protection,social welfare
+124,Ministry of Primary Industries and Social Empowerment,2019,social_protection,judgment: social empowerment (Samurdhi) is larger than primary industries
+124,"Ministry of Rural Development, Social Security and Community Empowerment",2025 2026 2027,social_protection,judgment: social security is the dominant transfer; also rural development
+126,Ministry of Education,2017 2018 2019 2020 2021 2022 2023 2024,education,education
+126,"Ministry of Education, Higher Education and Vocational Education",2025 2026 2027,education,education
+130,Ministry of Public Administration and Management,2017 2018,general_public_services,judgment: central administration. Includes the pensions vote; holds provincial council grants in the 2023 book
+130,Ministry of Public Administration and Disaster Management,2019,general_public_services,judgment: central administration. Includes the pensions vote; holds provincial council grants in the 2023 book
+130,"Ministry of Public Services, Provincial Councils and Local Government",2020 2021 2022,general_public_services,judgment: central administration. Includes the pensions vote; holds provincial council grants in the 2023 book
+130,"Ministry of Public Administration, Home Affairs, Provincial Councils and Local Government",2023 2024,general_public_services,judgment: central administration. Includes the pensions vote; holds provincial council grants in the 2023 book
+130,"Ministry of Public Administration, Provincial Councils and Local Government",2025 2026 2027,general_public_services,judgment: central administration. Includes the pensions vote; holds provincial council grants in the 2023 book
+135,Ministry of Plantation Industries,2017 2018 2019 2023,agriculture,judgment: plantation industry; also estate community infrastructure
+135,Ministry of Plantation,2020 2021 2022,agriculture,judgment: plantation industry; also estate community infrastructure
+135,Ministry of Plantation and Community Infrastructure,2025 2026 2027,agriculture,judgment: plantation industry; also estate community infrastructure
+135,Human Rights Commission of Sri Lanka,2027,public_order,judgment: the 2027 draft row is read as head 135; the name is the Human Rights Commission (head 13)
+136,Ministry of Sports,2017 2018,recreation_culture_religion,"keyword rule: culture, religion, media or sport"
+140,"Ministry of Hill Country New Villages, Infrastructure and Community Development",2017 2018 2019,housing_community,estate community infrastructure and housing
+145,"Ministry of Prisons Reforms, Rehabilitation, Re-settlement and Hindu Religious Affairs",2017 2018,public_order,judgment: prisons are dominant; also resettlement and Hindu religious affairs
+147,Ministry of Regional Development,2017 2018,housing_community,judgment: community development (COFOG 06.2)
+148,Ministry of Development Assignment,2018,general_public_services,general development coordination
+149,Ministry of Industry and Commerce,2017 2018,industry_trade_tourism,"keyword rule: industry, trade or tourism"
+149,"Ministry of Industry and Commerce, Resettlement of Protracted Displaced Persons and Cooperative Development",2019,industry_trade_tourism,"keyword rule: industry, trade or tourism"
+149,Ministry of Industries,2020 2021 2022 2023 2024,industry_trade_tourism,"keyword rule: industry, trade or tourism"
+149,Ministry of Industry and Entrepreneurship Development,2025 2026 2027,industry_trade_tourism,"keyword rule: industry, trade or tourism"
+150,Ministry of Petroleum Resources Development,2017 2018,energy,keyword rule: fuel and energy
+151,Ministry of Fisheries and Aquatic Resources Development,2017 2018,agriculture,"keyword rule: agriculture, fisheries or irrigation"
+151,Ministry of Fisheries,2020 2021 2022 2023 2024,agriculture,"keyword rule: agriculture, fisheries or irrigation"
+151,"Ministry of Fisheries, Aquatic and Ocean Resources",2025 2026 2027,agriculture,"keyword rule: agriculture, fisheries or irrigation"
+153,Ministry of Lands,2017,agriculture,judgment: land administration and settlement (COFOG 04.2)
+154,Ministry of Rural Economic Affairs,2017 2018,agriculture,"keyword rule: agriculture, fisheries or irrigation"
+155,Ministry of Provincial Councils and Local Government,2017 2018,provincial_councils,judgment: the head is mostly the block grants to provincial councils; also local government (and home affairs in 2019)
+155,Ministry of Internal & Home Affairs and Provincial Councils & Local Government,2019,provincial_councils,judgment: the head is mostly the block grants to provincial councils; also local government (and home affairs in 2019)
+157,"Ministry of National Co-existence, Dialogue and Official Languages",2017 2018,general_public_services,national integration and official languages
+157,"Ministry of National Integration, Official Languages, Social Progress and Hindu Religious Affairs",2019,general_public_services,national integration and official languages
+158,Ministry of Public Enterprise Development,2017 2018,other_economic_affairs,state enterprise development; Kandyan heritage in 2019
+158,"Ministry of Public Enterprise, Kandyan Heritage and Kandy Development",2019,other_economic_affairs,state enterprise development; Kandyan heritage in 2019
+159,Ministry of Tourism Development and Christian Religious Affairs,2017 2018,industry_trade_tourism,tourism is dominant; also wildlife or Christian religious affairs
+159,"Ministry of Tourism Development, Wildlife and Christian Religious Affairs",2019,industry_trade_tourism,tourism is dominant; also wildlife or Christian religious affairs
+159,Ministry of Tourism,2020 2021 2022,industry_trade_tourism,tourism is dominant; also wildlife or Christian religious affairs
+160,Ministry of Mahaweli Development and Environment,2017 2018 2019,agriculture,judgment: Mahaweli irrigation is the larger part; also environment
+160,Ministry of Environment,2020 2021 2022 2023 2024 2025 2026 2027,environment,keyword rule: environmental protection
+161,Ministry of Sustainable Development and Wildlife,2017 2018,environment,biodiversity and forest protection
+161,Ministry of Wildlife and Forest Conservation,2020 2021 2022,environment,biodiversity and forest protection
+161,Ministry of Wildlife and Forest Resources Conservation,2023 2024,environment,biodiversity and forest protection
+161,Minister of Wildlife and Forest Resources Conservation,2025 2026,environment,biodiversity and forest protection
+162,Ministry of Megapolis and Western Development,2017 2018 2019,housing_community,"keyword rule: housing, urban development or water supply"
+163,"Ministry of Internal Affairs, Wayamba Development and Cultural Affairs",2017 2018,general_public_services,judgment: internal administration; also Wayamba development and cultural affairs
+165,Ministry of National Integration and Reconciliation,2017 2018,general_public_services,"keyword rule: central administration, external affairs or coordination"
+166,Ministry of City Planning and Water Supply,2017 2018,housing_community,judgment: water supply and urban development (COFOG 06.3); higher education in 2019 under the same head
+166,"Ministry of City Planning, Water Supply and Higher Education",2019,housing_community,judgment: water supply and urban development (COFOG 06.3); higher education in 2019 under the same head
+166,Ministry of Water Supply,2020 2021 2022 2023,housing_community,judgment: water supply and urban development (COFOG 06.3); higher education in 2019 under the same head
+166,Ministry of Water Supply and Estate Infrastructure Development,2024,housing_community,judgment: water supply and urban development (COFOG 06.3); higher education in 2019 under the same head
+166,Minister of Water Supply and Estate Infrastructure Development,2025 2026,housing_community,judgment: water supply and urban development (COFOG 06.3); higher education in 2019 under the same head
+167,Ministry of Special Assignments,2017 2018,general_public_services,"keyword rule: central administration, external affairs or coordination"
+169,Ministry of Development Co-ordination and Monitoring,2022,general_public_services,"keyword rule: central administration, external affairs or coordination"
+171,"Ministry of Women, Child Affairs and Social Empowerment",2023 2024,social_protection,"keyword rule: social welfare, women and children"
+171,Ministry of Women and Child Affairs,2025 2026 2027,social_protection,"keyword rule: social welfare, women and children"
+176,Ministry of Ports and Shipping,2017 2018 2020 2021 2022 2023,transport,"ports, shipping and aviation"
+176,Ministry of Ports & Shipping and Southern Development,2019,transport,"ports, shipping and aviation"
+176,"Ministry of Ports, Shipping and Aviation",2024,transport,"ports, shipping and aviation"
+176,"Minister of Ports, Shipping and Aviation",2025,transport,"ports, shipping and aviation"
+176,Ministry of Ports and Civil Aviation,2026 2027,transport,"ports, shipping and aviation"
+182,Ministry of Foreign Employment,2017 2018,other_economic_affairs,"keyword rule: labour, communications, science or state enterprise"
+186,Ministry of Technology,2021 2022 2023 2024,other_economic_affairs,"keyword rule: labour, communications, science or state enterprise"
+186,Ministry of Digital Economy,2025 2026 2027,other_economic_affairs,"keyword rule: labour, communications, science or state enterprise"
+187,Ministry of Investment Promotion,2023 2024,industry_trade_tourism,"keyword rule: industry, trade or tourism"
+187,Minister of Investment Promotion,2025 2026,industry_trade_tourism,"keyword rule: industry, trade or tourism"
+189,Ministry of Public Security,2021 2022 2023 2024,public_order,"keyword rule: police, courts or prisons"
+189,Ministry of Public Security and Parliamentary Affairs,2025 2026 2027,public_order,"keyword rule: police, courts or prisons"
+192,Ministry of Law & Order and Southern Development,2017 2018,public_order,police
+193,Ministry of Labour and Trade Union Relation,2017,other_economic_affairs,labour affairs (COFOG 04.1); foreign employment or regional development in some books
+193,"Ministry of Labour,Trade Union Relation and Sabaragamuwa Development",2018,other_economic_affairs,labour affairs (COFOG 04.1); foreign employment or regional development in some books
+193,Ministry of Labour,2020 2021 2022 2025 2026 2027,other_economic_affairs,labour affairs (COFOG 04.1); foreign employment or regional development in some books
+193,Ministry of Labour and Foreign Employment,2023 2024,other_economic_affairs,labour affairs (COFOG 04.1); foreign employment or regional development in some books
+194,Ministry of Telecommunication and Digital Infrastructure,2017 2018,other_economic_affairs,judgment: digital infrastructure is dominant; also sports or foreign employment
+194,"Ministry of Telecommunication, Foreign Employment and Sports",2019,other_economic_affairs,judgment: digital infrastructure is dominant; also sports or foreign employment
+194,Ministry of Youth and Sports,2020 2021 2022,recreation_culture_religion,sports and youth
+194,Ministry of Sports and Youth Affairs,2023 2024,recreation_culture_religion,sports and youth
+194,Ministry of Youth Affairs and Sports,2025 2026 2027,recreation_culture_religion,sports and youth
+195,Ministry of Development Strategies and International Trade,2017 2018 2019,industry_trade_tourism,"keyword rule: industry, trade or tourism"
+196,"Ministry of Science, Technology and Research",2017 2018,other_economic_affairs,"keyword rule: labour, communications, science or state enterprise"
+196,Ministry of Science and Technology,2025 2026 2027,other_economic_affairs,"keyword rule: labour, communications, science or state enterprise"
+197,Ministry of Skills Development and Vocational Training,2017 2018,education,keyword rule: education
+198,Ministry of Irrigation and Water Resources Management,2017 2018,agriculture,"keyword rule: agriculture, fisheries or irrigation"
+198,Ministry of Irrigation,2020 2021 2022 2023 2024,agriculture,"keyword rule: agriculture, fisheries or irrigation"
+198,Minister of Irrigation,2025 2026,agriculture,"keyword rule: agriculture, fisheries or irrigation"
+199,Ministry of Primary Industries,2017 2018,agriculture,"keyword rule: agriculture, fisheries or irrigation"
+312,Western Provincial Council,2024 2025 2026 2027,provincial_councils,keyword rule: a provincial council head
+313,Central Provincial Council,2024 2025 2026 2027,provincial_councils,keyword rule: a provincial council head
+314,Southern Provincial Council,2024 2025 2026 2027,provincial_councils,keyword rule: a provincial council head
+315,Northern Provincial Council,2024 2025 2026 2027,provincial_councils,keyword rule: a provincial council head
+316,North Western Provincial Council,2024 2025 2026 2027,provincial_councils,keyword rule: a provincial council head
+317,North Central Provincial Council,2024 2025 2026 2027,provincial_councils,keyword rule: a provincial council head
+318,Uva Provincial Council,2024 2025 2026 2027,provincial_councils,keyword rule: a provincial council head
+319,Sabaragamuwa Provincial Council,2024 2025 2026 2027,provincial_councils,keyword rule: a provincial council head
+321,Eastern Provincial Council,2024 2025 2026 2027,provincial_councils,keyword rule: a provincial council head
+324,Department of Management Audit,2018,general_public_services,"keyword rule: central administration, external affairs or coordination"
+334,Department of Multipurpose Development Task Force,2025,general_public_services,judgment: multipurpose task force (graduate placement) under central administration
+401,"State Ministry of National Heritage, Performing Arts and Rural Arts Promotion",2020 2021 2022,recreation_culture_religion,"keyword rule: culture, religion, media or sport"
+402,State Ministry of Rural and School Sports Infrastructure Improvement,2020 2021 2022,recreation_culture_religion,"keyword rule: culture, religion, media or sport"
+403,"State Ministry of Women and Child Development, Pre-Schools and Primary Education, School Infrastructure and Education Services",2020 2021 2022,education,"judgment: pre-schools, primary education and school infrastructure with women and child development"
+404,"State Ministry of Education Reforms, Open Universities and Distance Learning Promotion",2020 2021 2022,education,keyword rule: education
+405,"State Ministry of Ornamental Fish, Inland Fish and Prawn Farming, Fishery Harbour Development, Multiday Fishing Activities and Fish Exports",2020 2021 2022,agriculture,"keyword rule: agriculture, fisheries or irrigation"
+406,"State Ministry of Solar Power, Wind and Hydro Power Generation Projects Development",2020 2021,energy,keyword rule: fuel and energy
+406,"State Ministry of Solar, Wind and Hydro Power Generation Projects Development",2022,energy,keyword rule: fuel and energy
+407,State Ministry of Backward Rural Areas Development and Promotion of Domestic Animal Husbandry & Minor Economic Crop Cultivation,2020 2021 2022,agriculture,"keyword rule: agriculture, fisheries or irrigation"
+408,"State Ministry of Rattan, Brass, Pottery, Furniture and Rural Industrial Promotion",2020 2021,industry_trade_tourism,"keyword rule: industry, trade or tourism"
+408,"State Ministry of Rattan, Brass, Pottery Furniture and Rural Industral Promotion",2022,industry_trade_tourism,"keyword rule: industry, trade or tourism"
+409,"State Ministry of Internal Security, Home Affairs and Disaster Management",2020,public_order,judgment: internal security (the police are under this portfolio in the 2020 book); also home affairs and disaster management
+409,"State Ministry of State Security, Home affairs & Disaster Management",2021,general_public_services,judgment: home affairs (district administration); the police moved to Public Security in this book
+409,State Ministry of Home Affairs,2022,general_public_services,district administration
+410,"State Ministry of Company Estate Reforms, Tea and Rubber Estates Related Crops Cultivation and Factories Modernization and Tea and Rubber Export Promotion",2020 2021 2022,agriculture,"keyword rule: agriculture, fisheries or irrigation"
+411,"State Ministry of Urban Development, Coast Conservation, Waste Disposal and Community Cleanliness",2020 2021,housing_community,"judgment: urban development is dominant; also waste disposal and, to 2021, coast conservation"
+411,"State Ministry of Urban Development, Waste Disposal and Community Cleanliness",2022,housing_community,"judgment: urban development is dominant; also waste disposal and, to 2021, coast conservation"
+412,State Ministry of Foreign Employment Promotion and Market Diversification,2020 2021 2022,other_economic_affairs,"keyword rule: labour, communications, science or state enterprise"
+413,State Ministry of Money and Capital Market and State Enterprise Reforms,2020 2021,public_debt_and_finance,finance function (state ministry under Finance)
+414,"State Ministry of Samurdhi Household Economy, Micro-finance, Self Employment and Business Development",2020 2021 2022,social_protection,"keyword rule: social welfare, women and children"
+415,"State Ministry of Rural Housing, Construction and Building Material Industries",2020 2021 2022,housing_community,judgment: rural housing; also building material industries
+416,"State Ministry of Indigenous Medicine Promotion , Rural and Ayurvedic Hospitals Development and Community Health",2020 2021 2022,health,health
+417,State Ministry of Estate Housing and Community Infrastructure,2020 2021 2022,housing_community,"keyword rule: housing, urban development or water supply"
+418,State Ministry of Prison Reforms and Prisoners' Rehabilitation,2020 2021,public_order,"keyword rule: police, courts or prisons"
+418,State Ministry of Prison Management and Prisoners’ Rehabilitation,2022,public_order,"keyword rule: police, courts or prisons"
+419,State Ministry of Regional Cooperation,2020 2021 2022,general_public_services,regional co-operation
+420,State Ministry of Provincial Councils and Local Government,2020 2021 2022,provincial_councils,judgment: state ministry that carries the block grants to provincial councils
+421,"State Ministry of Skills Development, Vocational Education, Research and Innovation",2020 2021 2022,education,vocational education
+422,"State Ministry of Dhamma Schools, Pirivenas and Bhikkhu Education",2020 2021,education,keyword rule: education
+422,"State Minister of Dhamma Schools, Pirivenas and Bhikkhu Education",2022,education,keyword rule: education
+423,"State Ministry of Production, Supply and Regulation of Pharmaceuticals",2020 2021 2022,health,keyword rule: health
+424,"State Ministry of Wildlife Protection, Adoption of Safety Measures Including the Construction of Electrical Fences and Trenches and Reforestation and Forest Resource Development",2020 2021 2022,environment,keyword rule: environmental protection
+425,"State Ministry of Paddy and Grains, Organic Food, Vegetable, Fruits, Chilies, Onion and Potato Cultivation Promotion, Seed Production and Advanced Technology Agriculture",2020 2021,agriculture,"keyword rule: agriculture, fisheries or irrigation"
+426,State Ministry of Production and Supply of Fertilizer and Regulation of Chemical Fertilizer and Insecticide Use,2020 2021,agriculture,"keyword rule: agriculture, fisheries or irrigation"
+426,"State Ministry of Promoting the production & Regulating the supply of Organic Fertilizer, and Paddy & Grains, Organic Foods, Vegetables, Fruits, Chillies, Onion and Potato Cultivation Promoting, Seed Production and Advances Technology Agriculture",2022,agriculture,"keyword rule: agriculture, fisheries or irrigation"
+427,"State Ministry of Livestock, Farm Promotion and Dairy and Egg Related Industries",2020 2021 2022,agriculture,"keyword rule: agriculture, fisheries or irrigation"
+428,State Ministry of Canals and Common Infrastructure Development in Settlements in Mahaweli Zones,2020 2021 2022,agriculture,"keyword rule: agriculture, fisheries or irrigation"
+429,"State Ministry of Tanks, Reservoirs and Irrigation Development Related to Rural Paddy Fields",2020 2021 2022,agriculture,"keyword rule: agriculture, fisheries or irrigation"
+430,"State Ministry of Land Management, State Enterprises Land and Property Development",2020 2021,agriculture,judgment: land administration and settlement (COFOG 04.2)
+431,"State Minister of Coconut, Kithul and Palmyrah Cultivation Promotion and Related Industrial Product Manufacturing and Export Diversification",2020 2021,agriculture,"keyword rule: agriculture, fisheries or irrigation"
+431,"State Ministry of Coconut, Kithul and Palmyrah Cultivation Promotion and Related Industrial Product Manufacturing and Export Diversification",2022,agriculture,"keyword rule: agriculture, fisheries or irrigation"
+432,"State Ministry of Development of Minor Crops Plantation Including Sugarcane, Maize, Cashew, Pepper, Cinnamon, Cloves, Betle Related Industries and Export Promotion",2020 2021,agriculture,"keyword rule: agriculture, fisheries or irrigation"
+432,"State Ministry of Development of Minor Crops Plantation including Sugarcane, Maize, Cashew, Pepper, Cinnamon, Cloves, Betel Related Industries and Export Promotion",2022,agriculture,"keyword rule: agriculture, fisheries or irrigation"
+433,State Ministry of Rural and Divisional Drinking Water Supply Projects Development,2020 2021 2022,housing_community,"keyword rule: housing, urban development or water supply"
+434,"State Ministry of Warehouse Facilities, Container Yards, Ports Supply Facilities and Boats and Shipping Industry Development",2020 2021,transport,keyword rule: transport
+434,"State Ministry of Warehouse Facilities, Container Yards, Port Supply Facilities and Boats and Shipping Industry Development",2022,transport,keyword rule: transport
+435,State Ministry of Rural Roads and other Infrastructure,2020 2021 2022,transport,keyword rule: transport
+436,"State Ministry of Vehicle Regulation, Bus Transport Services and Train Compartments and Motor Car Industry",2020 2021 2022,transport,keyword rule: transport
+437,State Ministry of Aviation and Export Zones Development,2020 2021 2022,transport,judgment: aviation with export zones
+438,"State Ministry of Cooperative Services, Marketing Development and Consumer Protection",2020 2021 2022,industry_trade_tourism,"keyword rule: industry, trade or tourism"
+439,"State Ministry of Batik, Handloom and Local Apparel Products",2020 2021 2022,industry_trade_tourism,"keyword rule: industry, trade or tourism"
+440,State Ministry of Gem and Jewellery related Industries,2020 2021 2022,industry_trade_tourism,"keyword rule: industry, trade or tourism"
+441,"State Ministry of Primary Health Care, Epidemics and COVID Disease Control",2022,health,keyword rule: health
+442,State Ministry of National Security and Disaster Management,2022,defence,judgment: national security with disaster management
+443,State Ministry of Coast Conservation & Low-Lying Lands Development,2022,environment,keyword rule: environmental protection
+444,State Ministry of Digital Technology and Enterprise Development,2022,other_economic_affairs,"keyword rule: labour, communications, science or state enterprise"
+445,State Ministry of Community Police Services,2022,public_order,"keyword rule: police, courts or prisons"
+501,Non Cabinet Ministry of State Plantation Enterprises Reforms,2024 2025 2026,agriculture,"keyword rule: agriculture, fisheries or irrigation"
+999,Discontinued Spending Heads (From 2020),2020 2021,unclassified,the books print the closed heads as one line without their names
+999,Discontinued Spending Heads (From 2021),2022,unclassified,the books print the closed heads as one line without their names
+999,Discontinued Spending Heads (From 2022),2023,unclassified,the books print the closed heads as one line without their names
+999,Discontinued Spending Heads (From 2024),2024,unclassified,the books print the closed heads as one line without their names

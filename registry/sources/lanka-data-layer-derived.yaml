@@ -60,6 +60,7 @@ datasets:
 - derived-multi-hazard-exposure
 - derived-attractions-register
 - derived-admin-metrics
+- derived-budget-sector-totals
 - derived-census-2024-rollups
 - derived-facility-counts
 priority: P1

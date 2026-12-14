@@ -22,6 +22,7 @@ themes:
 datasets:
 - budget-estimates-heads
 - budget-capital-projects
+- derived-budget-sector-totals
 priority: P1
 effort: L
 status: planned
