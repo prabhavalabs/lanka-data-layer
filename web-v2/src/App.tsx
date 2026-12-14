@@ -15,6 +15,7 @@ const Explore = lazy(() => import('@/pages/Explore'))
 const AreaProfile = lazy(() => import('@/pages/AreaProfile'))
 const Catalogue = lazy(() => import('@/pages/Catalogue'))
 const DatasetPage = lazy(() => import('@/pages/Dataset'))
+const Finances = lazy(() => import('@/pages/Finances'))
 const Government = lazy(() => import('@/pages/Government'))
 const Gazettes = lazy(() => import('@/pages/Gazettes'))
 const Person = lazy(() => import('@/pages/Person'))
@@ -87,6 +88,7 @@ export function App() {
             <Route path="area/:pcode" element={<AreaProfile />} />
             <Route path="data" element={<Catalogue />} />
             <Route path="data/:id" element={<DatasetPage />} />
+            <Route path="finances" element={<Finances />} />
             <Route path="government" element={<Government />} />
             <Route path="gazettes" element={<Gazettes />} />
             <Route path="people" element={<Navigate to="/government" replace />} />

@@ -117,6 +117,26 @@ Try again නැවත උත්සාහ කරන්න / மீண்டு�
 | Machine-translated | යන්ත්‍ර පරිවර්තනය | இயந்திர மொழிபெயர்ப்பு | |
 | Correlation / Regression / Significance | සහසම්බන්ධතාව / ප්‍රතිගමනය / වැදගත්කම (සාර්ථකත්වය) | ஒட்டுறவு / பிற்செலவு / முக்கியத்துவம் | **(?)** Statistical terms in the analysis panel keep the Latin symbols (r, ρ, p, n); the words follow Sri Lankan statistics usage |
 
+## Public finances
+
+Used by the Public finances page (`finances` namespace). All **(?)**: machine-translated, a native reviewer should check them first.
+
+| English | Sinhala | Tamil | Note |
+| --- | --- | --- | --- |
+| Public finances | රාජ්‍ය මූල්‍ය | பொது நிதி | **(?)** |
+| Revenue / Grants | ආදායම / ප්‍රදාන | வருவாய் / மானியங்கள் | **(?)** |
+| Spending (expenditure) | වියදම | செலவு | |
+| Budget balance / Deficit / Surplus | අයවැය ශේෂය / හිඟය / අතිරික්තය | வரவுசெலவு மீதி / பற்றாக்குறை / மிகை | **(?)** |
+| Central government debt | මධ්‍යම රජයේ ණය | மத்திய அரசின் கடன் | |
+| GDP | දළ දේශීය නිෂ්පාදිතය | மொத்த உள்நாட்டு உற்பத்தி | |
+| Budget Estimates | අයවැය ඇස්තමේන්තු | வரவுசெலவு மதிப்பீடுகள் | **(?)** |
+| Estimate / Revised estimate / Actual | ඇස්තමේන්තුව / සංශෝධිත ඇස්තමේන්තුව / සැබෑ වියදම | மதிப்பீடு / திருத்தப்பட்ட மதிப்பீடு / உண்மையான செலவு | |
+| Recurrent / Capital (expenditure) | පුනරාවර්තන / ප්‍රාග්ධන | மீண்டெழும் / மூலதனம் | **(?)** |
+| Debt repayment (amortization) | ණය ආපසු ගෙවීම | கடன் மீளச்செலுத்தல் | **(?)** |
+| Expenditure head | වියදම් ශීර්ෂය | செலவுத் தலைப்பு | **(?)** the number the Budget Estimates give to a ministry or spending unit |
+| Special spending unit | විශේෂ වියදම් ඒකකය | சிறப்புச் செலவு அலகு | **(?)** |
+| Provisional / Draft | තාවකාලික / කෙටුම්පත | தற்காலிகமானது / வரைவு | |
+
 ## Style notes found while translating
 
 - Imperatives on buttons: Sinhala uses the polite "-න්න" form (සොයන්න, බාගන්න); Tamil uses the plain imperative ("தேடு", "பதிவிறக்கு") for buttons and the polite "-ங்கள்" for sentences addressed to the reader.

@@ -792,6 +792,28 @@ async fn area(
     respond(&headers, &uri, profile, meta)
 }
 
+/// The `include` list of a series request: only `printed_label` is known.
+fn include_labels(include: Option<&str>) -> Result<bool, ApiError> {
+    let mut labels = false;
+    for part in include
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        match part {
+            "printed_label" => labels = true,
+            other => {
+                return Err(ApiError::new(
+                    StatusCode::BAD_REQUEST,
+                    format!("include \"{other}\": valid values: printed_label"),
+                ));
+            }
+        }
+    }
+    Ok(labels)
+}
+
 #[derive(Debug, Deserialize, IntoParams)]
 pub struct SeriesParams {
     /// Comma-separated p-codes (≤ 25), e.g. `LK,LK11`.
@@ -800,8 +822,12 @@ pub struct SeriesParams {
     pub from: Option<String>,
     /// Last period (inclusive).
     pub to: Option<String>,
-    /// Canonical dims key, e.g. `sex=female`.
+    /// A dims key, e.g. `sex=female`, or only some of its pairs, e.g. `head=111`:
+    /// every combination holding them is returned (an unknown value returns no series).
     pub dims: Option<String>,
+    /// `printed_label`: also return, on each point, the row label as the source table printed it
+    /// (`"111 Ministry of Health"`), where the source locator carries one.
+    pub include: Option<String>,
 }
 
 /// Time series of one indicator for up to 25 areas.
@@ -830,6 +856,7 @@ async fn series(
         from: p.from,
         to: p.to,
         dims: p.dims,
+        labels: include_labels(p.include.as_deref())?,
     };
     let s = query::series(&st.pool, &cat, &id, &q)
         .await

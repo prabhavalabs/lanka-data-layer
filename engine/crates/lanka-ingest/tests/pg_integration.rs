@@ -562,6 +562,51 @@ async fn run_cycle(url: String) {
     assert_eq!(s.series.len(), 2);
     assert_eq!(s.series[0].points.len(), 5);
     assert_eq!(s.series[1].points[0].value, Some(155.0));
+    assert!(s.series[0].points.iter().all(|p| p.printed_label.is_none()));
+
+    // `labels` returns the row label the source printed, where the locator has one
+    sqlx::query(
+        "UPDATE data.obs_provenance SET locator = locator || '{\"row\": \"111 Test Ministry\"}'::jsonb
+         WHERE dataset_key = (SELECT key FROM catalog.datasets WHERE id = 'it-a')",
+    )
+    .execute(&pool)
+    .await
+    .expect("label the provenance rows");
+    let labelled = query::series(
+        &pool,
+        &cat,
+        "it.count",
+        &SeriesQuery {
+            geos: vec!["ZZ11".into()],
+            dims: Some("sex=male".into()),
+            labels: true,
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("series with labels");
+    assert!(!labelled.series[0].points.is_empty());
+    assert!(
+        labelled.series[0]
+            .points
+            .iter()
+            .all(|p| p.printed_label.as_deref() == Some("111 Test Ministry"))
+    );
+
+    // a pair of a combination selects the combinations holding it; an unknown value selects none
+    let some = |dims: &str| SeriesQuery {
+        geos: vec!["ZZ11".into()],
+        dims: Some(dims.into()),
+        ..Default::default()
+    };
+    let by_sex = query::series(&pool, &cat, "it.count", &some("sex=male"))
+        .await
+        .expect("series by one pair");
+    assert_eq!(by_sex.series.len(), 1);
+    let nobody = query::series(&pool, &cat, "it.count", &some("sex=nobody"))
+        .await
+        .expect("series by an unknown value");
+    assert!(nobody.series.is_empty());
 
     let m = query::map(
         &pool,
