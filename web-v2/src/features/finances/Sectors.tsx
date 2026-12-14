@@ -104,7 +104,7 @@ export function Sectors({ onShowHeads }: { onShowHeads: (sector: string) => void
                 </li>
               </ul>
             </div>
-            <div className="hidden grid-cols-[minmax(0,1fr)_5rem_7.5rem_7.5rem_7rem] gap-x-3 border-b border-line px-5 py-2 text-[12px] text-ink2 md:grid" aria-hidden>
+            <div className="hidden grid-cols-[minmax(0,1fr)_5rem_9rem_9rem_7rem] gap-x-3 border-b border-line px-5 py-2 text-[12px] text-ink2 md:grid" aria-hidden>
               <span>{t('sector.col.sector')}</span>
               <span className="text-right">{t('sector.col.share')}</span>
               <span className="text-right">{t('ministry.col.estimate')}</span>
@@ -168,7 +168,7 @@ function SectorLine({ r, scale, color, open, onToggle }: { r: SectorRow; scale: 
   const rate = r.rate === undefined ? '–' : fmtPct(r.rate, 0)
   return (
     <button type="button" aria-expanded={open} onClick={onToggle} className={cn('block w-full px-4 py-2.5 text-left hover:bg-bg3/60 sm:px-5', open && 'bg-bg3/60')}>
-      <span className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-0.5 md:grid-cols-[minmax(0,1fr)_5rem_7.5rem_7.5rem_7rem]">
+      <span className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-0.5 md:grid-cols-[minmax(0,1fr)_5rem_9rem_9rem_7rem]">
         <span className="flex items-baseline gap-1.5 text-[13.5px] font-medium leading-snug text-ink">
           <ChevronDown className={cn('size-3.5 shrink-0 translate-y-0.5 text-ink3 transition-transform motion-reduce:transition-none', !open && '-rotate-90')} aria-hidden />
           {name}
