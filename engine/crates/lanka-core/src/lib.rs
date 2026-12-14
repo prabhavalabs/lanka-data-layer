@@ -13,6 +13,7 @@ pub mod civic_ministers;
 pub mod civic_offices;
 pub mod civic_places;
 pub mod civic_timeline;
+pub mod csv;
 pub mod db;
 pub mod dims;
 pub mod docs_search;
