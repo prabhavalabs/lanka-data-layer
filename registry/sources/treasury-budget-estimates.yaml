@@ -24,9 +24,14 @@ datasets:
 - budget-capital-projects
 priority: P1
 effort: L
-status: planned
-verified_at: '2026-11-21'
+status: active
+paused: true   # manual: books are up to 460 MB, above the server sandbox's input limit; run from a workstation (see notes)
+verified_at: '2026-12-14'
 notes: >-
   Volume I table 4.4 (expenditure by ministry / special spending unit, 2017-2027) is read by
   connectors/treasury-budget-estimates.yaml. Programmes and projects (Volumes II and III) are not read yet.
   Books are 4-460 MB; the 2025 and 2027 books have no text layer (OCR).
+  The server's document sandbox takes at most 200 MB and 1 GB of memory per tool run, so the source is paused
+  in production and run from a workstation against the production database
+  (LANKA_EXTRACTD_MAX_INPUT_MB=600 lanka ingest run treasury-budget-estimates), with the new raw, extract and
+  evidence blobs then copied into the server's store.
