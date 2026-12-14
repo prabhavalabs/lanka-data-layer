@@ -75,6 +75,7 @@ pub async fn query_indicator(
                 from: a.from.clone(),
                 to: a.to.clone(),
                 dims: dims.clone(),
+                ..SeriesQuery::default()
             },
         )
         .await
@@ -573,6 +574,7 @@ pub async fn compare_areas(
                 from: a.period.clone(),
                 to: a.period.clone(),
                 dims: dims.clone(),
+                ..SeriesQuery::default()
             },
         )
         .await

@@ -439,7 +439,11 @@ pub struct SeriesQuery {
     pub geos: Vec<String>,
     pub from: Option<String>,
     pub to: Option<String>,
+    /// A full dimension combination (`a=x;b=y`), or some of its pairs
+    /// (`b=y`), which selects every combination containing them.
     pub dims: Option<String>,
+    /// Also return each point's `printed_label` (see [`SeriesPoint`]).
+    pub labels: bool,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -454,6 +458,11 @@ pub struct SeriesPoint {
     #[schema(value_type = Vec<String>)]
     pub flags: Flags,
     pub obs_id: i64,
+    /// The row label as printed in the source table (`"111 Ministry of Health"`),
+    /// with `labels` set and when the source locator carries one. Codelists name a
+    /// code once; a source can print another name for the same code in each edition.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub printed_label: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -529,6 +538,22 @@ fn dims_filter(cat: &Catalog, dims: Option<&str>) -> CoreResult<Result<Option<i3
     Ok(cat.dims.key(&canon).map(Some).ok_or(()))
 }
 
+/// A partial dims filter (`b=y`, some pairs of a combination): the pairs, each
+/// in its stored spelling. `None` when a pair names a code no observation
+/// carries, so nothing can match.
+fn partial_dims(cat: &Catalog, dims: &str) -> CoreResult<Option<Vec<String>>> {
+    let parsed = Dims::parse(dims).map_err(|e| CoreError::bad_request(e.to_string()))?;
+    Ok(parsed
+        .iter()
+        .map(|(k, v)| cat.dims.canonical_code(k, v).map(|c| format!("{k}={c}")))
+        .collect())
+}
+
+/// Whether the canonical combination `text` (`a=x;b=y`) holds every `pair` (`k=v`).
+fn dims_hold(text: &str, pairs: &[String]) -> bool {
+    pairs.iter().all(|p| text.split(';').any(|t| t == p))
+}
+
 /// Geography codes → `(key, code, name)` of the units that exist.
 async fn resolve_geos(pool: &PgPool, codes: &[String]) -> CoreResult<Vec<(i32, String, String)>> {
     Ok(
@@ -537,6 +562,24 @@ async fn resolve_geos(pool: &PgPool, codes: &[String]) -> CoreResult<Vec<(i32, S
             .fetch_all(pool)
             .await?,
     )
+}
+
+/// `obs_id → locator.row` for the rows that have one: the label the source table printed.
+async fn printed_labels(
+    pool: &PgPool,
+    dataset_key: i32,
+    rows: &[SeriesRow],
+) -> CoreResult<HashMap<i64, String>> {
+    let ids: Vec<i64> = rows.iter().map(|r| r.obs_id).collect();
+    let found: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT obs_id, locator->>'row' FROM data.obs_provenance
+         WHERE dataset_key = $1 AND obs_id = ANY($2) AND locator->>'row' IS NOT NULL",
+    )
+    .bind(dataset_key)
+    .bind(&ids)
+    .fetch_all(pool)
+    .await?;
+    Ok(found.into_iter().collect())
 }
 
 pub async fn series(
@@ -571,11 +614,22 @@ pub async fn series(
         .collect::<CoreResult<_>>()?;
     let from = parse_bound(cat, q.from.as_ref())?;
     let to = parse_bound(cat, q.to.as_ref())?;
-    let Ok(dims_key) = dims_filter(cat, q.dims.as_deref())? else {
-        return Ok(Series {
-            indicator: r.ind.clone(),
-            series: Vec::new(),
-        });
+    let empty = || Series {
+        indicator: r.ind.clone(),
+        series: Vec::new(),
+    };
+    // a full combination reads one interned key; some of its pairs read every combination holding them
+    let (dims_key, pairs) = match dims_filter(cat, q.dims.as_deref())? {
+        Ok(key) => (key, None),
+        Err(()) => match q
+            .dims
+            .as_deref()
+            .map(|d| partial_dims(cat, d))
+            .transpose()?
+        {
+            Some(Some(p)) if !p.is_empty() => (None, Some(p)),
+            _ => return Ok(empty()),
+        },
     };
     let units = resolve_geos(pool, &codes).await?;
     let keys: Vec<i32> = units.iter().map(|u| u.0).collect();
@@ -602,6 +656,14 @@ pub async fn series(
     .bind(dims_key)
     .fetch_all(pool)
     .await?;
+    if let Some(pairs) = &pairs {
+        rows.retain(|row| dims_hold(&dims_text(cat, row.dims_key), pairs));
+    }
+    let printed = if q.labels {
+        printed_labels(pool, r.dataset_key, &rows).await?
+    } else {
+        HashMap::new()
+    };
     let code_of = |k: i32| by_key.get(&k).map_or("", |c| c.0);
     rows.sort_by(|a, b| {
         (code_of(a.geo_key), dims_text(cat, a.dims_key), a.time_start).cmp(&(
@@ -622,6 +684,7 @@ pub async fn series(
             status: status_of(row.status).as_str().to_owned(),
             flags: Flags::from_db_lossy(row.flags),
             obs_id: row.obs_id,
+            printed_label: printed.get(&row.obs_id).cloned(),
         };
         let (code, name) = by_key.get(&row.geo_key).copied().unwrap_or(("", ""));
         let dims = dims_text(cat, row.dims_key);
@@ -1180,6 +1243,26 @@ mod tests {
         assert_eq!(quantile_breaks(&v, 5), vec![21.0, 41.0, 61.0, 81.0]);
         assert!(quantile_breaks(&[Some(1.0), Some(1.0), Some(1.0)], 5).len() <= 1);
         assert!(quantile_breaks(&[Some(1.0), None], 5).is_empty());
+    }
+
+    #[test]
+    fn partial_dims_select_every_combination_holding_the_pairs() {
+        let pairs = vec!["head=111".to_owned(), "expenditure_type=total".to_owned()];
+        assert!(dims_hold(
+            "expenditure_type=total;head=111;head_type=ministry",
+            &pairs
+        ));
+        assert!(dims_hold(
+            "expenditure_type=total;head=111;head_type=ssu",
+            &pairs
+        ));
+        // a code that merely starts the same is not a match
+        assert!(!dims_hold(
+            "expenditure_type=total;head=1111;head_type=ministry",
+            &pairs
+        ));
+        assert!(!dims_hold("expenditure_type=capital;head=111", &pairs));
+        assert!(dims_hold("a=x", &[]));
     }
 
     #[test]
