@@ -1,11 +1,11 @@
 # Government expenditure type (economic classification)
 # Source/authority: Central Bank of Sri Lanka, Annual Report - economic classification of government expenditure; DCS local government finance (recurrent / capital).
-# Note: Shared by cbsl-fiscal-operations and dcs-local-government-finance (which reports only recurrent / capital).
+# Note: Shared by cbsl-fiscal-operations and dcs-local-government-finance (which reports only recurrent / capital) and budget-estimates-heads (recurrent, capital, public debt amortization; total = their sum, as the Budget Estimates print it).
 # Note: CBSL statistical table 3.4 splits recurrent into salaries and wages, other goods and services, interest, current transfers and subsidies and an arrears adjustment, and capital into real assets, capital transfers and other; capital here includes net lending, as in table 3.1.
 # Status: complete for the classification as cited.
 # Labels: English only; si/ta pending native-speaker review (not machine-translated).
 # Order: codes are listed in display order.
-# Used by: cbsl-fiscal-operations, dcs-local-government-finance
+# Used by: budget-estimates-heads, cbsl-fiscal-operations, dcs-local-government-finance
 id: expenditure_type
 title: Government expenditure type (economic classification)
 codes:
@@ -22,3 +22,4 @@ codes:
   - { code: net_lending, label: Lending minus repayments (net lending), parent: capital }
   - { code: arrears_recurrent, label: Adjustment for arrears on recurrent expenditure (Ministry of Finance), parent: recurrent }
   - { code: arrears_capital, label: Adjustment for arrears on capital expenditure (Ministry of Finance), parent: capital }
+  - { code: debt_amortization, label: Public debt amortization (principal repayments), parent: total }

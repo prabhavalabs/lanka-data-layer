@@ -13,7 +13,7 @@ boi-enterprises,BOI enterprises and available industrial land,boi,ECON,adm2 adm3
 boi-fdi-inflows,BOI foreign direct investment and project approvals,boi,ECON,national adm2 polygon,monthly,permission_unclear,P1,M,B
 boi-zones,Export processing zones and industrial parks,boi osm-geofabrik,ECON,polygon,irregular,permission_unclear,P1,S,B
 budget-capital-projects,Capital projects in budget estimates (geocoded),treasury-budget-estimates erd,GOVE ECON,national adm2,annual,permission_unclear,P2,L,C
-budget-estimates-heads,Budget estimates by ministry head and programme,treasury-budget-estimates,GOVE,national,annual,permission_unclear,P1,L,B
+budget-estimates-heads,Government expenditure by ministry and special spending unit (budget estimates and actual),treasury-budget-estimates,GOVE,national,annual,permission_unclear,P1,L,B
 cabinet-decisions-geotagged,Cabinet decisions (geotagged index),nuuuwan-lk-cabinet-decisions,GOVE,national adm2,weekly,permission_unclear,P3,M,C
 cbsl-annual-review-tables,CBSL Annual Report statistical appendix,cbsl-annual-reports,ECON,national adm1,annual,permission_unclear,P2,L,C
 cbsl-bank-branches,Bank branches and banking density by district,cbsl-ess,ECON,national adm2,annual,permission_unclear,P1,M,A

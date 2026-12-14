@@ -32,11 +32,29 @@ pub enum Op {
     PdfWords { first: u32, last: u32 },
     /// `pdftoppm -png` of one page.
     PdfRender { page: u32, dpi: u32 },
-    /// `tesseract … hocr` of one page rendered at `dpi`.
+    /// `tesseract … hocr` of one page rendered at `dpi`. `rotate` is how
+    /// many degrees clockwise the printed page must be turned to read
+    /// upright (0, 90, 180 or 270): a table printed sideways on a portrait
+    /// page. Without `threshold`, tesseract runs with page-orientation
+    /// detection (`--psm 1`) and its hOCR stays in the rendered frame (the
+    /// caller rotates the boxes). With `threshold` the sandbox turns the
+    /// page itself, so the hOCR is already upright and read with `psm`
+    /// (default 6, one block of text).
     Ocr {
         page: u32,
         dpi: u32,
         langs: Vec<String>,
+        #[serde(default)]
+        rotate: u16,
+        /// Render in grey and make every pixel darker than this (1..=254)
+        /// black and every other white before OCR. Shaded table columns
+        /// (a beige estimate column) make the engine's own adaptive
+        /// threshold drop their digits; a fixed cut keeps black text only.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        threshold: Option<u8>,
+        /// Tesseract page segmentation mode with `threshold` (3, 4, 6, 11 or 12).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        psm: Option<u8>,
     },
     /// Tool versions (health check; takes no input).
     Versions,
@@ -60,8 +78,27 @@ impl Op {
                 ensure!((36..=300).contains(dpi), "dpi {dpi} out of range 36..300");
                 Ok(())
             }
-            Self::Ocr { page, dpi, langs } => {
+            Self::Ocr {
+                page,
+                dpi,
+                langs,
+                rotate,
+                threshold,
+                psm,
+            } => {
+                ensure!(
+                    threshold.is_none_or(|t| (1..=254).contains(&t)),
+                    "threshold {threshold:?} out of range 1..254"
+                );
+                ensure!(
+                    psm.is_none_or(|p| matches!(p, 3 | 4 | 6 | 11 | 12)),
+                    "psm {psm:?} is not 3, 4, 6, 11 or 12"
+                );
                 ensure!((1..=100_000).contains(page), "page {page} out of range");
+                ensure!(
+                    matches!(rotate, 0 | 90 | 180 | 270),
+                    "rotate {rotate} is not 0, 90, 180 or 270"
+                );
                 ensure!((72..=400).contains(dpi), "dpi {dpi} out of range 72..400");
                 ensure!(!langs.is_empty() && langs.len() <= 3, "1–3 OCR languages");
                 for l in langs {
@@ -427,20 +464,40 @@ pub async fn run(op: &Op, input: &[u8], lim: &Limits, tools: &Tools) -> Result<V
             read_capped(&work.0.join("words.html"), lim)
         }
         Op::PdfRender { page, dpi } => {
-            render(&work.0, *page, *dpi, lim, tools).await?;
+            render(&work.0, *page, *dpi, false, lim, tools).await?;
             read_capped(&work.0.join("page.png"), lim)
         }
-        Op::Ocr { page, dpi, langs } => {
-            render(&work.0, *page, *dpi, lim, tools).await?;
-            let args = vec![
-                a("page.png"),
+        Op::Ocr {
+            page,
+            dpi,
+            langs,
+            rotate,
+            threshold,
+            psm,
+        } => {
+            render(&work.0, *page, *dpi, threshold.is_some(), lim, tools).await?;
+            let image = if let Some(t) = threshold {
+                let pgm =
+                    std::fs::read(work.0.join("page.pgm")).context("reading the grey render")?;
+                std::fs::write(work.0.join("page.pgm"), binarise_pgm(&pgm, *t, *rotate)?)?;
+                "page.pgm"
+            } else {
+                "page.png"
+            };
+            let mut args = vec![
+                a(image),
                 a("ocr"),
                 a("-l"),
                 langs.join("+"),
                 a("--dpi"),
                 dpi.to_string(),
-                a("hocr"),
             ];
+            if threshold.is_some() {
+                args.extend([a("--psm"), psm.unwrap_or(6).to_string()]);
+            } else if *rotate != 0 {
+                args.extend([a("--psm"), a("1")]);
+            }
+            args.push(a("hocr"));
             run_tool(
                 Tools::get(&tools.tesseract, "tesseract")?,
                 &args,
@@ -456,7 +513,14 @@ pub async fn run(op: &Op, input: &[u8], lim: &Limits, tools: &Tools) -> Result<V
 }
 
 /// Checks the page exists and its render fits the pixel cap, then renders.
-async fn render(work: &Path, page: u32, dpi: u32, lim: &Limits, tools: &Tools) -> Result<()> {
+async fn render(
+    work: &Path,
+    page: u32,
+    dpi: u32,
+    grey: bool,
+    lim: &Limits,
+    tools: &Tools,
+) -> Result<()> {
     let p = page.to_string();
     let info = run_tool(
         Tools::get(&tools.pdfinfo, "pdfinfo")?,
@@ -497,7 +561,7 @@ async fn render(work: &Path, page: u32, dpi: u32, lim: &Limits, tools: &Tools) -
             p.clone(),
             "-l".into(),
             p,
-            "-png".into(),
+            if grey { "-gray" } else { "-png" }.into(),
             "-singlefile".into(),
             "input.pdf".into(),
             "page".into(),
@@ -508,6 +572,65 @@ async fn render(work: &Path, page: u32, dpi: u32, lim: &Limits, tools: &Tools) -
     )
     .await?;
     Ok(())
+}
+
+/// A binary PGM (`P5`, 8 bit) with every sample below `threshold` black and
+/// the rest white, turned `rotate` degrees clockwise (0, 90, 180, 270).
+fn binarise_pgm(pgm: &[u8], threshold: u8, rotate: u16) -> Result<Vec<u8>> {
+    // Header: magic, width, height, maxval, each separated by whitespace,
+    // then exactly one whitespace byte before the samples.
+    let mut pos = 0;
+    let mut fields = Vec::new();
+    while fields.len() < 4 {
+        while pgm.get(pos).is_some_and(u8::is_ascii_whitespace) {
+            pos += 1;
+        }
+        let start = pos;
+        while pgm.get(pos).is_some_and(|b| !b.is_ascii_whitespace()) {
+            pos += 1;
+        }
+        ensure!(pos > start, "truncated PGM header");
+        fields.push(&pgm[start..pos]);
+    }
+    ensure!(fields[0] == b"P5", "not a binary PGM");
+    ensure!(fields[3] == b"255", "not an 8-bit PGM");
+    let num = |f: &[u8]| -> Result<usize> {
+        std::str::from_utf8(f)?
+            .parse()
+            .context("PGM width or height")
+    };
+    let (w, h) = (num(fields[1])?, num(fields[2])?);
+    pos += 1;
+    ensure!(
+        w > 0 && h > 0 && pgm.len() >= pos + w * h,
+        "truncated PGM ({w}x{h})"
+    );
+    let px: Vec<u8> = pgm[pos..pos + w * h]
+        .iter()
+        .map(|&v| if v < threshold { 0u8 } else { 255u8 })
+        .collect();
+    let (nw, nh, out) = match rotate {
+        0 => (w, h, px),
+        180 => (w, h, px.into_iter().rev().collect()),
+        90 | 270 => {
+            let mut out = vec![0u8; w * h];
+            for y in 0..h {
+                for x in 0..w {
+                    let to = if rotate == 90 {
+                        x * h + (h - 1 - y)
+                    } else {
+                        (w - 1 - x) * h + y
+                    };
+                    out[to] = px[y * w + x];
+                }
+            }
+            (h, w, out)
+        }
+        r => bail!("rotate {r} is not 0, 90, 180 or 270"),
+    };
+    let mut file = format!("P5\n{nw} {nh}\n255\n").into_bytes();
+    file.extend(out);
+    Ok(file)
 }
 
 async fn versions(tools: &Tools) -> Result<Vec<u8>> {
@@ -560,6 +683,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_grey_render_is_cut_to_black_and_white() {
+        // 3 wide, 2 high:  [10 139 140]
+        //                  [229 255 0]
+        let pgm = [b"P5\n3 2\n255\n".as_slice(), &[10, 139, 140, 229, 255, 0]].concat();
+        let out = binarise_pgm(&pgm, 140, 0).expect("pgm");
+        assert_eq!(&out[..11], b"P5\n3 2\n255\n");
+        assert_eq!(&out[11..], &[0, 0, 255, 255, 255, 0]);
+        // Turned 90 degrees clockwise: 2 wide, 3 high, the bottom-left pixel
+        // (white) is the top-left one, the top-left (black) the top-right.
+        let r = binarise_pgm(&pgm, 140, 90).expect("pgm");
+        assert_eq!(&r[..11], b"P5\n2 3\n255\n");
+        assert_eq!(&r[11..], &[255, 0, 255, 0, 0, 255]);
+        let r = binarise_pgm(&pgm, 140, 180).expect("pgm");
+        assert_eq!(&r[11..], &[0, 255, 255, 255, 0, 0]);
+        let r = binarise_pgm(&pgm, 140, 270).expect("pgm");
+        assert_eq!(&r[11..], &[255, 0, 0, 255, 0, 255]);
+        assert!(binarise_pgm(b"P6\n1 1\n255\nabc", 140, 0).is_err());
+        assert!(binarise_pgm(b"P5\n3 2", 140, 0).is_err());
+        assert!(binarise_pgm(&pgm, 140, 45).is_err());
+    }
+
+    #[test]
     fn ops_are_range_checked() {
         assert!(Op::PdfRender { page: 0, dpi: 150 }.validate().is_err());
         assert!(Op::PdfRender { page: 1, dpi: 2000 }.validate().is_err());
@@ -569,8 +714,21 @@ mod tests {
             page: 1,
             dpi: 300,
             langs: vec!["eng; rm -rf /".into()],
+            rotate: 0,
+            threshold: None,
+            psm: None,
         };
         assert!(bad.validate().is_err());
+        let sideways = |rotate| Op::Ocr {
+            page: 1,
+            dpi: 300,
+            langs: vec!["eng".into()],
+            rotate,
+            threshold: None,
+            psm: None,
+        };
+        assert!(sideways(90).validate().is_ok());
+        assert!(sideways(45).validate().is_err());
         let json = serde_json::to_string(&Op::PdfWords { first: 1, last: 2 }).expect("json");
         assert_eq!(json, r#"{"op":"pdf_words","first":1,"last":2}"#);
     }

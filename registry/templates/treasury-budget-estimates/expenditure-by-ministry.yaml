@@ -1,0 +1,244 @@
+# Ministry of Finance, National Budget Department, Detailed Budget Estimates, Volume I (English),
+# table 4.4 "Government Expenditure by Ministry / Special Spending Unit" (titled "... by Expenditure
+# Head" in the 2024 book): Rs '000, recurrent then capital then public debt amortization expenditure,
+# each section split into blocks (Special Spending Units, heads 1-26; Ministries, heads 101-199, 401-445;
+# from 2024 also Non Cabinet Ministry, Provincial Councils and Discontinued Spending Heads), each block
+# under its own subtotal row, then Total Expenditure.
+# Columns of the book of year Y: actual Y-2, revised estimate Y-1, estimate Y, projections Y+1 and Y+2,
+# and their total (Y-1 .. Y+2; the 2023 book has no total and blank projections). One edition per
+# book, because the column years are the headers.
+# The row labels keep the head number and the printed name ("111 Ministry of Health"); a name that
+# wraps onto a second line is joined (rows.join_wrapped). The repeated page header is skipped.
+# Layout by book: the page is printed sideways in the 2018, 2019, 2022, 2024, 2025 and 2027 books
+# (`rotate`: degrees clockwise that turn it upright); 2017, 2020, 2021, 2023 and 2026 read upright.
+# Text layer: books 2017-2024 and 2026 (the 2024 text layer spaces some rows letter by letter:
+# squeeze_spaces; 2019 has stray control characters, dropped by the reader).
+# OCR: the 2025 and 2027 books print glyphs as outlines, so the table is OCR-read from the pages
+# `ocr.pages`, as a grey render cut to black and white (`threshold`, because the shaded Estimate column
+# loses its digits to the engine's own cut-off), three reads at different resolutions and cut-offs
+# voted cell by cell (`also`), and the digits OCR is known to slip on repaired only where the result
+# is a well-formed number (number.space_as_thousands, number.confusions, number.strip). The printed
+# text of every cell is kept in the extract. `superscript_ratio: 0` because the head numbers are set
+# smaller than the names and would be dropped as superscripts.
+# Check: for every row the four columns after the actual sum to the printed total (to the rupee,
+# +-1 for the rounding of the printed totals). Block, section and grand totals are reconciled by the
+# connector's expect: sum_dims checks.
+id: treasury-budget-estimates/expenditure-by-ministry
+title: Government expenditure by ministry / special spending unit (table 4.4)
+editions:
+  - match: { edition: "2017" }
+    locate:
+      page: { find_text: "GOVERNMENT EXPENDITURE BY", then_text: "Recurrent Expenditure" }
+      span_pages: 10
+    label: { all_clusters: true }
+    columns:
+      - { key: actual, header: "2015", nth: 1 }
+      - { key: revised, header: "2016", nth: 1 }
+      - { key: estimate, header: "2017", nth: 1 }
+      - { key: proj1, header: "2018", nth: 1 }
+      - { key: proj2, header: "2019", nth: 1 }
+      - { key: total, header: "Total" }
+    rows:
+      stop_at: ["SUMMARY OF EXPENDITURE"]
+      skip: ["Ministry/ Special Spending Unit"]
+      join_wrapped: true
+    number: { thousands: ",", missing: ["-", "\u00ad"] }
+    checks:
+      - { sum: [revised, estimate, proj1, proj2], equals: total, tol: 1 }
+  - match: { edition: "2018" }
+    locate:
+      page: { find_text: "GOVERNMENT EXPENDITURE BY", then_text: "Recurrent Expenditure" }
+      span_pages: 10
+    label: { all_clusters: true }
+    columns:
+      - { key: actual, header: "2016", nth: 1 }
+      - { key: revised, header: "2017", nth: 1 }
+      - { key: estimate, header: "2018", nth: 1 }
+      - { key: proj1, header: "2019", nth: 1 }
+      - { key: proj2, header: "2020", nth: 1 }
+      - { key: total, header: "Total" }
+    rows:
+      stop_at: ["SUMMARY OF EXPENDITURE"]
+      skip: ["Ministry/ Special Spending Unit"]
+      join_wrapped: true
+    number: { thousands: ",", missing: ["-", "\u00ad"] }
+    checks:
+      - { sum: [revised, estimate, proj1, proj2], equals: total, tol: 1 }
+    rotate: 90
+  - match: { edition: "2019" }
+    locate:
+      page: { find_text: "GOVERNMENT EXPENDITURE BY", then_text: "Recurrent Expenditure" }
+      span_pages: 10
+    label: { all_clusters: true }
+    columns:
+      - { key: actual, header: "2017", nth: 1 }
+      - { key: revised, header: "2018", nth: 1 }
+      - { key: estimate, header: "2019", nth: 1 }
+      - { key: proj1, header: "2020", nth: 1 }
+      - { key: proj2, header: "2021", nth: 1 }
+      - { key: total, header: "Total" }
+    rows:
+      stop_at: ["SUMMARY OF EXPENDITURE"]
+      skip: ["Ministry/ Special Spending Unit"]
+      join_wrapped: true
+    number: { thousands: ",", missing: ["-", "\u00ad"] }
+    checks:
+      - { sum: [revised, estimate, proj1, proj2], equals: total, tol: 1 }
+    rotate: 90
+  - match: { edition: "2020" }
+    locate:
+      page: { find_text: "GOVERNMENT EXPENDITURE BY", then_text: "Recurrent Expenditure" }
+      span_pages: 10
+    label: { all_clusters: true }
+    columns:
+      - { key: actual, header: "2018", nth: 1 }
+      - { key: revised, header: "2019", nth: 1 }
+      - { key: estimate, header: "2020", nth: 1 }
+      - { key: proj1, header: "2021", nth: 1 }
+      - { key: proj2, header: "2022", nth: 1 }
+      - { key: total, header: "Total" }
+    rows:
+      stop_at: ["SUMMARY OF EXPENDITURE"]
+      skip: ["Ministry/ Special Spending Unit"]
+      join_wrapped: true
+    number: { thousands: ",", missing: ["-", "\u00ad"] }
+    checks:
+      - { sum: [revised, estimate, proj1, proj2], equals: total, tol: 1 }
+  - match: { edition: "2021" }
+    locate:
+      page: { find_text: "GOVERNMENT EXPENDITURE BY", then_text: "Recurrent Expenditure" }
+      span_pages: 10
+    label: { all_clusters: true }
+    columns:
+      - { key: actual, header: "2019", nth: 1 }
+      - { key: revised, header: "2020", nth: 1 }
+      - { key: estimate, header: "2021", nth: 1 }
+      - { key: proj1, header: "2022", nth: 1 }
+      - { key: proj2, header: "2023", nth: 1 }
+      - { key: total, header: "Total" }
+    rows:
+      stop_at: ["SUMMARY OF EXPENDITURE"]
+      skip: ["Ministry/ Special Spending Unit"]
+      join_wrapped: true
+    number: { thousands: ",", missing: ["-", "\u00ad"] }
+    checks:
+      - { sum: [revised, estimate, proj1, proj2], equals: total, tol: 1 }
+  - match: { edition: "2022" }
+    locate:
+      page: { find_text: "GOVERNMENT EXPENDITURE BY", then_text: "Recurrent Expenditure" }
+      span_pages: 10
+    label: { all_clusters: true }
+    columns:
+      - { key: actual, header: "2020", nth: 1 }
+      - { key: revised, header: "2021", nth: 1 }
+      - { key: estimate, header: "2022", nth: 1 }
+      - { key: proj1, header: "2023", nth: 1 }
+      - { key: proj2, header: "2024", nth: 1 }
+      - { key: total, header: "Total" }
+    rows:
+      stop_at: ["SUMMARY OF EXPENDITURE"]
+      skip: ["Ministry/ Special Spending Unit"]
+      join_wrapped: true
+    number: { thousands: ",", missing: ["-", "\u00ad"] }
+    checks:
+      - { sum: [revised, estimate, proj1, proj2], equals: total, tol: 1 }
+    rotate: 90
+  - match: { edition: "2023" }
+    locate:
+      page: { find_text: "GOVERNMENT EXPENDITURE BY", then_text: "Recurrent Expenditure" }
+      span_pages: 10
+    label: { all_clusters: true }
+    columns:
+      - { key: actual, header: "2021", nth: 1 }
+      - { key: revised, header: "2022", nth: 1 }
+      - { key: estimate, header: "2023", nth: 1 }
+      - { key: proj1, header: "2024", nth: 1 }
+      - { key: proj2, header: "2025", nth: 1 }
+    rows:
+      stop_at: ["SUMMARY OF EXPENDITURE"]
+      skip: ["Ministry/ Special Spending Unit"]
+      join_wrapped: true
+    number: { thousands: ",", missing: ["-", "\u00ad"] }
+  - match: { edition: "2024" }
+    locate:
+      page: { find_text: "GOVERNMENT EXPENDITURE BY", then_text: "Recurrent Expenditure" }
+      span_pages: 10
+    label: { all_clusters: true }
+    columns:
+      - { key: actual, header: "2022", nth: 1 }
+      - { key: revised, header: "2023", nth: 1 }
+      - { key: estimate, header: "2024", nth: 1 }
+      - { key: proj1, header: "2025", nth: 1 }
+      - { key: proj2, header: "2026", nth: 1 }
+      - { key: total, header: "Total" }
+    rows:
+      stop_at: ["SUMMARY OF EXPENDITURE"]
+      skip: ["Ministry/ Special Spending Unit"]
+      join_wrapped: true
+    number: { thousands: ",", missing: ["-", "\u00ad"], squeeze_spaces: true }
+    checks:
+      - { sum: [revised, estimate, proj1, proj2], equals: total, tol: 1 }
+    rotate: 90
+  - match: { edition: "2025" }
+    locate:
+      page: { find_text: "GOVERNMENT EXPENDITURE BY", then_text: "Recurrent Expenditure" }
+      span_pages: 10
+    label: { all_clusters: true }
+    columns:
+      - { key: actual, header: "2023", nth: 1 }
+      - { key: revised, header: "2024", nth: 1 }
+      - { key: estimate, header: "2025", nth: 1 }
+      - { key: proj1, header: "2026", nth: 1 }
+      - { key: proj2, header: "2027", nth: 1 }
+      - { key: total, header: "Total" }
+    rows:
+      stop_at: ["SUMMARY OF EXPENDITURE"]
+      skip: ["Ministry/ Special Spending Unit"]
+      join_wrapped: true
+    number: { thousands: ",", missing: ["-", "\u00ad"], strip: ["."], space_as_thousands: true, confusions: { A: "4" } }
+    checks:
+      - { sum: [revised, estimate, proj1, proj2], equals: total, tol: 1 }
+    superscript_ratio: 0
+    rotate: 90
+    ocr: { pages: [38, 43], dpi: 300, threshold: 180, psm: 3, also: [{ dpi: 400, threshold: 140, psm: 6 }, { dpi: 350, threshold: 160, psm: 3 }] }
+  - match: { edition: "2026" }
+    locate:
+      page: { find_text: "GOVERNMENT EXPENDITURE BY", then_text: "Recurrent Expenditure" }
+      span_pages: 10
+    label: { all_clusters: true }
+    columns:
+      - { key: actual, header: "2024", nth: 1 }
+      - { key: revised, header: "2025", nth: 1 }
+      - { key: estimate, header: "2026", nth: 1 }
+      - { key: proj1, header: "2027", nth: 1 }
+      - { key: proj2, header: "2028", nth: 1 }
+      - { key: total, header: "Total" }
+    rows:
+      stop_at: ["SUMMARY OF EXPENDITURE"]
+      skip: ["Ministry/ Special Spending Unit"]
+      join_wrapped: true
+    number: { thousands: ",", missing: ["-", "\u00ad"] }
+    checks:
+      - { sum: [revised, estimate, proj1, proj2], equals: total, tol: 1 }
+  - match: { edition: "2027" }
+    locate:
+      page: { find_text: "GOVERNMENT EXPENDITURE BY", then_text: "Recurrent Expenditure" }
+      span_pages: 10
+    label: { all_clusters: true }
+    columns:
+      - { key: actual, header: "2025", nth: 1 }
+      - { key: revised, header: "2026", nth: 1 }
+      - { key: estimate, header: "2027", nth: 1 }
+      - { key: proj1, header: "2028", nth: 1 }
+      - { key: proj2, header: "2029", nth: 1 }
+      - { key: total, header: "Total" }
+    rows:
+      stop_at: ["SUMMARY OF EXPENDITURE"]
+      skip: ["Ministry/ Special Spending Unit"]
+      join_wrapped: true
+    number: { thousands: ",", missing: ["-", "\u00ad"], strip: ["."], space_as_thousands: true, confusions: { A: "4" } }
+    checks:
+      - { sum: [revised, estimate, proj1, proj2], equals: total, tol: 1 }
+    superscript_ratio: 0
+    rotate: 90
+    ocr: { pages: [38, 43], dpi: 300, threshold: 180, psm: 3, also: [{ dpi: 400, threshold: 140, psm: 6 }, { dpi: 350, threshold: 160, psm: 3 }] }

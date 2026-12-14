@@ -1,45 +1,94 @@
 id: budget-estimates-heads
-title: Budget estimates by ministry head and programme
-description: Approved recurrent and capital expenditure by expenditure head, programme and object code.
+title: Government expenditure by ministry and special spending unit (budget estimates and actual)
+description: Recurrent, capital and public debt amortization expenditure of every ministry, state ministry, special spending
+  unit and provincial council (expenditure head) in the Detailed Budget Estimates, as the original estimate, the revised
+  estimate and the actual outturn, so that allocation, spending and the share of the allocation spent can be read for each
+  head and year. Table 4.4 of Volume I of each year's book, Rs '000.
 source_ids:
 - treasury-budget-estimates
 indicators:
-- id: budget.allocation
-  label: Budget allocation
+- id: budget.estimate
+  label: Budget estimate (original, by expenditure head)
   unit: LKR
   unit_mult: 3
   measure_type: sum
   aggregation: sum
   class: official
   dims:
-  - head
-  - programme
-  - object_code
+  - id: head
+    codelist: budget_head
+  - id: head_type
+    codelist: budget_head_type
+  - id: expenditure_type
+    codelist: expenditure_type
   geo_levels:
   - national
   period_type: year
-- id: budget.actual_prev_year
-  label: Actual expenditure (t-2)
+- id: budget.revised_estimate
+  label: Revised budget estimate (by expenditure head)
   unit: LKR
   unit_mult: 3
   measure_type: sum
   aggregation: sum
   class: official
   dims:
-  - head
-  - programme
+  - id: head
+    codelist: budget_head
+  - id: head_type
+    codelist: budget_head_type
+  - id: expenditure_type
+    codelist: expenditure_type
+  geo_levels:
+  - national
+  period_type: year
+- id: budget.actual
+  label: Actual expenditure (by expenditure head)
+  unit: LKR
+  unit_mult: 3
+  measure_type: sum
+  aggregation: sum
+  class: official
+  dims:
+  - id: head
+    codelist: budget_head
+  - id: head_type
+    codelist: budget_head_type
+  - id: expenditure_type
+    codelist: expenditure_type
   geo_levels:
   - national
   period_type: year
 time_coverage:
-  from: '2018'
-  to: '2026'
-method: PDF table extraction; totals reconciled to Appropriation Act.
+  from: '2015'
+  to: '2027'
+method: >-
+  Table 4.4 "Government Expenditure by Ministry / Special Spending Unit" of Volume I (English) of the Detailed Budget
+  Estimates, one book for each year 2017-2027 (2026 as approved, 2027 the draft of November 2026). Each book prints three
+  years of outturn and estimate: the actual of year Y-2, the revised estimate of Y-1 and the estimate of Y (and
+  projections, not loaded). So the estimate of year Y comes from the book of Y, its revised estimate from the book of Y+1
+  and its actual from the book of Y+2. Books 2017-2024 and 2026 carry a text layer; 2025 and 2027 print glyphs as outlines
+  and are read by OCR (a vote of three reads at different resolutions, then reconciled). Every row's revised, estimate and
+  projection columns must sum to the printed total, and heads must sum to their block, blocks to their section and sections
+  to Total Expenditure, within the rounding of the printed figures; a version whose reconciliation fails goes to review
+  with the failures attached.
 limits:
-- Allocations, not spending; supplementary estimates excluded.
+- 'Head numbers and names change between books: ministries are renamed, merged, split and renumbered with each change of
+  government. The head dimension is the printed head number; the name printed in each book is kept on the observation, and
+  the codelist label is the name in the latest book that lists the head. A series by head number is a series by number: it
+  is not a proven series for one institution, and no cross-year mapping of ministries is made here.'
+- 'Each book restates the outturn of two years before under its own head structure, so the actual of year Y (book Y+2) can
+  sit under a different head than the estimate of Y (book Y). An execution rate (actual / estimate) is exact only where the
+  head number denotes the same institution in both books.'
+- Estimates 2027 are from the draft book (status provisional); the 2027 draft is superseded by the approved estimates when published.
+- 'Supplementary estimates and the 2022 revised book (budget revised in mid-2022) are not loaded: the revised estimate of
+  2022 is the one printed in the 2023 book.'
+- Only the ministry/special-spending-unit summary of Volume I is loaded. Programmes, projects and object codes (Volumes II
+  and III, and table 4.5 of Volume I) are not, and the table lists no departments (heads 201-333).
+- The 2027 draft prints a Ministry subtotal for recurrent actual 2025 that is Rs 1.62 million above the sum of its heads
+  (the section total agrees with the heads); the reconciliation reports it.
 enrichment:
   joins:
   - 'national series: no spatial join; joins to other national series by period'
   aggregations:
-  - head -> ministry -> total
+  - head -> head_type -> expenditure section -> total expenditure
 publication_class: B

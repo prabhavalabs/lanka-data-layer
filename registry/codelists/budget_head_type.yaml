@@ -1,0 +1,16 @@
+# Budget head type (block of table 4.4 of the Detailed Budget Estimates)
+# Source/authority: Ministry of Finance, National Budget Department - Detailed Budget Estimates, Volume I, table 4.4 "Government Expenditure by Ministry / Special Spending Unit": the block row each head is printed under.
+# Note: Each expenditure section (Recurrent, Capital, Public Debt Amortization) is split into blocks, each with its own subtotal row; heads sum to their block and blocks sum to the section. The blocks present change between books: Special Spending Units and Ministries (called Ministry / State Ministry in 2020-2022) in all of them, Non Cabinet Ministry and Provincial Councils from 2024, Discontinued Spending Heads from 2024 (in 2020 and 2021 it is a single line inside Ministry, head 999).
+# Status: complete for the blocks printed 2017-2027.
+# Labels: English only; si/ta pending native-speaker review (not machine-translated).
+# Order: codes are listed in the order the blocks are printed.
+# Used by: budget-estimates-heads
+id: budget_head_type
+title: Budget head type
+codes:
+  - { code: total, label: All head types, total: true, sdmx: _T }
+  - { code: ssu, label: Special Spending Units (heads 1-26), parent: total }
+  - { code: ministry, label: Ministries and State Ministries, parent: total }
+  - { code: non_cabinet_ministry, label: Non Cabinet Ministries, parent: total }
+  - { code: provincial_council, label: Provincial Councils, parent: total }
+  - { code: discontinued, label: Discontinued Spending Heads, parent: total }
