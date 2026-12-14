@@ -76,6 +76,8 @@
           "input_indicator": { "type": "string" },
           "input_level": { "type": "integer", "minimum": 0 },
           "tol_pct": { "type": "number", "minimum": 0 },
+          "dims": { "type": "string", "description": "sum_matches: compare only emitted rows holding these k=v pairs, by period." },
+          "input_dims": { "type": "string", "description": "sum_matches: compare only input rows holding these k=v pairs, by period." },
           "n": { "type": "integer", "minimum": 0 },
           "max_share": { "type": "number", "minimum": 0, "maximum": 1 }
         },

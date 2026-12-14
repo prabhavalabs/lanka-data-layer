@@ -265,6 +265,16 @@ impl Row {
     }
 }
 
+/// How the source table printed the row an observation was read from
+/// (`data.obs_provenance.locator`): what a crosswalk on printed names joins on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Printed {
+    /// The edition (book, bulletin) the row was read from.
+    pub edition: String,
+    /// The row label as printed.
+    pub label: String,
+}
+
 /// Identity of an observation inside a run.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 pub struct RowKey {
@@ -416,6 +426,11 @@ pub struct IndicatorMeta {
 pub trait Inputs: Send + Sync {
     /// Observation rows of an indicators port, in a deterministic order.
     async fn obs(&self, port: &str) -> Result<Arc<Vec<Row>>>;
+    /// The printed edition and row label of every row of [`Inputs::obs`], in
+    /// the same order; `None` where the row has none (computed rows).
+    async fn printed(&self, port: &str) -> Result<Arc<Vec<Option<Printed>>>> {
+        bail!("port {port:?}: no printed row labels")
+    }
     /// Features of a features port, ordered by key.
     async fn features(&self, port: &str) -> Result<Arc<Vec<Feature>>>;
     /// The reference unit hierarchy (with areas).
@@ -442,6 +457,8 @@ pub trait Inputs: Send + Sync {
 #[derive(Debug, Clone, Default)]
 pub struct MemInputs {
     pub obs: HashMap<String, Arc<Vec<Row>>>,
+    /// Parallel to `obs`.
+    pub printed: HashMap<String, Arc<Vec<Option<Printed>>>>,
     pub features: HashMap<String, Arc<Vec<Feature>>>,
     pub grids: HashMap<String, Arc<GridInput>>,
     pub units: Arc<Units>,
@@ -456,6 +473,12 @@ impl Inputs for MemInputs {
             .get(port)
             .cloned()
             .with_context(|| format!("no indicators input {port:?}"))
+    }
+    async fn printed(&self, port: &str) -> Result<Arc<Vec<Option<Printed>>>> {
+        self.printed
+            .get(port)
+            .cloned()
+            .with_context(|| format!("port {port:?}: no printed row labels"))
     }
     async fn features(&self, port: &str) -> Result<Arc<Vec<Feature>>> {
         self.features
