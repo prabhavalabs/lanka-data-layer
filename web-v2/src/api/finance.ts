@@ -113,5 +113,14 @@ export const budgetYearQuery = (kind: BudgetKind, year: number, enabled = true) 
 export const budgetHeadQuery = (kind: BudgetKind, head: string, type: ExpType) =>
   finQuery(BUDGET_INDICATOR[kind], { dims: head === 'total' ? `head=total;head_type=total;expenditure_type=${type}` : `head=${head}`, labels: true })
 
+/* ---------------- the same money by sector (derived from the heads) ---------------- */
+export const SECTOR_INDICATOR: Record<BudgetKind, string> = { estimate: 'budget.sector_estimate', revised: 'budget.sector_revised_estimate', actual: 'budget.sector_actual' }
+
+/** Every sector's total of every kind of expenditure, every year: the sector rows of one stage in one answer. */
+export const sectorTotalsQuery = (kind: BudgetKind) => finQuery(SECTOR_INDICATOR[kind], { dims: 'head=total' })
+
+/** The heads one sector holds in one year (`head` other than `total`), with their total expenditure. */
+export const sectorHeadsQuery = (kind: BudgetKind, sector: string, year: number, enabled = true) => finQuery(SECTOR_INDICATOR[kind], { from: year, to: year, dims: `budget_sector=${sector}` }, enabled)
+
 /** The head number printed before the name ("111 Ministry of Health"): the book's own name, without its number. */
 export const nameOf = (label: string | undefined): string | undefined => label?.replace(/^\s*\d+\s+/, '').trim() || undefined

@@ -4,14 +4,15 @@ import { useCallback } from 'react'
 import { useSearchParams } from 'react-router'
 import { budgetHeadQuery, EXP_TYPES, lineOf, yearsOf, type ExpType, type Fin, type Line, type Pt } from '@/api/finance'
 
-/** What the ministry sections share, kept in the address so a view can be linked: `?year=2025&type=capital&head=111`. */
+/** What the sector and ministry sections share, kept in the address so a view can be linked: `?year=2025&type=capital&head=111&sector=health`. */
 export function useBudgetState() {
   const [params, setParams] = useSearchParams()
   const type = (EXP_TYPES as readonly string[]).includes(params.get('type') ?? '') ? (params.get('type') as ExpType) : 'total'
   const rawYear = Number(params.get('year'))
   const head = /^[0-9a-z]{1,12}$/i.test(params.get('head') ?? '') ? (params.get('head') as string) : 'total'
+  const sector = /^[a-z_]{1,40}$/.test(params.get('sector') ?? '') ? (params.get('sector') as string) : null
   const set = useCallback(
-    (patch: { year?: number | null; type?: ExpType | null; head?: string | null }) =>
+    (patch: { year?: number | null; type?: ExpType | null; head?: string | null; sector?: string | null }) =>
       setParams(
         (prev) => {
           const next = new URLSearchParams(prev)
@@ -25,7 +26,7 @@ export function useBudgetState() {
       ),
     [setParams],
   )
-  return { rawYear: Number.isInteger(rawYear) && rawYear > 0 ? rawYear : null, type, head, set }
+  return { rawYear: Number.isInteger(rawYear) && rawYear > 0 ? rawYear : null, type, head, sector, set }
 }
 
 export type BudgetSeries = { estimate?: Line; revised?: Line; actual?: Line }
@@ -70,8 +71,8 @@ export function useBudgetYears() {
 
 /** The year the page is looking at: the address's, if the books hold it, else the newest year with an actual. */
 export function useBudgetYear() {
-  const { rawYear, type, head, set } = useBudgetState()
+  const { rawYear, type, head, sector, set } = useBudgetState()
   const by = useBudgetYears()
   const year = rawYear && by.years.includes(rawYear) ? rawYear : by.latestActual || by.years[by.years.length - 1] || 0
-  return { type, head, set, year, by }
+  return { type, head, sector, set, year, by }
 }

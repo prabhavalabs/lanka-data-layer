@@ -142,3 +142,15 @@ Used by the Public finances page (`finances` namespace). All **(?)**: machine-tr
 - Imperatives on buttons: Sinhala uses the polite "-න්න" form (සොයන්න, බාගන්න); Tamil uses the plain imperative ("தேடு", "பதிவிறக்கு") for buttons and the polite "-ங்கள்" for sentences addressed to the reader.
 - "Sheet", "pill", "chip" and similar UI metaphors are not translated literally; use the action they stand for.
 - Units (km², mm, LKR) and the symbols r, ρ, p, n stay as they are.
+
+## Public finances: budget sectors
+
+| English | Sinhala | Tamil | Note |
+| --- | --- | --- | --- |
+| Sector (of the budget) | අංශය | துறை | |
+| Social protection | සමාජ ආරක්ෂණය | சமூகப் பாதுகாப்பு | COFOG division 10 **(?)** |
+| Public order and justice | මහජන සාමය සහ අධිකරණය | பொது ஒழுங்கும் நீதியும் | COFOG division 03 **(?)** |
+| General public services | පොදු රාජ්‍ය සේවා | பொது அரச சேவைகள் | as in the Central Bank function table |
+| Debt repayment (principal) | ණය ආපසු ගෙවීම | கடன் மீளச்செலுத்தல் | |
+| Citizens' Budget | පුරවැසි අයවැය | குடிமக்கள் வரவுசெலவுத் திட்டம் | **(?)** |
+
