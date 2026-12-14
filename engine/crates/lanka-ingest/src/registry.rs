@@ -1737,4 +1737,36 @@ review:
         let profile = Profile::load(Profile::discover(&root).expect("profile")).expect("loads");
         Registry::validate_profile(&root, &profile).expect("profile matches its schema");
     }
+
+    /// The recipe fails on a printed name the crosswalk lacks; this catches, without a database, a sector that
+    /// is not a code and a budget head that no row classifies.
+    #[test]
+    fn budget_sector_crosswalk_covers_the_heads_with_known_sectors() {
+        let root = repo_root().join("registry");
+        let reg = Registry::load(&root).expect("registry");
+        let text = std::fs::read_to_string(root.join("crosswalks/budget-head-sector.csv"))
+            .expect("crosswalk");
+        let rows = lanka_core::csv::parse_csv(&text, ',');
+        let codes = |id: &str| {
+            reg.codelists[id]
+                .spec
+                .codes
+                .iter()
+                .filter(|c| !c.total)
+                .map(|c| c.code.as_str())
+                .collect::<BTreeSet<_>>()
+        };
+        let sectors = codes("budget_sector");
+        let mut heads = BTreeSet::new();
+        for r in rows.iter().skip(1) {
+            assert!(sectors.contains(r[3].as_str()), "unknown sector {}", r[3]);
+            assert!(!r[4].is_empty(), "head {}: no reason", r[0]);
+            heads.insert(r[0].as_str());
+        }
+        let unclassified: Vec<_> = codes("budget_head").difference(&heads).copied().collect();
+        assert!(
+            unclassified.is_empty(),
+            "no sector for heads {unclassified:?}"
+        );
+    }
 }

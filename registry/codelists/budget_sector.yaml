@@ -1,0 +1,32 @@
+# Sector of government expenditure (derived from the Budget Estimates heads)
+# Source/authority: UN Classification of the Functions of Government (COFOG, UNSD 1999 / IMF GFSM 2014) divisions 01-10, with economic affairs (04) split into the parts that matter in Sri Lanka, plus buckets for money a whole expenditure head cannot assign to a function.
+# Note: A head (ministry, special spending unit, provincial council) is put in ONE sector, that of its dominant function (registry/crosswalks/budget-head-sector.csv). COFOG is properly applied to programmes and objects of expenditure, so this is a head-level approximation.
+# Note: provincial_councils is not a function: it is the block grants that pay for provincial health, education, roads and agriculture. public_debt_and_finance is the Ministry of Finance head without principal repayments (interest, and central votes such as transfers it holds); debt_repayment is its public debt amortization.
+# Note: COFOG 06.3 (water supply) is in housing_community, not with energy.
+# Status: complete for the heads printed 2017-2027.
+# Labels: English only; si/ta pending native-speaker review (not machine-translated).
+# Order: codes are listed in COFOG division order, the buckets last.
+# Used by: derived-budget-sector-totals
+id: budget_sector
+title: Sector of government expenditure
+codes:
+  - { code: total, label: All sectors, total: true, sdmx: _T }
+  - { code: general_public_services, label: General public services, parent: total }
+  - { code: defence, label: Defence, parent: total }
+  - { code: public_order, label: Public order and safety, parent: total }
+  - { code: economic_affairs, label: Economic affairs, parent: total }
+  - { code: agriculture, label: "Agriculture, irrigation, fisheries and land", parent: economic_affairs }
+  - { code: transport, label: Transport, parent: economic_affairs }
+  - { code: energy, label: Fuel and energy, parent: economic_affairs }
+  - { code: industry_trade_tourism, label: "Industry, trade and tourism", parent: economic_affairs }
+  - { code: other_economic_affairs, label: "Labour, digital, science and other economic affairs", parent: economic_affairs }
+  - { code: environment, label: Environmental protection, parent: total }
+  - { code: housing_community, label: "Housing, water supply and community amenities", parent: total }
+  - { code: health, label: Health, parent: total }
+  - { code: recreation_culture_religion, label: "Recreation, culture, religion and media", parent: total }
+  - { code: education, label: Education, parent: total }
+  - { code: social_protection, label: Social protection, parent: total }
+  - { code: provincial_councils, label: Provincial councils (block grants), parent: total }
+  - { code: public_debt_and_finance, label: "Finance ministry: interest and central votes", parent: total }
+  - { code: debt_repayment, label: Public debt repayment (principal), parent: total }
+  - { code: unclassified, label: Closed heads not named in the book, parent: total }

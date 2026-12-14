@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use tokio::sync::Mutex;
 
-use crate::method::{Feature, GridInput, IndicatorMeta, Inputs, Row, Unit, Units};
+use crate::method::{Feature, GridInput, IndicatorMeta, Inputs, Printed, Row, Unit, Units};
 
 /// `geo.grid_layers` ids of the lookup arrays (WP-05, `lanka-ingest::grid`).
 const GND_IDX: &str = "grid.gnd_idx";
@@ -315,6 +315,31 @@ impl Inputs for PgInputs {
         let t = Arc::new(t);
         cache.insert(port.to_owned(), t.clone());
         Ok(t)
+    }
+
+    async fn printed(&self, port: &str) -> Result<Arc<Vec<Option<Printed>>>> {
+        let rows = self.obs(port).await?;
+        let p = self.pin(port)?;
+        let ids: Vec<i64> = rows.iter().filter_map(|r| r.obs_id).collect();
+        let found: Vec<(i64, String, String)> = sqlx::query_as(
+            "SELECT obs_id, locator->>'edition', locator->>'row' FROM data.obs_provenance
+             WHERE dataset_key = $1 AND obs_id = ANY($2)
+               AND locator->>'edition' IS NOT NULL AND locator->>'row' IS NOT NULL",
+        )
+        .bind(p.dataset_key)
+        .bind(&ids)
+        .fetch_all(&self.pool)
+        .await
+        .with_context(|| format!("reading printed labels of {port} ({})", p.dataset_id))?;
+        let by_id: HashMap<i64, Printed> = found
+            .into_iter()
+            .map(|(id, edition, label)| (id, Printed { edition, label }))
+            .collect();
+        Ok(Arc::new(
+            rows.iter()
+                .map(|r| r.obs_id.and_then(|id| by_id.get(&id).cloned()))
+                .collect(),
+        ))
     }
 
     /// `geo.features` (WP-04, migration 0007) at the pinned version: features

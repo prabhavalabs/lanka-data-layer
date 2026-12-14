@@ -7,9 +7,12 @@ import { Headline } from '@/features/finances/Headline'
 import { Ministries } from '@/features/finances/Ministries'
 import { Overview } from '@/features/finances/Overview'
 import { Performance } from '@/features/finances/Performance'
+import { Sectors } from '@/features/finances/Sectors'
 import { useBudgetState } from '@/features/finances/useBudget'
 
-const JUMPS = ['now', 'balance', 'spending', 'function', 'ministries', 'performance'] as const
+const JUMPS = ['now', 'balance', 'spending', 'function', 'sectors', 'ministries', 'performance'] as const
+
+const scrollToSection = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
 
 /** /finances: what the government earns, spends and owes, and how each ministry's money was used. */
 export default function Finances() {
@@ -19,7 +22,15 @@ export default function Finances() {
   const pick = useCallback(
     (head: string) => {
       set({ head })
-      document.getElementById('performance')?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+      scrollToSection('performance')
+    },
+    [set],
+  )
+  // a sector's heads are shown in the ministry table, filtered to them
+  const showHeads = useCallback(
+    (sector: string) => {
+      set({ sector })
+      scrollToSection('ministries')
     },
     [set],
   )
@@ -41,6 +52,7 @@ export default function Finances() {
       <Overview />
       <Composition />
       <FunctionSplit />
+      <Sectors onShowHeads={showHeads} />
       <Ministries onPickHead={pick} />
       <Performance />
       <About />

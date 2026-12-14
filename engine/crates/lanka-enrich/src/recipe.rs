@@ -166,6 +166,41 @@ pub struct DatasetView {
 /// Checks that have a defined meaning in the runner's QA stage.
 pub const QA_CHECKS: &[&str] = &["sum_matches", "non_negative", "min_rows", "no_missing"];
 
+/// A step's `with.crosswalk` may name a registry CSV (`code,label,editions,
+/// group,reason`); it is read into the parameters, so that the fingerprint,
+/// `catalog.recipes` and the derivation record hold the table that was used.
+/// The `reason` column is documentation and is not carried.
+fn inline_crosswalk(root: &Path, with: &mut serde_json::Value) -> Result<()> {
+    let Some(serde_json::Value::String(file)) = with.get("crosswalk") else {
+        return Ok(());
+    };
+    let path = root.join(file);
+    let text = std::fs::read_to_string(&path)
+        .with_context(|| format!("reading crosswalk {}", path.display()))?;
+    let mut rows = lanka_core::csv::parse_csv(&text, ',').into_iter();
+    let header = rows.next().unwrap_or_default();
+    anyhow::ensure!(
+        header == ["code", "label", "editions", "group", "reason"],
+        "crosswalk {file}: the header must be code,label,editions,group,reason"
+    );
+    let entries = rows
+        .enumerate()
+        .map(|(i, r)| {
+            anyhow::ensure!(
+                r.len() == 5 && r[..4].iter().all(|f| !f.is_empty()),
+                "crosswalk {file} line {}: five fields, the first four not empty",
+                i + 2
+            );
+            Ok(serde_json::json!({
+                "code": r[0], "label": r[1],
+                "editions": r[2].split_whitespace().collect::<Vec<_>>(), "group": r[3],
+            }))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    with["crosswalk"] = serde_json::Value::Array(entries);
+    Ok(())
+}
+
 /// All recipes of a registry.
 #[derive(Debug, Clone, Default)]
 pub struct Recipes {
@@ -223,7 +258,12 @@ impl Recipes {
                 continue;
             }
             match serde_json::from_value::<RecipeSpec>(json) {
-                Ok(spec) => {
+                Ok(mut spec) => {
+                    for step in &mut spec.steps {
+                        if let Err(e) = inline_crosswalk(root, &mut step.with) {
+                            errors.push(format!("{}: {e:#}", path.display()));
+                        }
+                    }
                     let stem = path
                         .file_stem()
                         .and_then(|s| s.to_str())

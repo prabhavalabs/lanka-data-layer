@@ -2,7 +2,7 @@ import { useQueries } from '@tanstack/react-query'
 import { ArrowDown, ArrowDownUp, ArrowUp, ChartLine, Info, TriangleAlert } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { budgetYearQuery, creditOf, EXP_TYPES, isFinal, type BudgetKind, type ExpType } from '@/api/finance'
+import { budgetYearQuery, creditOf, isFinal, sectorHeadsQuery, type BudgetKind } from '@/api/finance'
 import { Swatch } from '@/components/charts/chartKit'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { fmtInt, fmtPct } from '@/lib/format'
@@ -10,7 +10,8 @@ import { useTheme } from '@/lib/hooks'
 import { categorical } from '@/lib/palettes'
 import { cn } from '@/lib/utils'
 import { fmtRs } from './money'
-import { ChartSkeleton, ErrorBox, Note, Section, Seg } from './parts'
+import { BudgetControls } from './BudgetControls'
+import { ChartSkeleton, ErrorBox, Note, Section } from './parts'
 import { bandOf, buildTable, namesDiffer, OVER, UNDER, type Row } from './rows'
 import { useBudgetYear } from './useBudget'
 
@@ -19,11 +20,11 @@ const BAR_ROWS = 12
 const PAGE = 20
 const BOOK: Record<BudgetKind, number> = { estimate: 0, revised: 1, actual: 2 }
 
-/** 5. How much each ministry was given, and how much of it was spent. */
+/** 6. How much each ministry was given, and how much of it was spent. */
 export function Ministries({ onPickHead }: { onPickHead: (head: string) => void }) {
   const { t } = useTranslation('finances')
   const [theme] = useTheme()
-  const { type, head, set, year, by } = useBudgetYear()
+  const { type, head, sector, set, year, by } = useBudgetYear()
   const reads = useQueries({ queries: (['estimate', 'revised', 'actual'] as const).map((k) => budgetYearQuery(k, year, year > 0)) })
   const [est, rev, act] = reads.map((r) => r.data)
   const failed = reads.find((r) => r.isError)
@@ -32,13 +33,19 @@ export function Ministries({ onPickHead }: { onPickHead: (head: string) => void 
   const [q, setQ] = useState('')
   const [sort, setSort] = useState<{ key: SortKey; dir: 'asc' | 'desc' }>({ key: 'estimate', dir: 'desc' })
   const [all, setAll] = useState(false)
-  useEffect(() => setAll(false), [year, type, filter, q])
+  useEffect(() => setAll(false), [year, type, filter, q, sector])
+  // a sector picked above narrows the table to its heads: those of the year's estimate and of its actual
+  const members = useQueries({ queries: (['estimate', 'actual'] as const).map((k) => sectorHeadsQuery(k, sector ?? '', year, !!sector && year > 0)) })
+  const sectorHeads = useMemo(
+    () => (sector ? new Set(members.flatMap((r) => (r.data?.lines ?? []).filter((l) => l.dims.head !== 'total' && l.dims.budget_sector === sector).map((l) => l.dims.head))) : null),
+    [sector, members[0].data, members[1].data],
+  )
   const col = categorical(theme)
 
   const types = useMemo(() => ['all', ...new Set(table.rows.map((r) => r.headType))], [table.rows])
   const shown = useMemo(() => {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean)
-    const rows = table.rows.filter((r) => (filter === 'all' || r.headType === filter) && words.every((w) => `${r.head} ${r.name}`.toLowerCase().includes(w)))
+    const rows = table.rows.filter((r) => (!sectorHeads || sectorHeads.has(r.head)) && (filter === 'all' || r.headType === filter) && words.every((w) => `${r.head} ${r.name}`.toLowerCase().includes(w)))
     const sign = sort.dir === 'asc' ? 1 : -1
     const val = (r: Row): number | string | undefined => (sort.key === 'name' ? r.name.toLowerCase() : sort.key === 'head' ? r.head : r[sort.key])
     return rows.sort((a, b) => {
@@ -49,7 +56,7 @@ export function Ministries({ onPickHead }: { onPickHead: (head: string) => void 
       if (y === undefined) return -1
       return (x < y ? -1 : x > y ? 1 : 0) * sign || a.head.localeCompare(b.head)
     })
-  }, [table.rows, filter, q, sort])
+  }, [table.rows, filter, q, sort, sectorHeads])
   const bars = useMemo(() => [...shown].sort((a, b) => (b.estimate ?? b.actual ?? 0) - (a.estimate ?? a.actual ?? 0)).slice(0, BAR_ROWS), [shown])
   const scale = Math.max(1, ...bars.flatMap((r) => [r.estimate ?? 0, r.actual ?? 0]))
 
@@ -60,35 +67,8 @@ export function Ministries({ onPickHead }: { onPickHead: (head: string) => void 
   const visible = all ? shown : shown.slice(0, PAGE)
   const light = `${col[3]}55`
 
-  const controls = (
-    <>
-      <label className="inline-flex items-center gap-2 text-[12.5px] text-ink2">
-        {t('ministry.year')}
-        <select
-          value={year}
-          onChange={(e) => set({ year: Number(e.target.value) })}
-          className="pressable-flat h-9 rounded-lg border border-line2 bg-bg2/60 px-2.5 text-[13px] text-ink outline-none hover:border-ink3/60"
-          disabled={!by.years.length}
-        >
-          {[...by.years].reverse().map((y) => (
-            <option key={y} value={y}>
-              {y}
-              {y > by.latestActual ? ` · ${y === by.years[by.years.length - 1] && draft ? t('ministry.draftTag') : t('ministry.noActualTag')}` : ''}
-            </option>
-          ))}
-        </select>
-      </label>
-      <Seg
-        value={type}
-        onChange={(v: ExpType) => set({ type: v })}
-        label={t('ministry.type')}
-        options={EXP_TYPES.map((v) => ({ value: v, label: t(`ministry.types.${v}`) }))}
-      />
-    </>
-  )
-
   return (
-    <Section id="ministries" title={t('ministry.title')} lead={t('ministry.lead')} controls={controls} credits={est ? [creditOf(est)] : undefined}>
+    <Section id="ministries" title={t('ministry.title')} lead={t('ministry.lead')} controls={<BudgetControls draft={draft} />} credits={est ? [creditOf(est)] : undefined}>
       {by.error || failed ? (
         <ErrorBox error={by.error ?? failed?.error} retry={() => (by.retry(), reads.forEach((r) => r.isError && r.refetch()))} />
       ) : loading || !year ? (
@@ -126,6 +106,15 @@ export function Ministries({ onPickHead }: { onPickHead: (head: string) => void 
               <dd className="t-num text-[1.35rem] leading-tight font-semibold text-ink">{table.total.rate === undefined ? '–' : fmtPct(table.total.rate, 1)}</dd>
             </div>
           </dl>
+
+          {sector && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-line2 bg-bg3/60 px-3.5 py-2.5 text-[13px] text-ink">
+              <span>{t('ministry.sectorOnly', { sector: t(`sector.name.${sector}`, { defaultValue: sector }) })}</span>
+              <button type="button" onClick={() => set({ sector: null })} className="pressable h-7 rounded-md border border-line2 px-2.5 text-[12.5px] text-ink2 hover:text-ink">
+                {t('ministry.sectorClear')}
+              </button>
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center gap-2" role="group" aria-label={t('ministry.filterType')}>
             {types.map((ty) => (

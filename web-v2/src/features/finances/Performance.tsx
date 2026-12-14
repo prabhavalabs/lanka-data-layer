@@ -16,7 +16,7 @@ import { useBudgetOverTime, useBudgetYear } from './useBudget'
 
 type Opt = { head: string; name: string }
 
-/** 6. Plan against outcome, year after year, for all heads together or for one. */
+/** 7. Plan against outcome, year after year, for all heads together or for one. */
 export function Performance() {
   const { t } = useTranslation('finances')
   const [theme] = useTheme()

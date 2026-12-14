@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
 
-const ITEMS = ['units', 'provisional', 'sources', 'books', 'heads', 'debt', 'ocr'] as const
+const ITEMS = ['units', 'provisional', 'sources', 'books', 'heads', 'sectors', 'debt', 'ocr'] as const
 
 /** Plain answers to "what exactly am I looking at?", at the foot of the page. */
 export function About() {
@@ -28,6 +28,9 @@ export function About() {
         </Link>
         <Link to="/data/budget-estimates-heads" className="link-draw text-ink2 hover:text-ink">
           {t('about.openBudget')}
+        </Link>
+        <Link to="/data/derived-budget-sector-totals" className="link-draw text-ink2 hover:text-ink">
+          {t('about.openSectors')}
         </Link>
       </p>
     </section>

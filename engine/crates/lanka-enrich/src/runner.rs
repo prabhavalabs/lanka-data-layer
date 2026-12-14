@@ -17,8 +17,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::method::{
-    Explanation, Feature, GridInput, IndicatorMeta, Inputs, MethodCtx, MethodReport, Row, RowKey,
-    Units,
+    Explanation, Feature, GridInput, IndicatorMeta, Inputs, MethodCtx, MethodReport, Printed, Row,
+    RowKey, Units,
 };
 use crate::methods::Methods;
 use crate::propagate;
@@ -37,6 +37,12 @@ impl Inputs for StepInputs<'_> {
             Some(rows) => Ok(rows.clone()),
             None => self.base.obs(port).await,
         }
+    }
+    async fn printed(&self, port: &str) -> Result<Arc<Vec<Option<Printed>>>> {
+        if self.steps.contains_key(port) {
+            bail!("port {port:?}: a step's rows have no printed row labels");
+        }
+        self.base.printed(port).await
     }
     async fn features(&self, port: &str) -> Result<Arc<Vec<Feature>>> {
         self.base.features(port).await
@@ -344,7 +350,9 @@ async fn run_qa(spec: &RecipeSpec, rows: &[Row], base: &dyn Inputs) -> Result<Ve
 /// `{check: sum_matches, indicator, level, input, input_indicator,
 /// input_level, tol_pct}`: Σ emitted rows at `level` equals Σ input rows at
 /// `input_level`, per period and dims (e.g. provinces sum to the printed
-/// national total).
+/// national total). `dims` / `input_dims` keep only the rows holding those
+/// pairs and compare by period alone, for an output whose dimensions differ
+/// from the input's (e.g. sector totals against the printed grand total).
 async fn sum_matches(q: &Value, rows: &[Row], base: &dyn Inputs) -> Result<QaResult> {
     let get_s = |k: &str| q.get(k).and_then(Value::as_str);
     let get_l = |k: &str| {
@@ -362,20 +370,43 @@ async fn sum_matches(q: &Value, rows: &[Row], base: &dyn Inputs) -> Result<QaRes
         bail!("sum_matches needs indicator, level, input, input_indicator, input_level");
     };
     let tol = q.get("tol_pct").and_then(Value::as_f64).unwrap_or(0.5);
+    let pairs = |k: &str| get_s(k).map(lanka_core::Dims::parse).transpose();
+    let (ours_dims, theirs_dims) = (pairs("dims")?, pairs("input_dims")?);
+    anyhow::ensure!(
+        ours_dims.is_some() == theirs_dims.is_some(),
+        "sum_matches: give both dims and input_dims, or neither"
+    );
+    // The dims a row is compared under (None: the row is left out).
+    let under = |want: &Option<lanka_core::Dims>, dims: &str| -> Result<Option<String>> {
+        let Some(want) = want else {
+            return Ok(Some(dims.to_owned()));
+        };
+        let got = lanka_core::Dims::parse(dims)?;
+        Ok(want
+            .iter()
+            .all(|(k, v)| got.get(k) == Some(v))
+            .then(String::new))
+    };
     let mut ours: BTreeMap<(chrono::NaiveDate, String), f64> = BTreeMap::new();
     for r in rows
         .iter()
         .filter(|r| r.indicator == ind && r.level == level)
     {
-        *ours.entry((r.start, r.dims.clone())).or_default() += r.value.unwrap_or(0.0);
+        if let Some(dims) = under(&ours_dims, &r.dims)? {
+            *ours.entry((r.start, dims)).or_default() += r.value.unwrap_or(0.0);
+        }
     }
-    let theirs: BTreeMap<(chrono::NaiveDate, String), f64> = base
+    let mut theirs: BTreeMap<(chrono::NaiveDate, String), f64> = BTreeMap::new();
+    for r in base
         .obs(port)
         .await?
         .iter()
         .filter(|r| r.indicator == in_ind && r.level == in_level)
-        .filter_map(|r| Some(((r.start, r.dims.clone()), r.value?)))
-        .collect();
+    {
+        if let (Some(v), Some(dims)) = (r.value, under(&theirs_dims, &r.dims)?) {
+            *theirs.entry((r.start, dims)).or_default() += v;
+        }
+    }
     let mut worst = 0.0f64;
     let mut compared = 0;
     let mut failures = Vec::new();
