@@ -329,6 +329,10 @@ pub struct OutSpec {
     /// Row reference (`"Label"`, `"Label#2"`) → dims; absent = every row.
     #[serde(default)]
     pub rows: Option<BTreeMap<String, DimMap>>,
+    /// Dims read from the row labels themselves, for a long table whose rows
+    /// are numbered heads under section and block rows (excludes `rows`).
+    #[serde(default)]
+    pub rows_from_label: Option<RowRules>,
     /// Multiplier from the printed unit to the indicator's unit.
     #[serde(default = "one")]
     pub scale: f64,
@@ -338,6 +342,85 @@ pub struct OutSpec {
 
 const fn one() -> f64 {
     1.0
+}
+
+/// How the label of a row gives its dims (`rows_from_label`).
+///
+/// A row whose label (letters and digits only, case-insensitive) equals one
+/// of a `lines` rule's `labels` is a section or block row: its `set` dims
+/// hold for the rows that follow, until another rule sets them again, and
+/// the row itself carries `set` plus `dims`. Any other row must match
+/// `head.pattern` (the head number is its first capture group, zero-padded
+/// to `pad` digits) and carries the current `set` plus `{head.dim: number}`.
+/// A label that is neither is an error: no row is dropped unseen.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RowRules {
+    pub head: HeadRule,
+    #[serde(default)]
+    pub lines: Vec<LineRule>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HeadRule {
+    /// Regex on the label; group 1 is the head number.
+    pub pattern: String,
+    pub dim: String,
+    /// Zero-pad the number (after stripping its leading zeros) to this many digits.
+    #[serde(default)]
+    pub pad: usize,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LineRule {
+    pub labels: Vec<String>,
+    #[serde(default)]
+    pub set: DimMap,
+    #[serde(default)]
+    pub dims: DimMap,
+}
+
+impl RowRules {
+    /// Dims of each row of a table, in order.
+    pub fn dims_of(&self, labels: &[&str]) -> Result<Vec<DimMap>> {
+        let head = regex::Regex::new(&self.head.pattern).context("rows_from_label.head.pattern")?;
+        let mut set = DimMap::new();
+        let mut out = Vec::with_capacity(labels.len());
+        for label in labels {
+            let n = norm(label);
+            if let Some(rule) = self
+                .lines
+                .iter()
+                .find(|r| r.labels.iter().any(|l| norm(l) == n))
+            {
+                for (k, v) in &rule.set {
+                    set.insert(k.clone(), v.clone());
+                }
+                let mut dims = set.clone();
+                dims.extend(rule.dims.iter().map(|(k, v)| (k.clone(), v.clone())));
+                out.push(dims);
+            } else if let Some(num) = head
+                .captures(label)
+                .and_then(|c| c.get(1))
+                .map(|m| m.as_str().trim_start_matches('0'))
+            {
+                let mut dims = set.clone();
+                dims.insert(
+                    self.head.dim.clone(),
+                    format!("{num:0>width$}", width = self.head.pad),
+                );
+                out.push(dims);
+            } else {
+                bail!(
+                    "row {label:?} is neither a head (pattern {:?}) nor a listed section or block row",
+                    self.head.pattern
+                );
+            }
+        }
+        Ok(out)
+    }
 }
 
 /// The `pdf_table` driver for one source.
@@ -387,6 +470,10 @@ fn listing_editions(html: &str, page: &str, link: &ListingLink) -> Result<Vec<(S
 
 /// Reader recorded on text-layer cells.
 pub const READER: &str = "pdftotext";
+
+/// Reader recorded on cells read by OCR (a book printed without a text
+/// layer). Class C: an extract made of these needs per-cell sign-off.
+pub const OCR_READER: &str = "ocr";
 
 impl PdfTable {
     pub fn from_spec(l: &Loaded<ConnectorSpec>) -> Result<Self> {
@@ -477,6 +564,21 @@ impl PdfTable {
                 "output {}: bad scale",
                 o.indicator
             );
+            if let Some(r) = &o.rows_from_label {
+                ensure!(
+                    o.rows.is_none(),
+                    "output {}: rows and rows_from_label are exclusive",
+                    o.indicator
+                );
+                let rx = regex::Regex::new(&r.head.pattern).with_context(|| {
+                    format!("output {}: rows_from_label.head.pattern", o.indicator)
+                })?;
+                ensure!(
+                    rx.captures_len() >= 2,
+                    "output {}: rows_from_label.head.pattern needs a capture group for the head number",
+                    o.indicator
+                );
+            }
         }
         Ok(Self {
             spec,
@@ -637,6 +739,7 @@ pub fn table_from_cells(cells: &[Cell], table_id: &str, ed: &template::Edition) 
                     page,
                     bbox: c.bbox.unwrap_or([0.0; 4]),
                     value: ed.number.parse(&c.text),
+                    conf: c.conf.filter(|_| c.reader == OCR_READER),
                 },
             );
         }
@@ -661,6 +764,122 @@ pub fn table_ids(cells: &[Cell]) -> Vec<String> {
     v
 }
 
+/// Words of the pages an `ocr:` window names, one page at a time.
+async fn ocr_words(
+    sandbox: &lanka_extractd::Sandbox,
+    pdf: &[u8],
+    o: &template::OcrSpec,
+    rotate: u16,
+    dpi: u32,
+    threshold: Option<u8>,
+    psm: Option<u8>,
+) -> Result<lanka_extractd::Words> {
+    ensure!(
+        o.pages[0] >= 1 && o.pages[1] >= o.pages[0] && o.pages[1] - o.pages[0] < 40,
+        "ocr.pages {:?}: expected a window of at most 40 pages",
+        o.pages
+    );
+    let mut all = lanka_extractd::Words::default();
+    for page in o.pages[0]..=o.pages[1] {
+        let w = sandbox
+            .ocr_with(
+                pdf,
+                page,
+                &lanka_extractd::OcrOptions {
+                    dpi,
+                    rotate,
+                    threshold,
+                    psm,
+                    ..lanka_extractd::OcrOptions::default()
+                },
+            )
+            .await
+            .with_context(|| format!("OCR of page {page}"))?;
+        all.pages.extend(w.pages);
+        all.words.extend(w.words);
+    }
+    Ok(all)
+}
+
+/// The words a template reads: the text layer, or (a book without one) the
+/// OCR of the window the template edition names. The second value is the
+/// reader to record on the cells.
+pub async fn table_words(
+    sandbox: &lanka_extractd::Sandbox,
+    pdf: &[u8],
+    template: &Template,
+    edition: Option<&str>,
+) -> Result<(lanka_extractd::Words, &'static str)> {
+    let (_, ed) = template.edition(edition)?;
+    // An edition with an `ocr` window names the pages the table is on: read
+    // only those (a book of 500 pages and hundreds of MB is not scanned whole).
+    let (first, last) = ed.ocr.as_ref().map_or((0, 0), |o| (o.pages[0], o.pages[1]));
+    let words = sandbox
+        .pdf_words(pdf, first, last)
+        .await
+        .context("reading the text layer")?;
+    if !words.words.is_empty() {
+        return Ok((words.rotated(ed.rotate), READER));
+    }
+    let o = ed.ocr.as_ref().with_context(|| {
+        format!(
+            "{}: the PDF has no text layer (scanned or outlined glyphs): add `ocr: {{ pages: [first, last] }}` \
+             to the template edition, or use `lanka extract propose` (class C)",
+            template.id
+        )
+    })?;
+    let words = ocr_words(sandbox, pdf, o, ed.rotate, o.dpi, o.threshold, o.psm).await?;
+    ensure!(
+        !words.words.is_empty(),
+        "{}: OCR of pages {:?} found no words",
+        template.id,
+        o.pages
+    );
+    Ok((words, OCR_READER))
+}
+
+/// Reads the table of an edition: the text layer, or an OCR read; with an
+/// `ocr.also` list, a majority vote among that many OCR reads. The second
+/// value is the reader to record on the cells.
+pub async fn read_voted(
+    sandbox: &lanka_extractd::Sandbox,
+    pdf: &[u8],
+    template: &Template,
+    edition: Option<&str>,
+) -> Result<(template::Table, &'static str)> {
+    let (words, reader) = table_words(sandbox, pdf, template, edition).await?;
+    let first = template.read(&words, edition)?;
+    let (_, ed) = template.edition(edition)?;
+    let Some(o) = ed
+        .ocr
+        .as_ref()
+        .filter(|o| reader == OCR_READER && !o.also.is_empty())
+    else {
+        return Ok((first, reader));
+    };
+    let mut tables = vec![first];
+    for pass in &o.also {
+        let w = ocr_words(
+            sandbox,
+            pdf,
+            o,
+            ed.rotate,
+            pass.dpi,
+            pass.threshold.or(o.threshold),
+            pass.psm.or(o.psm),
+        )
+        .await?;
+        let t = template.read(&w, edition).with_context(|| {
+            format!(
+                "OCR vote: the read at {} dpi did not give the table",
+                pass.dpi
+            )
+        })?;
+        tables.push(t);
+    }
+    Ok((template::vote(&tables), reader))
+}
+
 /// Reads one table: words → template → checks → cells.
 pub async fn read_table(
     sandbox: &lanka_extractd::Sandbox,
@@ -670,22 +889,10 @@ pub async fn read_table(
     table_id: &str,
     artifact_idx: u32,
 ) -> Result<(Vec<Cell>, Vec<template::CheckResult>)> {
-    let words = sandbox
-        .pdf_words(pdf, 0, 0)
-        .await
-        .context("reading the text layer")?;
-    ensure!(
-        !words.words.is_empty(),
-        "{}: the PDF has no text layer (scanned?): use `lanka extract propose` (class C)",
-        template.id
-    );
-    let table = template.read(&words, edition)?;
+    let (table, reader) = read_voted(sandbox, pdf, template, edition).await?;
     let (_, ed) = template.edition(edition)?;
     let results = table.check(ed);
-    Ok((
-        table_cells(&table, table_id, artifact_idx, READER, None),
-        results,
-    ))
+    Ok((table_cells(&table, table_id, artifact_idx, reader), results))
 }
 
 /// Cells of a read table (`r = 0` headers, then rows; `c = 0` the label).
@@ -695,7 +902,6 @@ pub fn table_cells(
     table_id: &str,
     artifact_idx: u32,
     reader: &str,
-    conf: Option<f32>,
 ) -> Vec<Cell> {
     let mut out = Vec::new();
     let col_of: HashMap<&str, u32> = table
@@ -753,7 +959,12 @@ pub fn table_cells(
             cell.bbox = Some(tc.bbox);
             cell.row_header = Some(row.label.clone());
             cell.col_header = Some(k.clone());
-            cell.conf = conf.or(Some(1.0));
+            // A text layer is exact; an OCR cell is as sure as its weakest word.
+            cell.conf = if reader == OCR_READER {
+                tc.conf
+            } else {
+                Some(1.0)
+            };
             out.push(cell);
         }
     }
@@ -1011,7 +1222,16 @@ impl Connector for PdfTable {
             }
             cells.extend(tc);
         }
-        Ok(vec![ExtractOut::Cells(cells)])
+        // Cells read by OCR are class C (per-cell sign-off before approval,
+        // 03 §3.3): they go in an extract of their own, so a book with a
+        // text layer is not held for review by one printed without.
+        let (ocr, text): (Vec<Cell>, Vec<Cell>) =
+            cells.into_iter().partition(|c| c.reader == OCR_READER);
+        Ok([text, ocr]
+            .into_iter()
+            .filter(|c| !c.is_empty())
+            .map(ExtractOut::Cells)
+            .collect())
     }
 
     #[allow(clippy::too_many_lines)]
@@ -1116,9 +1336,18 @@ impl Connector for PdfTable {
                 };
                 // Row selection: every row, or the mapped ones (by label + occurrence).
                 let mut picked: Vec<(usize, DimMap)> = Vec::new();
-                match &o.rows {
-                    None => picked.extend((0..t.rows.len()).map(|i| (i, DimMap::new()))),
-                    Some(map) => {
+                match (&o.rows, &o.rows_from_label) {
+                    (None, Some(rules)) => {
+                        let labels: Vec<&str> = t.rows.iter().map(|r| r.0).collect();
+                        let dims = rules
+                            .dims_of(&labels)
+                            .with_context(|| format!("table {inst}"))?;
+                        picked.extend(dims.into_iter().enumerate());
+                    }
+                    (None, None) => {
+                        picked.extend((0..t.rows.len()).map(|i| (i, DimMap::new())));
+                    }
+                    (Some(map), _) => {
                         for (reference, dims) in map {
                             let (label, nth) = match reference.rsplit_once('#') {
                                 Some((l, n)) if n.parse::<usize>().is_ok() => {
@@ -1265,7 +1494,11 @@ impl Connector for PdfTable {
                                 "geo_match": geo.1.map(|m| serde_json::json!({ "name": label, "method": m })),
                             }),
                             verbatim: Some(cell.text.clone()),
-                            method: if cell.reader == READER { Method::PdfText } else { Method::LlmDual },
+                            method: match cell.reader.as_str() {
+                                READER => Method::PdfText,
+                                OCR_READER => Method::Ocr,
+                                _ => Method::LlmDual,
+                            },
                             confidence: cell.conf,
                         });
                     }
@@ -1297,6 +1530,72 @@ impl Connector for PdfTable {
 
 #[cfg(test)]
 mod tests {
+    fn rules() -> RowRules {
+        serde_json::from_value(serde_json::json!({
+            "head": { "pattern": r"^(?:[IVXLC]+\s+)?[0O]*(\d{1,4})(?:[\s.),°]|[A-Za-z])", "dim": "head", "pad": 3 },
+            "lines": [
+                { "labels": ["Recurrent Expenditure"], "set": { "expenditure_type": "recurrent", "head_type": "total" }, "dims": { "head": "total" } },
+                { "labels": ["Special Spending Unit", "Special Spending Units"], "set": { "head_type": "ssu" }, "dims": { "head": "total" } },
+                { "labels": ["Ministry", "Ministries"], "set": { "head_type": "ministry" }, "dims": { "head": "total" } },
+                { "labels": ["Discontinued Spending Heads (From 2020)"], "dims": { "head": "999" } }
+            ]
+        }))
+        .expect("rules")
+    }
+
+    fn dims(d: &DimMap) -> String {
+        d.iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect::<Vec<_>>()
+            .join(";")
+    }
+
+    #[test]
+    fn row_labels_give_section_block_and_head_dims() {
+        let labels = [
+            "Recurrent Expenditure",
+            "S p e c i a l S p e n d i n g U n i t",
+            "XXXIII 13 Human Rights Commission",
+            "0101 Ministry of Buddha Sasana",
+            "Ministry",
+            "0176Ministry of Ports",
+            "O11 Office of the Finance Commission",
+            "313° Central Provincial Council",
+            "Discontinued Spending Heads (From 2020)",
+        ];
+        let got: Vec<String> = rules()
+            .dims_of(&labels)
+            .expect("dims")
+            .iter()
+            .map(dims)
+            .collect();
+        assert_eq!(
+            got,
+            [
+                "expenditure_type=recurrent;head=total;head_type=total",
+                "expenditure_type=recurrent;head=total;head_type=ssu",
+                "expenditure_type=recurrent;head=013;head_type=ssu",
+                // Leading zeros are dropped: 0101 is head 101.
+                "expenditure_type=recurrent;head=101;head_type=ssu",
+                "expenditure_type=recurrent;head=total;head_type=ministry",
+                "expenditure_type=recurrent;head=176;head_type=ministry",
+                // An O read for a 0.
+                "expenditure_type=recurrent;head=011;head_type=ministry",
+                "expenditure_type=recurrent;head=313;head_type=ministry",
+                // A line with no `set` keeps the block it is in.
+                "expenditure_type=recurrent;head=999;head_type=ministry",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_row_that_is_neither_a_head_nor_a_listed_line_is_an_error() {
+        let e = rules()
+            .dims_of(&["Recurrent Expenditure", "Ministry of Health"])
+            .expect_err("no head number");
+        assert!(e.to_string().contains("neither a head"), "{e}");
+    }
+
     fn weekly_link(latest: usize) -> ListingLink {
         ListingLink {
             key: "weekly".to_owned(),

@@ -18,6 +18,6 @@ pub mod proto;
 pub mod server;
 pub mod words;
 
-pub use client::Sandbox;
+pub use client::{OcrOptions, Sandbox};
 pub use ops::{InputTooLarge, Limits, Op, Tools};
 pub use words::{PageBox, Word, Words};

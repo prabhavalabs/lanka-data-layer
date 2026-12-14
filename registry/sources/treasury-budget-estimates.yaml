@@ -26,4 +26,7 @@ priority: P1
 effort: L
 status: planned
 verified_at: '2026-11-21'
-notes: Heads/programmes/projects in large PDFs (Vol I-III); nuuuwan/lk_budget_2025 parses one year.
+notes: >-
+  Volume I table 4.4 (expenditure by ministry / special spending unit, 2017-2027) is read by
+  connectors/treasury-budget-estimates.yaml. Programmes and projects (Volumes II and III) are not read yet.
+  Books are 4-460 MB; the 2025 and 2027 books have no text layer (OCR).

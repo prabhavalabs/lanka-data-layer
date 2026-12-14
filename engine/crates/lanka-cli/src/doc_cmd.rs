@@ -40,8 +40,14 @@ pub async fn template(g: &Global, cmd: TemplateCmd) -> Result<()> {
             let bytes =
                 std::fs::read(&pdf).with_context(|| format!("reading {}", pdf.display()))?;
             let sandbox = Sandbox::from_env()?;
-            let words = sandbox.pdf_words(&bytes, 0, 0).await?;
-            let table = tpl.read(&words, edition.as_deref())?;
+            let (table, reader) = lanka_ingest::drivers::pdf_table::read_voted(
+                &sandbox,
+                &bytes,
+                &tpl,
+                edition.as_deref(),
+            )
+            .await?;
+            eprintln!("reader: {reader}");
             let (_, ed) = tpl.edition(edition.as_deref())?;
             let checks = table.check(ed);
             if json {

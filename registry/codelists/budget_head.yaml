@@ -1,0 +1,160 @@
+# Budget expenditure head (Ministry of Finance, Detailed Budget Estimates, Volume I, table 4.4)
+# Source/authority: Ministry of Finance, National Budget Department - Detailed Budget Estimates 2017-2027 (English, Volume I): the head number printed beside each Special Spending Unit (1-25), Ministry (101-199), State or Non Cabinet Ministry (401-501) and Provincial Council (312-321) row.
+# Note: The code is the head number, zero-padded to three digits, as printed in the book. Head numbers and names change between books (ministries are renamed, merged, split and renumbered with each change of government): the label here is the name printed in the LATEST book that lists the head, and the name each book printed is kept per observation (its locator). The same number can therefore stand for a different ministry in an earlier book; a series by head number is a series by number, not a proven series for one institution.
+# Note: 999 is the pseudo-head the books print as "Discontinued Spending Heads": expenditure of heads closed in the year named in brackets, shown as one line.
+# Note: total is the section or block total row (Recurrent, Capital, Public Debt Amortization; Special Spending Units, Ministries, ...), used for reconciliation: members sum to it.
+# Status: generated from the extracts of the eleven books (heads 2017-2027) and reviewed; every observed code must be listed.
+# Labels: English only (as printed); si/ta not provided.
+# Order: codes are listed in head-number order.
+# Used by: budget-estimates-heads
+id: budget_head
+title: Budget expenditure head
+codes:
+  - { code: total, label: All heads, total: true, sdmx: _T }
+  - { code: "001", label: "His Excellency the President", parent: total }
+  - { code: "002", label: "Office of the Prime Minister", parent: total }
+  - { code: "004", label: "Judges of the Superior Courts", parent: total }
+  - { code: "005", label: "Office of the Cabinet of Ministers", parent: total }
+  - { code: "006", label: "Office of the Public Service Commission", parent: total }
+  - { code: "007", label: "Judicial Service Commission", parent: total }
+  - { code: "008", label: "National Police Commission", parent: total }
+  - { code: "009", label: "Administrative Appeals Tribunal", parent: total }
+  - { code: "010", label: "Commission to Investigate Allegations of Bribery or Corruption", parent: total }
+  - { code: "011", label: "Office of the Finance Commission", parent: total }
+  - { code: "012", label: "National Education Commission", parent: total }
+  - { code: "013", label: "Human Rights Commission of Sri Lanka", parent: total }
+  - { code: "016", label: "Parliament", parent: total }
+  - { code: "017", label: "Office of the Leader of the House of Parliament", parent: total }
+  - { code: "018", label: "Office of the Chief Government Whip of Parliament", parent: total }
+  - { code: "019", label: "Office of the Leader of the Opposition of Parliament", parent: total }
+  - { code: "020", label: "Election Commission", parent: total }
+  - { code: "021", label: "National Audit Office", parent: total }
+  - { code: "022", label: "Office of the Parliamentary Commissioner for Administration", parent: total }
+  - { code: "023", label: "Audit Service Commission", parent: total }
+  - { code: "024", label: "National Procurement Commission", parent: total }
+  - { code: "025", label: "Delimitation Commission", parent: total }
+  - { code: "026", label: "Right to Information Commission", parent: total }
+  - { code: "051", label: "Non Cabinet Ministry of Digital Infrastructure and Information Technology", parent: total }
+  - { code: "052", label: "Non Cabinet Ministry of Science, Technology & Research", parent: total }
+  - { code: "053", label: "Non Cabinet Ministry of Economic Reforms and Public Distribution", parent: total }
+  - { code: "054", label: "Non Cabinet Ministry of Labour and Trade Union Relations", parent: total }
+  - { code: "055", label: "Non Cabinet Ministry of Mass Media", parent: total }
+  - { code: "056", label: "Non Cabinet Ministry of Special Areas Development", parent: total }
+  - { code: "101", label: "Ministry of Buddhasasana, Religious and Cultural Affairs", parent: total }
+  - { code: "102", label: "Ministry of Finance, Planning and Economic Development", parent: total }
+  - { code: "103", label: "Ministry of Defence", parent: total }
+  - { code: "104", label: "Ministry of Economic Policies & Plan Implementation", parent: total }
+  - { code: "105", label: "Minister of Mass Media", parent: total }
+  - { code: "106", label: "Ministry of Disaster Management", parent: total }
+  - { code: "108", label: "Ministry of Postal Services & Muslim Religious Affairs", parent: total }
+  - { code: "110", label: "Ministry of Justice and National Integration", parent: total }
+  - { code: "111", label: "Ministry of Health and Mass Media", parent: total }
+  - { code: "112", label: "Ministry of Foreign Affairs, Foreign Employment and Tourism", parent: total }
+  - { code: "114", label: "Ministry of Transport", parent: total }
+  - { code: "115", label: "Ministry of Energy", parent: total }
+  - { code: "116", label: "Ministry of Trade, Commerce, Food Security and Co-operative Development", parent: total }
+  - { code: "117", label: "Ministry of Transport, Highways and Urban Development", parent: total }
+  - { code: "118", label: "Ministry of Agriculture, Livestock, Land and Irrigation", parent: total }
+  - { code: "119", label: "Ministry of Energy", parent: total }
+  - { code: "120", label: "Ministry of Women & Child Affairs and Dry Zone Development", parent: total }
+  - { code: "121", label: "Ministry of Home Affairs", parent: total }
+  - { code: "122", label: "Minister of Tourism and Lands", parent: total }
+  - { code: "123", label: "Ministry of Housing, Construction and Water Supply", parent: total }
+  - { code: "124", label: "Ministry of Rural Development, Social Security and Community Empowerment", parent: total }
+  - { code: "126", label: "Ministry of Education, Higher Education and Vocational Education", parent: total }
+  - { code: "130", label: "Ministry of Public Administration, Provincial Councils and Local Government", parent: total }
+  - { code: "135", label: "Ministry of Plantation and Community Infrastructure", parent: total }
+  - { code: "136", label: "Ministry of Sports", parent: total }
+  - { code: "140", label: "Ministry of Hill Country New Villages, Infrastructure and Community Development", parent: total }
+  - { code: "145", label: "Ministry of Prisons Reforms, Rehabilitation, Re-settlement and Hindu Religious Affairs", parent: total }
+  - { code: "147", label: "Ministry of Regional Development", parent: total }
+  - { code: "148", label: "Ministry of Development Assignment", parent: total }
+  - { code: "149", label: "Ministry of Industry and Entrepreneurship Development", parent: total }
+  - { code: "150", label: "Ministry of Petroleum Resources Development", parent: total }
+  - { code: "151", label: "Ministry of Fisheries, Aquatic and Ocean Resources", parent: total }
+  - { code: "153", label: "Ministry of Lands", parent: total }
+  - { code: "154", label: "Ministry of Rural Economic Affairs", parent: total }
+  - { code: "155", label: "Ministry of Internal & Home Affairs and Provincial Councils & Local Government", parent: total }
+  - { code: "157", label: "Ministry of National Integration, Official Languages, Social Progress and Hindu Religious Affairs", parent: total }
+  - { code: "158", label: "Ministry of Public Enterprise, Kandyan Heritage and Kandy Development", parent: total }
+  - { code: "159", label: "Ministry of Tourism", parent: total }
+  - { code: "160", label: "Ministry of Environment", parent: total }
+  - { code: "161", label: "Minister of Wildlife and Forest Resources Conservation", parent: total }
+  - { code: "162", label: "Ministry of Megapolis and Western Development", parent: total }
+  - { code: "163", label: "Ministry of Internal Affairs, Wayamba Development and Cultural Affairs", parent: total }
+  - { code: "165", label: "Ministry of National Integration and Reconciliation", parent: total }
+  - { code: "166", label: "Minister of Water Supply and Estate Infrastructure Development", parent: total }
+  - { code: "167", label: "Ministry of Special Assignments", parent: total }
+  - { code: "169", label: "Ministry of Development Co-ordination and Monitoring", parent: total }
+  - { code: "171", label: "Ministry of Women and Child Affairs", parent: total }
+  - { code: "176", label: "Ministry of Ports and Civil Aviation", parent: total }
+  - { code: "182", label: "Ministry of Foreign Employment", parent: total }
+  - { code: "186", label: "Ministry of Digital Economy", parent: total }
+  - { code: "187", label: "Minister of Investment Promotion", parent: total }
+  - { code: "189", label: "Ministry of Public Security and Parliamentary Affairs", parent: total }
+  - { code: "192", label: "Ministry of Law & Order and Southern Development", parent: total }
+  - { code: "193", label: "Ministry of Labour", parent: total }
+  - { code: "194", label: "Ministry of Youth Affairs and Sports", parent: total }
+  - { code: "195", label: "Ministry of Development Strategies and International Trade", parent: total }
+  - { code: "196", label: "Ministry of Science and Technology", parent: total }
+  - { code: "197", label: "Ministry of Skills Development and Vocational Training", parent: total }
+  - { code: "198", label: "Minister of Irrigation", parent: total }
+  - { code: "199", label: "Ministry of Primary Industries", parent: total }
+  - { code: "312", label: "Western Provincial Council", parent: total }
+  - { code: "313", label: "Central Provincial Council", parent: total }
+  - { code: "314", label: "Southern Provincial Council", parent: total }
+  - { code: "315", label: "Northern Provincial Council", parent: total }
+  - { code: "316", label: "North Western Provincial Council", parent: total }
+  - { code: "317", label: "North Central Provincial Council", parent: total }
+  - { code: "318", label: "Uva Provincial Council", parent: total }
+  - { code: "319", label: "Sabaragamuwa Provincial Council", parent: total }
+  - { code: "321", label: "Eastern Provincial Council", parent: total }
+  - { code: "324", label: "Department of Management Audit", parent: total }
+  - { code: "334", label: "Department of Multipurpose Development Task Force", parent: total }
+  - { code: "401", label: "State Ministry of National Heritage, Performing Arts and Rural Arts Promotion", parent: total }
+  - { code: "402", label: "State Ministry of Rural and School Sports Infrastructure Improvement", parent: total }
+  - { code: "403", label: "State Ministry of Women and Child Development, Pre-Schools and Primary Education, School Infrastructure and Education Services", parent: total }
+  - { code: "404", label: "State Ministry of Education Reforms, Open Universities and Distance Learning Promotion", parent: total }
+  - { code: "405", label: "State Ministry of Ornamental Fish, Inland Fish and Prawn Farming, Fishery Harbour Development, Multiday Fishing Activities and Fish Exports", parent: total }
+  - { code: "406", label: "State Ministry of Solar, Wind and Hydro Power Generation Projects Development", parent: total }
+  - { code: "407", label: "State Ministry of Backward Rural Areas Development and Promotion of Domestic Animal Husbandry & Minor Economic Crop Cultivation", parent: total }
+  - { code: "408", label: "State Ministry of Rattan, Brass, Pottery Furniture and Rural Industral Promotion", parent: total }
+  - { code: "409", label: "State Ministry of Home Affairs", parent: total }
+  - { code: "410", label: "State Ministry of Company Estate Reforms, Tea and Rubber Estates Related Crops Cultivation and Factories Modernization and Tea and Rubber Export Promotion", parent: total }
+  - { code: "411", label: "State Ministry of Urban Development, Waste Disposal and Community Cleanliness", parent: total }
+  - { code: "412", label: "State Ministry of Foreign Employment Promotion and Market Diversification", parent: total }
+  - { code: "413", label: "State Ministry of Money and Capital Market and State Enterprise Reforms", parent: total }
+  - { code: "414", label: "State Ministry of Samurdhi Household Economy, Micro-finance, Self Employment and Business Development", parent: total }
+  - { code: "415", label: "State Ministry of Rural Housing, Construction and Building Material Industries", parent: total }
+  - { code: "416", label: "State Ministry of Indigenous Medicine Promotion , Rural and Ayurvedic Hospitals Development and Community Health", parent: total }
+  - { code: "417", label: "State Ministry of Estate Housing and Community Infrastructure", parent: total }
+  - { code: "418", label: "State Ministry of Prison Management and Prisoners’ Rehabilitation", parent: total }
+  - { code: "419", label: "State Ministry of Regional Cooperation", parent: total }
+  - { code: "420", label: "State Ministry of Provincial Councils and Local Government", parent: total }
+  - { code: "421", label: "State Ministry of Skills Development, Vocational Education, Research and Innovation", parent: total }
+  - { code: "422", label: "State Minister of Dhamma Schools, Pirivenas and Bhikkhu Education", parent: total }
+  - { code: "423", label: "State Ministry of Production, Supply and Regulation of Pharmaceuticals", parent: total }
+  - { code: "424", label: "State Ministry of Wildlife Protection, Adoption of Safety Measures Including the Construction of Electrical Fences and Trenches and Reforestation and Forest Resource Development", parent: total }
+  - { code: "425", label: "State Ministry of Paddy and Grains, Organic Food, Vegetable, Fruits, Chilies, Onion and Potato Cultivation Promotion, Seed Production and Advanced Technology Agriculture", parent: total }
+  - { code: "426", label: "State Ministry of Promoting the production & Regulating the supply of Organic Fertilizer, and Paddy & Grains, Organic Foods, Vegetables, Fruits, Chillies, Onion and Potato Cultivation Promoting, Seed Production and Advances Technology Agriculture", parent: total }
+  - { code: "427", label: "State Ministry of Livestock, Farm Promotion and Dairy and Egg Related Industries", parent: total }
+  - { code: "428", label: "State Ministry of Canals and Common Infrastructure Development in Settlements in Mahaweli Zones", parent: total }
+  - { code: "429", label: "State Ministry of Tanks, Reservoirs and Irrigation Development Related to Rural Paddy Fields", parent: total }
+  - { code: "430", label: "State Ministry of Land Management, State Enterprises Land and Property Development", parent: total }
+  - { code: "431", label: "State Ministry of Coconut, Kithul and Palmyrah Cultivation Promotion and Related Industrial Product Manufacturing and Export Diversification", parent: total }
+  - { code: "432", label: "State Ministry of Development of Minor Crops Plantation including Sugarcane, Maize, Cashew, Pepper, Cinnamon, Cloves, Betel Related Industries and Export Promotion", parent: total }
+  - { code: "433", label: "State Ministry of Rural and Divisional Drinking Water Supply Projects Development", parent: total }
+  - { code: "434", label: "State Ministry of Warehouse Facilities, Container Yards, Port Supply Facilities and Boats and Shipping Industry Development", parent: total }
+  - { code: "435", label: "State Ministry of Rural Roads and other Infrastructure", parent: total }
+  - { code: "436", label: "State Ministry of Vehicle Regulation, Bus Transport Services and Train Compartments and Motor Car Industry", parent: total }
+  - { code: "437", label: "State Ministry of Aviation and Export Zones Development", parent: total }
+  - { code: "438", label: "State Ministry of Cooperative Services, Marketing Development and Consumer Protection", parent: total }
+  - { code: "439", label: "State Ministry of Batik, Handloom and Local Apparel Products", parent: total }
+  - { code: "440", label: "State Ministry of Gem and Jewellery related Industries", parent: total }
+  - { code: "441", label: "State Ministry of Primary Health Care, Epidemics and COVID Disease Control", parent: total }
+  - { code: "442", label: "State Ministry of National Security and Disaster Management", parent: total }
+  - { code: "443", label: "State Ministry of Coast Conservation & Low-Lying Lands Development", parent: total }
+  - { code: "444", label: "State Ministry of Digital Technology and Enterprise Development", parent: total }
+  - { code: "445", label: "State Ministry of Community Police Services", parent: total }
+  - { code: "501", label: "Non Cabinet Ministry of State Plantation Enterprises Reforms", parent: total }
+  - { code: "999", label: "Discontinued Spending Heads (From 2024)", parent: total }

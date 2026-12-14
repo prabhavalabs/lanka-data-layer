@@ -218,6 +218,37 @@
                     },
                     "columns": { "type": "object", "minProperties": 1, "additionalProperties": { "$ref": "#/$defs/dims" } },
                     "rows": { "type": "object", "minProperties": 1, "additionalProperties": { "$ref": "#/$defs/dims" } },
+                    "rows_from_label": {
+                      "type": "object",
+                      "required": ["head"],
+                      "additionalProperties": false,
+                      "description": "Dims read from the row labels (a long table of numbered heads under section and block rows); excludes `rows`. A row whose label equals one of a `lines` rule's labels (letters and digits only, case-insensitive) is a section or block row: its `set` dims hold for the rows that follow and for itself, plus its own `dims`. Any other row must match `head.pattern` (group 1 = the head number, leading zeros stripped, zero-padded to `pad` digits) and carries the current `set` plus the head dim. A label that is neither is an error.",
+                      "properties": {
+                        "head": {
+                          "type": "object",
+                          "required": ["pattern", "dim"],
+                          "additionalProperties": false,
+                          "properties": {
+                            "pattern": { "type": "string", "minLength": 1 },
+                            "dim": { "type": "string", "minLength": 1 },
+                            "pad": { "type": "integer", "minimum": 0, "maximum": 8 }
+                          }
+                        },
+                        "lines": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": ["labels"],
+                            "additionalProperties": false,
+                            "properties": {
+                              "labels": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+                              "set": { "$ref": "#/$defs/dims" },
+                              "dims": { "$ref": "#/$defs/dims" }
+                            }
+                          }
+                        }
+                      }
+                    },
                     "scale": { "type": "number", "exclusiveMinimum": 0 },
                     "status": {
                       "type": "object",
