@@ -14,6 +14,10 @@ const finances = {
     axisTrn: '{{n}} trn',
     axisBn: '{{n}} bn',
   },
+  access: {
+    series: 'Finance indicator',
+    help: 'For the next page, set offset to next_offset until it is null. Keep the same data_version. Apply the unit multiplier (10 to the power of unit_mult) to each value and check its status before comparing figures.',
+  },
   credit: {
     source: 'Source',
     licence: 'Licence',

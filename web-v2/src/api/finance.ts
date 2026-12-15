@@ -120,3 +120,15 @@ export const sectorTotalsQuery = (kind: BudgetKind) => finQuery(SECTOR_INDICATOR
 
 /** The heads one sector holds in one year (`head` other than `total`), with their total expenditure. */
 export const sectorHeadsQuery = (kind: BudgetKind, sector: string, year: number, enabled = true) => finQuery(SECTOR_INDICATOR[kind], { from: year, to: year, dims: `budget_sector=${sector}` }, enabled)
+
+/** Discover live series on demand, including fiscal measures without a dedicated chart. */
+export const financeIndicators = queryOptions({
+  queryKey: ['finance', 'published-series'],
+  queryFn: async ({ signal }) => {
+    const datasets = ['budget-estimates-heads', 'derived-budget-sector-totals', 'cbsl-fiscal-operations']
+    const cards = await Promise.all(datasets.map(id => getEnvelope<{ indicator_ids: string[] }>(`/v2/datasets/${id}`, {}, { signal })))
+    return cards.flatMap(card => card.payload.indicator_ids)
+  },
+  staleTime: HOUR,
+  retry: 1,
+})

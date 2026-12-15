@@ -15,6 +15,10 @@ const finances: Namespace<'finances'> = {
     axisTrn: '{{n}} ட்ரி.',
     axisBn: '{{n}} பி.',
   },
+  access: {
+    series: 'நிதிக் குறிகாட்டி',
+    help: 'அடுத்த பக்கத்திற்கு next_offset இன் மதிப்பை offset ஆக இடவும். அது null ஆகும்போது நிறுத்தவும். ஒரே data_version ஐப் பயன்படுத்தவும். ஒப்பிடுவதற்கு முன் ஒவ்வொரு மதிப்பையும் 10 இன் unit_mult அடுக்கால் பெருக்கி status ஐச் சரிபார்க்கவும்.',
+  },
   credit: {
     source: 'மூலம்',
     licence: 'உரிமம்',

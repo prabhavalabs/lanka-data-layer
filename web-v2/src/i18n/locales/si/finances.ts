@@ -15,6 +15,10 @@ const finances: Namespace<'finances'> = {
     axisTrn: '{{n}} ට්‍රි.',
     axisBn: '{{n}} බි.',
   },
+  access: {
+    series: 'මූල්‍ය දර්ශකය',
+    help: 'ඊළඟ පිටුව සඳහා next_offset අගය offset ලෙස යොදන්න. එය null වූ විට නවත්වන්න. එකම data_version භාවිත කරන්න. අගයන් සැසඳීමට පෙර ඒවා 10 හි unit_mult බලයෙන් ගුණ කර status බලන්න.',
+  },
   credit: {
     source: 'මූලාශ්‍රය',
     licence: 'බලපත්‍රය',
