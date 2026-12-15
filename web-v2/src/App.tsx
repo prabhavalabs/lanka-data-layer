@@ -1,9 +1,10 @@
 import { lazy, Suspense, useLayoutEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router'
+import { Link, Navigate, Outlet, Route, Routes, useLocation } from 'react-router'
 import { CommandPaletteProvider } from '@/components/shell/CommandPalette'
 import { Footer } from '@/components/shell/Footer'
 import { TopNav } from '@/components/shell/TopNav'
+import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { LanguageHint } from '@/features/i18n/LanguageHint'
@@ -95,6 +96,18 @@ function Shell() {
   )
 }
 
+function NotFound() {
+  const { t } = useTranslation('common')
+  const { t: shell } = useTranslation('shell')
+  return (
+    <section className="mx-auto max-w-xl px-5 pt-32 text-center">
+      <p className="font-mono text-sm text-ink3">404</p>
+      <h1 className="mt-3 mb-6 text-3xl font-semibold">{t('error.notFound')}</h1>
+      <Button asChild><Link to="/">{shell('nav.home')}</Link></Button>
+    </section>
+  )
+}
+
 export function App() {
   return (
     <TooltipProvider>
@@ -127,7 +140,7 @@ export function App() {
             <Route path="status" element={<Status />} />
             <Route path="glossary" element={<Glossary />} />
             <Route path="takedown" element={<Navigate to="/terms#takedown" replace />} />
-            <Route path="*" element={<Landing />} />
+            <Route path="*" element={<NotFound />} />
           </Route>
         </Routes>
       </CommandPaletteProvider>
