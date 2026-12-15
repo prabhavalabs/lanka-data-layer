@@ -42,7 +42,7 @@ export function TopNav({ overlay = false }: { overlay?: boolean }) {
         <Link to="/" className="relative mr-3 rounded-md" aria-label={t('nav.homeLabel')}>
           <Logo className="whitespace-nowrap max-[380px]:[&>span]:hidden" />
         </Link>
-        <nav className="relative hidden items-center lg:flex" aria-label={t('nav.primary')}>
+        <nav className="relative hidden items-center gap-1 lg:flex" aria-label={t('nav.primary')}>
           <Button asChild size="sm" variant="ghost" className="aria-[current]:bg-bg4 aria-[current]:text-ink">
             <Link to={explore.to} aria-current={pathname === explore.to ? 'page' : undefined}>{t(explore.label)}</Link>
           </Button>
