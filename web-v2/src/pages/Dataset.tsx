@@ -6,6 +6,7 @@ import { ArrowUpRight, Check, ChevronRight, CircleHelp, Copy, TriangleAlert } fr
 import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useParams, useSearchParams } from 'react-router'
+import { ApiError } from '@/api/http'
 import { datasetQuery, themesQuery } from '@/api/queries'
 import { indicatorCoverageQuery } from '@/api/real/coverage'
 import { choroplethCandidates, drawable, planOf, previewLook, registryHas, tilesQuery, type MapPlan } from '@/api/real/mappable'
@@ -166,6 +167,15 @@ export default function DatasetPage() {
 
   const gone = withdrawnReason(error)
   if (gone) return <Withdrawn id={id} reason={gone} />
+  if (error instanceof ApiError && error.status === 404) return (
+    <div role="alert" className="mx-auto max-w-lg px-5 py-32 text-center">
+      <h1 className="t-h3">{common('error.notFound')}</h1>
+      <p className="mt-2 font-mono text-sm break-all text-ink2">{id}</p>
+      <Button variant="outline" className="mt-4" asChild>
+        <Link to="/data">{t('page.withdrawn.back')}</Link>
+      </Button>
+    </div>
+  )
   if (error) return (
     <div role="alert" className="mx-auto max-w-lg px-5 py-32 text-center">
       <h1 className="t-h3">{common('error.generic')}</h1>
