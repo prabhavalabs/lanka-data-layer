@@ -6,6 +6,7 @@ import { useQuery } from '@tanstack/react-query'
 import { ChartScatter, Layers, ListTree, LocateFixed, Minus, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Plus, SlidersHorizontal } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
+import { columnAt, isBinding } from './engine/compile'
 import { areasQuery, indicatorMapQuery, indicatorsQuery } from '@/api/queries'
 import { PcodePlate } from '@/components/common/bits'
 import { Button } from '@/components/ui/button'
@@ -141,14 +142,24 @@ export function Workspace({ doc, docActions, initialView, docKey, onView, area, 
     const s = pick && doc.sources[pick.source]
     return s?.kind === 'indicator' && s.level <= 2 ? { layer: pick, source: s } : null
   }, [doc.layers, doc.sources, selected, solo])
-  const { data: indicators } = useQuery({ ...indicatorsQuery(), enabled: !!area })
-  const indicator = indicators?.find((i) => i.id === areaLayer?.source.indicator)
+  const frame = areaLayer && data.get(areaLayer.layer.id)
+  const demo = frame?.origin === 'sample'
+  const live = useMemo(() => {
+    if (!area || !areaLayer || frame?.kind !== 'frame' || frame.origin !== 'api') return
+    const fill = areaLayer.layer.style.fill
+    const { col } = columnAt(frame, isBinding(fill) ? fill.field : 'value', areaLayer.source, doc.time)
+    const index = frame.codes.indexOf(area)
+    if (!col || index < 0) return
+    return { label: col.label, period: col.period, unit: col.unit, value: col.values[index] }
+  }, [area, areaLayer, frame, doc.time])
+  const { data: indicators } = useQuery({ ...indicatorsQuery(), enabled: !!area && demo })
+  const indicator = demo ? indicators?.find((i) => i.id === areaLayer?.source.indicator) : undefined
   const year = indicator && areaLayer ? Number(resolvePeriod(areaLayer.source.period, doc.time, indicator.years.map(String))) : 2024
   const areaMap = useQuery({ ...indicatorMapQuery(indicator?.id ?? '', (areaLayer?.source.level ?? 2) as 1 | 2, year), enabled: !!area && !!indicator })
-  const { data: areaList } = useQuery({ ...areasQuery(), enabled: !!area })
+  const { data: areaList } = useQuery({ ...areasQuery(), enabled: !!area && demo })
   const areas = useMemo(() => areaList && new Map(areaList.map((a) => [a.pcode, a])), [areaList])
   const areaModel = useMemo(() => (indicator && areaMap.data ? buildModel(indicator, areaMap.data, scheme) : null), [indicator, areaMap.data, scheme])
-  const areaShown = area && indicator && area.length === (areaLayer?.source.level === 1 ? 3 : 4) ? area : null
+  const areaShown = area && (indicator || live) && area.length === (areaLayer?.source.level === 1 ? 3 : 4) ? area : null
   useEffect(() => {
     engine.current?.select(areaShown)
   }, [areaShown, tick])
@@ -408,7 +419,7 @@ export function Workspace({ doc, docActions, initialView, docKey, onView, area, 
           </Button>
         </div>
 
-        <AreaDrawer pcode={areaShown} model={areaModel} areas={areas} theme={scheme} year={year} mobile={!desktop} onYear={(y) => actions.setCursor(String(y))} onClose={() => onArea(null)} />
+        <AreaDrawer pcode={areaShown} live={live} model={areaModel} areas={demo ? areas : undefined} theme={scheme} year={year} mobile={!desktop} onYear={(y) => actions.setCursor(String(y))} onClose={() => onArea(null)} />
         {addOpen && (
           <Suspense fallback={null}>
             <AddLayerDialog open={addOpen} onOpenChange={setAddOpen} scheme={scheme} />

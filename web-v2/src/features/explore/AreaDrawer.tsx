@@ -56,14 +56,16 @@ function RankStrip({ model, pcode, theme }: { model: MapModel; pcode: string; th
   )
 }
 
-function Body({ pcode, model, areas, theme, year, onYear }: { pcode: string; model: MapModel | null; areas: Map<string, Area> | undefined; theme: Theme; year: number; onYear: (y: number) => void }) {
+type Selection = { label: string; period: string; unit: string; value: number | null }
+function Body({ pcode, live, model, areas, theme, year, onYear }: { pcode: string; live?: Selection; model: MapModel | null; areas: Map<string, Area> | undefined; theme: Theme; year: number; onYear: (y: number) => void }) {
   const { t } = useTranslation('explore')
+  const { t: common } = useTranslation('common')
   const lang = useLang()
   const profile = useQuery(areaProfileQuery(pcode))
   const indicator = model?.indicator
   const series = useQuery(indicatorSeriesQuery(indicator?.id ?? '', indicator ? [pcode, 'LK'] : []))
-  const area = areas?.get(pcode) ?? profile.data?.area
-  const parent = area?.parent ? areas?.get(area.parent) : undefined
+  const area = profile.data?.area ?? areas?.get(pcode)
+  const parent = profile.data?.breadcrumb.find(a => a.pcode === area?.parent) ?? (area?.parent ? areas?.get(area.parent) : undefined)
   const self = model?.byPcode.get(pcode)
   const unit = indicator?.unit ?? ''
   const national = model?.data.national ?? 0
@@ -71,6 +73,7 @@ function Body({ pcode, model, areas, theme, year, onYear }: { pcode: string; mod
   const level = Math.abs(delta) < 0.05
   const areaPoints = series.data?.find((s) => s.pcode === pcode)?.points
   const nationalPoints = series.data?.find((s) => s.pcode === 'LK')?.points
+  if (profile.isError) return <p role="alert" className="p-5">{pcode} · {common('error.generic')}</p>
   const others = profile.data?.headline.filter((h) => h.id !== indicator?.id).slice(0, 4)
 
   return (
@@ -116,6 +119,14 @@ function Body({ pcode, model, areas, theme, year, onYear }: { pcode: string; mod
         )}
       </header>
 
+      {live && <section className="border-t border-glass-line px-5 py-4">
+        <h3 className="text-sm font-medium">{live.label} · {live.period}</h3>
+        <div className="t-num mt-2 text-2xl font-semibold">
+          {live.value == null ? '–' : live.value.toLocaleString(undefined, { maximumSignificantDigits: 12 })}
+          <span className="ml-1 text-xs font-normal text-ink2">{live.unit}</span>
+        </div>
+      </section>}
+      {model && <>
       <section className="border-t border-glass-line px-5 py-4">
         <div className="t-label flex items-center justify-between tracking-[0.08em] uppercase">
           <span className="truncate">{indicator?.label ?? t('drawer.indicator')}</span>
@@ -183,6 +194,7 @@ function Body({ pcode, model, areas, theme, year, onYear }: { pcode: string; mod
         )}
       </section>
 
+      </>}
       <section className="border-t border-glass-line px-5 py-4">
         <div className="t-label mb-3 flex items-center justify-between">
           <span className="tracking-[0.08em] uppercase">{t('drawer.atAGlance')}</span>
@@ -223,6 +235,7 @@ function Body({ pcode, model, areas, theme, year, onYear }: { pcode: string; mod
  */
 export function AreaDrawer({
   pcode,
+  live,
   model,
   areas,
   theme,
@@ -232,6 +245,7 @@ export function AreaDrawer({
   onClose,
 }: {
   pcode: string | null
+  live?: Selection
   model: MapModel | null
   areas: Map<string, Area> | undefined
   theme: Theme
@@ -275,7 +289,7 @@ export function AreaDrawer({
       <X />
     </Button>
   )
-  const body = <Body key={shown} pcode={shown} model={model} areas={areas} theme={theme} year={year} onYear={onYear} />
+  const body = <Body key={shown} pcode={shown} live={live} model={model} areas={areas} theme={theme} year={year} onYear={onYear} />
   const footer = (
     <div className="border-t border-glass-line px-5 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
       <Button asChild size="lg" className="w-full">

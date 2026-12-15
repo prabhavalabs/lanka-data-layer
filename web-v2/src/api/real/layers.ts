@@ -1,8 +1,7 @@
 // Layer data from the engine: the renderer never builds a data URL (ui-contract §4). It asks the app plane
 // to resolve the document's sources (`POST /app/v1/maps/resolve`) and loads what each one resolved to:
 // a frame joined to the admin tileset, value tiles, a raster-dem, GeoJSON, columnar points or vector tiles.
-// A source the engine does not serve resolves to `unavailable`/`denied`, and the caller falls back to the
-// bundled sample data for that one source.
+// Unavailable or denied live sources remain unavailable in the workspace.
 import type { Feature, FeatureCollection } from 'geojson'
 import { absoluteApiUrl, ApiError, apiAvailable, getBytes, getEnvelope, postJson, type Attribution } from '@/api/http'
 import { featureMeta, GEOMS, geometriesOf, gridMeta, indicatorMeta, type AdminTiles, type DataClass, type FeaturesPayload, type Geom, type FieldMeta, type FrameColumn, type FramePayload, type LayerData } from '@/mocks/layers'
@@ -279,7 +278,7 @@ async function resolvePublic(sources: Record<string, Source>): Promise<Resolved>
 let publicOnly = false
 
 /**
- * Resolves the document's sources; null when the engine is unreachable (everything is then sample data).
+ * Resolves the document's sources; null when the engine is unreachable.
  * One bad source must not cost the others: when the whole document is refused, each source is resolved alone.
  * An engine without the app plane answers 404, and the sources are resolved from `/v2` instead.
  */

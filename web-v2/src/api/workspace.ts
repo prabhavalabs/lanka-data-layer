@@ -1,9 +1,7 @@
 // Data access for the map workspace: TanStack Query option factories and mutation functions.
 //
-// Layer data comes from the engine whenever it serves the source: the document's sources are resolved
-// (`POST /app/v1/maps/resolve`) and each one loads what it resolved to (./real/layers). A source the
-// engine does not serve — the synthetic property sample, the drive-time surface — and every source when
-// the engine cannot be reached, loads the bundled sample data instead, marked `origin: 'sample'`.
+// Only explicit demo sources can use sample layers. Real sources wait for resolution
+// and surface refusals or outages without substituting a demo frame.
 import { keepPreviousData, queryOptions } from '@tanstack/react-query'
 import { currentLang, i18n } from '@/i18n'
 import { ApiError, apiAvailable, getJson } from './http'
@@ -69,7 +67,7 @@ export const resolveQuery = (sources: Record<string, Source>, pin: MapDocument['
     staleTime: 5 * 60 * 1000,
     retry: false,
     placeholderData: keepPreviousData,
-    // null = the engine did not answer: everything is sample data until it does, so ask again shortly rather than in five minutes
+    // recheck unavailable layers sooner than the ordinary cache expiry
     refetchInterval: (q) => (q.state.data === null ? 6000 : false),
   })
 export type { Resolved, ResolvedSource }
@@ -193,10 +191,9 @@ async function analysisOutput(result: AnalysisResult, output: string): Promise<L
  * so stepping time does not refetch it (10 §2.7); a grid is one period per fetch.
  *
  * `resolved` is the source's entry in the resolved document: undefined while resolution is pending (the
- * query waits, so a layer never flashes sample data before its real data), null when the engine does not
- * serve it (sample data).
+ * query waits, so a layer never flashes sample data before its real data), null when the engine does not serve it.
  */
-export function layerDataQuery(source: Source | undefined, doc: Pick<MapDocument, 'sources' | 'analyses'>, time: TimeConfig | null, resolved: ResolvedSource | null | undefined = null) {
+export function layerDataQuery(source: Source | undefined, doc: Pick<MapDocument, 'sources' | 'analyses'>, time: TimeConfig | null, resolved: ResolvedSource | null | undefined) {
   const key: unknown[] = ['layer-data']
   let load: () => Promise<LayerData> = () => Promise.reject(new Error('No source'))
   const waiting = resolved === undefined && source?.kind !== 'analysis'
@@ -207,9 +204,9 @@ export function layerDataQuery(source: Source | undefined, doc: Pick<MapDocument
     return queryOptions({ queryKey: key, queryFn: () => loadResolved(source, r), enabled: true, staleTime: Infinity, gcTime: 10 * 60 * 1000, placeholderData: keepPreviousData, retry: (n, e) => n < 1 && !(e instanceof ApiError && e.status < 500) })
   }
   // the engine has this source but could not resolve it as written: the layer fails with the engine's reason, not with sample data
-  if (source && source.kind !== 'analysis' && resolved?.problem && engineSource(source)) {
-    const problem = resolved.problem
-    key.push('problem', problem)
+  if (source && source.kind !== 'analysis' && !waiting && engineSource(source)) {
+    const problem = resolved?.problem ?? i18n.t('inspector:engine.noValues')
+    key.push('problem', JSON.stringify(source), problem)
     return queryOptions({ queryKey: key, queryFn: (): Promise<LayerData> => Promise.reject(new Error(problem)), enabled: true, staleTime: Infinity, retry: false })
   }
   if (source?.kind === 'indicator') {
