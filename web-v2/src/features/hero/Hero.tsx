@@ -1,3 +1,4 @@
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowRight, ArrowUpRight, Landmark as LandmarkIcon, Moon, Search, Ship, Sun, TrainFront, UsersRound } from 'lucide-react'
 import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
@@ -547,7 +548,7 @@ export function Hero() {
                 <div key="base">{t('hero.captionBase')}</div>
               )}
             </div>
-            <div ref={bar} className="glass pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-[13px] p-1" role="group" aria-label={t('hero.layers')}>
+            <ScrollArea axis="horizontal" ref={bar} className="glass pointer-events-auto max-w-full rounded-[13px]" role="group" aria-label={t('hero.layers')}><div className="flex items-center gap-0.5 p-1">
               {chips.map(({ k, label, Icon }) => (
                 <Button variant="inline"
                   key={k}
@@ -576,7 +577,7 @@ export function Hero() {
                 {mood === 'night' ? <Moon className="size-3.5" /> : <Sun className="size-3.5" />}
                 <span className="max-sm:sr-only">{mood === 'night' ? t('hero.night') : t('hero.day')}</span>
               </Button>
-            </div>
+            </div></ScrollArea>
           </div>
         </>
       )}

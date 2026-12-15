@@ -1,3 +1,4 @@
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, TableCaption } from '@/components/ui/table'
 import { ArrowRight, BarChart3, Map as MapIcon, Table2 } from 'lucide-react'
 import type { ReactNode } from 'react'
@@ -117,7 +118,7 @@ export function Fact({ label, value, note }: { label: string; value: ReactNode; 
 /** The numbers behind a chart. First column left-aligned, the rest right-aligned tabular. */
 export function MiniTable({ head, rows, caption }: { head: string[]; rows: (string | number)[][]; caption: string }) {
   return (
-    <div className="scroll-thin max-h-[420px] overflow-auto rounded-lg border border-line">
+    <ScrollArea axis="both" className="max-h-[420px] rounded-lg border border-line">
       <Table className="w-full border-collapse text-[13px]">
         <TableCaption className="sr-only">{caption}</TableCaption>
         <TableHeader>
@@ -141,6 +142,6 @@ export function MiniTable({ head, rows, caption }: { head: string[]; rows: (stri
           ))}
         </TableBody>
       </Table>
-    </div>
+    </ScrollArea>
   )
 }

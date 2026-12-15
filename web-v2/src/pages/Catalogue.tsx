@@ -1,3 +1,4 @@
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { SearchField } from '@/components/common/SearchField'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowUpRight, LayoutGrid, List, SlidersHorizontal, X } from 'lucide-react'
@@ -287,7 +288,7 @@ export default function Catalogue() {
 
       <div className="mt-8 grid grid-cols-1 gap-10 lg:grid-cols-[232px_minmax(0,1fr)]">
         <aside className="hidden lg:block">
-          <div className="scroll-thin sticky top-24 max-h-[calc(100dvh-7.5rem)] overflow-x-hidden overflow-y-auto pr-2">{facets}</div>
+          <div className="sticky top-24"><ScrollArea className="max-h-[calc(100dvh-7.5rem)] pr-2">{facets}</ScrollArea></div>
         </aside>
 
         <div className="min-w-0">

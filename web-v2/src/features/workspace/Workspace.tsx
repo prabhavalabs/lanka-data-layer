@@ -1,3 +1,4 @@
+import { ScrollArea } from '@/components/ui/scroll-area'
 // The map workspace: a layered map document on the canvas, the layer stack on the left, the
 // inspector and the analysis on the right. On a phone the two docks fold into one bottom sheet.
 import { useQuery } from '@tanstack/react-query'
@@ -328,12 +329,12 @@ export function Workspace({ doc, docActions, initialView, docKey, onView, area, 
                     <PanelRightClose />
                   </Button>
                 </div>
-                <TabsContent value="inspect" className="scroll-thin min-h-0 flex-1 overflow-y-auto border-t border-glass-line">
+                <TabsContent value="inspect" asChild><ScrollArea className="flex-1 border-t border-glass-line">
                   <Inspector onRelate={openRelate} />
-                </TabsContent>
-                <TabsContent value="relate" className="scroll-thin min-h-0 flex-1 overflow-y-auto border-t border-glass-line">
+                </ScrollArea></TabsContent>
+                <TabsContent value="relate" asChild><ScrollArea className="flex-1 border-t border-glass-line">
                   {relate}
-                </TabsContent>
+                </ScrollArea></TabsContent>
               </Tabs>
             </aside>
             <Button variant="glass" size="icon" onClick={() => setUi((u) => ({ ...u, rightOpen: true }))} aria-label={t('dock.showInspector')} inert={rightShown || !!areaShown} className={cn('absolute top-[68px] right-4 z-20 size-10 rounded-xl transition-opacity duration-200', rightShown || areaShown ? 'pointer-events-none opacity-0' : 'opacity-100 delay-150')}>

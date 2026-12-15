@@ -1,3 +1,4 @@
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { SearchField } from '@/components/common/SearchField'
 // "Add layer": the mappable catalogue, searchable, with a real preview of the selected dataset drawn
 // the way the chosen preset would draw it.
@@ -263,7 +264,7 @@ export function AddLayerDialog({ open, onOpenChange, scheme }: { open: boolean; 
           />
         </div>
         <div className="flex min-h-0 flex-1 border-t border-line max-md:flex-col">
-          <div ref={list} role="listbox" aria-label={t('add.datasets')} className="scroll-thin min-h-0 w-[340px] shrink-0 overflow-y-auto p-2 max-md:w-full max-md:flex-1">
+          <ScrollArea viewportRef={list} role="listbox" aria-label={t('add.datasets')} className="min-h-0 w-[340px] shrink-0 p-2 max-md:w-full max-md:flex-1">
             {!catalogue && Array.from({ length: 8 }, (_, i) => <div key={i} className="skeleton mx-1 my-2 h-10" />)}
             {catalogue && hits.length === 0 && <p className="px-3 py-10 text-center text-[13px] text-ink3">{t('add.empty', { q })}</p>}
             {groups.map((g) => (
@@ -297,10 +298,10 @@ export function AddLayerDialog({ open, onOpenChange, scheme }: { open: boolean; 
                 })}
               </div>
             ))}
-          </div>
+          </ScrollArea>
           {item && preset && (
             <div className="flex min-h-0 min-w-0 flex-1 flex-col border-l border-line max-md:max-h-[46%] max-md:flex-none max-md:border-t max-md:border-l-0">
-              <div className="scroll-thin min-h-0 flex-1 overflow-y-auto p-5 max-md:p-4">
+              <ScrollArea className="min-h-0 flex-1 p-5 max-md:p-4">
                 <div className="flex gap-4">
                   <div className="w-[210px] shrink-0 max-md:hidden">
                     <Preview preset={preset} scheme={scheme} />
@@ -350,7 +351,7 @@ export function AddLayerDialog({ open, onOpenChange, scheme }: { open: boolean; 
                     )
                   })}
                 </div>
-              </div>
+              </ScrollArea>
               <div className="flex items-center gap-3 border-t border-line px-5 py-3 max-md:px-4 max-md:pb-[max(12px,env(safe-area-inset-bottom))]">
                 <span className="min-w-0 flex-1 truncate text-[12px] text-ink3">
                   {preset.blend && preset.blend !== 'normal' ? t('add.addsBlended', { name: preset.name, blend: preset.blend }) : t('add.adds', { name: preset.name })}

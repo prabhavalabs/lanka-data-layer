@@ -1,3 +1,4 @@
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { SearchField } from '@/components/common/SearchField'
 // One ministry in full, in a modal (the whole screen on a phone), URL `m=<portfolio_key>`: its institutions by kind, its functions and its laws.
 import { useQuery } from '@tanstack/react-query'
@@ -39,9 +40,6 @@ export type MinistrySheetProps = {
 
 type Tab = 'institutions' | 'functions' | 'laws' | 'people'
 
-/** a tab's scrolling panel: it is as tall as its content until the modal reaches its full height, then it scrolls */
-const SCROLL = 'scroll-thin min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain'
-
 function Numbered({ items, empty }: { items: { item_no: number; text: string }[]; empty: string }) {
   if (!items.length) return <p className="px-5 py-6 text-sm text-ink2 sm:px-6">{empty}</p>
   return (
@@ -71,7 +69,7 @@ function Institutions({ p, onEntity, theme }: { p: StructurePortfolio; onEntity(
       <div className="relative shrink-0 px-5 pt-3 pb-2 sm:px-6">
         <SearchField id="ministry-find" value={find} onValueChange={setFind} label={t('ministry.find')} clearLabel={t('ministry.clear')} />
       </div>
-      <div className={SCROLL}>
+      <ScrollArea className="flex-1">
         {groups.length === 0 ? (
           <p className="px-5 py-6 text-sm text-ink2">{t('ministry.noMatch', { query: find.trim() })}</p>
         ) : (
@@ -102,7 +100,7 @@ function Institutions({ p, onEntity, theme }: { p: StructurePortfolio; onEntity(
             </section>
           ))
         )}
-      </div>
+      </ScrollArea>
     </>
   )
 }
@@ -227,7 +225,7 @@ export function MinistrySheet({ portfolioKey, structure, at, onClose, onEntity, 
         <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} className="min-h-0 flex-1 gap-0">
           <div className="shrink-0 px-5 pb-1 sm:px-6">
             <MinistryPlaces familyKey={p.family_key} />
-            <TabsList className={cn('h-10 w-full max-sm:flex max-sm:h-11 max-sm:justify-start max-sm:overflow-x-auto max-sm:no-scrollbar', p.holder_state ? 'sm:grid sm:grid-cols-4' : 'sm:grid sm:grid-cols-3')}>
+            <ScrollArea axis="horizontal"><TabsList className={cn('h-10 w-full max-sm:flex max-sm:h-11 max-sm:justify-start max-sm:w-max max-sm:min-w-full', p.holder_state ? 'sm:grid sm:grid-cols-4' : 'sm:grid sm:grid-cols-3')}>
               <TabsTrigger value="institutions" className="text-[13px] max-sm:shrink-0 max-sm:px-3">
                 {t('ministry.tabs.institutions')} <span className="t-num text-ink3">{fmtInt(p.institutions.length)}</span>
               </TabsTrigger>
@@ -242,32 +240,32 @@ export function MinistrySheet({ portfolioKey, structure, at, onClose, onEntity, 
                   {t('ministry.tabs.people')} <span className="t-num text-ink3">{fmtInt(peopleCount(p))}</span>
                 </TabsTrigger>
               )}
-            </TabsList>
+            </TabsList></ScrollArea>
           </div>
           <TabsContent value="institutions" className="flex min-h-0 flex-1 flex-col border-t border-line">
             <Institutions key={p.portfolio_key} p={p} onEntity={onEntity} theme={theme} />
           </TabsContent>
           <TabsContent value="functions" className="flex min-h-0 flex-1 flex-col border-t border-line">
-            <div className={SCROLL}>
+            <ScrollArea className="flex-1">
               <Numbered items={p.functions} empty={t('ministry.noFunctions')} />
-            </div>
+            </ScrollArea>
           </TabsContent>
           <TabsContent value="laws" className="flex min-h-0 flex-1 flex-col border-t border-line">
-            <div className={SCROLL}>
+            <ScrollArea className="flex-1">
               {p.laws.length > 0 && <p className="px-5 pt-4 text-xs text-ink2 sm:px-6">{t('ministry.laws', { count: p.laws.length })}</p>}
               <Numbered items={p.laws} empty={t('ministry.noLaws')} />
-            </div>
+            </ScrollArea>
           </TabsContent>
           {p.holder_state && (
             <TabsContent value="people" className="flex min-h-0 flex-1 flex-col border-t border-line">
-              <div className={SCROLL}>
+              <ScrollArea className="flex-1">
                 <PeopleTab key={p.portfolio_key} p={p} at={at} today={today} coverageFrom={loaded?.holders_coverage?.from} onChart={onChart} />
-              </div>
+              </ScrollArea>
             </TabsContent>
           )}
         </Tabs>
       ) : gone ? (
-        <div className="min-h-0 flex-1 overflow-y-auto border-t border-line px-5 py-6 sm:px-6">
+        <ScrollArea className="min-h-0 flex-1 border-t border-line px-5 py-6 sm:px-6">
           <StateBox title={t('ministry.goneTitle', { name: goneTitle ? text(goneTitle) : t('ministry.goneFallback', { key }), date: fmtDay(at) })}>
             <p>{t('ministry.goneBody')}</p>
             <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
@@ -279,7 +277,7 @@ export function MinistrySheet({ portfolioKey, structure, at, onClose, onEntity, 
               </Button>
             </div>
           </StateBox>
-        </div>
+        </ScrollArea>
       ) : (
         <div className="flex flex-1 flex-col gap-3 border-t border-line px-5 py-5 sm:px-6" aria-busy aria-label={t('loading')}>
           <Skeleton className="h-10 w-full" />

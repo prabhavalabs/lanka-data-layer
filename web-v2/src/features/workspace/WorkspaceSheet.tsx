@@ -1,3 +1,4 @@
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { Button } from '@/components/ui/button'
 import { ChevronUp, Plus } from 'lucide-react'
 import { useCallback, useEffect, useRef, type ReactNode } from 'react'
@@ -75,9 +76,9 @@ export function WorkspaceSheet({ reducedMotion, onRest, onAdd, snap, children }:
         </div>
       </div>
       <div ref={inset} className="pointer-events-none absolute h-[env(safe-area-inset-bottom)] w-px" aria-hidden />
-      <div ref={body} className={cn('scroll-thin flex min-h-0 flex-1 flex-col overscroll-contain border-t border-glass-line pb-[env(safe-area-inset-bottom)]', top ? 'touch-pan-y overflow-y-auto' : 'touch-none overflow-hidden')} inert={!open}>
+      <ScrollArea viewportRef={body} className="flex-1 border-t border-glass-line" viewportClassName={top ? 'touch-pan-y' : 'touch-none !overflow-hidden'} inert={!open}><div className="pb-[env(safe-area-inset-bottom)]">
         {children}
-      </div>
+      </div></ScrollArea>
     </section>
   )
 }

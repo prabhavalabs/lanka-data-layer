@@ -1,3 +1,4 @@
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronRight } from 'lucide-react'
 import { useState } from 'react'
@@ -27,7 +28,7 @@ function SourceList({ rows }: { rows: SourceRow[] }) {
   const dur = useDuration()
   const now = useNow(30_000)
   return (
-    <ul className="max-h-[26rem] overflow-y-auto border-t border-line">
+    <ScrollArea className="max-h-[26rem] border-t border-line"><ul>
       {rows.map((r) => (
         <li key={r.source_id} className="grid grid-cols-1 gap-x-4 gap-y-0.5 border-t border-line px-4 py-2.5 text-[13px] first:border-t-0 sm:grid-cols-[minmax(0,14rem)_10rem_minmax(0,1fr)] sm:px-5">
           <span className="font-mono break-all" dir="ltr">
@@ -40,7 +41,7 @@ function SourceList({ rows }: { rows: SourceRow[] }) {
           </span>
         </li>
       ))}
-    </ul>
+    </ul></ScrollArea>
   )
 }
 

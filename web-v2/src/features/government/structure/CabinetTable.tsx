@@ -1,3 +1,4 @@
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, TableCaption } from '@/components/ui/table'
 import { Button } from '@/components/ui/button'
 // "Who is in the Cabinet on this day?": one row per ministry in the gazette's order, then the deputy and state ministers.
@@ -59,7 +60,7 @@ export function CabinetTable({ s, at, onMinistry }: { s: Structure; at: string; 
     <section id="cabinet-table" aria-labelledby="cabinet-q" className="mt-5 flex scroll-mt-32 flex-col gap-4">
       <Question id="cabinet-q" title={t('cabinet.title')} note={t('cabinet.note')} />
       {wide ? (
-        <div className="overflow-x-auto rounded-xl border border-line bg-bg2">
+        <ScrollArea axis="horizontal" className="rounded-xl border border-line bg-bg2">
           <Table className="w-full table-fixed border-collapse text-left text-sm">
             <TableCaption className="sr-only">{t('cabinet.caption', { date: fmtDay(at) })}</TableCaption>
             <colgroup>
@@ -110,7 +111,7 @@ export function CabinetTable({ s, at, onMinistry }: { s: Structure; at: string; 
               ))}
             </TableBody>
           </Table>
-        </div>
+        </ScrollArea>
       ) : (
         <ol className="divide-y divide-line rounded-xl border border-line bg-bg2" aria-label={t('cabinet.caption', { date: fmtDay(at) })}>
           {rows.map((p) => (

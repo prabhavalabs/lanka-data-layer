@@ -1,3 +1,4 @@
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { Input } from '@/components/ui/input'
 import { ArrowDownToLine, ArrowUpToLine, ChevronRight, CircleDot, Copy, Ellipsis, Eye, EyeOff, FolderPlus, GripVertical, Group as GroupIcon, Lock, LockOpen, Map as MapIcon, Pencil, Plus, Redo2, ScanSearch, Trash2, Undo2, Ungroup } from 'lucide-react'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
@@ -498,16 +499,16 @@ function LayerTree({ onAdd }: { onAdd: () => void }) {
       </div>
     )
   return (
-    <div
-      ref={list}
-      role="tree"
-      aria-label={t('layers.tree.aria')}
+    <ScrollArea
+      className="md:flex-1"
+      viewportRef={list}
+      viewportClassName="relative px-1.5 py-1.5"
+      viewportProps={{
+        role: 'tree',
+        'aria-label': t('layers.tree.aria'),
+        onPointerDown, onKeyDown, onClick, onDoubleClick,
+      }}
       data-reordering={drag ? '' : undefined}
-      onPointerDown={onPointerDown}
-      onKeyDown={onKeyDown}
-      onClick={onClick}
-      onDoubleClick={onDoubleClick}
-      className="scroll-thin relative overscroll-contain px-1.5 py-1.5 md:min-h-0 md:flex-1 md:overflow-y-auto"
     >
       {rows.map((row, i) => (
         <LayerRow
@@ -537,7 +538,7 @@ function LayerTree({ onAdd }: { onAdd: () => void }) {
           <span className="truncate text-[13px] text-ink">{dragged.node.name}</span>
         </div>
       )}
-    </div>
+    </ScrollArea>
   )
 }
 

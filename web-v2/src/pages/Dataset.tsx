@@ -1,3 +1,4 @@
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { ArrowUpRight, Check, ChevronRight, CircleHelp, Copy, Download, Minus, Plus, TriangleAlert } from 'lucide-react'
@@ -271,7 +272,7 @@ export default function DatasetPage() {
                 {d.preview.length === 0 ? (
                   <p className="rounded-xl border border-dashed border-line2 px-5 py-8 text-center text-[13.5px] text-ink2">{t('page.noPreviewRows')}</p>
                 ) : (
-                <div className="scroll-thin overflow-x-auto rounded-xl border border-line bg-bg2">
+                <ScrollArea axis="horizontal" className="rounded-xl border border-line bg-bg2">
                   <Table className="w-full min-w-[720px] border-collapse text-[12.5px]">
                     <TableHeader>
                       <TableRow className="border-b border-line">
@@ -294,7 +295,7 @@ export default function DatasetPage() {
                       ))}
                     </TableBody>
                   </Table>
-                </div>
+                </ScrollArea>
                 )}
               </TabsContent>
               <TabsContent value="schema">

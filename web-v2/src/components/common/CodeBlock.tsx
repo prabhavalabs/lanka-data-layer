@@ -1,3 +1,4 @@
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { Button } from '@/components/ui/button'
 import { Check, Copy, WrapText } from 'lucide-react'
 import { Fragment, useState, type ReactNode } from 'react'
@@ -90,11 +91,11 @@ const PROMPT = /^[$›] /
  */
 export function Code({ code, lang = 'bash', className, wrap = false }: { code: string; lang?: Lang; className?: string; wrap?: boolean }) {
   const lines = toLines(highlight(code, lang))
-  return (
+  const block = (
     <pre
       className={cn(
-        'scroll-thin font-mono text-[12.5px] leading-[1.7] text-code-ink',
-        wrap ? 'overflow-x-hidden whitespace-pre-wrap [overflow-wrap:anywhere]' : 'overflow-x-auto',
+        'font-mono text-[12.5px] leading-[1.7] text-code-ink',
+        wrap && 'whitespace-pre-wrap [overflow-wrap:anywhere]',
         className,
       )}
     >
@@ -139,6 +140,7 @@ export function Code({ code, lang = 'bash', className, wrap = false }: { code: s
       </code>
     </pre>
   )
+  return wrap ? block : <ScrollArea axis="horizontal">{block}</ScrollArea>
 }
 
 const iconBtn =

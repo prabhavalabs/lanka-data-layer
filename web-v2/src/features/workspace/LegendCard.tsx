@@ -1,3 +1,4 @@
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { Button } from '@/components/ui/button'
 import { ChevronDown } from 'lucide-react'
 import { useState } from 'react'
@@ -185,7 +186,7 @@ export function LegendCard({ className, style }: { className?: string; style?: R
         {!open && <span className="t-label t-num text-ink2">{count}</span>}
         <ChevronDown className={cn('ml-auto size-3.5 text-ink3 transition-transform duration-200 ease-[var(--ease-out)]', !open && 'rotate-180')} />
       </Button>
-      {open && <LegendList className="scroll-thin min-h-0 overflow-y-auto border-t border-glass-line" />}
+      {open && <ScrollArea className="border-t border-glass-line"><LegendList /></ScrollArea>}
     </div>
   )
 }

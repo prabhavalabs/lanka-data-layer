@@ -1,3 +1,4 @@
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, TableCaption } from '@/components/ui/table'
 import { Button } from '@/components/ui/button'
 import { ExternalLink } from 'lucide-react'
@@ -86,7 +87,7 @@ export function ChartData({ columns, rows, caption }: { columns: string[]; rows:
         {t('chart.showTable')}
       </CollapsibleTrigger>
       <CollapsibleContent>
-        <div className="relative max-h-72 overflow-auto rounded-lg border border-line" tabIndex={0} role="region" aria-label={caption}>
+        <ScrollArea axis="both" className="relative max-h-72 rounded-lg border border-line" viewportProps={{ tabIndex: 0, role: 'region', 'aria-label': caption }}>
           <Table className="w-full min-w-max border-collapse text-[12.5px]">
             <TableCaption className="sr-only">{caption}</TableCaption>
             <TableHeader className="sticky top-0 bg-bg3">
@@ -110,7 +111,7 @@ export function ChartData({ columns, rows, caption }: { columns: string[]; rows:
               ))}
             </TableBody>
           </Table>
-        </div>
+        </ScrollArea>
       </CollapsibleContent>
     </Collapsible>
   )

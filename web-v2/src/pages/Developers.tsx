@@ -1,3 +1,4 @@
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
 import { ArrowRight, Bot, Braces, Download, Terminal } from 'lucide-react'
 import { Fragment, type ReactNode } from 'react'
@@ -42,7 +43,7 @@ function Part({ id, n, title, lead, children }: { id: string; n: string; title: 
 
 function RefTable({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
   return (
-    <div className="scroll-thin overflow-x-auto rounded-xl border border-line bg-bg2">
+    <ScrollArea axis="horizontal" className="rounded-xl border border-line bg-bg2">
       <Table className="w-full min-w-[560px] border-collapse text-left text-[13.5px]">
         <TableHeader>
           <TableRow className="border-b border-line">
@@ -65,7 +66,7 @@ function RefTable({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
           ))}
         </TableBody>
       </Table>
-    </div>
+    </ScrollArea>
   )
 }
 

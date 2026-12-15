@@ -1,3 +1,4 @@
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, TableCaption } from '@/components/ui/table'
 import { Button } from '@/components/ui/button'
 import { useQueries } from '@tanstack/react-query'
@@ -242,7 +243,7 @@ function SectorHeads({ sector, year, type, onShowHeads }: { sector: Sector; year
         <p className="text-[13px] text-ink2">{t('sector.noHeads')}</p>
       ) : (
         <>
-          <div className="overflow-x-auto">
+          <ScrollArea axis="horizontal">
             <Table className="w-full border-collapse text-[12.5px]">
               <TableCaption className="sr-only">{t('sector.headsCaption', { sector: t(`sector.name.${sector}`), year })}</TableCaption>
               <TableHeader>
@@ -276,7 +277,7 @@ function SectorHeads({ sector, year, type, onShowHeads }: { sector: Sector; year
                 ))}
               </TableBody>
             </Table>
-          </div>
+          </ScrollArea>
           <Button variant="inline" type="button" onClick={() => onShowHeads(sector)} className="pressable mt-2.5 inline-flex h-8 items-center rounded-md border border-line2 px-3 text-[12.5px] text-ink hover:bg-bg3">
             {t('sector.showInTable')}
           </Button>

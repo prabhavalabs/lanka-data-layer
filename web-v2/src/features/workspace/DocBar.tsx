@@ -1,3 +1,4 @@
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { Input } from '@/components/ui/input'
 // The document's own controls: its name, whether it is saved, and what can be done with it as a whole.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -160,9 +161,9 @@ export function DocBar({ doc, onMaps, compact = false, extra }: { doc: DocAction
               {t('doc.connectDescription')}
             </DialogDescription>
           </div>
-          <div className="scroll-thin min-h-0 flex-1 overflow-y-auto border-t border-line px-5 pt-4 pb-5">
+          <ScrollArea className="min-h-0 flex-1 border-t border-line px-5 pt-4 pb-5">
             <McpConnect compact />
-          </div>
+          </ScrollArea>
         </DialogContent>
       </Dialog>
     </div>
@@ -238,7 +239,7 @@ export function MapsDialog({ open, onOpenChange, doc, scheme }: { open: boolean;
             {t('doc.dialog.description')}
           </DialogDescription>
         </div>
-        <div className="scroll-thin min-h-0 flex-1 overflow-y-auto border-t border-line px-5 pt-4 pb-5">
+        <ScrollArea className="min-h-0 flex-1 border-t border-line px-5 pt-4 pb-5">
           <h3 className="t-label mb-2.5 tracking-[0.08em] uppercase">{t('doc.dialog.starters')}</h3>
           <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">
             {!maps && Array.from({ length: 4 }, (_, i) => <div key={i} className="skeleton h-[128px] rounded-xl" />)}
@@ -284,7 +285,7 @@ export function MapsDialog({ open, onOpenChange, doc, scheme }: { open: boolean;
               ))}
             </div>
           )}
-        </div>
+        </ScrollArea>
       </DialogContent>
     </Dialog>
   )

@@ -1,3 +1,4 @@
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, TableCaption } from '@/components/ui/table'
 // "Government here": who holds the gazetted offices of this place's province, what the gazettes say about the place,
 // and which bodies issue them (docs/architecture-v2/13-civic-record.md §2.5). Provinces, districts and DS divisions only.
@@ -77,7 +78,7 @@ function TermsTable({ offices, id }: { offices: PlaceOffice[]; id: string }) {
   const { t } = useTranslation('area')
   const th = 'sticky top-0 z-10 border-b border-line2 bg-bg3 px-3 py-2 text-left text-[11.5px] font-medium whitespace-nowrap text-ink2'
   return (
-    <div id={id} className="scroll-thin mt-3 max-h-[440px] overflow-auto rounded-lg border border-line">
+    <ScrollArea axis="both" id={id} className="mt-3 max-h-[440px] rounded-lg border border-line">
       <Table className="w-full border-collapse text-[13px]">
         <TableCaption className="sr-only">{t('government.tableCaption')}</TableCaption>
         <TableHeader>
@@ -118,7 +119,7 @@ function TermsTable({ offices, id }: { offices: PlaceOffice[]; id: string }) {
           )}
         </TableBody>
       </Table>
-    </div>
+    </ScrollArea>
   )
 }
 

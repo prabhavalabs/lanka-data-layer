@@ -1,3 +1,4 @@
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowDownRight, ArrowRight, ArrowUpRight, Equal, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type AnimationEvent, type ReactNode } from 'react'
@@ -293,7 +294,7 @@ export function AreaDrawer({
   return (
     <aside data-state={state} onAnimationEnd={onAnimationEnd} aria-label={t('drawer.label')} className="explore-drawer glass absolute top-[68px] right-4 bottom-4 z-40 flex w-[380px] flex-col overflow-hidden rounded-2xl">
       {close}
-      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">{body}</div>
+      <ScrollArea className="min-h-0 flex-1">{body}</ScrollArea>
       {footer}
     </aside>
   )
@@ -329,9 +330,9 @@ function AreaSheet({ state, onAnimationEnd, onDismiss, close, footer, children }
         <span className="h-1 w-9 rounded-full bg-line2 transition-[background-color,width] duration-200 ease-[var(--ease-out)] [[data-dragging]_&]:w-11 [[data-dragging]_&]:bg-ink3" />
       </div>
       {close}
-      <div ref={scroller} className="scroll-thin min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain">
+      <ScrollArea viewportRef={scroller} className="min-h-0 flex-1" viewportClassName="touch-pan-y">
         {children}
-      </div>
+      </ScrollArea>
       {footer}
     </aside>
   )

@@ -1,3 +1,4 @@
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, TableCaption } from '@/components/ui/table'
 import { Button } from '@/components/ui/button'
 import { SearchField } from '@/components/common/SearchField'
@@ -187,7 +188,7 @@ export function Ministries({ onPickHead }: { onPickHead: (head: string) => void 
                   </h3>
                   <SearchField className="w-full sm:w-64" value={q} onValueChange={setQ} label={t('ministry.search')} />
                 </div>
-                <div className="relative overflow-x-auto">
+                <ScrollArea axis="horizontal" className="relative">
                   <Table className="w-full min-w-[40rem] border-collapse text-[13px]">
                     <TableCaption className="sr-only">{t('ministry.tableCaption', { year, type: t(`ministry.types.${type}`) })}</TableCaption>
                     <TableHeader>
@@ -221,7 +222,7 @@ export function Ministries({ onPickHead }: { onPickHead: (head: string) => void 
                       ))}
                     </TableBody>
                   </Table>
-                </div>
+                </ScrollArea>
                 {shown.length > PAGE && (
                   <div className="border-t border-line px-4 py-2.5 text-center sm:px-5">
                     <Button variant="inline" type="button" onClick={() => setAll((v) => !v)} className="pressable h-8 rounded-md px-3 text-[13px] text-ink2 hover:bg-bg3 hover:text-ink">

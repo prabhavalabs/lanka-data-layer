@@ -1,3 +1,4 @@
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { SearchField } from '@/components/common/SearchField'
 import { useQuery } from '@tanstack/react-query'
 import { Archive, Building2, Fingerprint, Globe2, Landmark, Map as MapIcon, Package, ScrollText, ShieldCheck, Users, Image as ImageIcon, type LucideIcon } from 'lucide-react'
@@ -263,7 +264,7 @@ export default function Credits() {
       <Tabs value={tab} onValueChange={(v) => setTab(v as TabId)} className="gap-0">
         <div className="z-30 lg:sticky lg:top-[58px] -mx-5 border-y border-line bg-bg px-5 py-3 sm:-mx-8 sm:px-8" role="search" aria-label={t('filter.label')}>
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <div className="-mx-1 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none] lg:mx-0 lg:overflow-visible lg:px-0 lg:pb-0">
+            <ScrollArea axis="horizontal" className="min-w-0 pb-1">
               <TabsList aria-label={t('filter.category')} className="h-auto min-w-max flex-nowrap">
                 {TABS.map(({ id, Icon }) => (
                   <TabsTrigger key={id} value={id} className="h-8 focus-visible:ring-[3px] focus-visible:ring-ring/50">
@@ -273,7 +274,7 @@ export default function Credits() {
                   </TabsTrigger>
                 ))}
               </TabsList>
-            </div>
+            </ScrollArea>
             <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
               <div className="relative w-full min-w-0 sm:w-64">
                 <SearchField id="credits-q" value={q} onValueChange={setQ} label={t('filter.searchLabel')} placeholder={t('filter.searchPlaceholder')} clearLabel={t('filter.clear')} />

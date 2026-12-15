@@ -1,3 +1,4 @@
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, TableCaption } from '@/components/ui/table'
 import { Button } from '@/components/ui/button'
 import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-react'
@@ -76,7 +77,7 @@ export function ChildrenTable({ profile }: { profile: AreaProfile }) {
           </div>
           <p className="t-label">{navigable ? t('children.openHint') : t('children.noProfiles')}</p>
         </div>
-        <div className="surface scroll-thin mt-5 max-h-[620px] overflow-auto shadow-[var(--shadow-sm)]">
+        <ScrollArea axis="both" className="surface mt-5 max-h-[620px] shadow-[var(--shadow-sm)]">
           <Table className="w-full min-w-[760px] border-collapse text-[13.5px]">
             <TableCaption className="sr-only">
               {t('children.caption', { kind, name: text(area.name) })}
@@ -157,7 +158,7 @@ export function ChildrenTable({ profile }: { profile: AreaProfile }) {
               ))}
             </TableBody>
           </Table>
-        </div>
+        </ScrollArea>
       </Reveal>
     </section>
   )
