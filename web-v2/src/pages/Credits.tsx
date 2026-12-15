@@ -56,7 +56,7 @@ function SourceCard({ s }: { s: SourceView }) {
   return (
     <EntryCard
       name={s.publisher}
-      badge={s.inUse ? <StatusBadge variant="brand">{t('badge.inUse')}</StatusBadge> : <StatusBadge variant="outline">{t('badge.planned')}</StatusBadge>}
+      badge={s.inUse === null ? undefined : s.inUse ? <StatusBadge variant="brand">{t('badge.inUse')}</StatusBadge> : <StatusBadge variant="outline">{t('badge.planned')}</StatusBadge>}
       what={s.title}
       datasets={s.published}
       licence={
@@ -182,6 +182,7 @@ export default function Credits() {
   const [planned, setPlanned] = useState(false)
   const dq = useDeferredValue(q.trim())
   const published = useQuery(publishedQuery())
+  const { t: common } = useTranslation('common')
   const portraits = usePortraitRows()
   const { t } = useTranslation('credits')
   const staticText = useStaticText()
@@ -196,9 +197,9 @@ export default function Credits() {
 
   const all = useMemo(() => viewSources(published.data ?? null), [published.data])
   const bySearch = (s: SourceView) => matches(dq, s.publisher, s.title, s.licence.attribution, licenceLabel(s.licence.id), s.published.map((d) => d.title).join(' '))
-  const visible = all.filter((s) => (planned || s.inUse) && bySearch(s))
+  const visible = all.filter((s) => (planned || s.inUse !== false) && bySearch(s))
   const inUseCount = all.filter((s) => s.inUse).length
-  const plannedCount = all.length - inUseCount
+  const plannedCount = published.data ? all.length - inUseCount : 0
   const cat = (c: CategoryId) => visible.filter((s) => s.category === c)
   const staticFilter = (list: StaticEntry[]) => list.filter((e) => matches(dq, e.name, staticText(e).what, e.attribution, staticText(e).licence))
 
@@ -238,6 +239,10 @@ export default function Credits() {
         <div>
           <Eyebrow>{t('header.eyebrow')}</Eyebrow>
           <h1 className="t-h1 mt-5">{t('header.title')}</h1>
+          {published.isError && <p role="alert" className="mt-4 text-sm text-ink2">
+            {t('header.stats.sources')} · {common('error.generic')}{' '}
+            <Button variant="link" onClick={() => void published.refetch()}>{common('retry')}</Button>
+          </p>}
           <LegalLanguageNotice className="mt-6 max-w-[58ch]" />
           <p className="t-lead mt-5 max-w-[58ch]">{t('header.lead')}</p>
           <p className="mt-4 max-w-[58ch] text-[14.5px] leading-relaxed text-ink2">
@@ -249,7 +254,7 @@ export default function Credits() {
         </div>
         <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-line bg-line lg:h-full lg:grid-rows-2">
           {[
-            [t('header.stats.sources'), fmtInt(inUseCount)],
+            [t('header.stats.sources'), published.data ? fmtInt(inUseCount) : '—'],
             [t('header.stats.portraits'), portraits.loading ? '…' : fmtInt(portraits.rows.length)],
             [t('header.stats.packages'), fmtInt(PACKAGES.length)],
             [t('header.stats.updated'), fmtDate(LEGAL_UPDATED)],
