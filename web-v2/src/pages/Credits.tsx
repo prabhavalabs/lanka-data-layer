@@ -263,7 +263,7 @@ export default function Credits() {
 
       <Tabs value={tab} onValueChange={(v) => setTab(v as TabId)} className="gap-0">
         <div className="z-30 lg:sticky lg:top-[58px] -mx-5 border-y border-line bg-bg px-5 py-3 sm:-mx-8 sm:px-8" role="search" aria-label={t('filter.label')}>
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex min-w-0 flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
             <ScrollArea axis="horizontal" className="min-w-0 pb-1">
               <TabsList aria-label={t('filter.category')} className="h-auto min-w-max flex-nowrap">
                 {TABS.map(({ id, Icon }) => (
@@ -275,7 +275,7 @@ export default function Credits() {
                 ))}
               </TabsList>
             </ScrollArea>
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-3 xl:shrink-0">
               <div className="relative w-full min-w-0 sm:w-64">
                 <SearchField id="credits-q" value={q} onValueChange={setQ} label={t('filter.searchLabel')} placeholder={t('filter.searchPlaceholder')} clearLabel={t('filter.clear')} />
               </div>

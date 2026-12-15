@@ -294,7 +294,7 @@ export default function Catalogue() {
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
             <SearchField className="flex-1 basis-full sm:basis-56" value={q} onValueChange={q => refine({ q })} label={t('toolbar.filterLabel')} placeholder={t('toolbar.filterPlaceholder')} />
-            <Button variant="outline" className="h-10 lg:hidden" aria-haspopup="dialog" onClick={() => setFiltersOpen(true)}>
+            <Button variant="outline" className="h-10 max-sm:px-2 lg:hidden" aria-haspopup="dialog" onClick={() => setFiltersOpen(true)}>
               <SlidersHorizontal /> {active.length ? t('toolbar.filtersCount', { count: active.length }) : t('toolbar.filters')}
             </Button>
             <DetailModal
@@ -318,7 +318,7 @@ export default function Catalogue() {
             >
               {facets}
             </DetailModal>
-            <ToggleGroup type="single" value={view} onValueChange={(v) => v && refine({ view: v === 'grid' ? 'grid' : '' })} aria-label={t('toolbar.layout')} className="h-10 w-[84px] shrink-0">
+            <ToggleGroup type="single" value={view} onValueChange={(v) => v && refine({ view: v === 'grid' ? 'grid' : '' })} aria-label={t('toolbar.layout')} className="h-10 w-[76px] shrink-0">
               <ToggleGroupItem value="list" aria-label={t('toolbar.list')} title={t('toolbar.list')}>
                 <List />
               </ToggleGroupItem>
@@ -326,7 +326,7 @@ export default function Catalogue() {
                 <LayoutGrid />
               </ToggleGroupItem>
             </ToggleGroup>
-            <div className="min-w-0 flex-1 sm:w-[220px] sm:flex-none">
+            <div className="min-w-32 flex-1 sm:w-[220px] sm:flex-none">
               <Select value={sort} onValueChange={sort => refine({ sort })}>
                 <SelectTrigger className="h-10" aria-label={t('toolbar.sort')}>
                   <SelectValue />

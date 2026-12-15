@@ -24,7 +24,7 @@ export function Section({ id, title, lead, controls, children, credits }: { id: 
           </h2>
           {lead && <p className="mt-2 text-[15px] leading-relaxed text-ink2">{lead}</p>}
         </div>
-        {controls && <div className="flex flex-wrap items-center gap-2">{controls}</div>}
+        {controls && <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">{controls}</div>}
       </div>
       <div className="mt-5">{children}</div>
       {credits && <Credits credits={credits} />}
@@ -67,9 +67,9 @@ export function Credits({ credits }: { credits: (Credit | null)[] }) {
 /** A segmented choice that always has one option picked. */
 export function Seg<T extends string>({ value, onChange, options, label }: { value: T; onChange: (v: T) => void; options: { value: T; label: string }[]; label: string }) {
   return (
-    <ToggleGroup type="single" value={value} onValueChange={(v) => v && onChange(v as T)} aria-label={label} className="h-9">
+    <ToggleGroup type="single" value={value} onValueChange={(v) => v && onChange(v as T)} aria-label={label} className="h-auto min-h-9 max-w-full flex-wrap">
       {options.map((o) => (
-        <ToggleGroupItem key={o.value} value={o.value} className="px-3 text-[12.5px]">
+        <ToggleGroupItem key={o.value} value={o.value} className="h-auto min-h-7 min-w-fit flex-auto px-2 text-[12.5px] sm:px-3">
           {o.label}
         </ToggleGroupItem>
       ))}

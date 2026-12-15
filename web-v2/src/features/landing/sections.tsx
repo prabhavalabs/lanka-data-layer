@@ -236,14 +236,14 @@ export function Interfaces() {
       </Reveal>
       <Reveal i={1} className="mt-12">
         <Tabs defaultValue="rest" className="items-center gap-6">
-          <TabsList className="h-10">
-            <TabsTrigger value="rest" className="px-4">
+          <TabsList className="h-auto max-w-full flex-wrap">
+            <TabsTrigger value="rest" className="h-8 flex-auto px-2 sm:px-4">
               <Braces /> {t('interfaces.tabRest')}
             </TabsTrigger>
-            <TabsTrigger value="mcp" className="px-4">
+            <TabsTrigger value="mcp" className="h-8 flex-auto px-2 sm:px-4">
               <Bot /> {t('interfaces.tabMcp')}
             </TabsTrigger>
-            <TabsTrigger value="cli" className="px-4">
+            <TabsTrigger value="cli" className="h-8 flex-auto px-2 sm:px-4">
               <Terminal /> {t('interfaces.tabCli')}
             </TabsTrigger>
           </TabsList>
