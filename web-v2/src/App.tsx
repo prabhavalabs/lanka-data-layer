@@ -1,4 +1,4 @@
-import { lazy, Suspense, useLayoutEffect } from 'react'
+import { lazy, Suspense, useLayoutEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router'
 import { CommandPaletteProvider } from '@/components/shell/CommandPalette'
@@ -40,8 +40,17 @@ function PageFallback() {
 
 function Shell() {
   const { pathname, hash } = useLocation()
+  const main = useRef<HTMLElement>(null)
+  const previous = useRef(pathname)
   const { t } = useTranslation('shell')
   const immersive = pathname.startsWith('/explore') || pathname.startsWith('/m/')
+  useLayoutEffect(() => {
+    const changed = previous.current !== pathname
+    previous.current = pathname
+    if (!changed || immersive || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const animation = main.current?.animate([{ opacity: 0.8 }, { opacity: 1 }], { duration: 150, easing: 'ease-out' })
+    return () => animation?.cancel()
+  }, [pathname, immersive])
   useLayoutEffect(() => applyRouteDefaultTheme(pathname), [pathname])
   useLayoutEffect(() => {
     document.documentElement.toggleAttribute('data-immersive', immersive)
@@ -76,7 +85,7 @@ function Shell() {
       <TopNav overlay={pathname === '/' || immersive} />
       <LanguageHint />
       <Suspense fallback={<PageFallback />}>
-        <main id="main">
+        <main id="main" ref={main}>
           <Outlet />
         </main>
         {!immersive && <TranslationNote />}

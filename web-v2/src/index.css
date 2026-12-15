@@ -820,6 +820,18 @@
     transform: scale(0.97);
   }
 }
+@keyframes content-in {
+  from {
+    opacity: 0.65;
+    transform: translateY(3px);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-slot="tabs-content"][data-state="active"],
+  .results-page {
+    animation: content-in 150ms var(--ease-out);
+  }
+}
 @keyframes fade-up {
   from {
     opacity: 0;
@@ -891,6 +903,9 @@
   *,
   *::before,
   *::after {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+    animation-delay: 0ms !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     scroll-behavior: auto !important;

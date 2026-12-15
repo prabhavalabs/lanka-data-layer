@@ -220,7 +220,7 @@ export function Results({ s, query, meta, isNew, seen, chips, onOpen, onFollow }
           )}
         </div>
       ) : (
-        <ol className="mt-4">
+        <ol key={first.page} className="results-page mt-4">
           {first.exact && <ResultRow g={first.exact} words={words} isNew={isNew(first.exact.issued_on)} onOpen={onOpen} showType={s.search.type === 'all'} lead={t('results.exact', { number: first.exact.number ?? '' })} className="border-t-0 pt-3" />}
           {items.map((g) => (
             <ResultRow key={g.doc_id} g={g} words={words} showType={s.search.type === 'all'} isNew={isNew(g.issued_on)} onOpen={onOpen} />

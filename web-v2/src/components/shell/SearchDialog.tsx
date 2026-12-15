@@ -45,7 +45,7 @@ export default function SearchDialog({ close }: { close: () => void }) {
     .sort((a, b) => Number(b.items.some(h => h.id === q)) - Number(a.items.some(h => h.id === q)))
   return (
     <Dialog open onOpenChange={v => { if (!v) close() }}>
-      <DialogContent showClose={false} className="top-[10dvh] max-w-[620px] overflow-hidden p-0 !animate-none" aria-describedby={undefined}>
+      <DialogContent showClose={false} className="top-[10dvh] max-w-[620px] overflow-hidden p-0" aria-describedby={undefined}>
         <DialogTitle className="sr-only">{t('palette.title')}</DialogTitle>
         <Command shouldFilter={false} loop label={t('palette.title')}>
           <CommandInput value={text} onValueChange={setText} maxLength={200} placeholder={t('palette.placeholder')} aria-label={t('palette.description')} />

@@ -381,7 +381,7 @@ export default function Catalogue() {
               </Button>
             </div>
           ) : view === 'list' ? (
-            <ul className="mt-4 overflow-hidden rounded-2xl border border-line bg-bg2">
+            <ul key={page} className="results-page mt-4 overflow-hidden rounded-2xl border border-line bg-bg2">
               {isPending &&
                 Array.from({ length: 6 }, (_, i) => (
                   <li key={i} className="min-h-80 border-b border-line p-5 last:border-0 md:min-h-48">
@@ -394,7 +394,7 @@ export default function Catalogue() {
               ))}
             </ul>
           ) : (
-            <ul className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            <ul key={`grid-${page}`} className="results-page mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
               {isPending && Array.from({ length: 6 }, (_, i) => <Skeleton as="li" key={i} className="h-[228px] rounded-2xl" />)}
               {pageRows.map((d) => (
                 <GridCard key={d.id} d={d} themeLabel={themeLabel} />
