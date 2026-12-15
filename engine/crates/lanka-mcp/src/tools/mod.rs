@@ -179,7 +179,7 @@ fn all() -> Vec<ToolDef> {
         ToolDef {
             name: "read_public_data",
             title: "Read a public record or data layer",
-            description: "Search gazettes, inspect government structures, officeholders, people and source documents, or read observation provenance, service status, boundaries, features and grid data. Choose a resource template and supply its path and query parameters in params. Dates use YYYY-MM-DD. For large objects follow the returned field paths with select.",
+            description: "Search gazettes, inspect government structures, officeholders, people and source documents, or read observation provenance, service status, boundaries, features and grid data. Choose a resource template and supply its path and query parameters in params. Dates use YYYY-MM-DD. For large responses read select_item or each select_fields path using select and offset 0. Continue each level using next_offset until null.",
             schema: public::read_schema,
             read_only: true,
             needs: Needs::Public,

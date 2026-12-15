@@ -74,7 +74,7 @@ pub fn read_schema() -> Value {
             "resource":{"type":"string","enum":READS.iter().map(|r|r.0).collect::<Vec<_>>()},
             "params":{"type":"object","additionalProperties":{"type":"string"},"description":format!("Supply each {{placeholder}} by name, e.g. key or doc_id. Use strings for all values. Query parameters by resource: {params}")},
             "select":{"type":"string","description":"Optional JSON Pointer within the payload, e.g. /portfolios/0."},
-            "offset":{"type":"integer","minimum":0,"description":"Start within a selected array. For endpoint pagination use params.page or params.cursor."}
+            "offset":{"type":"integer","minimum":0,"description":"Resume a selected array or large object at next_offset. For endpoint pagination use params.page or params.cursor."}
         }),
         &["resource"],
     )
@@ -149,26 +149,46 @@ fn portion(value: &Value, select: &str, offset: usize) -> Result<Value, ToolErro
             end += 1;
         }
         if offset < rows.len() && end == offset {
-            return Err(ToolError::bad(format!(
-                "Select {select}/{offset} to inspect this large item"
-            )));
+            return Ok(
+                json!({"select_item":format!("{select}/{offset}"), "total":rows.len(),
+                "next_offset":(offset+1<rows.len()).then_some(offset+1)}),
+            );
         }
         return Ok(
             json!({"payload":&rows[offset..end],"total":rows.len(),"next_offset":(end<rows.len()).then_some(end)}),
         );
     }
-    if offset != 0 {
-        return Err(ToolError::bad("Offset requires an array"));
-    }
     if size(value) > BUDGET {
         let obj = value
             .as_object()
             .ok_or_else(|| ToolError::bad("Field too large for MCP, use the REST endpoint"))?;
-        let fields = obj
-            .keys()
-            .map(|k| format!("{select}/{}", k.replace('~', "~0").replace('/', "~1")))
-            .collect::<Vec<_>>();
-        return Ok(json!({"select_one_of":fields}));
+        if offset > obj.len() {
+            return Err(ToolError::bad("Offset exceeds object length"));
+        }
+        let mut page = serde_json::Map::new();
+        let mut select_fields = Vec::new();
+        let mut bytes = 0;
+        for (k, v) in obj.iter().skip(offset).take(crate::MAX_ROWS) {
+            let cost = k.len() + size(v) + 4;
+            if cost > BUDGET {
+                select_fields.push(format!(
+                    "{select}/{}",
+                    k.replace('~', "~0").replace('/', "~1")
+                ));
+            } else if bytes + cost > BUDGET {
+                break;
+            } else {
+                bytes += cost;
+                page.insert(k.clone(), v.clone());
+            }
+        }
+        let end = offset + page.len() + select_fields.len();
+        return Ok(
+            json!({"payload":page,"select_fields":select_fields,"total":obj.len(),"next_offset":(end<obj.len()).then_some(end)}),
+        );
+    }
+    if offset != 0 {
+        return Err(ToolError::bad("Offset requires an array or large object"));
     }
     Ok(json!({"payload":value}))
 }
