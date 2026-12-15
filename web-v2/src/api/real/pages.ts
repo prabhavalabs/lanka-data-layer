@@ -4,7 +4,8 @@ import { SITE } from '@/lib/site'
 import type { Area, AreaProfile, ChildRow, Dataset, DatasetDetail, Headline, LicenceStatus, Meta, Provenance, Breakdown, RankItem, Stats, ThemeId } from '../types'
 import { absoluteApiUrl, getEnvelope, getJson, type Meta as ApiMeta } from '../http'
 import { units } from './names'
-import { datasetRecord } from './series'
+import { indicatorCoverage } from './coverage'
+import { datasetRecord, type RawIndicator } from './series'
 
 /* ------------------------------ plumbing ------------------------------ */
 const memo = new Map<string, Promise<unknown>>()
@@ -23,12 +24,10 @@ const orNull = <T>(p: Promise<T>): Promise<T | null> => p.catch(() => null)
 const licStatus = (s: string): LicenceStatus => (s === 'open' || s === 'attribution' ? s : 'unclear')
 const worst = (xs: LicenceStatus[]): LicenceStatus => (xs.includes('unclear') ? 'unclear' : xs.includes('attribution') ? 'attribution' : 'open')
 const day = (iso: string | null | undefined) => (iso ?? '').slice(0, 10)
-const round = (v: number, d = 2) => Math.round(v * 10 ** d) / 10 ** d
 
 /* ------------------------------ raw shapes ------------------------------ */
 type RawSource = { id: string; publisher: string; title: string; homepage: string | null; licence_id: string | null; cadence: string | null; status: string }
 type RawLicence = { id: string; status: string; url: string | null; spdx: string | null }
-type RawIndicator = { id: string; label: string; unit: string; unit_label: string; dims: string[]; geo_levels: string[] }
 type RawDataset = {
   id: string
   kind: 'indicators' | 'features' | 'boundaries'
@@ -163,20 +162,30 @@ type FeatureCollection = { features: { properties: { key: string; kind: string |
 
 async function preview(raw: RawDataset, d: Dataset): Promise<Pick<DatasetDetail, 'columns' | 'preview' | 'previewColumns' | 'previewNote'> | null> {
   if (raw.kind === 'indicators' && raw.indicators.length) {
-    // declared levels can be empty in a release: the first indicator and level that answer with rows
-    const tries = raw.indicators.flatMap((i) => ([['adm2', 2], ['adm1', 1], ['national', 0], ['adm3', 3]] as const).filter(([g]) => i.geo_levels.includes(g)).map(([, l]) => [i, l] as const)).slice(0, 6)
-    let found: { ind: (typeof raw.indicators)[number]; level: number; f: RawFrame } | null = null
-    for (const [i, l] of tries) {
-      const f = await orNull(getJson<RawFrame>('/v2/frame', { indicators: i.id, level: l }))
-      if (f?.codes.length) {
-        found = { ind: i, level: l, f }
+    // A wide indicator can have hundreds of combinations. Request a released slice,
+    // preferring totals, and keep its dimensions, unit and date visible.
+    let found: { ind: RawIndicator; level: number; f: RawFrame } | undefined
+    for (const ind of raw.indicators) {
+      const coverage = await orNull(indicatorCoverage(ind))
+      if (!coverage) continue
+      for (const level of [2, 1, 0, 3, 4]) {
+        const support = coverage[level]
+        if (!support?.period || !support.units) continue
+        const options = Object.keys(support.periods).filter(key => support.periods[key].includes(support.period!))
+        if (!options.length) continue
+        const dims = options.find(key => key.split(';').every(pair => pair.endsWith('=total'))) ?? options[0]
+        const f = await orNull(getJson<RawFrame>('/v2/frame', { indicators: ind.id, level, periods: support.period, dims }))
+        if (!f?.columns.some(c => c.values.some(num))) continue
+        found = { ind, level, f }
         break
       }
+      if (found) break
     }
     if (!found) return null
     const { ind, level, f } = found
     const cols = f.columns.slice(0, 6)
-    const n = Math.min(8, f.codes.length)
+    const indices = f.codes.map((_, i) => i).filter(i => cols.some(c => num(c.values[i])))
+    const n = Math.min(8, indices.length)
     if (!n || !cols.length) return null
     const head = (c: RawFrame['columns'][number]) => {
       const dims = Object.entries(c.dims ?? {}).map(([k, v]) => `${k}=${v}`).join(';')
@@ -188,8 +197,11 @@ async function preview(raw: RawDataset, d: Dataset): Promise<Pick<DatasetDetail,
         ...raw.indicators.map((i) => ({ name: i.id, type: 'real', note: `${i.label} · ${i.unit_label}${i.dims.length ? ` · by ${i.dims.join(', ')}` : ''}` })),
       ],
       previewColumns: ['pcode', ...cols.map(head)],
-      preview: f.codes.slice(0, n).map((code, i) => [code, ...cols.map((c) => (c.values[i] === null || c.values[i] === undefined ? '—' : round(c.values[i] as number)))]),
-      previewNote: `first ${n} of ${f.codes.length} units · ${ind.id} · ADM${level}`,
+      preview: indices.slice(0, n).map(i => [f.codes[i], ...cols.map(c => {
+        const value = c.values[i]
+        return num(value) ? value * 10 ** ind.unit_mult : '—'
+      })]),
+      previewNote: `first ${n} of ${indices.length} units · ${ind.id} · ${cols[0].period} · ${ind.unit_label || ind.unit} · ADM${level}`,
     }
   }
   if (raw.kind === 'boundaries') {
@@ -270,7 +282,7 @@ export async function dataset(id: string): Promise<DatasetDetail> {
       ...(raw.kind === 'boundaries' ? [0, 1, 2, 3, 4].map(level => ({
         format: 'JSON', label: `units?level=${level}`, href: absoluteApiUrl(`/v2/units?level=${level}`),
       })) : []),
-      ...raw.indicators.filter(() => raw.kind === 'indicators').map(i => ({
+      ...(raw.kind === 'indicators' ? raw.indicators : []).map(i => ({
         format: 'JSON', label: `indicators/${i.id}/coverage`, href: absoluteApiUrl(`/v2/indicators/${encodeURIComponent(i.id)}/coverage`),
       })),
     ],

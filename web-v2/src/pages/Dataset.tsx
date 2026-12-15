@@ -20,7 +20,7 @@ import { DatasetChart } from '@/features/dataset-chart/DatasetChart'
 import { fmtDay, levelShort } from '@/features/dataset-chart/format'
 import { MapPreview } from '@/features/dataset-map/MapPreview'
 import { Seg } from '@/features/workspace/inspector/controls'
-import { fmtInt, fmtNum } from '@/lib/format'
+import { fmtInt } from '@/lib/format'
 import { useCopy } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 
@@ -292,7 +292,7 @@ export default function DatasetPage() {
                         <TableRow key={i} className="border-b border-line last:border-0 hover:bg-bg3/50">
                           {r.map((cell, j) => (
                             <TableCell key={j} className={cn('t-num px-3.5 py-2 whitespace-nowrap', typeof cell === 'number' ? 'text-right text-ink' : 'font-mono text-[12px] text-ink2')}>
-                              {typeof cell === 'number' ? fmtNum(cell, 3) : cell}
+                              {typeof cell === 'number' ? cell.toLocaleString(undefined, { maximumSignificantDigits: 15 }) : cell}
                             </TableCell>
                           ))}
                         </TableRow>
