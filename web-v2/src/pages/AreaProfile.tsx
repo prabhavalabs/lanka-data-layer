@@ -3,6 +3,7 @@ import { Trans, useTranslation } from 'react-i18next'
 import { Link, useParams } from 'react-router'
 import { hasPlaceGovernment } from '@/api/places'
 import { areaProfileQuery } from '@/api/queries'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { PostalAndNeighbours, SourcesAndLimits } from '@/features/area/Appendix'
 import { AreaHeader } from '@/features/area/AreaHeader'
@@ -41,6 +42,11 @@ export default function AreaProfile() {
       ) : (
         <article key={data.area.pcode}>
           <AreaHeader profile={data} />
+          {data.censusUnderReview && (
+            <Alert className="mt-6">
+              <AlertDescription>{t('censusReview')}</AlertDescription>
+            </Alert>
+          )}
           <div className="mt-12">
             <HeadlineStrip profile={data} />
           </div>

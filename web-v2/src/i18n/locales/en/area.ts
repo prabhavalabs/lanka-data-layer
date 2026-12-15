@@ -1,5 +1,6 @@
 // Area profile page: header, headline strip, standing, thematic sections, sub-units table, appendix.
 const area = {
+  censusReview: 'Some provincial figures are under review. The calculation assigned Ampara District to Uva instead of Eastern Province. Affected totals and rates are hidden.',
   published: { people: 'Residents by age group', access: 'Mapped facilities by type', land: 'Share of land area', mapped: 'OpenStreetMap coverage varies. Zero means no matching features were mapped.', dataset: 'View dataset' },
   facilities: { clinic: 'Clinics', college: 'Colleges', doctors: 'Doctors', fire_station: 'Fire stations', hospital: 'Hospitals', pharmacy: 'Pharmacies', police: 'Police stations', post_office: 'Post offices', school: 'Schools', university: 'Universities' },
   error: {

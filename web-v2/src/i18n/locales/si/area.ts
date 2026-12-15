@@ -1,6 +1,7 @@
 import type { Namespace } from '../../types'
 
 const area: Namespace<'area'> = {
+  censusReview: 'පළාත් දත්ත කිහිපයක් සමාලෝචනය වෙමින් පවතී. ගණනයේදී අම්පාර දිස්ත්‍රික්කය නැගෙනහිර පළාත වෙනුවට ඌව පළාතට ඇතුළත් වී ඇත. ඊට අදාළ එකතු සහ අනුපාත සඟවා ඇත.',
   published: { people: 'වයස් කාණ්ඩ අනුව ජනගහනය', access: 'වර්ගය අනුව සිතියම්ගත පහසුකම්', land: 'භූමි ප්‍රමාණයේ ප්‍රතිශතය', mapped: 'OpenStreetMap ආවරණය වෙනස් වේ. බිංදුවෙන් පෙන්වන්නේ සිතියම්ගත කර නොමැති බවයි.', dataset: 'දත්ත කට්ටලය බලන්න' },
   facilities: { clinic: 'සායන', college: 'විද්‍යාල', doctors: 'වෛද්‍යවරු', fire_station: 'ගිනි නිවන ස්ථාන', hospital: 'රෝහල්', pharmacy: 'ඔසුසල්', police: 'පොලිස් ස්ථාන', post_office: 'තැපැල් කාර්යාල', school: 'පාසල්', university: 'විශ්වවිද්‍යාල' },
   error: {

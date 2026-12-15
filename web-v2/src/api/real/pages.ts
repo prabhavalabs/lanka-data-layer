@@ -47,7 +47,7 @@ type RawFrame = {
   codes: string[]
   columns: { indicator: string; dims: Record<string, string> | null; period: string; unit: string; values: (number | null)[] }[]
 }
-type Obs = { obs_id: number; dims: string; value: number | null; basis: string; status: string }
+type Obs = { flags?: string[]; obs_id: number; dims: string; value: number | null; basis: string; status: string }
 /** `completed_from`: a value the engine completed from another indicator (ADM1 census counts summed from the districts) */
 type AreaInd = { indicator_id: string; label: string; unit: string; dataset_id: string; period: string; values: Obs[]; class?: string; completed_from?: string }
 type RawRef = { pcode: string; level: number; name_en: string; name_si: string | null; name_ta: string | null }
@@ -506,6 +506,7 @@ export async function areaProfile(pcodeRaw: string): Promise<AreaProfile> {
   }
   meta.completeness = { status: 'partial' }
   return {
+    censusUnderReview: [popObs, censusDen, sexObs].some((o) => o?.status === 'suppressed' && o.flags?.includes('SOURCE_INCONSISTENT')),
     area, breadcrumb, headline, breakdowns, ranks: ranks ?? [], climate: climate ?? [], land, children,
     postal: postal ?? [], meta, real: true,
     pyramid: [], popSeries: [], access: [], built: [], elections: [], neighbours: [],

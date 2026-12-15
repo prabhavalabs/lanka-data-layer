@@ -78,6 +78,7 @@ export type ChildRow = { pcode: string; name: Trilingual; population: number | n
 export type Breakdown = { dataset: string; period: string; rows: { id: string; value: number }[] }
 
 export type AreaProfile = {
+  censusUnderReview?: boolean
   breakdowns?: Partial<Record<'people' | 'access' | 'land', Breakdown>>
   area: Area
   breadcrumb: Area[]
