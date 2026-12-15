@@ -173,6 +173,7 @@ export default function DatasetPage() {
         <div className="skeleton mt-4 h-5 w-[min(680px,95%)]" />
         <div className="skeleton mt-10 h-24 w-full" />
         <div className="skeleton mt-8 h-80 w-full" />
+        <div className="skeleton mt-8 h-48 w-full" />
       </div>
     )
 

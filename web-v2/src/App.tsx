@@ -1,9 +1,10 @@
-import { lazy, Suspense, useEffect, useLayoutEffect } from 'react'
+import { lazy, Suspense, useLayoutEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router'
 import { CommandPaletteProvider } from '@/components/shell/CommandPalette'
 import { Footer } from '@/components/shell/Footer'
 import { TopNav } from '@/components/shell/TopNav'
+import { Skeleton } from '@/components/ui/skeleton'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { LanguageHint } from '@/features/i18n/LanguageHint'
 import { LangSync } from '@/i18n/LangSync'
@@ -29,11 +30,11 @@ const EmbedMap = lazy(() => import('@/pages/SharedMap').then((m) => ({ default: 
 
 function PageFallback() {
   return (
-    <div className="mx-auto max-w-[1240px] px-5 pt-32 sm:px-8">
-      <div className="skeleton h-10 w-72" />
-      <div className="skeleton mt-4 h-5 w-[min(520px,90%)]" />
-      <div className="skeleton mt-10 h-72 w-full" />
-    </div>
+    <main id="main" aria-busy className="mx-auto max-w-[1240px] px-5 pt-28 sm:px-8 sm:pt-32">
+      <Skeleton className="h-10 w-72 max-w-full" />
+      <Skeleton className="mt-4 h-5 w-[min(520px,90%)]" />
+      <Skeleton className="mt-10 h-72 w-full" />
+    </main>
   )
 }
 
@@ -45,9 +46,24 @@ function Shell() {
   useLayoutEffect(() => {
     document.documentElement.toggleAttribute('data-immersive', immersive)
   }, [immersive])
-  useEffect(() => {
-    if (hash) document.getElementById(hash.slice(1))?.scrollIntoView()
-    else window.scrollTo(0, 0)
+  useLayoutEffect(() => {
+    if (!hash) return window.scrollTo(0, 0)
+    // A deep link can arrive before the route chunk or its data.
+    const scroll = () => {
+      const target = document.getElementById(hash.slice(1))
+      target?.scrollIntoView()
+      return !!target
+    }
+    if (scroll()) return
+    const observer = new MutationObserver(() => {
+      if (scroll()) observer.disconnect()
+    })
+    observer.observe(document.getElementById('root')!, { childList: true, subtree: true })
+    const timeout = window.setTimeout(() => observer.disconnect(), 15000)
+    return () => {
+      observer.disconnect()
+      window.clearTimeout(timeout)
+    }
   }, [pathname, hash])
   return (
     <>
@@ -56,13 +72,13 @@ function Shell() {
       </a>
       <TopNav overlay={pathname === '/' || immersive} />
       <LanguageHint />
-      <main id="main">
-        <Suspense fallback={<PageFallback />}>
+      <Suspense fallback={<PageFallback />}>
+        <main id="main">
           <Outlet />
-        </Suspense>
-      </main>
-      {!immersive && <TranslationNote />}
-      {!immersive && <Footer />}
+        </main>
+        {!immersive && <TranslationNote />}
+        {!immersive && <Footer />}
+      </Suspense>
     </>
   )
 }
