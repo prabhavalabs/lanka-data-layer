@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { Link, useSearchParams } from 'react-router'
 import { datasetsQuery, themesQuery } from '@/api/queries'
 import { isSample, type Dataset, type LicenceStatus, type ThemeId } from '@/api/types'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { Pager } from '@/components/common/Pager'
 import { Sparkline } from '@/components/charts/Sparkline'
 import { Eyebrow, FreshnessDot, LicenceLight, SampleMark } from '@/components/common/bits'
@@ -81,26 +82,35 @@ function Facets({ data, filters, toggle, labels }: { data: Dataset[]; filters: F
 
 type View = 'list' | 'grid'
 
+function DatasetLink({ d, className, children }: { d: Dataset; className: string; children: React.ReactNode }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Link to={`/data/${d.id}`} className={className}>{children}</Link>
+      </TooltipTrigger>
+      <TooltipContent lang="en" className="max-w-[min(90vw,26rem)] text-pretty">{d.title}</TooltipContent>
+    </Tooltip>
+  )
+}
+
 function ListRow({ d, themeLabel }: { d: Dataset; themeLabel: (id: string) => string }) {
   const { t } = useTranslation('catalogue')
   return (
     <li className="border-b border-line last:border-0">
-      <Link to={`/data/${d.id}`} className="group grid grid-cols-1 gap-x-6 gap-y-3 p-5 transition-colors duration-150 hover:bg-bg3/50 md:grid-cols-[1fr_210px]">
+      <DatasetLink d={d} className="group grid grid-cols-1 gap-x-6 gap-y-3 p-5 transition-colors duration-150 hover:bg-bg3/50 md:grid-cols-[minmax(0,1fr)_210px]">
         <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 lang="en" className="text-[16px] font-semibold tracking-[-0.015em] text-ink">
+          <div className="flex items-start gap-2">
+            <h2 lang="en" className="line-clamp-2 min-h-[2lh] min-w-0 text-base md:block md:min-h-0 md:truncate font-semibold tracking-[-0.015em] text-ink">
               {d.title}
             </h2>
-            <ArrowUpRight className="size-4 text-ink3 transition-transform duration-200 ease-[var(--ease-out)] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-ink" />
+            <ArrowUpRight className="mt-1 size-4 shrink-0 text-ink3 transition-transform duration-200 ease-[var(--ease-out)] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-ink" />
           </div>
-          <p lang="en" className="mt-1.5 max-w-[68ch] text-[14px] leading-relaxed text-ink2">
+          <p lang="en" className="mt-1.5 line-clamp-2 min-h-[2lh] text-[14px] leading-relaxed text-ink2">
             {d.summary}
           </p>
-          <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-[12.5px] text-ink3">
+          <div className="mt-3 flex min-w-0 flex-col items-start gap-x-3 gap-y-1 sm:flex-row sm:items-center text-[12.5px] text-ink3">
             <LicenceLight status={d.licence.status} label={d.licence.label} />
-            <span lang="en">{d.publisher}</span>
-            <span className="text-line2">·</span>
-            <span>{d.vintage}</span>
+            <span lang="en" className="min-w-0 max-w-full truncate">{d.publisher} · {d.vintage}</span>
           </div>
           <div className="mt-3 flex flex-wrap gap-1.5">
             <Badge variant="outline">{themeLabel(d.theme)}</Badge>
@@ -126,7 +136,7 @@ function ListRow({ d, themeLabel }: { d: Dataset; themeLabel: (id: string) => st
           </div>
           <div className="col-span-2 truncate font-mono text-[11px] text-ink3">{d.formats.join(' · ')}</div>
         </dl>
-      </Link>
+      </DatasetLink>
     </li>
   )
 }
@@ -137,7 +147,7 @@ function GridCard({ d, themeLabel }: { d: Dataset; themeLabel: (id: string) => s
   const levels = d.levels.slice(0, 3)
   return (
     <li className="min-w-0">
-      <Link to={`/data/${d.id}`} className="group flex h-full flex-col rounded-2xl border border-line bg-bg2 p-4 transition-[border-color,background-color] duration-150 hover:border-line2 hover:bg-bg3/40">
+      <DatasetLink d={d} className="group flex h-full flex-col rounded-2xl border border-line bg-bg2 p-4 transition-[border-color,background-color] duration-150 hover:border-line2 hover:bg-bg3/40">
         <div className="flex flex-wrap items-center gap-1.5">
           <Badge variant="outline">{themeLabel(d.theme)}</Badge>
           {levels.map((l) => (
@@ -148,12 +158,12 @@ function GridCard({ d, themeLabel }: { d: Dataset; themeLabel: (id: string) => s
           {d.levels.length > levels.length && <Badge variant="mono">+{d.levels.length - levels.length}</Badge>}
         </div>
         <h2 className="mt-3 flex items-start gap-1.5 text-[15px] leading-snug font-semibold tracking-[-0.015em] text-ink">
-          <span lang="en" className="line-clamp-2 min-w-0 flex-1">
+          <span lang="en" className="line-clamp-2 min-h-[2lh] min-w-0 flex-1">
             {d.title}
           </span>
           <ArrowUpRight className="mt-0.5 size-4 shrink-0 text-ink3 transition-transform duration-200 ease-[var(--ease-out)] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-ink" />
         </h2>
-        <p lang="en" className="mt-1.5 line-clamp-3 text-[13px] leading-relaxed text-ink2">
+        <p lang="en" className="mt-1.5 line-clamp-3 min-h-[3lh] text-[13px] leading-relaxed text-ink2">
           {d.summary}
         </p>
         <div className="mt-auto pt-4">
@@ -168,7 +178,7 @@ function GridCard({ d, themeLabel }: { d: Dataset; themeLabel: (id: string) => s
             <span className="t-num shrink-0 font-medium text-ink">{t('card.rows', { count: d.rows, n: fmtCompact(d.rows) })}</span>
           </div>
         </div>
-      </Link>
+      </DatasetLink>
     </li>
   )
 }
@@ -181,9 +191,13 @@ export default function Catalogue() {
   const [params, setParams] = useSearchParams()
   const filters = useMemo(() => {
     const result = { ...EMPTY }
-    for (const key of Object.keys(EMPTY) as FacetKey[]) result[key] = [...new Set(params.getAll(key))]
+    for (const key of Object.keys(EMPTY) as FacetKey[]) {
+      if (!params.has(key)) continue
+      const available = new Set(data.flatMap(d => facetValues(d)[key]))
+      result[key] = [...new Set(params.getAll(key))].filter(value => available.has(value))
+    }
     return result
-  }, [params])
+  }, [params, data])
   const q = params.get('q') ?? ''
   const order = params.get('sort')
   const sort = order === 'rows' || order === 'title' ? order : 'updated'
@@ -254,7 +268,7 @@ export default function Catalogue() {
         <div>
           <Eyebrow>{t('hero.eyebrow')}</Eyebrow>
           <h1 className="t-h1 mt-5">{t('hero.title')}</h1>
-          <p className="t-lead mt-5 max-w-[52ch]">{t('hero.lead', { count: data.length || 20, n: fmtInt(data.length || 20) })}</p>
+          <p className="t-lead mt-5 max-w-[52ch]">{t('hero.lead', { count: data.length, n: isPending ? '…' : fmtInt(data.length) })}</p>
         </div>
         <dl className="grid grid-cols-3 gap-px overflow-hidden rounded-xl border border-line bg-line text-sm">
           {[
@@ -262,22 +276,22 @@ export default function Catalogue() {
             [t('hero.indicators'), fmtInt(data.reduce((s, d) => s + d.indicators, 0))],
             [t('hero.freshSources'), t('hero.freshOf', { fresh: fmtInt(data.filter((d) => d.freshness === 'fresh').length), total: fmtInt(data.length) })],
           ].map(([k, v]) => (
-            <div key={k} className="bg-bg2 px-4 py-3.5">
+            <div key={k} className="min-w-0 bg-bg2 px-2 py-3.5 sm:px-4">
               <dt className="text-[12px] text-ink3">{k}</dt>
-              <dd className="t-num mt-1 text-[19px] font-semibold tracking-[-0.02em]">{isPending ? <span className="skeleton inline-block h-5 w-14" /> : v}</dd>
+              <dd className="t-num mt-1 text-base sm:text-[19px] font-semibold tracking-[-0.02em]">{isPending ? <span className="skeleton inline-block h-5 w-14" /> : v}</dd>
             </div>
           ))}
         </dl>
       </header>
 
-      <div className="mt-8 grid grid-cols-1 gap-10 lg:grid-cols-[232px_1fr]">
+      <div className="mt-8 grid grid-cols-1 gap-10 lg:grid-cols-[232px_minmax(0,1fr)]">
         <aside className="hidden lg:block">
           <div className="scroll-thin sticky top-24 max-h-[calc(100dvh-7.5rem)] overflow-x-hidden overflow-y-auto pr-2">{facets}</div>
         </aside>
 
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
-            <label className="relative min-w-0 flex-1 basis-56">
+            <label className="relative min-w-0 flex-1 basis-full sm:basis-56">
               <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink3" />
               <input
                 value={q}
@@ -321,7 +335,7 @@ export default function Catalogue() {
                 <LayoutGrid />
               </ToggleGroupItem>
             </ToggleGroup>
-            <div className="w-[168px] sm:w-[220px]">
+            <div className="min-w-0 flex-1 sm:w-[220px] sm:flex-none">
               <Select value={sort} onValueChange={sort => refine({ sort })}>
                 <SelectTrigger className="h-10" aria-label={t('toolbar.sort')}>
                   <SelectValue />
@@ -374,8 +388,8 @@ export default function Catalogue() {
             <ul className="mt-4 overflow-hidden rounded-2xl border border-line bg-bg2">
               {isPending &&
                 Array.from({ length: 6 }, (_, i) => (
-                  <li key={i} className="border-b border-line p-5 last:border-0">
-                    <div className="skeleton h-5 w-64" />
+                  <li key={i} className="min-h-80 border-b border-line p-5 last:border-0 md:min-h-48">
+                    <div className="skeleton h-5 w-3/4" />
                     <div className="skeleton mt-3 h-4 w-[70%]" />
                   </li>
                 ))}
