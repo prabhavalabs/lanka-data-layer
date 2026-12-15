@@ -21,3 +21,5 @@ The public site lives in `web-v2`. These rules apply to every route, including t
 ## Before merging
 
 Run `pnpm test`, `pnpm lint` and `pnpm build` from this package. Check affected routes in light and dark themes, English, Sinhala and Tamil, at phone and desktop widths. Check cold loads on a slow connection, long labels, empty results, keyboard focus, Escape, history, copied links and reduced motion. A page must never need horizontal scrolling to reach an action.
+
+The UI check in `pnpm test` scans TypeScript outside `components/ui` for raw form and table controls, direct Radix or cmdk imports, skeleton classes and custom scrolling utilities. It cannot verify visual fit, focus order, or the behavior of controls rendered by a third-party library. Test those in the browser.
