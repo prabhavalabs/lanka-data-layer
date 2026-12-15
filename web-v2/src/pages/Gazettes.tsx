@@ -12,7 +12,7 @@ import { SearchBar } from '@/features/gazettes/SearchBar'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
 import { NUMBER_RE, SINHALA, TAMIL, tidyNumber, useGazetteSearch } from '@/features/gazettes/state'
 import { useLastSeen } from '@/features/gazettes/useLastSeen'
-import { fmtDate, fmtInt, fmtPct } from '@/lib/format'
+import { fmtDate, fmtInt } from '@/lib/format'
 import { GOVERNMENT_PRINTER_URL } from '@/lib/legal'
 
 /** The feed of the search that is on screen, announced to browsers and feed readers that look for one. */
@@ -79,7 +79,7 @@ export default function Gazettes() {
       ? t('hero.leadLoading')
       : t('hero.leadLoadingOther')
   const cov = meta?.text_coverage
-  const pct = (l: 'en' | 'si' | 'ta') => (cov && cov[l].files > 0 ? fmtPct((100 * cov[l].searchable) / cov[l].files, 0) : '…')
+  const coverage = (l: 'en' | 'si' | 'ta') => cov ? `${fmtInt(cov[l].searchable)} / ${fmtInt(cov[l].files)}` : '…'
 
   return (
     <div className="mx-auto max-w-[1240px] px-5 pt-28 pb-24 sm:px-8 sm:pt-32">
@@ -111,7 +111,7 @@ export default function Gazettes() {
           <AccordionTrigger className="w-fit gap-2 text-ink2">{t('first.howTitle')}</AccordionTrigger>
           <AccordionContent className="max-w-[85ch] space-y-4">
             <FirstRun meta={meta} onPick={(patch) => s.set(patch, { push: true })} />
-            <p className="mt-2 text-[13px] leading-relaxed text-ink3">{t('hero.coverage', { en: pct('en'), si: pct('si'), ta: pct('ta') })}</p>
+            <p className="mt-2 text-[13px] leading-relaxed text-ink3">{t('hero.coverage', { en: coverage('en'), si: coverage('si'), ta: coverage('ta'), restricted: meta ? fmtInt(meta.restricted_total) : '…' })}</p>
           </AccordionContent>
         </AccordionItem>
       </Accordion>
