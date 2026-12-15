@@ -293,7 +293,7 @@ export async function areaProfile(pcodeRaw: string): Promise<AreaProfile> {
       return childRow(`${pcode}${String(i * 3 + 3).padStart(2, '0')}`, name, p, km, hospital * (0.5 + r() * 1.1), (y) => p * (1 - g * ((2024 - y) / 12)))
     })
   }
-  children.sort((a, b) => b.population - a.population)
+  children.sort((a, b) => (b.population ?? -1) - (a.population ?? -1))
 
   const neighbours = sibs
     .filter((s) => s.pcode !== pcode)

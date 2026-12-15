@@ -73,9 +73,12 @@ export type RankItem = {
 }
 
 export type PyramidRow = { age: string; m: number; f: number; m0: number; f0: number }
-export type ChildRow = { pcode: string; name: Trilingual; population: number; density: number; change: number; hospitalMin: number; spark: number[] }
+export type ChildRow = { pcode: string; name: Trilingual; population: number | null; density: number | null; change?: number; hospitalMin?: number; spark?: number[] }
+
+export type Breakdown = { dataset: string; period: string; rows: { id: string; value: number }[] }
 
 export type AreaProfile = {
+  breakdowns?: Partial<Record<'people' | 'access' | 'land', Breakdown>>
   area: Area
   breadcrumb: Area[]
   headline: Headline[]

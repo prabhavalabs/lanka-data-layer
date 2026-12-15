@@ -1,5 +1,7 @@
 // Area profile page: header, headline strip, standing, thematic sections, sub-units table, appendix.
 const area = {
+  published: { people: 'Residents by age group', access: 'Mapped facilities by type', land: 'Share of land area', mapped: 'OpenStreetMap coverage varies. Zero means no matching features were mapped.', dataset: 'View dataset' },
+  facilities: { clinic: 'Clinics', college: 'Colleges', doctors: 'Doctors', fire_station: 'Fire stations', hospital: 'Hospitals', pharmacy: 'Pharmacies', police: 'Police stations', post_office: 'Post offices', school: 'Schools', university: 'Universities' },
   error: {
     title: 'This area could not be loaded',
     body: 'No profile came back for <1>{{pcode}}</1>.',
@@ -153,7 +155,7 @@ const area = {
       crop: 'Cropland',
       built: 'Built-up',
       water: 'Water and wetland',
-      other: 'Grass, shrub, bare',
+      other: 'Other land cover',
     },
   },
   climate: {
@@ -260,19 +262,16 @@ const area = {
   },
   children: {
     heading: '{{n}} {{kind}} in <1/>',
-    caption: '{{kind}} of {{name}} with population, density, change and hospital access. Column headers sort the table.',
+    caption: '{{kind}} of {{name}}. Select a column to sort.',
     openHint: 'Select a name to open its profile',
     noProfiles: 'DS division profiles are not published yet',
     colName: 'Name',
     colPopulation: 'Population',
     colDensity: 'Density',
-    colChange: 'Change',
-    colHospital: 'Hospital',
-    colTrend: 'Trend',
   },
   appendix: {
     postalEyebrow: 'Postal codes',
-    postalHeading: 'Main post offices in <1/>',
+    postalHeading: 'GeoNames postal codes in <1/> (up to 8)',
     neighboursEyebrow: 'Neighbours',
     neighboursSample: 'Units from the same parent, not ranked by distance',
     neighboursHeading: 'Nearest {{kind}}',
@@ -281,16 +280,14 @@ const area = {
     completeness: 'Completeness: {{status}}.',
     statusComplete: 'complete',
     statusPartial: 'partial',
-    noteAll: 'All indicators on this page are available for this unit.',
+    noteAll: 'Only available observations are shown. Coverage varies by area and year.',
     noteSample: 'Sections marked “sample data” show illustrative values: the live API does not serve them yet.',
     limitsHeading: 'Read these numbers with care',
-    limitCensus: '2024 census figures are provisional and will be revised when the final tables are published.',
-    limitTravel: 'Travel times are modelled on the road network at free-flow speeds; real journeys at peak hours take longer.',
+    limitCensus: 'The census reports population down to DS divisions. GN population density uses a model.',
     limitLand: 'Land cover is classified from 10 m satellite imagery; narrow features such as roads and canals are under-counted.',
-    limitElections: 'Election results are reported by polling division and apportioned to this unit, so small differences from official totals are expected.',
     embedEyebrow: 'Embed / cite',
     embedHeading: 'Take this page with you',
-    embedBody: 'Pinned to data version {{version}}, so a citation keeps pointing at the numbers you read.',
+    embedBody: 'This embeds the live page. For citations, record the current release {{version}}.',
     cite: 'Lanka Data Layer (2026). {{name}} {{level}} profile, {{pcode}}. Data version {{version}}. {{url}}',
   },
 }

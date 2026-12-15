@@ -9,7 +9,7 @@ import { SampleMark } from '@/components/common/bits'
 import { ProvenanceDrawer } from '@/components/common/ProvenanceDrawer'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useLocalizedText } from '@/i18n/localized'
-import { fmtInt, fmtSigned } from '@/lib/format'
+import { fmt1, fmtInt, fmtSigned } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { headlineLabel, unitLabel } from './labels'
 
@@ -52,7 +52,7 @@ export function HeadlineStrip({ profile }: { profile: AreaProfile }) {
               </Tooltip>
             </dt>
             <dd className="mt-3 flex flex-wrap items-baseline gap-x-2">
-              <span className="t-num text-[clamp(1.45rem,0.9rem+1.9vw,2.15rem)] leading-none font-semibold tracking-[-0.035em] text-ink">{fmtInt(h.value)}</span>
+              <span className="t-num text-[clamp(1.45rem,0.9rem+1.9vw,2.15rem)] leading-none font-semibold tracking-[-0.035em] text-ink">{Number.isInteger(h.value) ? fmtInt(h.value) : fmt1(h.value)}</span>
               <span className="text-[12.5px] text-ink2">{unitLabel(t, h.unit)}</span>
             </dd>
             <dd className="mt-auto flex flex-wrap items-end justify-between gap-x-3 gap-y-2 pt-4">
@@ -77,7 +77,7 @@ export function HeadlineStrip({ profile }: { profile: AreaProfile }) {
                   )}
                 </span>
               </span>
-              {h.id === 'pop.total' && (
+              {h.id === 'pop.total' && !!profile.popSeries.length && (
                 <span className="flex flex-col items-end gap-1 max-sm:hidden">
                   <Sparkline data={profile.popSeries.map((p) => p.value)} width={76} height={26} />
                   {isSample(profile.sample, 'popSeries') && <SampleMark />}

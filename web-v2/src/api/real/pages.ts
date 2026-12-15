@@ -2,8 +2,9 @@
 //
 import * as db from '@/mocks/db'
 import { SITE } from '@/lib/site'
-import type { Area, AreaProfile, ChildRow, Dataset, DatasetDetail, Headline, LicenceStatus, Meta, Provenance, PyramidRow, RankItem, SampleKeys, Stats, ThemeId } from '../types'
+import type { Area, AreaProfile, ChildRow, Dataset, DatasetDetail, Headline, LicenceStatus, Meta, Provenance, Breakdown, RankItem, Stats, ThemeId } from '../types'
 import { getEnvelope, getJson, type Meta as ApiMeta } from '../http'
+import { units } from './names'
 import { datasetRecord } from './series'
 
 /* ------------------------------ plumbing ------------------------------ */
@@ -290,7 +291,7 @@ const obsOf = (i: AreaInd | undefined, dims = '') => i?.values.find((v) => v.dim
 /** A figure the engine completed from the units below (ADM1 census counts from the districts) says so, quietly. */
 const basisOf = (i: AreaInd | undefined): Headline['basis'] => (i?.completed_from ? { kind: 'computed', label: 'computed', hint: 'Summed from the districts: the census publishes this table by district and DS division' } : undefined)
 
-const tri = (r: RawRef, fb?: Area): Area['name'] => ({ en: r.name_en, si: r.name_si ?? fb?.name.si ?? '', ta: r.name_ta ?? fb?.name.ta ?? '' })
+const tri = (r: RawRef): Area['name'] => ({ en: r.name_en, si: r.name_si ?? '', ta: r.name_ta ?? '' })
 
 /** Sibling stat helper: value of `code` in a frame column, plus the full vector for ranking. */
 type Vec = { codes: string[]; values: (number | null)[] }
@@ -299,9 +300,10 @@ const vec = (f: RawFrame | null, pickCol: (c: RawFrame['columns'][number]) => bo
   return f && c ? { codes: f.codes, values: c.values } : null
 }
 
-async function ranksFor(a: RawArea, names: (code: string) => string): Promise<RankItem[] | null> {
-  const L = a.level === 0 ? 1 : a.level
-  if (L > 3) return null
+async function ranksFor(a: RawArea): Promise<RankItem[] | null> {
+  const L = a.level
+  if (L === 0 || L > 3) return null
+  const names = new Map((await units(L)).map((r) => [r.pcode, r.name_en]))
   const [fArea, fDen, fAge, fLc, fRain, fFlood] = await Promise.all([
     orNull(frame('admin.area_km2', L)),
     orNull(frame('derived.per_km2', L)),
@@ -311,13 +313,13 @@ async function ranksFor(a: RawArea, names: (code: string) => string): Promise<Ra
     orNull(frame('haz.flood_area_share', L, { dims: 'return_period=rp100' })),
   ])
   const area = vec(fArea, () => true)
-  const asRatioWeightedByArea = (v: Vec | null) => v && area && v.codes.length === area.codes.length ? v : null
+  const asRatioWeightedByArea = (v: Vec | null) => v && area && v.codes.length === area.codes.length && v.codes.every((c, i) => c === area.codes[i] && num(v.values[i]) && num(area.values[i])) ? v : null
   const items: RankItem[] = []
   const push = (indicator: string, label: string, unit: string, v: Vec | null, national: number | null) => {
     if (!v || national === null) return
-    const own = a.level === 0 ? national : v.values[v.codes.indexOf(a.pcode)]
+    const own = v.values[v.codes.indexOf(a.pcode)]
     if (!num(own)) return
-    const sibs = v.codes.map((code, i) => ({ pcode: code, name: names(code), value: v.values[i] })).filter((s): s is { pcode: string; name: string; value: number } => num(s.value))
+    const sibs = v.codes.map((code, i) => ({ pcode: code, name: names.get(code) ?? code, value: v.values[i] })).filter((s): s is { pcode: string; name: string; value: number } => num(s.value))
     if (sibs.length < 2) return
     items.push({ indicator, label, unit, value: own, rank: sibs.filter((s) => s.value > own).length + 1, of: sibs.length, national, siblings: sibs })
   }
@@ -341,7 +343,7 @@ async function ranksFor(a: RawArea, names: (code: string) => string): Promise<Ra
   // 65+ share from the age groups of the same census table
   const total = fAge?.columns.filter((c) => (c.dims?.sex ?? 'total') === 'total')
   const old = total?.find((c) => c.dims?.age_group === '65+')
-  if (fAge && total?.length && old) {
+  if (fAge && total?.length === 4 && total.every((c) => c.values.every(num)) && old) {
     const share = fAge.codes.map((_, i) => {
       const t = sum(total.map((c) => c.values[i] ?? 0))
       return t > 0 && num(old.values[i]) ? ((old.values[i] as number) / t) * 100 : null
@@ -358,7 +360,7 @@ async function ranksFor(a: RawArea, names: (code: string) => string): Promise<Ra
   push('rain.annual', 'Annual rainfall', 'mm', rain, areaWeighted(rain))
   const flood = vec(fFlood, () => true)
   push('haz.flood_area_share', 'Flood-prone land, 1-in-100 year', '%', flood, areaWeighted(flood))
-  return items.length >= 3 ? items : null
+  return items.length ? items : null
 }
 
 async function climateFor(a: RawArea): Promise<AreaProfile['climate'] | null> {
@@ -377,7 +379,7 @@ async function climateFor(a: RawArea): Promise<AreaProfile['climate'] | null> {
 type ChildStats = { pop: Map<string, number>; density: Map<string, number> }
 async function childStats(a: RawArea): Promise<ChildStats | null> {
   const kid = a.children[0]
-  if (!kid) return null
+  if (!kid || kid.level > 3) return null
   const parent = a.level === 0 ? undefined : a.pcode
   const [fTot, fAge, fDen] = await Promise.all([
     orNull(frame('census24.pop_total', kid.level, { parent, dims: 'sex=total' })),
@@ -391,7 +393,8 @@ async function childStats(a: RawArea): Promise<ChildStats | null> {
   if (fAge) {
     const cols = fAge.columns.filter((c) => (c.dims?.sex ?? 'total') === 'total')
     fAge.codes.forEach((c, i) => {
-      if (!pop.has(c) && cols.length) pop.set(c, sum(cols.map((x) => x.values[i] ?? 0)))
+      const counts = cols.map((x) => x.values[i])
+      if (!pop.has(c) && counts.length === 4 && counts.every(num)) pop.set(c, sum(counts))
     })
   }
   const den = col(fDen, (c) => (c.dims?.source_indicator ?? '').endsWith('census24.pop_total'))
@@ -404,7 +407,7 @@ function landFrom(i: AreaInd | undefined): AreaProfile['land'] | null {
   if (!i) return null
   const by = new Map<string, number>()
   for (const v of i.values) if (num(v.value)) by.set(v.dims.replace('lc_class=', ''), v.value)
-  if (!by.size) return null
+  if (by.size !== i.values.length || !['10', '40', '50', '80', '90'].every((key) => by.has(key))) return null
   const g = (...k: string[]) => sum(k.map((x) => by.get(x) ?? 0))
   const tree = g('10')
   const crop = g('40')
@@ -420,25 +423,10 @@ function landFrom(i: AreaInd | undefined): AreaProfile['land'] | null {
   ]
 }
 
-/** Scale the sample pyramid so its four census age groups match the real counts; the sex split and the 2012 outline stay sample. */
-function calibratePyramid(rows: PyramidRow[], groups: { g0: number; g15: number; g60: number; g65: number } | null): PyramidRow[] {
-  if (!groups) return rows
-  const bands: [number, number, number][] = [
-    [0, 3, groups.g0],
-    [3, 12, groups.g15],
-    [12, 13, groups.g60],
-    [13, rows.length, groups.g65],
-  ]
-  const out = rows.map((r) => ({ ...r }))
-  for (const [from, to, target] of bands) {
-    const cur = sum(rows.slice(from, to).map((r) => r.m + r.f))
-    if (cur <= 0) continue
-    for (let i = from; i < to; i++) {
-      out[i].m *= target / cur
-      out[i].f *= target / cur
-    }
-  }
-  return out
+async function postalFor(pcode: string): Promise<AreaProfile['postal']> {
+  type Post = { properties: { postal_code: string; name: string; name_si?: string; name_ta?: string } }
+  const page = await getJson<{ features: Post[] }>('/v2/features/geonames-postal-codes', { within: pcode, limit: 8 })
+  return page.features.map(({ properties: p }) => ({ code: p.postal_code, name: { en: p.name, si: p.name_si ?? '', ta: p.name_ta ?? '' } }))
 }
 
 /** Sources and licences as the envelope names them: each source with its licence, each licence with the attribution it requires. */
@@ -453,25 +441,19 @@ function metaFor(env: ApiMeta | undefined): Meta {
 
 export async function areaProfile(pcodeRaw: string): Promise<AreaProfile> {
   const { payload: a, meta: env } = await getEnvelope<RawArea>(`/v2/areas/${pcodeRaw.toUpperCase()}`)
-  const mock = await db.loadAreas()
-  const names = (code: string) => mock.byCode.get(code)?.name.en ?? code
-  const chain = [...a.ancestors].reverse().map((r) => r.pcode)
-  const baseCode = [a.pcode, ...chain].find((c) => mock.byCode.has(c)) ?? 'LK'
-  const [base, ranks, climate, kids, meta] = await Promise.all([db.areaProfile(baseCode), orNull(ranksFor(a, names)), orNull(climateFor(a)), orNull(childStats(a)), metaFor(env)])
-  const sample: SampleKeys = ['access', 'elections', 'postal', 'pyramid', 'popSeries', 'built']
-
-  /* ---- area ---- */
-  const own = mock.byCode.get(a.pcode)
+  const [ranks, climate, kids, meta, postal] = await Promise.all([
+    orNull(ranksFor(a)), orNull(climateFor(a)), orNull(childStats(a)), metaFor(env), orNull(postalFor(a.pcode)),
+  ])
   const parent = a.ancestors[a.ancestors.length - 1]
   const area: Area = {
     pcode: a.pcode,
     level: a.level as Area['level'],
-    name: tri(a, own),
+    name: tri(a),
     parent: parent?.pcode ?? null,
     centroid: [a.centroid[1], a.centroid[0]], // the API is [lat, lon]
     areaKm2: a.area_km2 ?? obsOf(pick(a, 'admin.area_km2'))?.value ?? 0,
   }
-  const breadcrumb: Area[] = [...a.ancestors, a].map((r) => ({ pcode: r.pcode, level: r.level as Area['level'], name: tri(r, mock.byCode.get(r.pcode)), parent: null, centroid: [0, 0], areaKm2: 0 }))
+  const breadcrumb: Area[] = [...a.ancestors, a].map((r) => ({ pcode: r.pcode, level: r.level as Area['level'], name: tri(r), parent: null, centroid: [0, 0], areaKm2: 0 }))
 
   /* ---- headline ---- */
   const popInd = pick(a, 'census24.pop_total')
@@ -495,71 +477,26 @@ export async function areaProfile(pcodeRaw: string): Promise<AreaProfile> {
   if (sexObs && num(sexObs.value)) headline.push({ id: 'sex.ratio', label: 'Sex ratio', value: sexObs.value, unit: 'men per 100 women', year: 2024, status: status(sexObs), observationId: String(sexObs.obs_id), basis: basisOf(pick(a, 'census24.sex_ratio')) })
   if (!headline.length) throw new Error('profile has no headline data')
 
-  /* ---- people ---- */
-  const real65 = ageObs.every((o) => num(o?.value)) ? ageObs.map((o) => o!.value as number) : null
-  const tot = real65 ? sum(real65) : 0
-  const groups = real65 && tot > 0 ? { g0: (real65[0] / tot) * 100, g15: (real65[1] / tot) * 100, g60: (real65[2] / tot) * 100, g65: (real65[3] / tot) * 100 } : null
-  const baseLast = base.popSeries[base.popSeries.length - 1].value
-  const popFactor = num(popValue) && baseLast > 0 ? popValue / baseLast : 1
-
-  /* ---- land and built ---- */
-  const land = landFrom(a.indicators.find((i) => i.indicator_id === 'lc.class_share'))
-  if (!land) sample.push('land')
-  const builtShare = land?.find((l) => l.id === 'built')?.share
-  const b25 = base.built.find((d) => d.year === 2025)?.share ?? 0
-  const builtFactor = builtShare !== undefined && b25 > 0 ? builtShare / b25 : 1
-
-  /* ---- children ---- */
-  const syn = (code: string, popGuess: number): ChildRow => {
-    const r = db.rng(`child:${code}`)
-    const change = 2 + (r() - 0.35) * 14
-    const spark = [0, 1, 2, 3, 4, 5, 6].map((k) => popGuess * (1 - (change / 100) * ((6 - k) / 6)) * (1 + (r() - 0.5) * 0.015))
-    return { pcode: code, name: { en: '', si: '', ta: '' }, population: 0, density: 0, change, hospitalMin: 8 + r() * 30, spark }
+  const children: ChildRow[] = a.children.map((c) => ({
+    pcode: c.pcode, name: tri(c), population: kids?.pop.get(c.pcode) ?? null, density: kids?.density.get(c.pcode) ?? null,
+  }))
+  const lc = pick(a, 'lc.class_share')
+  const land = landFrom(lc) ?? []
+  const facilities = pick(a, 'derived.facility_count')
+  const breakdown = (indicator: AreaInd | undefined, rows: Breakdown['rows']) =>
+    indicator && rows.length ? { dataset: indicator.dataset_id, period: indicator.period, rows } : undefined
+  const breakdowns = {
+    people: breakdown(ageInd, ageObs.flatMap((o, i) => o && num(o.value) ? [{ id: ['0–14', '15–59', '60–64', '65+'][i], value: o.value }] : [])),
+    access: breakdown(facilities, (facilities?.values ?? []).flatMap(({ dims, value }) =>
+      num(value) && dims !== 'amenity_type=total' ? [{ id: dims.replace('amenity_type=', ''), value }] : []
+    ).sort((a, b) => b.value - a.value)),
+    land: breakdown(lc, land.map(({ id, share }) => ({ id, value: share }))),
   }
-  const children: ChildRow[] = a.children
-    .map((c) => {
-      const row = syn(c.pcode, kids?.pop.get(c.pcode) ?? 1000)
-      const r = db.rng(`childpop:${c.pcode}`)
-      const pop = kids?.pop.get(c.pcode) ?? Math.round((num(popValue) ? popValue : 50_000) * (0.4 / a.children.length) * (0.5 + r()))
-      const den = kids?.density.get(c.pcode) ?? pop / Math.max(1, (area.areaKm2 || 100) / a.children.length)
-      return { ...row, name: tri(c, mock.byCode.get(c.pcode)), population: Math.round(pop), density: den }
-    })
-    .sort((x, y) => y.population - x.population)
-  if (a.children.length) sample.push('children')
-  if (a.children.length && !kids) sample.push('children.values')
-
-  /* ---- neighbours, postal ---- */
-  let neighbours = base.neighbours
-  if (baseCode !== a.pcode) {
-    const siblings = parent ? await orNull(once(`area|${parent.pcode}`, () => getJson<RawArea>(`/v2/areas/${parent.pcode}`))) : null
-    neighbours = (siblings?.children ?? []).filter((c) => c.pcode !== a.pcode).slice(0, 5).map((c) => ({ pcode: c.pcode, name: tri(c, mock.byCode.get(c.pcode)) }))
-    sample.push('neighbours')
-  }
-  const postalBase = db.hash(a.pcode) % 70000
-  const postal = (children.length ? children : base.children).slice(0, 8).map((c, i) => ({ code: String(postalBase + 10000 + i * 30).padStart(5, '0'), name: c.name }))
-
-  if (!ranks) sample.push('ranks')
-  if (!climate) sample.push('climate')
-  if (sample.length > 0) meta.completeness = { status: 'partial' } // the page words the note itself (area:appendix.noteSample), so it can be translated
-
+  meta.completeness = { status: 'partial' }
   return {
-    area,
-    breadcrumb,
-    headline,
-    ranks: ranks ?? base.ranks,
-    pyramid: calibratePyramid(base.pyramid, groups),
-    popSeries: base.popSeries.map((p) => ({ year: p.year, value: p.value * popFactor })),
-    access: base.access,
-    land: land ?? base.land,
-    built: base.built.map((b) => ({ year: b.year, share: b.share * builtFactor })),
-    climate: climate ?? base.climate,
-    elections: base.elections,
-    children,
-    postal,
-    neighbours,
-    meta,
-    real: true,
-    sample,
+    area, breadcrumb, headline, breakdowns, ranks: ranks ?? [], climate: climate ?? [], land, children,
+    postal: postal ?? [], meta, real: true,
+    pyramid: [], popSeries: [], access: [], built: [], elections: [], neighbours: [],
   }
 }
 
