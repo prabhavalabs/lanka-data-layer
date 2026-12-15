@@ -13,6 +13,7 @@ const gazettes = {
       all: '{{total}} gazettes, Acts and Bills from {{from}} to {{newest}}, in Sinhala, Tamil and English.',
     },
     official: 'These are reference copies, kept on GitHub. The official version is at <0>documents.gov.lk</0>.',
+    withoutFiles: '{{n}} records have no archived PDF in any language. You can still search their metadata.',
     coverage: 'Files with searchable text out of eligible files by language. English {{en}}, Sinhala {{si}}, Tamil {{ta}}. These counts exclude {{restricted}} notices limited to metadata searches.',
   },
   sample: { note: 'Sample gazettes: the search service could not be reached, so this page shows a few real ones.' },

@@ -91,6 +91,7 @@ export type GazetteMeta = {
   kinds: { id: string; label: string; count: number; restricted: boolean; type?: DocType }[]
   text_coverage: Record<FileLang, { files: number; searchable: number; restricted_files?: number }>
   restricted_total: number
+  without_files?: number
   mirrored_files: number
   files: number
 }

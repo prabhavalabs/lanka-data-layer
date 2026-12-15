@@ -96,6 +96,9 @@ export default function Gazettes() {
         <p className="mt-2 text-[14px] leading-relaxed text-ink2">
           <Trans t={t} i18nKey="hero.official" components={{ 0: <a href={GOVERNMENT_PRINTER_URL} target="_blank" rel="noreferrer noopener" className="link-draw text-ink" /> }} />
         </p>
+        {meta?.without_files != null && meta.without_files > 0 && (
+          <p className="mt-2 text-sm text-ink2">{t('hero.withoutFiles', { n: fmtInt(meta.without_files) })}</p>
+        )}
       </header>
 
       <div className="mt-8 space-y-3">

@@ -1178,6 +1178,7 @@ mod tests {
             ),
             (5.into(), 3.into(), 5.into())
         );
+        assert_eq!(m["without_files"], 0);
         let kinds = m["kinds"].as_array().expect("kinds");
         assert_eq!(kinds.len(), 7);
         assert!(
