@@ -463,6 +463,10 @@ pub struct SeriesPoint {
     /// code once; a source can print another name for the same code in each edition.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub printed_label: Option<String>,
+    /// Original observations behind the 2027 Table 4.4 head 013 OCR correction.
+    /// For a corrected sector sum, use both IDs to trace the value.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub correction_obs_ids: Vec<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -582,6 +586,8 @@ async fn printed_labels(
     Ok(found.into_iter().collect())
 }
 
+mod budget;
+
 pub async fn series(
     pool: &PgPool,
     cat: &Catalog,
@@ -638,6 +644,7 @@ pub async fn series(
         .map(|(k, c, n)| (*k, (c.as_str(), n.as_str())))
         .collect();
 
+    let fix = budget::Erratum::resolve(cat, &r.ver.dsv, indicator_id);
     let mut rows: Vec<SeriesRow> = sqlx::query_as(
         "SELECT obs_id, geo_key, dims_key, freq, time_start, value, lo, hi, basis, status, flags
          FROM data.observations
@@ -653,9 +660,14 @@ pub async fn series(
     .bind(r.ver.seq)
     .bind(from)
     .bind(to)
-    .bind(dims_key)
+    .bind(dims_key.filter(|k| !fix.as_ref().is_some_and(|f| f.affects(*k))))
     .fetch_all(pool)
     .await?;
+    let mut corrections = HashMap::new();
+    if let Some(fix) = fix {
+        corrections = fix.apply(&mut rows);
+        rows.retain(|row| dims_key.is_none_or(|k| k == row.dims_key));
+    }
     if let Some(pairs) = &pairs {
         rows.retain(|row| dims_hold(&dims_text(cat, row.dims_key), pairs));
     }
@@ -684,7 +696,14 @@ pub async fn series(
             status: status_of(row.status).as_str().to_owned(),
             flags: Flags::from_db_lossy(row.flags),
             obs_id: row.obs_id,
-            printed_label: printed.get(&row.obs_id).cloned(),
+            printed_label: printed.get(&row.obs_id).map(|label| {
+                if corrections.contains_key(&row.obs_id) {
+                    label.replacen("0135 ", "013 ", 1)
+                } else {
+                    label.clone()
+                }
+            }),
+            correction_obs_ids: corrections.remove(&row.obs_id).unwrap_or_default(),
         };
         let (code, name) = by_key.get(&row.geo_key).copied().unwrap_or(("", ""));
         let dims = dims_text(cat, row.dims_key);
