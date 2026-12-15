@@ -54,7 +54,7 @@ const shell = {
     description: 'Find areas, datasets, indicators and places',
     placeholder: 'Search a place, p-code, postal code, dataset…',
     empty: 'Nothing held under “{{q}}”. Try a district, a p-code such as LK11, or a dataset name.',
-    groups: { area: 'Areas', dataset: 'Datasets', indicator: 'Indicators', place: 'Places' },
+    groups: { person: 'People', document: 'Documents', area: 'Areas', dataset: 'Datasets', indicator: 'Indicators', place: 'Places' },
     goTo: 'Go to',
     exploreMap: 'Explore map',
     dataCatalogue: 'Data catalogue',

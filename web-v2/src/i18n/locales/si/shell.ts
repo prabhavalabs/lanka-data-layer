@@ -55,7 +55,7 @@ const shell: Namespace<'shell'> = {
     description: 'ප්‍රදේශ, දත්ත කට්ටල, දර්ශක සහ ස්ථාන සොයන්න',
     placeholder: 'ස්ථානයක්, p-කේතයක්, තැපැල් කේතයක්, දත්ත කට්ටලයක් සොයන්න…',
     empty: '“{{q}}” යටතේ කිසිවක් නැත. දිස්ත්‍රික්කයක්, LK11 වැනි p-කේතයක් හෝ දත්ත කට්ටලයක නමක් උත්සාහ කරන්න.',
-    groups: { area: 'ප්‍රදේශ', dataset: 'දත්ත කට්ටල', indicator: 'දර්ශක', place: 'ස්ථාන' },
+    groups: { person: 'පුද්ගලයන්', document: 'ලේඛන', area: 'ප්‍රදේශ', dataset: 'දත්ත කට්ටල', indicator: 'දර්ශක', place: 'ස්ථාන' },
     goTo: 'වෙත යන්න',
     exploreMap: 'සිතියම ගවේෂණය',
     dataCatalogue: 'දත්ත නාමාවලිය',

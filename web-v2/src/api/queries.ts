@@ -2,7 +2,7 @@
 import { keepPreviousData, queryOptions } from '@tanstack/react-query'
 import { get } from './client'
 import { ApiError } from './http'
-import type { Area, AreaProfile, Dataset, DatasetDetail, Indicator, IndicatorMap, Landmark, Provenance, SearchHit, Stats, ThemeInfo } from './types'
+import type { Area, AreaProfile, Dataset, DatasetDetail, Indicator, IndicatorMap, Landmark, Provenance, Stats, ThemeInfo } from './types'
 
 const HOUR = 60 * 60 * 1000
 
@@ -30,6 +30,5 @@ export const datasetsQuery = () => queryOptions({ queryKey: ['datasets'], queryF
 // a refusal (410 withdrawn) is final: asking again cannot change it
 export const datasetQuery = (id: string) =>
   queryOptions({ queryKey: ['dataset', id], queryFn: () => get<DatasetDetail>(`/v2/datasets/${id}`), staleTime: HOUR, retry: (n, e) => n < 2 && !(e instanceof ApiError && e.status === 410) })
-export const searchQuery = (q: string) => queryOptions({ queryKey: ['search', q], queryFn: () => get<SearchHit[]>('/v2/search', { q }), staleTime: HOUR, placeholderData: keepPreviousData })
 export const provenanceQuery = (observationId: string | null) =>
   queryOptions({ queryKey: ['provenance', observationId], queryFn: () => get<Provenance>(`/v2/observations/${observationId}/provenance`), staleTime: HOUR, enabled: !!observationId })

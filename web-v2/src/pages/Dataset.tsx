@@ -2,7 +2,7 @@ import { useQueries, useQuery } from '@tanstack/react-query'
 import { ArrowUpRight, Check, ChevronRight, CircleHelp, Copy, Download, Minus, Plus, TriangleAlert } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link, useParams } from 'react-router'
+import { Link, useParams, useSearchParams } from 'react-router'
 import { datasetQuery, themesQuery } from '@/api/queries'
 import { indicatorCoverageQuery } from '@/api/real/coverage'
 import { choroplethCandidates, drawable, planOf, previewLook, registryHas, tilesQuery, type MapPlan } from '@/api/real/mappable'
@@ -85,13 +85,15 @@ function useMapPlan(id: string): MapPlan | undefined {
 function ChartBlock({ id, title, plan, mapHref, sample }: { id: string; title: string; plan: MapPlan | undefined; mapHref?: string; sample: boolean }) {
   const { t } = useTranslation('dataset')
   const { data, isError } = useQuery(datasetMetaQuery(id))
+  const [params] = useSearchParams()
+  const indicator = params.get('indicator') ?? undefined
   const look = previewLook(plan)
   if (plan?.mode === 'none' && plan.reason === 'withdrawn') return null
   if (!look && (isError || (data && !data.indicators.some((i) => levelsOf(i).length > 0)))) return null
   const levels = plan?.mode === 'boundaries' ? plan.levels : look === 'boundaries' ? [1, 2, 3, 4] : null
   return (
     <Block id="chart" title={t('page.chartTitle')} kicker={t('page.chartKicker')}>
-      <DatasetChart datasetId={id} mapHref={mapHref} sample={sample} look={look ?? undefined} preview={look ? levels ? <BoundaryPreview id={id} title={title} levels={levels} /> : <MapPreview id={id} title={title} /> : undefined} />
+      <DatasetChart key={id + indicator} indicator={indicator} datasetId={id} mapHref={mapHref} sample={sample} look={look ?? undefined} preview={look ? levels ? <BoundaryPreview id={id} title={title} levels={levels} /> : <MapPreview id={id} title={title} /> : undefined} />
     </Block>
   )
 }

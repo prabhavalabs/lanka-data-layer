@@ -4,7 +4,7 @@
 import { geoCentroid, geoContains } from 'd3-geo'
 import { geo, type AdminFeature } from '@/lib/geo'
 import { quantileBreaks } from '@/lib/palettes'
-import type { Area, AreaProfile, ChildRow, Indicator, IndicatorMap, Landmark, Meta, Provenance, SearchHit, Stats, ThemeInfo } from '@/api/types'
+import type { Area, AreaProfile, ChildRow, Indicator, IndicatorMap, Landmark, Meta, Provenance, Stats, ThemeInfo } from '@/api/types'
 import { DATASETS, datasetDetail } from './datasets'
 
 /* ---------- deterministic randomness ---------- */
@@ -379,21 +379,5 @@ export const LANDMARKS: Landmark[] = [
   { id: 'nallur', name: { en: 'Nallur Kandaswamy Kovil', si: 'නල්ලූර් කන්දස්වාමි කෝවිල', ta: 'நல்லூர் கந்தசுவாமி கோவில்' }, kind: 'Jaffna · gopuram', lon: 80.0295, lat: 9.6745, pcode: 'LK4133', district: 'Jaffna', facts: [{ label: 'DS population', value: '68,340' }, { label: 'Density', value: '4,010 /km²' }, { label: 'Annual rain', value: '1,240 mm' }] },
   { id: 'trinco', name: { en: 'Trincomalee Harbour', si: 'ත්‍රිකුණාමලය වරාය', ta: 'திருகோணமலை துறைமுகம்' }, kind: 'Deep-water harbour', lon: 81.2152, lat: 8.565, pcode: 'LK5324', district: 'Trincomalee', facts: [{ label: 'DS population', value: '108,420' }, { label: 'Harbour area', value: '1,630 ha' }, { label: 'Hospital', value: '8 min' }] },
 ]
-
-export async function search(q: string): Promise<SearchHit[]> {
-  const { list } = await loadAreas()
-  const places = await geo.places()
-  const needle = q.trim().toLowerCase()
-  const hits: SearchHit[] = []
-  const levelName = ['Country', 'Province', 'District', 'DS division']
-  for (const a of list) {
-    if (!needle || a.name.en.toLowerCase().includes(needle) || a.pcode.toLowerCase().includes(needle) || a.name.si.includes(q) || a.name.ta.includes(q))
-      hits.push({ kind: 'area', id: a.pcode, title: a.name.en, subtitle: `${levelName[a.level]} · ${a.name.si} · ${a.name.ta}`, href: `/area/${a.pcode}`, code: a.pcode })
-  }
-  for (const d of DATASETS) if (!needle || d.title.toLowerCase().includes(needle) || d.id.includes(needle)) hits.push({ kind: 'dataset', id: d.id, title: d.title, subtitle: `${d.publisher} · ${d.vintage}`, href: `/data/${d.id}` })
-  for (const i of INDICATORS) if (!needle || i.label.toLowerCase().includes(needle) || i.id.includes(needle)) hits.push({ kind: 'indicator', id: i.id, title: i.label, subtitle: `Indicator · ${i.unit}`, href: `/explore?indicator=${i.id}`, code: i.id })
-  if (needle.length >= 2) for (const p of places) if (p.name.toLowerCase().includes(needle)) hits.push({ kind: 'place', id: p.name, title: p.name, subtitle: `${p.kind === 'city' ? 'City' : 'Town'} · ${p.si ?? ''}`, href: `/explore?lon=${p.lon}&lat=${p.lat}` })
-  return hits.slice(0, needle ? 24 : 60)
-}
 
 export { DATASETS, datasetDetail }

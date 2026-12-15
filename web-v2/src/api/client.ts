@@ -35,8 +35,6 @@ const routes: [RegExp, Handler][] = [
     const ind = db.INDICATORS.find((i) => i.id === m[1]) ?? db.INDICATORS[0]
     return String(q.geo ?? 'LK').split(',').map((pcode) => ({ pcode, points: ind.years.map((year) => ({ year, value: db.valueFor(ind.id, pcode, year) })) }))
   }],
-  [/^\/v2\/catalog$/, (_, q) => (q.q ? db.search(String(q.q)) : db.DATASETS.map((d) => ({ ...d, sample: SAMPLE })))],
-  [/^\/v2\/search$/, (_, q) => db.search(String(q.q ?? ''))],
   [/^\/v2\/datasets\/([\w-]+)$/, (m) => {
     if (!db.DATASETS.some((d) => d.id === m[1])) throw new Error(`404 dataset ${m[1]}`)
     return { ...db.datasetDetail(m[1]), sample: SAMPLE }

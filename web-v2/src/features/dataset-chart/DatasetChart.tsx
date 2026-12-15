@@ -93,7 +93,7 @@ export function DatasetChart({
   const col = palette(theme)
   const [chosen, setTable] = useState<View | 'map' | null>(null)
   // a dataset with anything to draw opens on its map; its chart and table are one click away
-  const table = chosen ?? (preview ? 'map' : 'chart')
+  const table = chosen ?? (preview && !indicator ? 'map' : 'chart')
   const [all, setAll] = useState<{ key: string; on: boolean }>({ key: '', on: false })
   const { ind } = s
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `lang` is in the list so the unit words follow a language switch

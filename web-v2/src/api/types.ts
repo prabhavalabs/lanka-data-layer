@@ -153,7 +153,7 @@ export type DatasetDetail = Dataset & {
   dataVersion?: string
 }
 
-export type SearchHit = { kind: 'area' | 'dataset' | 'indicator' | 'place'; id: string; title: string; subtitle: string; href: string; code?: string }
+export type SearchHit = { kind: 'area' | 'dataset' | 'indicator' | 'place' | 'person' | 'document'; id: string; title: string; subtitle: string; href: string; code?: string }
 
 export type Stats = { datasets: number; areas: number; cells: number; sources: number; observations: number; dataVersion: string; lastRelease: string; sample?: SampleKeys }
 
