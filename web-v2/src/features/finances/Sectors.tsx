@@ -179,11 +179,11 @@ function SectorLine({ r, scale, color, open, onToggle }: { r: SectorRow; scale: 
         <span className="t-num text-right text-[12.5px] text-ink2">{r.share === undefined ? '–' : fmtPct(r.share, 1)}</span>
         {/* on a phone the two amounts share a line under the name; from md they are columns of the row */}
         <span className="col-span-2 flex flex-wrap gap-x-4 md:contents">
-          <span className="t-num text-[12.5px] whitespace-nowrap text-ink md:text-right">
+          <span className="t-num min-w-0 text-[12.5px] text-ink md:text-right md:whitespace-nowrap">
             <span className="text-ink3 md:sr-only">{t('ministry.legendAllocated')} </span>
             {money(r.estimate)}
           </span>
-          <span className="t-num text-[12.5px] whitespace-nowrap text-ink md:text-right">
+          <span className="t-num min-w-0 text-[12.5px] text-ink md:text-right md:whitespace-nowrap">
             <span className="text-ink3 md:sr-only">{t('ministry.legendSpent')} </span>
             {money(r.actual)}
             {r.rate !== undefined && <span className={cn('ml-1.5 font-medium md:hidden', band === 'under' && 'text-warn', band === 'over' && 'text-bad')}>{rate}</span>}

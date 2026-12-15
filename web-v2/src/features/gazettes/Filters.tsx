@@ -227,7 +227,7 @@ export function Filters({ s, places, meta, kindCounts, total }: FiltersProps) {
 
   return (
     <div className="flex min-w-0 items-center gap-2">
-      <Button variant="outline" className="h-10 justify-start" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+      <Button variant="outline" className="h-10 justify-start max-sm:min-h-10" aria-haspopup="dialog" onClick={() => setOpen(true)}>
         <ListFilter /> {count ? t('filtersCount', { count }) : t('filters')}
       </Button>
       <DetailModal

@@ -305,7 +305,7 @@ export default function DatasetPage() {
                 ) : (
                 <div className="overflow-hidden rounded-xl border border-line bg-bg2">
                   {d.columns.map((c) => (
-                    <div key={c.name} className="grid grid-cols-[150px_70px_1fr] gap-3 border-b border-line px-4 py-2.5 text-[13px] last:border-0">
+                    <div key={c.name} className="grid grid-cols-1 sm:grid-cols-[150px_70px_minmax(0,1fr)] gap-3 border-b border-line px-4 py-2.5 text-[13px] last:border-0">
                       <code className="text-[12.5px] text-ink">{c.name}</code>
                       <span className="font-mono text-[11.5px] text-ink3">{c.type}</span>
                       <span className="text-ink2">{c.note || '—'}</span>
@@ -401,16 +401,16 @@ export default function DatasetPage() {
             <div className="overflow-hidden rounded-xl border border-line bg-bg2">
               {d.versions.map((v, i) => (
                 // id and pill, then the date; the note and the counts on a second line until there is room for all four
-                <div key={v.dsv} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 border-b border-line px-4 py-3 last:border-0 xl:grid-cols-[232px_92px_minmax(0,1fr)_auto]">
+                <div key={v.dsv} className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 border-b border-line px-4 py-3 last:border-0 xl:grid-cols-[232px_92px_minmax(0,1fr)_auto]">
                   <code className="flex min-w-0 items-center gap-2 text-[12.5px] text-ink">
                     <span className="truncate">{v.dsv}</span>
                     {i === 0 && <Badge variant="brand">{t('page.currentBadge')}</Badge>}
                   </code>
-                  <span className="t-num text-right text-[12.5px] whitespace-nowrap text-ink3 xl:text-left">{fmtDay(v.date)}</span>
+                  <span className="t-num text-[12.5px] whitespace-nowrap text-ink3 sm:text-right xl:text-left">{fmtDay(v.date)}</span>
                   <span lang="en" className="min-w-0 text-[13.5px] text-ink2">
                     {v.note}
                   </span>
-                  <span className="t-num flex justify-end gap-3 font-mono text-[11.5px] xl:justify-start">
+                  <span className="t-num flex sm:justify-end gap-3 font-mono text-[11.5px] xl:justify-start">
                     <span className="inline-flex items-center gap-0.5 text-ok">
                       <Plus className="size-3" />
                       {fmtInt(v.added)}
@@ -453,7 +453,7 @@ export default function DatasetPage() {
           </div>
 
           <Tabs defaultValue="api">
-            <TabsList className="w-full [&>button]:flex-1">
+            <TabsList className="w-full [&>button]:flex-1 [&>button]:px-1.5">
               <TabsTrigger value="api">API</TabsTrigger>
               <TabsTrigger value="mcp">MCP</TabsTrigger>
               <TabsTrigger value="cli">CLI</TabsTrigger>

@@ -166,7 +166,7 @@ export function Results({ s, query, meta, isNew, seen, chips, onOpen, onFollow }
           )}
           {newCount > 0 && seen && <p className="mt-1 text-[13px] text-brand-ink">{t('results.newSince', { count: newCount, n: fmtInt(newCount), date: fmtDate(seen, 'medium') })}</p>}
         </div>
-        <Button variant="outline" onClick={onFollow} className="h-11 w-full sm:h-9 sm:w-auto">
+        <Button variant="outline" onClick={onFollow} className="h-auto min-h-11 w-full whitespace-normal sm:min-h-9 sm:w-auto">
           <Rss aria-hidden /> {s.searching ? t('follow.button') : t('follow.buttonAll')}
         </Button>
       </div>

@@ -43,7 +43,7 @@ export function SearchBar({ value, onSubmit, onClear }: { value: string; onSubmi
         maxLength={400}
         shortcut="/"
       />
-      <Button type="submit" className="h-10">
+      <Button type="submit" className="h-10 max-sm:min-h-10">
         {tc('search')}
       </Button>
     </form>

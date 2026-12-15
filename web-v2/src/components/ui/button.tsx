@@ -32,7 +32,12 @@ const buttonVariants = cva(
     compoundVariants: [
       {
         variant: ['primary', 'brand', 'outline', 'glass', 'ghost', 'link'],
-        className: "pressable inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap font-medium [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        size: ['sm', 'md', 'lg'],
+        className: 'max-sm:h-auto max-sm:min-h-9 max-sm:whitespace-normal max-sm:py-1 max-sm:[overflow-wrap:anywhere]',
+      },
+      {
+        variant: ['primary', 'brand', 'outline', 'glass', 'ghost', 'link'],
+        className: "pressable inline-flex max-w-full shrink-0 items-center justify-center gap-2 whitespace-nowrap font-medium [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
       },
     ],
     defaultVariants: { variant: 'primary', size: 'md' },

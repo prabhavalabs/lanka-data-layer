@@ -113,7 +113,7 @@ function ListRow({ d, themeLabel }: { d: Dataset; themeLabel: (id: string) => st
           </p>
           <div className="mt-3 flex min-w-0 flex-col items-start gap-x-3 gap-y-1 sm:flex-row sm:items-center text-[12.5px] text-ink3">
             <LicenceLight status={d.licence.status} label={d.licence.label} />
-            <span lang="en" className="min-w-0 max-w-full truncate">{d.publisher} · {d.vintage}</span>
+            <span lang="en" className="min-w-0 max-w-full truncate">{[d.publisher, d.vintage].filter(Boolean).join(' · ')}</span>
           </div>
           <div className="mt-3 flex flex-wrap gap-1.5">
             <Badge variant="outline">{themeLabel(d.theme)}</Badge>
@@ -299,7 +299,7 @@ export default function Catalogue() {
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
             <SearchField className="flex-1 basis-full sm:basis-56" value={q} onValueChange={q => refine({ q })} label={t('toolbar.filterLabel')} placeholder={t('toolbar.filterPlaceholder')} />
-            <Button variant="outline" className="h-10 max-sm:px-2 lg:hidden" aria-haspopup="dialog" onClick={() => setFiltersOpen(true)}>
+            <Button variant="outline" className="h-10 max-sm:min-h-10 max-sm:px-2 lg:hidden" aria-haspopup="dialog" onClick={() => setFiltersOpen(true)}>
               <SlidersHorizontal /> {active.length ? t('toolbar.filtersCount', { count: active.length }) : t('toolbar.filters')}
             </Button>
             <DetailModal
