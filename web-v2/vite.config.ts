@@ -11,7 +11,19 @@ const proxy = {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    // Dev serves package assets through symlinks. Preloading a second URL would fetch the same font twice.
+    {
+      name: 'preload-body-font',
+      apply: 'build',
+      transformIndexHtml: {
+        order: 'pre',
+        handler: html => html.replace('</head>', '<link rel="preload" as="font" type="font/woff2" crossorigin href="./node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2" /></head>'),
+      },
+    },
+  ],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   // the engine's API paths go to the local Rust server, so the app also works when served on another host
   server: { port: 5183, strictPort: true, host: '127.0.0.1', proxy },
