@@ -1298,8 +1298,10 @@ pub async fn provenance(pool: &PgPool, cat: &Catalog, obs_id: i64) -> CoreResult
          FROM data.observations o
          JOIN geo.units u ON u.key = o.geo_key
          JOIN data.dataset_versions vf ON vf.dataset_id = $3 AND vf.seq = o.vfrom
+             AND vf.status IN ('published', 'superseded')
          -- a release of seq n closes rows with vto = n - 1
          LEFT JOIN data.dataset_versions vt ON vt.dataset_id = $3 AND vt.seq - 1 = o.vto
+             AND vt.status IN ('published', 'superseded')
          LEFT JOIN data.obs_provenance p ON p.dataset_key = o.dataset_key AND p.obs_id = o.obs_id
          LEFT JOIN ops.artifacts a ON a.id = p.artifact_id
          WHERE o.dataset_key = $1 AND o.obs_id = $2",
