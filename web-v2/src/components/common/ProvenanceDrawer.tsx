@@ -19,7 +19,7 @@ export function PageCrop({ p, className }: { p: Pick<Provenance, 'crop' | 'locat
     <figure className={cn('overflow-hidden rounded-lg border border-line2 bg-[#f4f1ea] text-[#2a2620] shadow-[inset_0_0_40px_rgba(120,100,60,0.12)]', className)}>
       <div className="flex items-center justify-between border-b border-black/10 px-3 py-1.5 font-mono text-[10px] text-black/45">
         <span>{p.locator.table} · {t('provenance.cropTitle')}</span>
-        <span>{p.locator.page ? t('provenance.pageShort', { page: fmtInt(p.locator.page) }) : p.locator.table}</span>
+        <span>{p.locator.page ? t('provenance.pageShort', { page: fmtInt(p.locator.page) }) : null}</span>
       </div>
       <Table className="w-full border-collapse font-serif text-[12.5px] leading-tight">
         <TableHeader>
@@ -69,7 +69,8 @@ export function ProvenanceDrawer({ observationId, onClose, title }: { observatio
   const open = !!observationId
   // the observation stays on screen while the modal fades out
   observationId = useLast(observationId)
-  const { data: p, isPending } = useQuery(provenanceQuery(observationId))
+  const { t: common } = useTranslation('common')
+  const { data: p, isPending, isError } = useQuery(provenanceQuery(observationId))
   return (
     <DetailModal
       open={open}
@@ -80,7 +81,7 @@ export function ProvenanceDrawer({ observationId, onClose, title }: { observatio
       description={t('provenance.description')}
       headerClassName="border-b border-line pb-4"
     >
-      {isPending || !p ? (
+      {isError ? <p role="alert">{common('error.generic')}</p> : isPending || !p ? (
         <div className="space-y-3 pt-5">
           <Skeleton className="h-14" />
           <Skeleton className="h-40" />
@@ -109,18 +110,18 @@ export function ProvenanceDrawer({ observationId, onClose, title }: { observatio
               {p.document.title} <ArrowUpRight className="mt-0.5 size-3.5 shrink-0" />
             </a>
             <div className="mt-0.5 text-ink2">
-              {t('provenance.publishedBy', { publisher: p.document.publisher, date: fmtDay(p.document.published) })}
+              {p.document.publisher}
               {p.document.pages ? ` · ${t('provenance.pages', { count: p.document.pages, n: fmtInt(p.document.pages) })}` : ''}
             </div>
           </Row>
           <Row icon={ScanSearch} label={t('provenance.locator')}>
             <span className="font-mono text-[12.5px]">
-              {[p.locator.page ? t('provenance.locatorPage', { page: fmtInt(p.locator.page) }) : '', p.locator.table, t('provenance.locatorRow', { row: p.locator.row }), t('provenance.locatorColumn', { column: p.locator.column })].filter(Boolean).join(' › ')}
+              {[p.locator.page ? t('provenance.locatorPage', { page: fmtInt(p.locator.page) }) : '', p.locator.table, p.locator.row && t('provenance.locatorRow', { row: p.locator.row }), p.locator.column && t('provenance.locatorColumn', { column: p.locator.column })].filter(Boolean).join(' › ')}
             </span>
           </Row>
           <Row icon={Fingerprint} label={t('provenance.hash')}>
-            <span className="font-mono text-[12px] break-all text-ink2">{p.sha256}</span>
-            <div className="mt-1 text-xs text-ink3">{t('provenance.retrieved', { when: fmtUtc(p.retrieved) })}</div>
+            <span className="font-mono text-[12px] break-all text-ink2">{p.sha256 || '—'}</span>
+            {p.retrieved && <div className="mt-1 text-xs text-ink3">{t('provenance.retrieved', { when: fmtUtc(p.retrieved) })}</div>}
           </Row>
           <Row icon={UserCheck} label={t('provenance.review')}>
             {p.review.method}

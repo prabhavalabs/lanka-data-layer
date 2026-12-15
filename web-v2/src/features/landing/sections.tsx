@@ -7,7 +7,6 @@ import { Link } from 'react-router'
 import { areaProfileQuery, datasetsQuery, provenanceQuery, statsQuery, themesQuery } from '@/api/queries'
 import { isSample } from '@/api/types'
 import { LocatorMap } from '@/components/charts/LocatorMap'
-import { Sparkline } from '@/components/charts/Sparkline'
 import { Eyebrow, FreshnessDot, LicenceLight, PcodePlate, Reveal, SampleMark } from '@/components/common/bits'
 import { CodeBlock } from '@/components/common/CodeBlock'
 import { PageCrop, ProvenanceDrawer } from '@/components/common/ProvenanceDrawer'
@@ -63,11 +62,11 @@ function CountUp({ to, format = fmtInt }: { to: number; format?: (n: number) => 
 
 export function StatsStrip() {
   const { t } = useTranslation('landing')
-  const { data: s } = useQuery(statsQuery())
+  const { data: s, isError } = useQuery(statsQuery())
   const items = [
     { key: 'datasets', label: t('stats.datasets'), value: s?.datasets ?? 0, note: t('stats.datasetsNote') },
-    { key: 'areas', label: t('stats.areas'), value: s?.areas ?? 0, note: t('stats.areasNote') },
-    { key: 'cells', label: t('stats.cells'), value: s?.cells ?? 0, note: t('stats.cellsNote') },
+    { key: 'areas', label: t('stats.areas'), value: s?.areas, note: t('stats.areasNote') },
+    { key: 'cells', label: t('stats.cells'), value: s?.grids, note: t('stats.cellsNote') },
     { key: 'sources', label: t('stats.sources'), value: s?.sources ?? 0, note: t('stats.sourcesNote') },
   ]
   return (
@@ -75,7 +74,7 @@ export function StatsStrip() {
       <div className="mx-auto grid max-w-[1240px] grid-cols-2 px-5 sm:px-8 lg:grid-cols-4">
         {items.map((it, i) => (
           <div key={it.label} className={cn('py-7 pr-4 lg:py-9', i % 2 === 1 && 'border-l border-line pl-5 lg:pl-8', i >= 2 && 'max-lg:border-t max-lg:border-line', i === 2 && 'lg:border-l lg:border-line lg:pl-8')}>
-            <div className="text-[clamp(1.7rem,1.1rem+2.2vw,2.75rem)] leading-none font-semibold tracking-[-0.04em] text-ink">{s ? <CountUp to={it.value} /> : <Skeleton as="span" className="inline-block h-9 w-28 align-bottom" />}</div>
+            <div className="text-[clamp(1.7rem,1.1rem+2.2vw,2.75rem)] leading-none font-semibold tracking-[-0.04em] text-ink">{isError || it.value === null ? '—' : s && it.value !== undefined ? <CountUp to={it.value} /> : <Skeleton as="span" className="inline-block h-9 w-28 align-bottom" />}</div>
             <div className="mt-2.5 text-[13.5px] font-medium text-ink">{it.label}</div>
             <div className="mt-0.5 text-[12.5px] text-ink3">{it.note}</div>
             {isSample(s?.sample, it.key) && <SampleMark className="mt-2" />}
@@ -127,7 +126,8 @@ const STEPS = ['value', 'document', 'page', 'hash'] as const
 
 export function ProvenanceShowcase() {
   const { t } = useTranslation('landing')
-  const obs = 'obs_9a41c07e'
+  const { data: area } = useQuery(areaProfileQuery('LK11'))
+  const obs = area?.headline.find(h => h.id === 'pop.total')?.observationId ?? null
   const { data: p } = useQuery(provenanceQuery(obs))
   const [step, setStep] = useState(0)
   const [auto, setAuto] = useState(true)
@@ -179,7 +179,7 @@ export function ProvenanceShowcase() {
                 </li>
               ))}
             </ol>
-            <Button variant="outline" className="mt-6" onClick={() => setOpen(true)}>
+            <Button variant="outline" className="mt-6" disabled={!obs} onClick={() => setOpen(true)}>
               {t('provenance.openDrawer')} <ArrowUpRight />
             </Button>
           </Reveal>
@@ -191,19 +191,17 @@ export function ProvenanceShowcase() {
                   <span className="t-label">{t('provenance.population')}</span>
                   <PcodePlate code="LK11" size="sm" />
                 </div>
-                <div className="t-num mt-4 text-[clamp(1.8rem,1.2rem+2vw,2.6rem)] leading-none font-semibold tracking-[-0.04em]">{p?.value ?? '2,374,461'}</div>
+                <div className="t-num mt-4 text-[clamp(1.8rem,1.2rem+2vw,2.6rem)] leading-none font-semibold tracking-[-0.04em]">{p?.value ?? '—'}</div>
                 <div className="mt-2 flex items-center gap-2 text-[12.5px] text-ink2">
                   {t('provenance.colomboDistrict')}
-                  <span className="inline-flex items-center gap-1 text-ink3">
-                    <span className="size-1.5 rounded-full border border-current" /> {t('provenance.provisional')}
-                  </span>
                 </div>
               </div>
               <div className={cn('rounded-xl border bg-bg2 p-4 transition-[opacity,border-color,box-shadow] duration-300', on(1), ring(1))}>
                 <span className="t-label">{t('provenance.sourceDocument')}</span>
-                <div className="mt-3 text-[14px] leading-snug font-medium text-ink">{p?.document.title ?? 'Census of Population and Housing 2024 — Preliminary Report'}</div>
+                <div className="mt-3 text-[14px] leading-snug font-medium text-ink">{p?.document.title ?? '—'}</div>
                 <div className="mt-1.5 text-[12.5px] text-ink2">
-                  {p?.document.publisher ?? 'Department of Census and Statistics'} · {fmtDate(p?.document.published ?? '2025-04-07')} · {t('provenance.pdfPages', { count: p?.document.pages ?? 112 })}
+                  {p?.document.publisher ?? '—'}
+                  {p?.retrieved && ` · ${fmtDate(p.retrieved)}`}
                 </div>
               </div>
             </div>
@@ -368,6 +366,7 @@ export function Themes() {
 /* ---------------- area profile teaser ---------------- */
 export function AreaTeaser() {
   const { t } = useTranslation('landing')
+  const { data: stats } = useQuery(statsQuery())
   const colombo = useNameOrder({ en: 'Colombo', si: 'කොළඹ', ta: 'கொழும்பு' })
   const { data: a } = useQuery(areaProfileQuery('LK11'))
   return (
@@ -375,7 +374,7 @@ export function AreaTeaser() {
       <div className="grid grid-cols-1 items-center gap-12 lg:grid-cols-[0.85fr_1.15fr] lg:gap-16">
         <Reveal>
           <Eyebrow>{t('area.eyebrow')}</Eyebrow>
-          <h2 className="t-h1 mt-5">{t('area.title', { num: fmtInt(14417) })}</h2>
+          <h2 className="t-h1 mt-5">{t('area.title', { num: stats?.areas == null ? '—' : fmtInt(stats.areas) })}</h2>
           <p className="t-lead mt-6 max-w-[44ch]">{t('area.lead')}</p>
           <ul className="mt-7 space-y-2.5 text-[14.5px] text-ink2">
             {[t('area.pointNames'), t('area.pointPcode'), t('area.pointDownload')].map((x) => (
@@ -434,9 +433,7 @@ export function AreaTeaser() {
             </div>
             <div className="flex items-center justify-between gap-4 border-t border-line px-6 py-3.5 sm:px-7">
               <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-[12.5px] text-ink2">
-                {t('area.residents')}
-                {isSample(a?.sample, 'popSeries') && <SampleMark />}
-                {a && <Sparkline data={a.popSeries.map((d) => d.value)} width={110} height={24} color="var(--ink2)" />}
+                {a?.meta.data_version}
               </div>
               <span className="inline-flex items-center gap-1 text-[13px] font-medium text-ink">
                 {t('area.openProfile')} <ArrowRight className="size-3.5 transition-transform duration-200 ease-[var(--ease-out)] group-hover:translate-x-0.5" />

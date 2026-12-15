@@ -155,7 +155,7 @@ export type DatasetDetail = Dataset & {
 
 export type SearchHit = { kind: 'area' | 'dataset' | 'indicator' | 'place' | 'person' | 'document'; id: string; title: string; subtitle: string; href: string; code?: string }
 
-export type Stats = { datasets: number; areas: number; cells: number; sources: number; observations: number; dataVersion: string; lastRelease: string; sample?: SampleKeys }
+export type Stats = { datasets: number; areas: number | null; grids: number; sources: number; dataVersion: string; lastRelease: string; sample?: SampleKeys }
 
 export type Landmark = {
   id: string

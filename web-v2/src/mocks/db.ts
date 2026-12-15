@@ -4,7 +4,7 @@
 import { geoCentroid, geoContains } from 'd3-geo'
 import { geo, type AdminFeature } from '@/lib/geo'
 import { quantileBreaks } from '@/lib/palettes'
-import type { Area, AreaProfile, ChildRow, Indicator, IndicatorMap, Landmark, Meta, Provenance, Stats, ThemeInfo } from '@/api/types'
+import type { Area, AreaProfile, ChildRow, Indicator, IndicatorMap, Landmark, Meta, Provenance, ThemeInfo } from '@/api/types'
 import { DATASETS, datasetDetail } from './datasets'
 
 /* ---------- deterministic randomness ---------- */
@@ -366,7 +366,6 @@ export const THEMES: ThemeInfo[] = [
   { id: 'transport', label: 'Transport', blurb: 'Rail lines and stations, the road network, ports and airports.', datasets: 3, indicators: 12, ramp: 'built' },
 ]
 
-export const STATS: Stats = { datasets: 27, areas: 14417, cells: 6_561_204, sources: 143, observations: 2_184_930, dataVersion: DATA_VERSION, lastRelease: '2026-11-18' }
 
 export const LANDMARKS: Landmark[] = [
   { id: 'sigiriya', name: { en: 'Sigiriya', si: 'සීගිරිය', ta: 'சிகிரியா' }, kind: 'Rock fortress · 5th c.', lon: 80.7603, lat: 7.957, pcode: 'LK2207', district: 'Matale', facts: [{ label: 'DS population', value: '74,870' }, { label: 'Tree cover', value: '61.4%' }, { label: 'Hospital', value: '21 min' }] },

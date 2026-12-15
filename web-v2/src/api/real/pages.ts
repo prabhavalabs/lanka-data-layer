@@ -59,25 +59,20 @@ const frame = (indicators: string, level: number, extra: { parent?: string; dims
 const col = (f: RawFrame | null, pick: (c: RawFrame['columns'][number]) => boolean) => f?.columns.find(pick)
 
 /* ------------------------------ stats ------------------------------ */
-/** The canonical grid (0.001 degree) over the island has 11.34 M cells; see docs/architecture.md section 1. */
-const GRID_CELLS = 11_340_000
-
 export async function stats(): Promise<Stats> {
-  const [st, ds, tiles] = await Promise.all([
+  const [st, ds, grids, admin] = await Promise.all([
     getJson<{ release: { data_version: string; cut_at: string } | null; sources: { schedulable: number } }>('/v2/status'),
     getJson<{ state: string }[]>('/v2/status/datasets'),
-    orNull(getJson<{ id: string; layers: { id: string; features: number }[] }[]>('/v2/tiles')),
+    getJson<{ serve: boolean }[]>('/v2/grids'),
+    detail('cod-ab-lka-boundaries'),
   ])
-  const adm = tiles?.find((t) => t.id === 'admin')?.layers.filter((l) => /^adm\d$/.test(l.id))
   return {
-    datasets: ds.filter((d) => d.state === 'published').length,
-    areas: adm?.length ? adm.reduce((s, l) => s + l.features, 0) : db.STATS.areas,
-    cells: GRID_CELLS,
+    datasets: ds.filter(d => d.state === 'published').length,
+    areas: admin.payload.current?.row_count ?? null,
+    grids: grids.filter(g => g.serve).length,
     sources: st.sources.schedulable,
-    observations: db.STATS.observations,
-    dataVersion: st.release?.data_version ?? db.STATS.dataVersion,
-    lastRelease: day(st.release?.cut_at) || db.STATS.lastRelease,
-    sample: ['observations', ...(adm?.length ? [] : ['areas'])],
+    dataVersion: st.release?.data_version ?? '—',
+    lastRelease: day(st.release?.cut_at),
   }
 }
 
@@ -590,16 +585,16 @@ export async function provenance(id: string): Promise<Provenance> {
   const src = meta?.source?.[0]
   const lic = meta?.licences?.find((l) => l.id === src?.licence) ?? meta?.licences?.[0]
   const loc = p.locator ?? {}
-  const value = p.value === null ? '—' : p.value.toLocaleString('en', { maximumFractionDigits: 2 })
+  const value = p.value === null ? '—' : p.value.toLocaleString('en', { maximumSignificantDigits: 15 })
   const cell = loc.cell ? `${loc.sheet ?? loc.table ?? ''}!${loc.cell}` : (loc.table ?? loc.sheet ?? p.method)
   return {
     observationId: String(p.obs_id),
     indicator: p.indicator_id,
     area: p.geo_code,
     value,
-    verbatim: p.verbatim ?? value,
-    document: { title: src?.title ?? p.indicator_id, publisher: src?.publisher ?? '', url: p.artifact_url ?? src?.url ?? SITE, published: day(p.fetched_at), pages: 0 },
-    locator: { page: 0, table: cell, row: loc.row ?? '', column: loc.column ?? '' },
+    verbatim: p.verbatim ?? '—',
+    document: { title: src?.title ?? p.indicator_id, publisher: src?.publisher ?? '', url: p.artifact_url ?? src?.url ?? SITE, published: '', pages: 0 },
+    locator: { page: Number(loc.page) || 0, table: cell, row: loc.row ?? '', column: loc.column ?? '' },
     sha256: p.artifact_sha256 ?? '',
     retrieved: p.fetched_at ?? '',
     licence: { id: lic?.id ?? '', label: lic ? (licStatus(lic.status) === 'unclear' ? 'No stated licence' : lic.id) : 'Not recorded', status: licStatus(lic?.status ?? 'unclear') },
