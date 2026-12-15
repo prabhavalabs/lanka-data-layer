@@ -10,7 +10,7 @@ import { categorical } from '@/lib/palettes'
 import { ColumnChart } from './ColumnChart'
 import { fmtAxis, fmtRs } from './money'
 import { ChartData, ChartSkeleton, ErrorBox, Note, Section, Seg } from './parts'
-import { bandOf, buildTable, namesDiffer, OVER, rateOf, UNDER } from './rows'
+import { bandOf, buildTable, nameOf, namesDiffer, OVER, rateOf, UNDER } from './rows'
 import { TimeChart } from './TimeChart'
 import { useBudgetOverTime, useBudgetYear } from './useBudget'
 
@@ -44,12 +44,13 @@ export function Performance() {
     const names = years.map((y) => ({ year: y, name: estimate?.pts.get(y)?.label ?? revised?.pts.get(y)?.label ?? actual?.pts.get(y)?.label }))
     const runs: { from: number; to: number; name: string }[] = []
     for (const n of names) {
-      const nm = (n.name ?? '').replace(/^\s*\d+\s+/, '').trim()
+      const nm = nameOf(n.name)
       if (!nm) continue
       const last = runs[runs.length - 1]
       if (last && !namesDiffer({ estimate: last.name, revised: nm })) last.to = n.year
       else runs.push({ from: n.year, to: n.year, name: nm })
     }
+    const firstProvisional = (line: typeof estimate) => years.find(y => line?.pts.has(y) && !isFinal(line.pts.get(y))) ?? null
     return {
       years,
       est: years.map((y) => val(estimate, y)),
@@ -58,7 +59,7 @@ export function Performance() {
       rate,
       rateYears,
       runs,
-      firstProv: years.find((y) => [estimate, revised, actual].some(l => l?.pts.has(y) && !isFinal(l.pts.get(y)))) ?? null,
+      provisional: { estimate: firstProvisional(estimate), revised: firstProvisional(revised), actual: firstProvisional(actual) },
     }
   }, [series.lines, series.years])
 
@@ -132,13 +133,12 @@ export function Performance() {
             <TimeChart
               years={m.years}
               lines={[
-                { id: 'estimate', label: t('ministry.col.estimate'), color: col[3], values: m.est },
-                { id: 'revised', label: t('ministry.col.revised'), color: col[2], values: m.rev, dashed: true },
-                { id: 'actual', label: t('ministry.col.actual'), color: col[1], values: m.act },
+                { id: 'estimate', provisionalFrom: m.provisional.estimate, label: t('ministry.col.estimate'), color: col[3], values: m.est },
+                { id: 'revised', provisionalFrom: m.provisional.revised, label: t('ministry.col.revised'), color: col[2], values: m.rev, dashed: true },
+                { id: 'actual', provisionalFrom: m.provisional.actual, label: t('ministry.col.actual'), color: col[1], values: m.act },
               ]}
               fmt={fmtRs}
               fmtTick={fmtAxis}
-              provisionalFrom={m.firstProv}
               ariaLabel={t('performance.aria', { from: m.years[0], to: m.years[m.years.length - 1] })}
               height={260}
             />

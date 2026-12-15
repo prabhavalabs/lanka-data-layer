@@ -1,6 +1,6 @@
 // The allocation table's rows: for one year and one kind of expenditure, every head with its estimate, revised
 // estimate and actual, joined on the head number, and the printed names of the three books they come from.
-import { nameOf, type BudgetKind, type ExpType, type Fin } from '@/api/finance'
+import type { BudgetKind, ExpType, Fin } from '@/api/finance'
 
 export type Row = {
   head: string
@@ -74,3 +74,6 @@ export function namesDiffer(names: Row['names']): boolean {
   const set = new Set(Object.values(names).filter(Boolean).map((n) => norm(n as string)))
   return set.size > 1
 }
+
+/** The head number printed before the name ("111 Ministry of Health"): the book's own name, without its number. */
+export const nameOf = (label: string | undefined): string | undefined => label?.replace(/^\s*(?:[IVXLC]+\s+)?[0O]*\d+[°., )]*/, '').trim() || undefined
