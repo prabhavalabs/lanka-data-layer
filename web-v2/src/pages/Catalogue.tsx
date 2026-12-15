@@ -188,9 +188,10 @@ function GridCard({ d, themeLabel }: { d: Dataset; themeLabel: (id: string) => s
 }
 
 export default function Catalogue() {
+  const { t: common } = useTranslation('common')
   const { t } = useTranslation('catalogue')
   const { t: td } = useTranslation('dataset')
-  const { data = [], isPending } = useQuery(datasetsQuery())
+  const { data = [], isPending, error, refetch } = useQuery(datasetsQuery())
   const { data: themes = [] } = useQuery(themesQuery())
   const [params, setParams] = useSearchParams()
   const filters = useMemo(() => {
@@ -269,6 +270,12 @@ export default function Catalogue() {
   // the filters modal is for widths where the side column is hidden; it closes if the window grows past that
   const [filtersOpen, setFiltersOpen] = useState(false)
   const desktop = useIsDesktop()
+  if (error) return (
+    <div role="alert" className="mx-auto max-w-lg px-5 py-32 text-center">
+      <h1 className="t-h3">{common('error.generic')}</h1>
+      <Button variant="outline" className="mt-4" onClick={() => void refetch()}>{common('retry')}</Button>
+    </div>
+  )
 
   return (
     <div className="mx-auto max-w-[1240px] px-5 pt-28 pb-24 sm:px-8 sm:pt-32">

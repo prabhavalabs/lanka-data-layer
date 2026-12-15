@@ -156,9 +156,10 @@ function Withdrawn({ id, reason }: { id: string; reason: string }) {
 }
 
 export default function DatasetPage() {
+  const { t: common } = useTranslation('common')
   const { t } = useTranslation('dataset')
   const { id = '' } = useParams()
-  const { data: d, isPending, error } = useQuery(datasetQuery(id))
+  const { data: d, isPending, error, refetch } = useQuery(datasetQuery(id))
   const plan = useMapPlan(id)
   // the record and the tiles catalogue decide map or chart; the page waits for both so nothing swaps after paint
   const metaSettled = !useQuery(datasetMetaQuery(id)).isPending
@@ -168,6 +169,12 @@ export default function DatasetPage() {
 
   const gone = withdrawnReason(error)
   if (gone) return <Withdrawn id={id} reason={gone} />
+  if (error) return (
+    <div role="alert" className="mx-auto max-w-lg px-5 py-32 text-center">
+      <h1 className="t-h3">{common('error.generic')}</h1>
+      <Button variant="outline" className="mt-4" onClick={() => void refetch()}>{common('retry')}</Button>
+    </div>
+  )
   if (isPending || !d || !metaSettled || !tilesSettled || (!plan && !error))
     return (
       <div className="mx-auto max-w-[1240px] px-5 pt-32 pb-24 sm:px-8">

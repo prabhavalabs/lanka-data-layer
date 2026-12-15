@@ -1,8 +1,5 @@
 // Adapters: live v2 payloads -> the page-level types in ../types.
 //
-// Every adapter either returns a complete value or throws; `client.get` then falls back to the bundled mocks, so the
-// pages never see a half-built object. Anything the API cannot serve yet is filled from the mocks and named in the
-// result's `sample` list, which the pages render as a "sample data" mark.
 import * as db from '@/mocks/db'
 import { SITE } from '@/lib/site'
 import type { Area, AreaProfile, ChildRow, Dataset, DatasetDetail, Headline, LicenceStatus, Meta, Provenance, PyramidRow, RankItem, SampleKeys, Stats, ThemeId } from '../types'
@@ -162,7 +159,7 @@ export async function datasets(): Promise<Dataset[]> {
   const cat = await getJson<CatalogEntry[]>('/v2/catalog')
   const published = cat.filter((e) => e.published)
   if (!published.length) throw new Error('empty catalogue')
-  return Promise.all(published.map(async (e) => toDataset(e, (await orNull(detail(e.id)))?.payload ?? null)))
+  return Promise.all(published.map(async (e) => toDataset(e, (await detail(e.id)).payload)))
 }
 
 /* ------------------------------ dataset page ------------------------------ */
