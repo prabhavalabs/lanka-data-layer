@@ -101,7 +101,7 @@ export default function Gazettes() {
       <div className="mt-8 space-y-3">
         <div className="grid min-w-0 items-center gap-2.5 md:grid-cols-[minmax(0,1fr)_auto]">
           <SearchBar value={s.search.q || s.search.no} onSubmit={submit} onClear={() => s.set({ q: '', no: '' }, { push: true })} />
-          <Filters s={s} places={places} meta={meta} kindCounts={kindCounts} total={s.searching ? first?.total : meta?.total} />
+          <Filters s={s} places={places} meta={meta} kindCounts={kindCounts} total={query.isPlaceholderData ? undefined : s.searching ? first?.total : meta?.total} />
         </div>
         <FilterChips chips={chips} onClear={s.clear} />
       </div>

@@ -5,7 +5,7 @@ import { useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ApiError } from '@/api/http'
 import { isNoSuchPage, type GazetteMeta, type SearchPage, type Sampled } from '@/api/gazettes'
-import { SampleMark } from '@/components/common/bits'
+import { SampleMark, SwapLabel } from '@/components/common/bits'
 import { Pager } from '@/components/common/Pager'
 import { Button } from '@/components/ui/button'
 import { fmtDate, fmtInt } from '@/lib/format'
@@ -141,12 +141,12 @@ export function Results({ s, query, meta, isNew, seen, chips, onOpen, onFollow }
   // which results these are: 101–120 on page 6 of pages of 20
   const offset = (first.page - 1) * first.page_size
   const range = first.items.length > 0 ? t('results.range', { from: fmtInt(offset + 1), to: fmtInt(offset + first.items.length), total: fmtInt(first.total) }) : ''
-  const several = first.pages > 1
+  const several = !query.isPlaceholderData && first.pages > 1
 
   return (
     <section aria-labelledby="gz-count" className={busy ? 'opacity-60 transition-opacity' : 'transition-opacity'} aria-busy={busy}>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-t border-line pt-5">
-        <div className="min-w-0">
+        <div className="min-h-[3.125rem] min-w-0 [overflow-wrap:anywhere]">
           <h2
             id="gz-count"
             ref={heading$}
@@ -156,7 +156,7 @@ export function Results({ s, query, meta, isNew, seen, chips, onOpen, onFollow }
             aria-describedby={several ? 'gz-range' : undefined}
             className="scroll-mt-[calc(var(--nav-h)+96px)] text-[17px] font-semibold tracking-tight text-ink outline-none sm:scroll-mt-[calc(var(--nav-h)+24px)]"
           >
-            {heading}
+            {query.isPlaceholderData ? tc('loading') : heading}
             {first.sample && <SampleMark className="ml-2" title={t('sample.note')} />}
           </h2>
           {several && (
@@ -164,10 +164,11 @@ export function Results({ s, query, meta, isNew, seen, chips, onOpen, onFollow }
               {range}
             </p>
           )}
-          {newCount > 0 && seen && <p className="mt-1 text-[13px] text-brand-ink">{t('results.newSince', { count: newCount, n: fmtInt(newCount), date: fmtDate(seen, 'medium') })}</p>}
+          {!query.isPlaceholderData && newCount > 0 && seen && <p className="mt-1 text-[13px] text-brand-ink">{t('results.newSince', { count: newCount, n: fmtInt(newCount), date: fmtDate(seen, 'medium') })}</p>}
         </div>
         <Button variant="outline" onClick={onFollow} className="h-auto min-h-11 w-full whitespace-normal sm:min-h-9 sm:w-auto">
-          <Rss aria-hidden /> {s.searching ? t('follow.button') : t('follow.buttonAll')}
+          <Rss aria-hidden />
+          <SwapLabel on={s.searching} off={t('follow.buttonAll')} onLabel={t('follow.button')} />
         </Button>
       </div>
 
@@ -228,10 +229,10 @@ export function Results({ s, query, meta, isNew, seen, chips, onOpen, onFollow }
         </ol>
       )}
 
-      {first.total > 0 && (
+      {first.total > 0 && first.pages > 1 && (
         <div className="flex flex-col items-center gap-3 border-t border-line pt-6">
           <Pager page={first.page} pages={first.pages} hrefFor={s.pageHref} onPageChange={goToPage} />
-          <p className="text-center text-[13px] text-ink3 tabular-nums">{range}</p>
+          {!query.isPlaceholderData && <p className="text-center text-[13px] text-ink3 tabular-nums">{range}</p>}
           {first.pages_capped && (
             <p className="max-w-[60ch] text-center text-[13px] leading-relaxed text-ink2">
               {t('results.capped', { shown: fmtInt(first.pages * first.page_size), total: fmtInt(first.total) })}
