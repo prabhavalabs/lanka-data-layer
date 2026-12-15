@@ -9,9 +9,7 @@ import { CodeBlock } from '@/components/common/CodeBlock'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { McpConnect } from '@/features/mcp/McpConnect'
-import { fmtNum } from '@/lib/format'
-import { CLI_COMMANDS, CLI_INSTALL, CLI_SESSION, DUCKDB, MCP_CALL, MCP_RESULT, REST_ENDPOINTS, REST_REQUEST, REST_RESPONSE } from '@/lib/snippets'
-import { SITE_HOST } from '@/lib/site'
+import { CLI_COMMANDS, CLI_INSTALL, CLI_SESSION, REST_BASE, MCP_ENDPOINT, MCP_CALL, MCP_RESULT, REST_ENDPOINTS, REST_REQUEST, REST_RESPONSE } from '@/lib/snippets'
 import { cn } from '@/lib/utils'
 
 const NAV = [
@@ -20,10 +18,6 @@ const NAV = [
   { id: 'cli', Icon: Terminal },
   { id: 'bulk', Icon: Download },
 ] as const
-
-// the order of REST_ENDPOINTS and CLI_COMMANDS in src/lib/snippets.ts: their description column is prose, translated by position
-const REST_KEYS = ['catalog', 'area', 'series', 'map', 'compare', 'point', 'reach', 'provenance', 'query', 'status'] as const
-const CLI_KEYS = ['pull', 'lookup', 'reverse', 'geocode', 'area', 'series', 'zonal', 'sql', 'prov', 'mcp'] as const
 
 function Part({ id, n, title, lead, children }: { id: string; n: string; title: string; lead: ReactNode; children: ReactNode }) {
   const { t } = useTranslation('developers')
@@ -94,9 +88,9 @@ export default function Developers() {
         </div>
         <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-line bg-line">
           {[
-            [t('header.baseUrl'), `${SITE_HOST}/v2`],
-            [t('header.mcpEndpoint'), `${SITE_HOST}/mcp`],
-            [t('header.rateLimit'), t('header.rateLimitValue')],
+            [t('header.baseUrl'), REST_BASE],
+            [t('header.mcpEndpoint'), MCP_ENDPOINT],
+            ['OpenAPI', REST_BASE + '/openapi.json'],
             [t('header.hosting'), t('header.hostingValue')],
           ].map(([k, v]) => (
             <div key={k} className="bg-bg2 p-4">
@@ -119,18 +113,19 @@ export default function Developers() {
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-[0.8fr_1.2fr]">
           <div className="space-y-4">
             <CodeBlock title={t('rest.requestTitle')} code={REST_REQUEST} />
+            <Button asChild variant="outline"><a href={`${REST_BASE}/openapi.json`}>OpenAPI JSON <ArrowRight /></a></Button>
             <RefTable
               head={['', t('rest.endpointHead')]}
-              rows={REST_ENDPOINTS.map(([m, path, purpose], i) => [
-                <Method key="m" m={m} />,
+              rows={(Object.keys(REST_ENDPOINTS) as (keyof typeof REST_ENDPOINTS)[]).map(key => [
+                <Method key="m" m="GET" />,
                 <span key="p" className="whitespace-normal">
-                  <code className="text-[12.5px] break-all text-ink">{path}</code>
-                  <span className="mt-0.5 block text-[12.5px] text-ink3">{REST_KEYS[i] ? t(`rest.purpose.${REST_KEYS[i]}`) : purpose}</span>
+                  <code className="text-[12.5px] break-all text-ink">{REST_ENDPOINTS[key]}</code>
+                  <span className="mt-0.5 block text-[12.5px] text-ink3">{t(`rest.purpose.${key}`)}</span>
                 </span>,
               ])}
             />
           </div>
-          <CodeBlock title="200 application/json" code={REST_RESPONSE} lang="json" className="self-start lg:sticky lg:top-24" />
+          <CodeBlock title="payload.series[0] · 20261214.2 · …" code={REST_RESPONSE} lang="json" className="self-start lg:sticky lg:top-24" />
         </div>
       </Part>
 
@@ -138,7 +133,7 @@ export default function Developers() {
         <McpConnect />
         <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
           <CodeBlock title="tools/call" code={MCP_CALL} lang="json" />
-          <CodeBlock title={t('mcp.resultTitle')} code={MCP_RESULT} lang="json" />
+          <CodeBlock title="result.rows[0] · 20261214.2 · …" code={MCP_RESULT} lang="json" />
         </div>
         <div className="mt-4 flex flex-wrap gap-2">
           {['readOnlyHint', 'idempotentHint', t('mcp.noDestructive'), t('mcp.cap')].map((label) => (
@@ -154,34 +149,20 @@ export default function Developers() {
           <CodeBlock title="zsh" code={CLI_SESSION} />
           <div className="flex flex-col gap-4">
             <CodeBlock title={t('cli.installTitle')} code={CLI_INSTALL} />
-            {/* the last card takes the rest of the column, so it ends level with the session beside it */}
-            <div className="surface flex-1 p-5">
-              <div className="t-num text-[34px] leading-none font-semibold tracking-[-0.04em]">{fmtNum(1.34, 2)} M</div>
-              <div className="mt-2 text-[13.5px] text-ink2">{t('cli.speed', { value: `${fmtNum(1.34, 2)} M` })}</div>
-            </div>
           </div>
         </div>
         <div className="mt-4">
-          <RefTable head={[t('cli.commandHead'), t('cli.whatHead')]} rows={CLI_COMMANDS.map(([cmd, what], i) => [<code key="c" className="text-[12.5px] text-ink">{cmd}</code>, CLI_KEYS[i] ? t(`cli.what.${CLI_KEYS[i]}`) : what])} />
+          <RefTable head={[t('cli.commandHead'), t('cli.whatHead')]} rows={(Object.keys(CLI_COMMANDS) as (keyof typeof CLI_COMMANDS)[]).map(key => [<code key="c" className="text-[12.5px] text-ink">{CLI_COMMANDS[key]}</code>, t(`cli.what.${key}`)])} />
         </div>
       </Part>
 
       <Part id="bulk" n="04" title={t('bulk.title')} lead={t('bulk.lead')}>
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <CodeBlock title="duckdb" code={DUCKDB} lang="sql" />
-          <CodeBlock
-            title={t('bulk.layoutTitle')}
-            lang="text"
-            code={`/releases/20261118.1/manifest.json
-/releases/20261118.1/lanka-open.sqlite
-/releases/20261118.1/parquet/<dataset>.parquet
-/releases/20261118.1/geo/<dataset>.{parquet,fgb,geojson.gz}
-/releases/20261118.1/grids/<layer>/<period>.tif
-/releases/20261118.1/tiles/<layer>.pmtiles
-/releases/20261118.1/diffs/<dataset>.parquet
-/latest/…`}
-          />
-        </div>
+        <CodeBlock title="REST" code={`curl "${REST_BASE}/features/geonames-postal-codes?limit=100"
+curl "${REST_BASE}/units?level=2&limit=100"`} />
+        <CodeBlock className="mt-4" title="MCP · tools/call" lang="json" code={JSON.stringify({
+          jsonrpc: '2.0', id: 2, method: 'tools/call',
+          params: { name: 'read_public_data', arguments: { resource: 'features/{dataset}', params: { dataset: 'geonames-postal-codes', limit: '100' } } },
+        }, null, 2)} />
         <div className="mt-8 flex flex-wrap gap-2.5">
           <Button asChild>
             <Link to="/data">

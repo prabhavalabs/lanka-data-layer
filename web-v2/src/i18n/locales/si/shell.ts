@@ -36,7 +36,7 @@ const shell: Namespace<'shell'> = {
     restApi: 'REST API v2',
     mcpServer: 'MCP සේවාදායකය',
     cli: 'lanka CLI',
-    bulkDownloads: 'තොග බාගත කිරීම්',
+    bulkDownloads: 'පිටු අනුව දත්ත',
     project: 'ව්‍යාපෘතිය',
     method: 'ක්‍රමවේදය',
     credits: 'ස්තුතිය සහ මූලාශ්‍ර',

@@ -15,8 +15,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { fmtCompact, fmtDate, fmtInt, fmtValue } from '@/lib/format'
 import { useInView, useReducedMotion, useTheme } from '@/lib/hooks'
 import { ramp } from '@/lib/palettes'
-import { SITE } from '@/lib/site'
-import { CLI_SESSION, MCP_CALL, MCP_CONFIG, MCP_RESULT, REST_REQUEST, REST_RESPONSE } from '@/lib/snippets'
+import { CLI_SESSION, MCP_CALL, MCP_ENDPOINT, MCP_RESULT, REST_REQUEST, REST_RESPONSE } from '@/lib/snippets'
 import { cn } from '@/lib/utils'
 import { useNameOrder } from './names'
 
@@ -258,13 +257,13 @@ export function Interfaces() {
                   ]}
                 />
               </div>
-              <CodeBlock title="200 application/json · 14 ms" code={REST_RESPONSE} lang="json" />
+              <CodeBlock title="payload.series[0] · 20261214.2 · …" code={REST_RESPONSE} lang="json" />
             </div>
           </TabsContent>
           <TabsContent value="mcp" className="w-full">
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-[0.8fr_1.2fr]">
               <div className="flex min-w-0 flex-col gap-4">
-                <CodeBlock title={t('interfaces.connect')} code={MCP_CONFIG} />
+                <CodeBlock title={t('interfaces.connect')} code={MCP_ENDPOINT} />
                 <CodeBlock title="tools/call" code={MCP_CALL} lang="json" />
                 <Facts
                   items={[
@@ -273,7 +272,7 @@ export function Interfaces() {
                   ]}
                 />
               </div>
-              <CodeBlock title={t('interfaces.result')} code={MCP_RESULT} lang="json" />
+              <CodeBlock title="result.rows[0] · 20261214.2 · …" code={MCP_RESULT} lang="json" />
             </div>
           </TabsContent>
           <TabsContent value="cli" className="w-full">
@@ -282,7 +281,7 @@ export function Interfaces() {
               <div className="flex min-w-0 flex-col gap-4">
                 <Facts
                   items={[
-                    ['geocode-csv', t('interfaces.cliGeocode')],
+                    ['lanka reverse', t('interfaces.cliGeocode')],
                     [t('interfaces.cliOffline.title'), t('interfaces.cliOffline.body')],
                     ['lanka mcp', t('interfaces.cliMcp')],
                   ]}
@@ -575,7 +574,7 @@ export function Closing() {
           <h2 className="t-display mx-auto max-w-[16ch]">{t('closing.title')}</h2>
           <p className="t-lead mx-auto mt-6 max-w-[44ch]">{t('closing.lead')}</p>
           <div className="mx-auto mt-9 max-w-[520px] text-left">
-            <CodeBlock code={`$ curl -fsSL ${SITE}/install.sh | sh\n$ lanka pull core && lanka area LK11`} />
+            <CodeBlock code={REST_REQUEST} />
           </div>
           <div className="mt-7 flex flex-wrap justify-center gap-2.5">
             <Button size="lg" variant="brand" asChild>

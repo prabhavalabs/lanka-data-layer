@@ -35,7 +35,7 @@ const shell = {
     restApi: 'REST API v2',
     mcpServer: 'MCP server',
     cli: 'lanka CLI',
-    bulkDownloads: 'Bulk downloads',
+    bulkDownloads: 'Paged data',
     project: 'Project',
     method: 'Method',
     credits: 'Credits and sources',
