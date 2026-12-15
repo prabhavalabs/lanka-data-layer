@@ -47,7 +47,10 @@ function Shell() {
     document.documentElement.toggleAttribute('data-immersive', immersive)
   }, [immersive])
   useLayoutEffect(() => {
-    if (!hash) return window.scrollTo(0, 0)
+    if (!hash) {
+      window.scrollTo(0, 0)
+      return
+    }
     // A deep link can arrive before the route chunk or its data.
     const scroll = () => {
       const target = document.getElementById(hash.slice(1))
