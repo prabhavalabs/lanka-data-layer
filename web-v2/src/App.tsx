@@ -85,7 +85,7 @@ function Shell() {
       <TopNav overlay={pathname === '/' || immersive} />
       <LanguageHint />
       <Suspense fallback={<PageFallback />}>
-        <main id="main" ref={main}>
+        <main id="main" ref={main} className={immersive ? undefined : 'min-h-svh'}>
           <Outlet />
         </main>
         {!immersive && <TranslationNote />}
