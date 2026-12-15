@@ -239,6 +239,18 @@ pub async fn area_profile(
         if !touched.contains(&info.dataset_id) {
             touched.push(info.dataset_id.clone());
         }
+        if cat
+            .datasets
+            .get(&info.dataset_id)
+            .and_then(|d| d.current.as_ref())
+            .is_some_and(|v| disputed_provinces(&v.dsv, &ind_id).contains(&pcode.as_str()))
+        {
+            for o in &mut obs {
+                o.value = None;
+                o.status = Status::Suppressed.code();
+                o.flags |= Flags::SOURCE_INCONSISTENT.to_db();
+            }
+        }
         let mut values: Vec<AreaValue> = obs
             .into_iter()
             .map(|o| AreaValue {
@@ -560,13 +572,16 @@ pub async fn indicator_coverage(
             "SELECT time_start, count(DISTINCT geo_key), array_agg(DISTINCT dims_key)
            FROM data.observations WHERE dataset_key=$1 AND indicator_key=$2
            AND geo_level=$3 AND freq=$4 AND vfrom <= $5 AND vto=2147483647
-           AND value IS NOT NULL GROUP BY time_start ORDER BY time_start",
+           AND value IS NOT NULL
+           AND geo_key NOT IN (SELECT key FROM geo.units WHERE code = ANY($6))
+           GROUP BY time_start ORDER BY time_start",
         )
         .bind(r.dataset_key)
         .bind(source.key)
         .bind(level)
         .bind(freq.as_db())
         .bind(r.ver.seq)
+        .bind(disputed_provinces(&r.ver.dsv, &source.id))
         .fetch_all(pool)
         .await?;
         let Some(&(start, units, _)) = rows.last() else {
@@ -667,6 +682,31 @@ async fn printed_labels(
 }
 
 pub(crate) mod budget;
+
+// The original provincial roll-up attributed Ampara (LK52) to Uva, even
+// though the current hierarchy is correct. Quarantine just the affected
+// release values, including rates that used the incorrect denominator.
+// See engine/checks/census-provinces.sql. New versions are unaffected.
+pub(crate) fn disputed_provinces(dsv: &str, indicator: &str) -> &'static [&'static str] {
+    match (dsv, indicator) {
+        ("dsv_2c1495b5d41e2b9f", _)
+        | ("dsv_3761902c4276c418", "derived.per_km2")
+        | ("dsv_8b79bb2e17d1f1cf", "derived.facility_per_10k") => &["LK5", "LK8"],
+        _ => &[],
+    }
+}
+
+#[test]
+fn quarantine_is_specific_to_version_and_measure() {
+    assert!(
+        disputed_provinces("dsv_2c1495b5d41e2b9f", "rollup.census24.pop_total").contains(&"LK5")
+    );
+    assert!(disputed_provinces("dsv_8b79bb2e17d1f1cf", "derived.facility_count").is_empty());
+    assert!(
+        disputed_provinces("dsv_8b79bb2e17d1f1cf", "derived.facility_per_10k").contains(&"LK8")
+    );
+    assert!(disputed_provinces("new", "rollup.census24.pop_total").is_empty());
+}
 
 pub async fn series(
     pool: &PgPool,
@@ -806,7 +846,13 @@ async fn series_lines(
     });
 
     let mut series: Vec<SeriesLine> = Vec::new();
-    for row in rows {
+    let disputed = disputed_provinces(&r.ver.dsv, indicator_id);
+    for mut row in rows {
+        if disputed.contains(&code_of(row.geo_key)) {
+            row.value = None;
+            row.status = Status::Suppressed.code();
+            row.flags |= Flags::SOURCE_INCONSISTENT.to_db();
+        }
         let point = SeriesPoint {
             period: render_period(cat, row.freq, row.time_start)?,
             value: row.value,
@@ -1024,7 +1070,12 @@ pub async fn map(
         breaks: Vec::new(),
         available_dims: available.into_iter().map(|a| a.0).collect(),
     };
-    for (code, v, lo, hi, b, s) in rows {
+    let disputed = disputed_provinces(&r.ver.dsv, &r.ind.id);
+    for (code, mut v, lo, hi, b, mut s) in rows {
+        if disputed.contains(&code.as_str()) {
+            v = None;
+            s = Status::Suppressed.code();
+        }
         m.pcodes.push(code);
         m.values.push(v);
         m.lo.push(lo);
@@ -1206,8 +1257,17 @@ pub async fn dataset_card(pool: &PgPool, cat: &Catalog, id: &str) -> CoreResult<
         .filter_map(|i| cat.indicators.get(i).cloned())
         .collect();
     let freshness = source_freshness(pool, &d.source_ids).await?;
+    let mut dataset = d.clone();
+    if dataset.current.as_ref().is_some_and(|v| {
+        dataset
+            .indicator_ids
+            .iter()
+            .any(|id| !disputed_provinces(&v.dsv, id).is_empty())
+    }) {
+        dataset.limits.insert(0, "Eastern and Uva provincial census totals and rates that depend on them are withheld in this version. The population roll-up assigned Ampara District to the wrong province.".into());
+    }
     Ok(DatasetCard {
-        dataset: d.clone(),
+        dataset,
         sources,
         licences,
         indicators,
@@ -1289,7 +1349,7 @@ pub async fn provenance(pool: &PgPool, cat: &Catalog, obs_id: i64) -> CoreResult
     let missing = || CoreError::not_found(format!("no observation {obs_id}"));
     let dataset_key = i32::try_from(obs_id >> OBS_KEY_SHIFT).map_err(|_| missing())?;
     let dataset_id = cat.dataset_by_key.get(&dataset_key).ok_or_else(missing)?;
-    let r: ProvRow = sqlx::query_as(
+    let mut r: ProvRow = sqlx::query_as(
         "SELECT o.obs_id, vf.dsv, vt.dsv AS closed_by_dsv, o.indicator_key, u.code AS geo_code,
                 o.dims_key, o.freq, o.time_start, o.value, o.lo, o.hi, o.basis, o.status, o.flags,
                 p.verbatim, p.locator, p.method, p.confidence, p.review, vf.reviewed_by, vf.reviewed_at,
@@ -1317,6 +1377,11 @@ pub async fn provenance(pool: &PgPool, cat: &Catalog, obs_id: i64) -> CoreResult
         .get(&r.indicator_key)
         .cloned()
         .unwrap_or_default();
+    if disputed_provinces(&r.dsv, &indicator_id).contains(&r.geo_code.as_str()) {
+        r.value = None;
+        r.status = Status::Suppressed.code();
+        r.flags |= Flags::SOURCE_INCONSISTENT.to_db();
+    }
     Ok(Provenance {
         obs_id: r.obs_id,
         dataset_id: dataset_id.clone(),

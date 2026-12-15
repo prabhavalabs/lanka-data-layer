@@ -839,6 +839,8 @@ pub async fn frame(pool: &PgPool, cat: &Catalog, q: &FrameQuery) -> CoreResult<F
         if let Some(fix) = &plan.fix {
             fix.apply(&mut rows);
         }
+        let disputed =
+            crate::query::disputed_provinces(&versions[&plan.ind.dataset_id].1, &plan.ind.id);
         for crate::query::SeriesRow {
             geo_key: geo,
             dims_key: dk,
@@ -862,6 +864,14 @@ pub async fn frame(pool: &PgPool, cat: &Catalog, q: &FrameQuery) -> CoreResult<F
                 continue;
             };
             let col = &mut columns[c];
+            if disputed.contains(&units[i].1.as_str()) {
+                status[c - base][i] = Some(Status::Suppressed.code());
+                basis[c - base][i] = Some(b);
+                if let Some(x) = col.flags.as_mut() {
+                    x[i] = f | crate::flags::Flags::SOURCE_INCONSISTENT.to_db();
+                }
+                continue;
+            }
             col.values[i] = v;
             if let Some(x) = col.lo.as_mut() {
                 x[i] = lo;
