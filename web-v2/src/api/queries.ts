@@ -6,11 +6,15 @@ import type { Area, AreaProfile, Dataset, DatasetDetail, Indicator, IndicatorMap
 
 const HOUR = 60 * 60 * 1000
 
+// A missing, invalid or withdrawn record cannot recover on immediate retry.
+const retryRecord = (failures: number, error: Error) =>
+  failures < 1 && !(error instanceof ApiError && error.status >= 400 && error.status < 500)
+
 export const statsQuery = () => queryOptions({ queryKey: ['status'], queryFn: () => get<Stats>('/v2/status'), staleTime: HOUR })
 export const themesQuery = () => queryOptions({ queryKey: ['themes'], queryFn: () => get<ThemeInfo[]>('/v2/themes'), staleTime: HOUR })
 export const landmarksQuery = () => queryOptions({ queryKey: ['landmarks'], queryFn: () => get<Landmark[]>('/v2/landmarks'), staleTime: HOUR })
 export const areasQuery = (level?: number) => queryOptions({ queryKey: ['areas', level ?? 'all'], queryFn: () => get<Area[]>('/v2/areas', { level }), staleTime: HOUR })
-export const areaProfileQuery = (pcode: string) => queryOptions({ queryKey: ['area', pcode], queryFn: () => get<AreaProfile>(`/v2/areas/${pcode}`), staleTime: HOUR })
+export const areaProfileQuery = (pcode: string) => queryOptions({ queryKey: ['area', pcode], queryFn: () => get<AreaProfile>(`/v2/areas/${pcode}`), staleTime: HOUR, retry: retryRecord })
 export const indicatorsQuery = () => queryOptions({ queryKey: ['indicators'], queryFn: () => get<Indicator[]>('/v2/indicators'), staleTime: HOUR })
 export const indicatorMapQuery = (id: string, level: 1 | 2, period: number) =>
   queryOptions({
@@ -29,6 +33,6 @@ export const indicatorSeriesQuery = (id: string, geo: string[]) =>
 export const datasetsQuery = () => queryOptions({ queryKey: ['datasets'], queryFn: () => get<Dataset[]>('/v2/catalog'), staleTime: HOUR })
 // a refusal (410 withdrawn) is final: asking again cannot change it
 export const datasetQuery = (id: string) =>
-  queryOptions({ queryKey: ['dataset', id], queryFn: () => get<DatasetDetail>(`/v2/datasets/${id}`), staleTime: HOUR, retry: (n, e) => n < 2 && !(e instanceof ApiError && e.status === 410) })
+  queryOptions({ queryKey: ['dataset', id], queryFn: () => get<DatasetDetail>(`/v2/datasets/${id}`), staleTime: HOUR, retry: retryRecord })
 export const provenanceQuery = (observationId: string | null) =>
   queryOptions({ queryKey: ['provenance', observationId], queryFn: () => get<Provenance>(`/v2/observations/${observationId}/provenance`), staleTime: HOUR, enabled: !!observationId })
