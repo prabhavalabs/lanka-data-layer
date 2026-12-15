@@ -141,7 +141,7 @@ fn all() -> Vec<ToolDef> {
         ToolDef {
             name: "query_indicator",
             title: "Query an indicator",
-            description: "Values of one indicator: a time series for up to 25 p-codes (geo), or every unit of one admin level (level, optional parent) for one period. Rows carry basis, status and lo/hi intervals; at most 500 rows (overflow → download link in next).",
+            description: "Values of one indicator: a time series for up to 25 p-codes (geo), or every unit of one admin level (level, optional parent) for one period. Rows carry basis, status and lo/hi intervals; up to 500 rows per page. Follow next_offset for more. Use include=printed_label with geo for printed names.",
             schema: data::query_schema,
             read_only: true,
             needs: Needs::Nothing,

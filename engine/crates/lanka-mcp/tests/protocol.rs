@@ -286,6 +286,14 @@ async fn resolve_place_validates_before_the_database() {
 #[tokio::test]
 async fn data_tools_reject_bad_arguments_with_hints() {
     let mut c = Client::new(context());
+    for args in [
+        json!({"indicator_id":"budget.actual","geo":"LK","limit":501}),
+        json!({"indicator_id":"budget.actual","geo":"LK","limit":0}),
+        json!({"indicator_id":"budget.actual","geo":"LK","include":"anything"}),
+    ] {
+        let r = c.call("query_indicator", args).await;
+        assert_eq!(r["isError"], true);
+    }
     let r = c
         .call(
             "query_indicator",

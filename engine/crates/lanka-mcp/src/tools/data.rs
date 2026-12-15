@@ -36,7 +36,10 @@ pub fn query_schema() -> Value {
             "parent": { "type": "string", "description": "With level: only units below this p-code" },
             "from": { "type": "string", "description": "First period (YYYY, YYYY-Qn, YYYY-MM, YYYY-MM-DD). With level: the period (default latest)" },
             "to": { "type": "string", "description": "Last period. With level: the period (default latest)" },
-            "dims": { "type": "string", "description": "Dimension filter, canonical form e.g. \"sex=female\" or \"sex=female,age_group=15-24\"" }
+            "dims": { "type": "string", "description": "Full or partial dimension filter, e.g. head=102;expenditure_type=capital" },
+            "include": { "type": "string", "enum": ["printed_label"], "description": "With geo, include the source row name when available" },
+            "offset": { "type": "integer", "minimum": 0, "description": "Start at this zero-based row. Follow next_offset within the same data_version." },
+            "limit": { "type": "integer", "minimum": 1, "maximum": MAX_ROWS, "description": "Maximum observations this page" }
         }),
         &["indicator_id"],
     )
@@ -51,6 +54,27 @@ struct QueryArgs {
     from: Option<String>,
     to: Option<String>,
     dims: Option<String>,
+    include: Option<String>,
+    #[serde(default)]
+    offset: usize,
+    limit: Option<usize>,
+}
+
+// Keep the next offset aligned with the actual page, even for long row labels.
+// Reserve room for source metadata, text and follow-up calls in the 256 KiB envelope.
+fn page(rows: impl Iterator<Item = Value>, offset: usize, limit: usize) -> Vec<Value> {
+    let mut left = 160 * 1024usize;
+    rows.skip(offset)
+        .take(limit)
+        .take_while(|row| {
+            let bytes = serde_json::to_vec(row).map_or(0, |v| v.len() + 1);
+            let Some(rest) = left.checked_sub(bytes) else {
+                return false;
+            };
+            left = rest;
+            true
+        })
+        .collect()
 }
 
 pub async fn query_indicator(
@@ -59,7 +83,23 @@ pub async fn query_indicator(
     args: Value,
     _caller: &Caller,
 ) -> Result<Out, ToolError> {
-    let a: QueryArgs = parse("query_indicator", args)?;
+    let a: QueryArgs = parse("query_indicator", args.clone())?;
+    let limit = a.limit.unwrap_or(MAX_ROWS);
+    if !(1..=MAX_ROWS).contains(&limit) {
+        return Err(ToolError::bad(format!(
+            "limit must be 1 through {MAX_ROWS}"
+        )));
+    }
+    let labels = match a.include.as_deref() {
+        Some("printed_label") => true,
+        None => false,
+        _ => return Err(ToolError::bad("include must be printed_label")),
+    };
+    let next_page = |offset: usize| {
+        let mut next = args.clone();
+        next["offset"] = json!(offset);
+        Next::new("query_indicator", next, "next page of observations")
+    };
     let id = a.indicator_id.trim().to_owned();
     let geos: Vec<String> = a.geo.map(|g| g.0).unwrap_or_default();
     let dims = a.dims.clone().filter(|s| !s.trim().is_empty());
@@ -75,13 +115,13 @@ pub async fn query_indicator(
                 from: a.from.clone(),
                 to: a.to.clone(),
                 dims: dims.clone(),
-                ..SeriesQuery::default()
+                labels,
             },
         )
         .await
         .map_err(|e| indicator_not_found(e, &id))?;
         let ind = &s.indicator;
-        let mut rows: Vec<Value> = Vec::new();
+        let total: usize = s.series.iter().map(|line| line.points.len()).sum();
         let mut estimate = is_estimate_indicator(&ind.id, &ind.class);
         let mut text = format!(
             "{} — {} [{}{}; {}] {}\n",
@@ -101,97 +141,80 @@ pub async fn query_indicator(
                 .map(|d| format!("(dims {d})"))
                 .unwrap_or_default()
         );
-        for (line_no, line) in s.series.iter().enumerate() {
-            for p in &line.points {
-                estimate |= is_estimate_basis(&p.basis);
-                rows.push(json!({
-                    "geo": line.geo, "name": line.name, "dims": line.dims, "period": p.period,
-                    "value": p.value, "lo": p.lo, "hi": p.hi, "basis": p.basis, "status": p.status,
-                    "flags": p.flags, "obs_id": p.obs_id,
-                }));
-            }
-            if line_no < 30 {
-                let tail: Vec<String> = line
-                    .points
-                    .iter()
-                    .rev()
-                    .take(10)
-                    .rev()
-                    .map(|p| {
-                        format!(
-                            "{}={}{}{}",
-                            p.period,
-                            pct(p.value),
-                            match (p.lo, p.hi) {
-                                (Some(lo), Some(hi)) => format!(" [{}–{}]", num(lo), num(hi)),
-                                _ => String::new(),
-                            },
-                            if p.basis == "reported" && p.status == "normal" {
-                                String::new()
-                            } else {
-                                format!(
-                                    " ({}{})",
-                                    p.basis,
-                                    if p.status == "normal" {
-                                        String::new()
-                                    } else {
-                                        format!(", {}", p.status)
-                                    }
-                                )
-                            }
-                        )
-                    })
-                    .collect();
-                text.push_str(&format!(
-                    "- {} {}{}: {}{}\n",
-                    line.geo,
-                    line.name.as_deref().unwrap_or(""),
-                    if line.dims.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" [{}]", line.dims)
-                    },
-                    tail.join(", "),
-                    if line.points.len() > 10 {
-                        format!(" (last 10 of {})", line.points.len())
-                    } else {
-                        String::new()
+        let rows = page(
+            s.series.iter().flat_map(|line| {
+                line.points.iter().map(move |p| {
+                    let mut row = json!({
+                        "geo": line.geo, "name": line.name, "dims": line.dims, "period": p.period,
+                        "value": p.value, "lo": p.lo, "hi": p.hi, "basis": p.basis, "status": p.status,
+                        "flags": p.flags, "obs_id": p.obs_id,
+                    });
+                    if let Some(label) = &p.printed_label {
+                        row["printed_label"] = json!(label);
                     }
-                ));
-            }
+                    if !p.correction_obs_ids.is_empty() {
+                        row["correction_obs_ids"] = json!(p.correction_obs_ids);
+                    }
+                    row
+                })
+            }),
+            a.offset,
+            limit,
+        );
+        if a.offset < total && rows.is_empty() {
+            return Err(ToolError::bad(
+                "row exceeds the response budget, request the REST series",
+            ));
         }
-        if s.series.is_empty() {
-            text.push_str("No rows: this indicator holds no values for those units, periods or dims. Check describe_indicator for levels and dims.\n");
+        let end = a.offset + rows.len();
+        let more = end < total;
+        for r in &rows {
+            estimate |= r["basis"].as_str().is_some_and(is_estimate_basis);
         }
-        let total = rows.len();
-        let capped = cap_rows(&mut rows);
-        if capped.is_some() {
-            text.push_str(&format!("\n{total} rows matched; the first {MAX_ROWS} are returned. Narrow from/to or geo, or download the series.\n"));
+        for r in rows.iter().take(40) {
+            let name = r["printed_label"]
+                .as_str()
+                .or_else(|| r["name"].as_str())
+                .unwrap_or("");
+            let value = r["value"]
+                .as_f64()
+                .map_or_else(|| "—".to_owned(), |v| v.to_string());
+            let interval = match (r["lo"].as_f64(), r["hi"].as_f64()) {
+                (Some(lo), Some(hi)) => format!(" [{lo}–{hi}]"),
+                _ => String::new(),
+            };
+            text.push_str(&format!(
+                "- {} {} [{}] {}={value}{interval} ({} / {})\n",
+                r["geo"].as_str().unwrap_or(""),
+                name,
+                r["dims"].as_str().unwrap_or(""),
+                r["period"].as_str().unwrap_or(""),
+                r["basis"].as_str().unwrap_or(""),
+                r["status"].as_str().unwrap_or("")
+            ));
+        }
+        if total == 0 {
+            text.push_str("No rows for those units, periods or dims. Check describe_indicator for levels and dims.\n");
+        } else {
+            text.push_str(&format!(
+                "{} of {total} observations in structured content, offset {}.\n",
+                rows.len(),
+                a.offset
+            ));
         }
         let first_geo = s.series.first().map(|l| l.geo.clone());
         let mut out = Out::new(
             json!({
-                "indicator": { "id": ind.id, "label": ind.label, "unit": ind.unit, "unit_label": ind.unit_label, "unit_mult": ind.unit_mult, "class": ind.class, "frequency": ind.freq },
-                "rows": rows, "row_count": total, "truncated": capped.is_some(),
+                "indicator": { "id": ind.id, "dataset_id": ind.dataset_id, "label": ind.label, "unit": ind.unit, "unit_label": ind.unit_label, "unit_mult": ind.unit_mult, "class": ind.class, "frequency": ind.freq },
+                "rows": rows, "row_count": total, "offset": a.offset, "next_offset": more.then_some(end), "truncated": more,
             }),
             text,
         )
         .datasets([ind.dataset_id.clone()])
         .datasets(cat.boundary_dataset().map(str::to_owned))
         .estimate(estimate);
-        if capped.is_some() {
-            out = out.next(
-                Next::new(
-                    "query_indicator",
-                    json!({ "indicator_id": ind.id, "geo": geos, "from": a.from, "to": a.to }),
-                    "narrow the period or the units",
-                )
-                .with_href(format!(
-                    "/v2/indicators/{}/series?geo={}",
-                    ind.id,
-                    geos.join(",")
-                )),
-            );
+        if more {
+            out = out.next(next_page(end));
         }
         if let Some(g) = first_geo {
             out = out.next(Next::new(
@@ -216,6 +239,9 @@ pub async fn query_indicator(
     }
 
     // ── every unit of one level, one period ──
+    if labels {
+        return Err(ToolError::bad("printed_label requires a geo series query"));
+    }
     let Some(level) = a.level else {
         return Err(ToolError::bad(
             "give `geo` (p-codes, for a series) or `level` (every unit of a level)",
@@ -250,15 +276,16 @@ pub async fn query_indicator(
     let estimate = ind.is_some_and(|i| is_estimate_indicator(&i.id, &i.class))
         || m.basis.iter().any(|b| is_estimate_basis(b));
     let total = m.pcodes.len();
-    let mut rows: Vec<Value> = (0..m.pcodes.len())
+    let entries = (0..m.pcodes.len())
         .map(|i| {
             json!({
                 "geo": m.pcodes[i], "name": names.get(&m.pcodes[i]), "period": m.period, "dims": m.dims,
                 "value": m.values[i], "lo": m.lo[i], "hi": m.hi[i], "basis": m.basis[i], "status": m.status[i],
             })
-        })
-        .collect();
-    let capped = cap_rows(&mut rows);
+        });
+    let rows = page(entries, a.offset, limit);
+    let end = a.offset + rows.len();
+    let more = end < total;
     let with_value = m.values.iter().flatten().count();
     let mut text = format!(
         "{} level {} ({} units, {} with a value), period {}{}{}\n",
@@ -299,44 +326,30 @@ pub async fn query_indicator(
             }
         ));
     }
-    if total > 40 {
+    if rows.len() > 40 {
         text.push_str(&format!(
             "… {} more rows in the structured content\n",
-            total.min(MAX_ROWS) - 40
+            rows.len() - 40
         ));
     }
-    if capped.is_some() {
-        text.push_str(&format!("\n{total} units: the first {MAX_ROWS} are returned; narrow with `parent`, or download the whole frame.\n"));
-    }
-    let download = format!(
-        "/v2/frame?indicators={}&level={}{}&format=csv",
-        m.indicator_id,
-        m.level,
-        a.parent
-            .as_deref()
-            .map(|p| format!("&parent={p}"))
-            .unwrap_or_default()
-    );
+    text.push_str(&format!(
+        "{} units in structured content, offset {}.\n",
+        rows.len(),
+        a.offset
+    ));
     let mut out = Out::new(
         json!({
             "indicator": { "id": m.indicator_id, "unit": m.unit, "unit_mult": m.unit_mult, "completed_from": m.completed_from },
             "level": m.level, "period": m.period, "dims": m.dims, "available_dims": m.available_dims,
-            "breaks": m.breaks, "rows": rows, "row_count": total, "truncated": capped.is_some(),
+            "breaks": m.breaks, "rows": rows, "row_count": total, "offset": a.offset, "next_offset": more.then_some(end), "truncated": more,
         }),
         text,
     )
     .datasets([m.dataset_id.clone()])
     .datasets(cat.boundary_dataset().map(str::to_owned))
     .estimate(estimate);
-    if capped.is_some() {
-        out = out.next(
-            Next::new(
-                "rank_areas",
-                json!({ "indicator_id": m.indicator_id, "level": m.level, "parent": a.parent }),
-                "the top and bottom units",
-            )
-            .with_href(download),
-        );
+    if more {
+        out = out.next(next_page(end));
     }
     out = out.next(Next::new(
         "rank_areas",
@@ -708,6 +721,14 @@ pub async fn compare_areas(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pages_resume_at_the_first_omitted_row() {
+        let rows = || (0..5).map(|id| json!({"id": id, "label": "x".repeat(60000)}));
+        assert_eq!(page(rows(), 0, MAX_ROWS).len(), 2);
+        assert_eq!(page(rows(), 2, 1)[0]["id"], 2);
+        assert!(page(rows(), 5, MAX_ROWS).is_empty());
+    }
 
     #[test]
     fn ranks_share_ties() {
