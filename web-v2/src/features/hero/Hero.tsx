@@ -472,19 +472,21 @@ export function Hero() {
           {/* copy */}
           <div className="pointer-events-none relative z-10 mx-auto flex h-full max-w-[1320px] flex-col px-5 pt-[calc(var(--nav-h)+22px)] max-[389px]:px-4 sm:px-8 lg:justify-center lg:pt-0 lg:pb-16">
             <div ref={copy} className="max-w-[600px] [&>*]:[animation:fade-up_700ms_var(--ease-out)_both]">
-              <Link
-                to="/data"
-                className="pressable pointer-events-auto inline-flex items-center gap-2 rounded-full border border-glass-line bg-[var(--glass)] py-1 pr-2.5 pl-2 font-mono text-[11.5px] text-ink2 backdrop-blur-md hover:text-ink"
-              >
-                <span className="relative grid size-2 place-items-center">
-                  <span className="absolute size-2 rounded-full bg-ok opacity-60 [animation:pulse-dot_2.4s_ease-in-out_infinite]" />
-                  <span className="size-1.5 rounded-full bg-ok" />
-                </span>
-                {t('hero.dataVersion', { version: stats?.dataVersion ?? '········.·' })}
-                <span className="text-ink3">·</span>
-                {t('hero.datasets', { count: stats?.datasets ?? 2, num: stats ? fmtInt(stats.datasets) : '··' })}
-                <ArrowRight className="size-3" />
-              </Link>
+              <Button asChild variant="inline">
+                <Link
+                  to="/data"
+                  className="pressable pointer-events-auto inline-flex items-center gap-2 rounded-full border border-glass-line bg-[var(--glass)] py-1 pr-2.5 pl-2 font-mono text-[11.5px] text-ink2 backdrop-blur-md hover:text-ink"
+                >
+                  <span className="relative grid size-2 place-items-center">
+                    <span className="absolute size-2 rounded-full bg-ok opacity-60 [animation:pulse-dot_2.4s_ease-in-out_infinite]" />
+                    <span className="size-1.5 rounded-full bg-ok" />
+                  </span>
+                  {t('hero.dataVersion', { version: stats?.dataVersion ?? '········.·' })}
+                  <span className="text-ink3">·</span>
+                  {t('hero.datasets', { count: stats?.datasets ?? 2, num: stats ? fmtInt(stats.datasets) : '··' })}
+                  <ArrowRight className="size-3" />
+                </Link>
+              </Button>
               <h1 className="t-display mt-4 [animation-delay:60ms] sm:mt-5">
                 {t('hero.title')}
               </h1>

@@ -672,11 +672,13 @@ export default function Terms() {
           <ol className="flex flex-wrap gap-2 lg:block lg:space-y-0.5">
             {NAV.map((id, i) => (
               <li key={id}>
-                <a href={`#${id}`} className="pressable flex items-baseline gap-2 rounded-lg border border-line2 bg-bg2 px-3 py-1.5 text-[13px] font-medium text-ink2 outline-none hover:border-ink3 hover:text-ink focus-visible:ring-[3px] focus-visible:ring-ring/50 lg:border-transparent lg:bg-transparent lg:px-2 lg:py-1.5 lg:hover:bg-bg3/60">
-                  <span className="t-num font-mono text-[11px] text-ink3">{String(i + 1).padStart(2, '0')}</span>
-                  {/* i18n-used: terms:sections. */}
-                  {t(`sections.${id}`)}
-                </a>
+                <Button asChild variant="inline">
+                  <a href={`#${id}`} className="pressable flex items-baseline gap-2 rounded-lg border border-line2 bg-bg2 px-3 py-1.5 text-[13px] font-medium text-ink2 outline-none hover:border-ink3 hover:text-ink focus-visible:ring-[3px] focus-visible:ring-ring/50 lg:border-transparent lg:bg-transparent lg:px-2 lg:py-1.5 lg:hover:bg-bg3/60">
+                    <span className="t-num font-mono text-[11px] text-ink3">{String(i + 1).padStart(2, '0')}</span>
+                    {/* i18n-used: terms:sections. */}
+                    {t(`sections.${id}`)}
+                  </a>
+                </Button>
               </li>
             ))}
           </ol>

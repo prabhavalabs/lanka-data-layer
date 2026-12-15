@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 // `/m/:id` and `/embed/m/:id`: a shared snapshot, read back from the app plane with its resolution.
 //
@@ -42,9 +43,11 @@ function Missing({ embed }: { embed?: boolean }) {
         <h1 className="t-h3">{t('missing.title')}</h1>
         <p className="mt-2 text-[14px] leading-[1.55] text-ink2">{t('missing.body')}</p>
         {!embed && (
-          <Link to="/explore" className="pressable mt-5 inline-block h-9 rounded-lg bg-ink px-4 py-2 text-[13.5px] font-medium text-bg">
-            {t('missing.openDefault')}
-          </Link>
+          <Button asChild className="mt-5">
+            <Link to="/explore">
+              {t('missing.openDefault')}
+            </Link>
+          </Button>
         )}
       </div>
     </div>

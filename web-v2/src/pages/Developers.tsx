@@ -83,10 +83,12 @@ export default function Developers() {
           <p className="t-lead mt-5 max-w-[54ch]">{t('header.lead')}</p>
           <div className="mt-7 flex flex-wrap gap-2">
             {NAV.map(({ id, Icon }) => (
-              <a key={id} href={`#${id}`} className="pressable inline-flex h-9 items-center gap-2 rounded-lg border border-line2 bg-bg2 px-3 text-[13px] font-medium text-ink2 hover:border-ink3 hover:text-ink">
-                <Icon className="size-3.5" />
-                {t(`nav.${id}`)}
-              </a>
+              <Button asChild key={id} variant="inline">
+                <a href={`#${id}`} className="pressable inline-flex h-9 items-center gap-2 rounded-lg border border-line2 bg-bg2 px-3 text-[13px] font-medium text-ink2 hover:border-ink3 hover:text-ink">
+                  <Icon className="size-3.5" />
+                  {t(`nav.${id}`)}
+                </a>
+              </Button>
             ))}
           </div>
         </div>

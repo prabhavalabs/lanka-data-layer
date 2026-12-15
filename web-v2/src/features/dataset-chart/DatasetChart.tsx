@@ -117,10 +117,12 @@ export function DatasetChart({
             {[t('chart.footer.source', { publishers: publishers.join('; ') || t('chart.footer.sourceNone') }), s.meta?.current ? t('chart.footer.version', { dsv: s.meta.current.dsv }) : ''].filter(Boolean).join(' · ')}
           </p>
           {mapHref && (
-            <a href={mapHref} target="_blank" rel="noopener" className="group pressable inline-flex min-h-9 items-center gap-1 text-[13px] font-medium text-brand-ink max-md:min-h-10">
-              <span className="link-draw">{t('chart.footer.openMap')}</span>
-              <ArrowUpRight className="size-3.5" />
-            </a>
+            <Button asChild variant="inline">
+              <a href={mapHref} target="_blank" rel="noopener" className="group pressable inline-flex min-h-9 items-center gap-1 text-[13px] font-medium text-brand-ink max-md:min-h-10">
+                <span className="link-draw">{t('chart.footer.openMap')}</span>
+                <ArrowUpRight className="size-3.5" />
+              </a>
+            </Button>
           )}
         </footer>
       </div>
@@ -407,10 +409,12 @@ export function DatasetChart({
           </div>
         </div>
         {mapHref && (
-          <a href={mapHref} target="_blank" rel="noopener" className="group pressable inline-flex min-h-9 items-center gap-1 text-[13px] font-medium text-brand-ink max-md:min-h-10">
-            <span className="link-draw">{t('chart.footer.openMap')}</span>
-            <ArrowUpRight className="size-3.5" />
-          </a>
+          <Button asChild variant="inline">
+            <a href={mapHref} target="_blank" rel="noopener" className="group pressable inline-flex min-h-9 items-center gap-1 text-[13px] font-medium text-brand-ink max-md:min-h-10">
+              <span className="link-draw">{t('chart.footer.openMap')}</span>
+              <ArrowUpRight className="size-3.5" />
+            </a>
+          </Button>
         )}
       </footer>
     </div>

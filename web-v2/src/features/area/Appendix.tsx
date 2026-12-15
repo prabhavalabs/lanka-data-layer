@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button'
 import { ArrowUpRight, Info } from 'lucide-react'
 import { Trans, useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
@@ -42,10 +43,12 @@ export function PostalAndNeighbours({ profile }: { profile: AreaProfile }) {
         <ul className="mt-4 flex flex-wrap gap-2">
           {neighbours.map((n) => (
             <li key={n.pcode}>
-              <Link to={`/area/${n.pcode}`} className="pressable inline-flex h-8 items-center gap-2 rounded-lg border border-line bg-bg2 pr-3 pl-1 text-[13px] font-medium text-ink hover:border-ink3/60 hover:bg-bg3">
-                <PcodePlate code={n.pcode} size="sm" />
-                <L v={n.name} marker={false} />
-              </Link>
+              <Button asChild variant="inline">
+                <Link to={`/area/${n.pcode}`} className="pressable inline-flex h-8 items-center gap-2 rounded-lg border border-line bg-bg2 pr-3 pl-1 text-[13px] font-medium text-ink hover:border-ink3/60 hover:bg-bg3">
+                  <PcodePlate code={n.pcode} size="sm" />
+                  <L v={n.name} marker={false} />
+                </Link>
+              </Button>
             </li>
           ))}
         </ul>
