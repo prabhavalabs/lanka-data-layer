@@ -17,20 +17,29 @@ export type Row = {
 export type Totals = { estimate?: number; revised?: number; actual?: number; rate?: number }
 export type Table = { rows: Row[]; total: Totals; blocks: Map<string, Totals> }
 
-const KINDS: BudgetKind[] = ['estimate', 'revised', 'actual']
+export const KINDS: BudgetKind[] = ['estimate', 'revised', 'actual']
 export const rateOf = (actual: number | undefined, estimate: number | undefined) => (actual === undefined || estimate === undefined || estimate <= 0 ? undefined : (actual / estimate) * 100)
 
-export function buildTable(fins: Record<BudgetKind, Fin | undefined>, year: number, type: ExpType): Table {
+type Books = Record<BudgetKind, Fin | undefined>
+export function buildTable(fins: Books, year: number, type: ExpType, scope?: { sector: string; members: Books }): Table {
   const rows = new Map<string, Row>()
   const total: Totals = {}
   const blocks = new Map<string, Totals>()
   for (const kind of KINDS) {
+    // Each edition classifies its own heads. Finance appears in two sectors,
+    // with debt principal attributed exclusively to repayment.
+    const members = new Set(scope?.members[kind]?.lines.filter((l) => l.dims.budget_sector === scope.sector && l.pts.has(year)).map((l) => l.dims.head))
     for (const line of fins[kind]?.lines ?? []) {
       const pt = line.pts.get(year)
       if (!pt) continue
       const { head, head_type: ht, expenditure_type: et } = line.dims
       // the books print a total only for the whole budget: a head's total is its recurrent, capital and repayment lines added up
       const counts = et === type || (type === 'total' && head !== 'total')
+      if (scope) {
+        if (head === 'total' || !members.has(head) || !counts) continue
+        if ((scope.sector === 'debt_repayment') !== (et === 'debt_amortization')) continue
+        total[kind] = (total[kind] ?? 0) + pt.value
+      }
       if (head === 'total') {
         if (ht === 'total') {
           if (et === type) total[kind] = pt.value
@@ -51,8 +60,7 @@ export function buildTable(fins: Record<BudgetKind, Fin | undefined>, year: numb
   }
   total.rate = rateOf(total.actual, total.estimate)
   for (const b of blocks.values()) b.rate = rateOf(b.actual, b.estimate)
-  const kept = [...rows.values()].filter((r) => [r.estimate, r.revised, r.actual].some((v) => v !== undefined && v !== 0))
-  return { rows: kept, total, blocks }
+  return { rows: [...rows.values()], total, blocks }
 }
 
 /** Under 85 % of the allocation spent is flagged as under-spending, over 105 % as over-spending. */

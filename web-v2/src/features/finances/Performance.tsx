@@ -24,13 +24,14 @@ export function Performance() {
   const series = useBudgetOverTime(head, type)
   // the heads to choose from are those of the year looked at above
   const est = useQuery(budgetYearQuery('estimate', year, year > 0))
+  const rev = useQuery(budgetYearQuery('revised', year, year > 0))
   const act = useQuery(budgetYearQuery('actual', year, year > 0))
   const col = categorical(theme)
 
   const options = useMemo<Opt[]>(() => {
-    const table = buildTable({ estimate: est.data, revised: undefined, actual: act.data }, year, type)
+    const table = buildTable({ estimate: est.data, revised: rev.data, actual: act.data }, year, type)
     return [{ head: 'total', name: t('performance.allHeads') }, ...table.rows.sort((a, b) => a.head.localeCompare(b.head)).map((r) => ({ head: r.head, name: r.name }))]
-  }, [est.data, act.data, year, type, t])
+  }, [est.data, rev.data, act.data, year, type, t])
 
   const m = useMemo(() => {
     const { estimate, revised, actual } = series.lines
@@ -57,7 +58,7 @@ export function Performance() {
       rate,
       rateYears,
       runs,
-      firstProv: years.find((y) => estimate?.pts.has(y) && !isFinal(estimate.pts.get(y))) ?? null,
+      firstProv: years.find((y) => [estimate, revised, actual].some(l => l?.pts.has(y) && !isFinal(l.pts.get(y)))) ?? null,
     }
   }, [series.lines, series.years])
 

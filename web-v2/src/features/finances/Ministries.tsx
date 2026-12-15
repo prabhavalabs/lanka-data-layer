@@ -16,7 +16,7 @@ import { cn } from '@/lib/utils'
 import { fmtRs } from './money'
 import { BudgetControls } from './BudgetControls'
 import { ChartSkeleton, ErrorBox, Note, Section } from './parts'
-import { bandOf, buildTable, namesDiffer, OVER, UNDER, type Row } from './rows'
+import { bandOf, buildTable, KINDS, namesDiffer, OVER, UNDER, type Row } from './rows'
 import { useBudgetYear } from './useBudget'
 
 type SortKey = 'head' | 'name' | 'estimate' | 'revised' | 'actual' | 'rate'
@@ -31,25 +31,26 @@ export function Ministries({ onPickHead }: { onPickHead: (head: string) => void 
   const { type, head, sector, set, year, by } = useBudgetYear()
   const reads = useQueries({ queries: (['estimate', 'revised', 'actual'] as const).map((k) => budgetYearQuery(k, year, year > 0)) })
   const [est, rev, act] = reads.map((r) => r.data)
-  const failed = reads.find((r) => r.isError)
-  const table = useMemo(() => buildTable({ estimate: est, revised: rev, actual: act }, year, type), [est, rev, act, year, type])
+  const members = useQueries({ queries: KINDS.map((k) => sectorHeadsQuery(k, sector ?? '', year, !!sector && year > 0)) })
+  const [plan, revision, outturn] = members.map((r) => r.data)
+  const queries = sector ? [...reads, ...members] : reads
+  const failed = queries.find((r) => r.isError)
+  const table = useMemo(() => buildTable(
+    { estimate: est, revised: rev, actual: act }, year, type,
+    sector ? { sector, members: { estimate: plan, revised: revision, actual: outturn } } : undefined,
+  ), [est, rev, act, year, type, sector, plan, revision, outturn])
   const [filter, setFilter] = useState<string>('all')
   const [q, setQ] = useState('')
   const [sort, setSort] = useState<{ key: SortKey; dir: 'asc' | 'desc' }>({ key: 'estimate', dir: 'desc' })
   const [all, setAll] = useState(false)
   useEffect(() => setAll(false), [year, type, filter, q, sector])
-  // a sector picked above narrows the table to its heads: those of the year's estimate and of its actual
-  const members = useQueries({ queries: (['estimate', 'actual'] as const).map((k) => sectorHeadsQuery(k, sector ?? '', year, !!sector && year > 0)) })
-  const sectorHeads = useMemo(
-    () => (sector ? new Set(members.flatMap((r) => (r.data?.lines ?? []).filter((l) => l.dims.head !== 'total' && l.dims.budget_sector === sector).map((l) => l.dims.head))) : null),
-    [sector, members[0].data, members[1].data],
-  )
+  useEffect(() => setFilter('all'), [year, type, sector])
   const col = categorical(theme)
 
   const types = useMemo(() => ['all', ...new Set(table.rows.map((r) => r.headType))], [table.rows])
   const shown = useMemo(() => {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean)
-    const rows = table.rows.filter((r) => (!sectorHeads || sectorHeads.has(r.head)) && (filter === 'all' || r.headType === filter) && words.every((w) => `${r.head} ${r.name}`.toLowerCase().includes(w)))
+    const rows = table.rows.filter((r) => (filter === 'all' || r.headType === filter) && words.every((w) => `${r.head} ${r.name}`.toLowerCase().includes(w)))
     const sign = sort.dir === 'asc' ? 1 : -1
     const val = (r: Row): number | string | undefined => (sort.key === 'name' ? r.name.toLowerCase() : sort.key === 'head' ? r.head : r[sort.key])
     return rows.sort((a, b) => {
@@ -60,13 +61,13 @@ export function Ministries({ onPickHead }: { onPickHead: (head: string) => void 
       if (y === undefined) return -1
       return (x < y ? -1 : x > y ? 1 : 0) * sign || a.head.localeCompare(b.head)
     })
-  }, [table.rows, filter, q, sort, sectorHeads])
+  }, [table.rows, filter, q, sort])
   const bars = useMemo(() => [...shown].sort((a, b) => (b.estimate ?? b.actual ?? 0) - (a.estimate ?? a.actual ?? 0)).slice(0, BAR_ROWS), [shown])
   const scale = Math.max(1, ...bars.flatMap((r) => [r.estimate ?? 0, r.actual ?? 0]))
 
   const hasActual = table.total.actual !== undefined || table.rows.some((r) => r.actual !== undefined)
   const draft = est ? !isFinal([...est.lines].flatMap((l) => [l.pts.get(year)]).find(Boolean)) : false
-  const loading = by.loading || reads.some((r) => r.isPending)
+  const loading = by.loading || queries.some((r) => r.isPending)
   const sortBy = (key: SortKey) => setSort((s) => (s.key === key ? { key, dir: s.dir === 'desc' ? 'asc' : 'desc' } : { key, dir: key === 'name' || key === 'head' ? 'asc' : 'desc' }))
   const visible = all ? shown : shown.slice(0, PAGE)
   const light = `${col[3]}55`
@@ -74,7 +75,7 @@ export function Ministries({ onPickHead }: { onPickHead: (head: string) => void 
   return (
     <Section id="ministries" title={t('ministry.title')} lead={t('ministry.lead')} controls={<BudgetControls draft={draft} />} credits={est ? [creditOf(est)] : undefined}>
       {by.error || failed ? (
-        <ErrorBox error={by.error ?? failed?.error} retry={() => (by.retry(), reads.forEach((r) => r.isError && r.refetch()))} />
+        <ErrorBox error={by.error ?? failed?.error} retry={() => (by.retry(), queries.forEach((r) => r.isError && r.refetch()))} />
       ) : loading || !year ? (
         <ChartSkeleton h="h-[34rem]" />
       ) : (
@@ -132,6 +133,7 @@ export function Ministries({ onPickHead }: { onPickHead: (head: string) => void 
                 {ty === 'all' ? t('ministry.allTypes') : t(`ministry.headTypes.${ty}`, { defaultValue: ty })}
               </Button>
             ))}
+            <SearchField className="w-full sm:ml-auto sm:w-64" value={q} onValueChange={setQ} label={t('ministry.search')} />
           </div>
 
           {shown.length === 0 ? (
@@ -186,7 +188,6 @@ export function Ministries({ onPickHead }: { onPickHead: (head: string) => void 
                   <h3 className="text-[15px] font-semibold text-ink">
                     {t('ministry.tableTitle', { year })} <span className="t-num font-normal text-ink3">· {fmtInt(shown.length)}</span>
                   </h3>
-                  <SearchField className="w-full sm:w-64" value={q} onValueChange={setQ} label={t('ministry.search')} />
                 </div>
                 <ScrollArea axis="horizontal" className="relative">
                   <Table className="w-full min-w-[40rem] border-collapse text-[13px]">

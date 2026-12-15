@@ -7,7 +7,7 @@
 // some pairs (`head=111;expenditure_type=total`): every combination holding them. `include=printed_label` adds, to each
 // point, the row label the source book printed ("111 Ministry of Health"). There are no mock fallbacks: a chart of
 // invented public finances would be worse than none.
-import { keepPreviousData, queryOptions } from '@tanstack/react-query'
+import { queryOptions } from '@tanstack/react-query'
 import { getEnvelope, type Meta } from '@/api/http'
 
 const HOUR = 60 * 60 * 1000
@@ -62,7 +62,6 @@ export const finQuery = (indicator: string, p: Params = {}, enabled = true) =>
     staleTime: HOUR,
     retry: 1,
     enabled,
-    placeholderData: keepPreviousData,
   })
 
 /** The line whose dimensions include every pair of `match` (and so, for a full combination, exactly that one). */
@@ -123,4 +122,4 @@ export const sectorTotalsQuery = (kind: BudgetKind) => finQuery(SECTOR_INDICATOR
 export const sectorHeadsQuery = (kind: BudgetKind, sector: string, year: number, enabled = true) => finQuery(SECTOR_INDICATOR[kind], { from: year, to: year, dims: `budget_sector=${sector}` }, enabled)
 
 /** The head number printed before the name ("111 Ministry of Health"): the book's own name, without its number. */
-export const nameOf = (label: string | undefined): string | undefined => label?.replace(/^\s*\d+\s+/, '').trim() || undefined
+export const nameOf = (label: string | undefined): string | undefined => label?.replace(/^\s*(?:[IVXLC]+\s+)?[0O]*\d+[°. )]*/, '').trim() || undefined

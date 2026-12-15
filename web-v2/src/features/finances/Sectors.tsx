@@ -5,7 +5,7 @@ import { useQueries } from '@tanstack/react-query'
 import { ChevronDown, TriangleAlert } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { budgetYearQuery, creditOf, isFinal, lineOf, sectorHeadsQuery, sectorTotalsQuery, type BudgetKind, type ExpType, type Fin } from '@/api/finance'
+import { budgetYearQuery, creditOf, isFinal, sectorHeadsQuery, sectorTotalsQuery, type ExpType } from '@/api/finance'
 import { Swatch } from '@/components/charts/chartKit'
 import { fmtPct } from '@/lib/format'
 import { useTheme } from '@/lib/hooks'
@@ -14,12 +14,11 @@ import { cn } from '@/lib/utils'
 import { BudgetControls } from './BudgetControls'
 import { fmtRs } from './money'
 import { ChartData, ChartSkeleton, ErrorBox, Note, Section } from './parts'
-import { bandOf, buildTable } from './rows'
+import { bandOf, buildTable, KINDS } from './rows'
 import { SectorMultiples } from './SectorMultiples'
 import { GROUPS, SECTORS, sectorTable, sectorValue, type Sector, type SectorRow } from './sectorModel'
 import { useBudgetYear } from './useBudget'
 
-const KINDS: BudgetKind[] = ['estimate', 'revised', 'actual']
 /** The 2026 sector figures the Ministry of Finance quotes from its Citizens' Budget (Final Budget Position Report 2025), Rs million. */
 const CITIZENS_2026 = { health: 657_000, education: 708_000, transport: 477_000, agriculture: 284_000 } as const
 
@@ -202,15 +201,9 @@ function SectorLine({ r, scale, color, open, onToggle }: { r: SectorRow; scale: 
   )
 }
 
-type HeadRow = { head: string; name: string; actualName?: string; estimate?: number; actual?: number }
-
-/**
- * The heads a sector holds in a year, by the names the books print. The estimate's heads are classified by the year's own
- * book and the actual's by the book two years on, so a head can appear on one side only.
- */
 function SectorHeads({ sector, year, type, onShowHeads }: { sector: Sector; year: number; type: ExpType; onShowHeads: (sector: string) => void }) {
   const { t } = useTranslation('finances')
-  const members = useQueries({ queries: (['estimate', 'actual'] as const).map((k) => sectorHeadsQuery(k, sector, year)) })
+  const members = useQueries({ queries: KINDS.map((k) => sectorHeadsQuery(k, sector, year)) })
   const source = useQueries({ queries: KINDS.map((k) => budgetYearQuery(k, year)) })
   const all = [...members, ...source]
   const failed = all.find((r) => r.isError)
@@ -218,24 +211,12 @@ function SectorHeads({ sector, year, type, onShowHeads }: { sector: Sector; year
   if (all.some((r) => r.isPending)) return <div className="px-4 pb-4 sm:px-5"><ChartSkeleton h="h-32" /></div>
 
   const [est, rev, act] = source.map((r) => r.data)
-  const books = buildTable({ estimate: est, revised: rev, actual: act }, year, type).rows
-  const named = new Map(books.map((r) => [r.head, r]))
-  const headsOf = (fin: Fin | undefined) => (fin?.lines ?? []).filter((l) => l.dims.head !== 'total' && l.dims.budget_sector === sector)
-  const rows = new Map<string, HeadRow>()
-  ;(['estimate', 'actual'] as const).forEach((kind, k) => {
-    for (const line of headsOf(members[k].data)) {
-      const head = line.dims.head
-      const book = named.get(head)
-      // all kinds of spending: the sector's own figure for the head; one kind: the book's figure for that line
-      const value = type === 'total' ? lineOf({ ...members[k].data!, lines: [line] }, {})?.pts.get(year)?.value : book?.[kind]
-      if (value === undefined || value === 0) continue
-      const row = rows.get(head) ?? { head, name: book?.names[kind] ?? book?.name ?? head }
-      row[kind] = value
-      if (kind === 'actual' && book?.names.actual && book.names.actual !== row.name) row.actualName = book.names.actual
-      rows.set(head, row)
-    }
+  const [plan, revision, outturn] = members.map((r) => r.data)
+  const { rows } = buildTable({ estimate: est, revised: rev, actual: act }, year, type, {
+    sector, members: { estimate: plan, revised: revision, actual: outturn },
   })
-  const list = [...rows.values()].sort((a, b) => (b.estimate ?? b.actual ?? 0) - (a.estimate ?? a.actual ?? 0))
+  const stages = KINDS.filter(k => rows.some(r => r[k] !== undefined))
+  const list = rows.sort((a, b) => (b.estimate ?? b.revised ?? b.actual ?? 0) - (a.estimate ?? a.revised ?? a.actual ?? 0))
 
   return (
     <div className="border-t border-line bg-bg2/40 px-4 py-3 sm:px-5">
@@ -251,12 +232,7 @@ function SectorHeads({ sector, year, type, onShowHeads }: { sector: Sector; year
                   <TableHead scope="col" className="py-1 pr-3 font-medium">
                     {t('ministry.col.name')}
                   </TableHead>
-                  <TableHead scope="col" className="py-1 pr-3 text-right font-medium">
-                    {t('ministry.legendAllocated')}
-                  </TableHead>
-                  <TableHead scope="col" className="py-1 text-right font-medium">
-                    {t('ministry.legendSpent')}
-                  </TableHead>
+                  {stages.map(k => <TableHead key={k} scope="col" className="py-1 pr-3 text-right font-medium">{t(`ministry.col.${k}`)}</TableHead>)}
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -265,14 +241,13 @@ function SectorHeads({ sector, year, type, onShowHeads }: { sector: Sector; year
                     <TableCell className="py-1.5 pr-3 leading-snug text-ink">
                       <span className="t-num mr-1.5 font-mono text-[11px] text-ink3">{h.head}</span>
                       {h.name}
-                      {h.actualName && (
+                      {h.names.actual && h.names.actual !== h.name && (
                         <span className="mt-0.5 block text-ink3">
-                          {t('ministry.book', { year: year + 2 })}: {h.actualName}
+                          {t('ministry.book', { year: year + 2 })}: {h.names.actual}
                         </span>
                       )}
                     </TableCell>
-                    <TableCell className="t-num py-1.5 pr-3 text-right whitespace-nowrap text-ink">{money(h.estimate)}</TableCell>
-                    <TableCell className="t-num py-1.5 text-right whitespace-nowrap text-ink">{money(h.actual)}</TableCell>
+                    {stages.map(k => <TableCell key={k} className="t-num py-1.5 pr-3 text-right whitespace-nowrap text-ink">{money(h[k])}</TableCell>)}
                   </TableRow>
                 ))}
               </TableBody>
