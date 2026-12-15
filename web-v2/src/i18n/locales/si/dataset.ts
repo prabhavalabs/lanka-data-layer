@@ -19,7 +19,7 @@ const dataset: Namespace<'dataset'> = {
     noneStated: 'බලපත්‍රයක් සඳහන් නැත',
     notRecorded: 'සටහන් කර නැත',
   },
-  freshness: { fresh: 'යාවත්කාලීනයි', due: 'යාවත්කාලීන කළ යුතුයි', stale: 'කල් ඉකුත් වී ඇත' },
+  freshness: { unconfirmed: 'තහවුරු කර නැත', fresh: 'යාවත්කාලීනයි', due: 'යාවත්කාලීන කළ යුතුයි', stale: 'කල් ඉකුත් වී ඇත' },
   sample: {
     mark: 'නියැදි දත්ත',
     defaultTitle: 'නිදර්ශනාත්මක අගයන්: සජීවී API මෙය තවම සපයන්නේ නැත',

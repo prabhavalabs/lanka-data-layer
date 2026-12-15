@@ -128,10 +128,10 @@ export type Dataset = {
   indicators: number
   vintage: string
   updated: string
-  freshness: 'fresh' | 'due' | 'stale'
+  freshness: 'fresh' | 'due' | 'stale' | 'unconfirmed'
   formats: string[]
   sizeMb: number
-  spark: number[]
+  spark?: number[]
   sample?: SampleKeys
 }
 

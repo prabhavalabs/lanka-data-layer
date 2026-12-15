@@ -166,8 +166,7 @@ const landing = {
     colLicence: 'Licence',
     colRows: 'Rows',
     colFreshness: 'Freshness',
-    colApiReads: 'API reads',
-    sampleNote: 'Illustrative: per-dataset API read counts are not served yet',
+    colIndicators: 'Indicators',
   },
   honesty: {
     eyebrow: 'Licence honesty',

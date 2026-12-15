@@ -19,7 +19,7 @@ const dataset: Namespace<'dataset'> = {
     noneStated: 'உரிமம் குறிப்பிடப்படவில்லை',
     notRecorded: 'பதிவு செய்யப்படவில்லை',
   },
-  freshness: { fresh: 'புதியது', due: 'புதுப்பிக்க வேண்டும்', stale: 'காலாவதியானது' },
+  freshness: { unconfirmed: 'உறுதிப்படுத்தப்படவில்லை', fresh: 'புதியது', due: 'புதுப்பிக்க வேண்டும்', stale: 'காலாவதியானது' },
   sample: {
     mark: 'மாதிரித் தரவு',
     defaultTitle: 'எடுத்துக்காட்டு மதிப்புகள்: நேரடி API இதை இன்னும் வழங்கவில்லை',

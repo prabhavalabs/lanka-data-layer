@@ -18,7 +18,7 @@ const dataset = {
     noneStated: 'No stated licence',
     notRecorded: 'Not recorded',
   },
-  freshness: { fresh: 'Fresh', due: 'Refresh due', stale: 'Stale' },
+  freshness: { unconfirmed: 'Unconfirmed', fresh: 'Fresh', due: 'Refresh due', stale: 'Stale' },
   sample: {
     mark: 'sample data',
     defaultTitle: 'Illustrative values: the live API does not serve this yet',

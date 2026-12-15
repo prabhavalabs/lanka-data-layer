@@ -321,7 +321,12 @@ function Facts({ items }: { items: [string, string][] }) {
 /* ---------------- themes ---------------- */
 export function Themes() {
   const { t: tr } = useTranslation('landing')
-  const { data: themes = [] } = useQuery(themesQuery())
+  const { data: definitions = [] } = useQuery(themesQuery())
+  const { data: published = [] } = useQuery(datasetsQuery())
+  const themes = definitions.flatMap(theme => {
+    const rows = published.filter(d => d.theme === theme.id)
+    return rows.length ? [{ ...theme, datasets: rows.length, indicators: rows.reduce((n, d) => n + d.indicators, 0) }] : []
+  })
   const [theme] = useTheme()
   return (
     <div className="border-y border-line bg-bg2/40">
@@ -461,7 +466,7 @@ export function CatalogueTeaser() {
           </div>
           <Button variant="outline" asChild>
             <Link to="/data">
-              {t('catalogue.browseAll', { count: data.length || 20, num: fmtInt(data.length || 20) })} <ArrowRight />
+              {t('catalogue.browseAll', { count: data.length, num: fmtInt(data.length) })} <ArrowRight />
             </Link>
           </Button>
         </Reveal>
@@ -472,8 +477,7 @@ export function CatalogueTeaser() {
             <span className="text-right">{t('catalogue.colRows')}</span>
             <span>{t('catalogue.colFreshness')}</span>
             <span className="flex flex-col items-end gap-1 text-right">
-              {t('catalogue.colApiReads')}
-              {rows.some((d) => isSample(d.sample, 'spark')) && <SampleMark title={t('catalogue.sampleNote')} />}
+              {t('catalogue.colIndicators')}
             </span>
           </div>
           <ul className="divide-y divide-line">
@@ -494,7 +498,7 @@ export function CatalogueTeaser() {
                     <span className="t-num text-[13px] text-ink2 md:text-right">{fmtCompact(d.rows)}</span>
                     <FreshnessDot state={d.freshness} />
                     <span className="hidden justify-end md:flex">
-                      <Sparkline data={d.spark} width={84} height={22} dot={false} />
+                      {fmtInt(d.indicators)}
                     </span>
                   </Link>
                 </li>

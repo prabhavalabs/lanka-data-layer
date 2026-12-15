@@ -37,6 +37,7 @@ type RawDataset = {
   method: string | null
   limits: string[] | null
   current: { dsv: string; vintage: string | null; row_count: number | null; published_at: string | null } | null
+  freshness: { source_id: string; state: string }[]
   sources: RawSource[]
   licences: RawLicence[]
   indicators: RawIndicator[]
@@ -130,7 +131,10 @@ function toDataset(e: CatalogEntry, raw: RawDataset | null): Dataset {
   const status = worst(licences.length ? licences.map((l) => licStatus(l.status)) : ['unclear'])
   const lic = licences.find((l) => licStatus(l.status) === status)
   const publisher = publishers.slice(0, 2).join(' · ') || 'Lanka Data Layer (derived)'
-  const stale = sources.some((s) => s.status === 'failing') ? 'stale' : sources.some((s) => s.status === 'overdue') ? 'due' : 'fresh'
+  const states = (raw?.freshness ?? []).map(f => f.state)
+  const freshness = states.some(s => s === 'failing' || s === 'overdue') ? 'stale'
+    : states.includes('due') ? 'due'
+    : states.length && states.every(s => s === 'fresh') ? 'fresh' : 'unconfirmed'
   const cur = raw?.current
   const sizeMb = 0.2 + (db.hash(`${e.id}:size`) % 480) / 100
   return {
@@ -147,11 +151,10 @@ function toDataset(e: CatalogEntry, raw: RawDataset | null): Dataset {
     indicators: raw?.indicators.length ?? 0,
     vintage: cur?.vintage ?? '',
     updated: day(cur?.published_at),
-    freshness: stale,
+    freshness,
     formats: e.kind === 'indicators' ? ['JSON'] : ['GeoJSON', 'JSON'],
     sizeMb: round(sizeMb, 1),
-    spark: Array.from({ length: 12 }, (_, i) => 40 + ((db.hash(e.id + i) % 60) + i * (db.hash(e.id) % 7))),
-    sample: ['spark', 'sizeMb'],
+    sample: ['sizeMb'],
   }
 }
 

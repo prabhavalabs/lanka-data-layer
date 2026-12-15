@@ -8,7 +8,7 @@ const catalogue: Namespace<'catalogue'> = {
     lead_other: 'නිල p-කේත හෝ සම්මත ජාලකය අනුව සකස් කළ දත්ත කට්ටල {{n}}ක්. සෑම එකක්ම එය පැමිණි මූලාශ්‍රය, ඔබට එය භාවිත කළ හැකි ආකාරය සහ එයින් නොකිව හැකි දේ දක්වයි.',
     rowsHeld: 'ඇති පේළි',
     indicators: 'දර්ශක',
-    freshSources: 'යාවත්කාලීන මූලාශ්‍ර',
+    freshSources: 'යාවත්කාලීන දත්ත කට්ටල',
     freshOf: '{{total}} න් {{fresh}}',
   },
   facets: {
@@ -55,8 +55,6 @@ const catalogue: Namespace<'catalogue'> = {
     paged: 'දත්ත කට්ටල {{total}} න් {{from}}–{{to}}',
     pagedOfAll: 'දත්ත කට්ටල {{total}} න් {{from}}–{{to}} (සියල්ල {{all}})',
     count: 'දත්ත කට්ටල {{all}} න් {{shown}}',
-    sparklines: 'ඉහළ-පහළ රේඛා',
-    sparklinesNote: 'ප්‍රවණතා රේඛා නිදර්ශනාත්මකය: දත්ත කට්ටල අනුව API කියවීම් ගණන් තවම සපයන්නේ නැත',
     removeFilter: '{{name}} පෙරහන ඉවත් කරන්න',
     clearAll: 'සියල්ල මකන්න',
   },

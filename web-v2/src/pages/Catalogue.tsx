@@ -8,11 +8,10 @@ import { useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useSearchParams } from 'react-router'
 import { datasetsQuery, themesQuery } from '@/api/queries'
-import { isSample, type Dataset, type LicenceStatus, type ThemeId } from '@/api/types'
+import { type Dataset, type LicenceStatus, type ThemeId } from '@/api/types'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { Pager } from '@/components/common/Pager'
-import { Sparkline } from '@/components/charts/Sparkline'
-import { Eyebrow, FreshnessDot, LicenceLight, SampleMark } from '@/components/common/bits'
+import { Eyebrow, FreshnessDot, LicenceLight } from '@/components/common/bits'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -136,7 +135,6 @@ function ListRow({ d, themeLabel }: { d: Dataset; themeLabel: (id: string) => st
           </div>
           <div className="col-span-2 flex items-center justify-between">
             <FreshnessDot state={d.freshness} />
-            <Sparkline data={d.spark} width={76} height={20} dot={false} color="var(--ink3)" />
           </div>
           <div className="col-span-2 truncate font-mono text-[11px] text-ink3">{d.formats.join(' · ')}</div>
         </dl>
@@ -361,11 +359,6 @@ export default function Catalogue() {
                   ? t(rows.length < data.length ? 'summary.pagedOfAll' : 'summary.paged', { from: fmtInt((page - 1) * size + 1), to: fmtInt(Math.min(page * size, rows.length)), total: fmtInt(rows.length), all: fmtInt(data.length) })
                   : t('summary.count', { shown: fmtInt(rows.length), all: fmtInt(data.length) })}
             </span>
-            {data.some((d) => isSample(d.sample, 'spark')) && (
-              <span className="order-last ml-auto inline-flex items-center gap-1.5 text-[12px] text-ink3">
-                {t('summary.sparklines')} <SampleMark title={t('summary.sparklinesNote')} />
-              </span>
-            )}
             {active.map(([k, v]) => (
               <Button variant="inline" key={k + v} type="button" onClick={() => toggle(k, v)} className="pressable inline-flex h-6 items-center gap-1 rounded-full border border-line2 bg-bg3 pr-1.5 pl-2.5 text-[12px] text-ink hover:border-ink3" aria-label={t('summary.removeFilter', { name: chip(k, v) })}>
                 {chip(k, v)}

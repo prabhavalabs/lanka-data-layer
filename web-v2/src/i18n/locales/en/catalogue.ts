@@ -7,7 +7,7 @@ const catalogue = {
     lead_other: '{{n}} datasets keyed to official p-codes or the canonical grid. Each one states where it came from, what you may do with it, and what it cannot tell you.',
     rowsHeld: 'Rows held',
     indicators: 'Indicators',
-    freshSources: 'Fresh sources',
+    freshSources: 'Fresh datasets',
     freshOf: '{{fresh}} of {{total}}',
   },
   facets: {
@@ -54,8 +54,6 @@ const catalogue = {
     paged: '{{from}}–{{to}} of {{total}} datasets',
     pagedOfAll: '{{from}}–{{to}} of {{total}} datasets ({{all}} in all)',
     count: '{{shown}} of {{all}} datasets',
-    sparklines: 'Sparklines',
-    sparklinesNote: 'Trend sparklines are illustrative: per-dataset API read counts are not served yet',
     removeFilter: 'Remove filter {{name}}',
     clearAll: 'Clear all',
   },

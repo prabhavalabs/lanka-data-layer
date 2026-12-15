@@ -89,9 +89,9 @@ export function LicenceLight({ status, label, className }: { status: LicenceStat
   )
 }
 
-export function FreshnessDot({ state }: { state: 'fresh' | 'due' | 'stale' }) {
+export function FreshnessDot({ state }: { state: 'fresh' | 'due' | 'stale' | 'unconfirmed' }) {
   const { t } = useTranslation('dataset')
-  const dot = { fresh: 'bg-ok', due: 'bg-warn', stale: 'bg-bad' } as const
+  const dot = { fresh: 'bg-ok', due: 'bg-warn', stale: 'bg-bad', unconfirmed: 'bg-ink3' } as const
   return (
     <span className="inline-flex shrink-0 items-center gap-1.5 text-xs whitespace-nowrap text-ink2">
       <span className={cn('size-1.5 shrink-0 rounded-full', dot[state])} />

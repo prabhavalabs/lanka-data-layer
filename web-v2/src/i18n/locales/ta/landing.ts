@@ -167,8 +167,7 @@ const landing: Namespace<'landing'> = {
     colLicence: 'உரிமம்',
     colRows: 'வரிசைகள்',
     colFreshness: 'புதுமை',
-    colApiReads: 'API வாசிப்புகள்',
-    sampleNote: 'எடுத்துக்காட்டு: தரவுத்தொகுப்பு வாரியான API வாசிப்பு எண்ணிக்கைகள் இன்னும் வழங்கப்படவில்லை',
+    colIndicators: 'குறிகாட்டிகள்',
   },
   honesty: {
     eyebrow: 'உரிம நேர்மை',
