@@ -207,3 +207,85 @@ async fn resolve_place_then_profile_then_series_agree_with_the_core() {
     );
     let _: Value = s;
 }
+
+#[tokio::test]
+async fn published_finance_series_resume_without_loss() {
+    let Some((ctx, cat)) = live().await else {
+        return;
+    };
+    let pool = ctx.pool.clone();
+    let mut client = Client::new(ctx);
+    for dataset in [
+        "budget-estimates-heads",
+        "derived-budget-sector-totals",
+        "cbsl-fiscal-operations",
+    ] {
+        let Some(card) = cat
+            .datasets
+            .get(dataset)
+            .filter(|card| card.current.is_some())
+        else {
+            continue;
+        };
+        assert!(!card.indicator_ids.is_empty(), "{dataset}");
+        for id in &card.indicator_ids {
+            let series = query::series(
+                &pool,
+                &cat,
+                id,
+                &SeriesQuery {
+                    geos: vec!["LK".to_owned()],
+                    labels: true,
+                    ..SeriesQuery::default()
+                },
+            )
+            .await
+            .unwrap();
+            let expected: Vec<_> = series
+                .series
+                .iter()
+                .flat_map(|line| {
+                    line.points.iter().map(move |p| {
+                        let mut row = json!(p);
+                        row["geo"] = json!(line.geo);
+                        row["name"] = json!(line.name);
+                        row["dims"] = json!(line.dims);
+                        row
+                    })
+                })
+                .collect();
+            assert!(!expected.is_empty(), "empty series {id}");
+            let mut args =
+                json!({"indicator_id":id, "geo":"LK", "limit":400, "include":"printed_label"});
+            let mut offset = 0;
+            loop {
+                let response = client.call("query_indicator", args.clone()).await;
+                assert_eq!(response["isError"], false, "{id} at {offset}");
+                let content = &response["structuredContent"];
+                let result = &content["result"];
+                assert_eq!(result["row_count"], expected.len());
+                assert_eq!(result["offset"], offset);
+                let page = result["rows"].as_array().unwrap();
+                assert!((1..=400).contains(&page.len()));
+                for row in page {
+                    assert_eq!(*row, expected[offset], "{id} at {offset}");
+                    offset += 1;
+                }
+                if offset == expected.len() {
+                    assert!(result["next_offset"].is_null());
+                    break;
+                }
+                assert_eq!(result["next_offset"], offset);
+                args["offset"] = json!(offset);
+                assert!(
+                    content["next"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|next| next["tool"] == "query_indicator" && next["arguments"] == args),
+                    "{id} missing continuation at {offset}"
+                );
+            }
+        }
+    }
+}
