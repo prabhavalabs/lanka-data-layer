@@ -484,18 +484,18 @@ pub struct Series {
 }
 
 #[derive(Debug, Clone, FromRow)]
-struct SeriesRow {
-    obs_id: i64,
-    geo_key: i32,
-    dims_key: i32,
-    freq: i8,
-    time_start: NaiveDate,
-    value: Option<f64>,
-    lo: Option<f64>,
-    hi: Option<f64>,
-    basis: i16,
-    status: i16,
-    flags: i32,
+pub(crate) struct SeriesRow {
+    pub(crate) obs_id: i64,
+    pub(crate) geo_key: i32,
+    pub(crate) dims_key: i32,
+    pub(crate) freq: i8,
+    pub(crate) time_start: NaiveDate,
+    pub(crate) value: Option<f64>,
+    pub(crate) lo: Option<f64>,
+    pub(crate) hi: Option<f64>,
+    pub(crate) basis: i16,
+    pub(crate) status: i16,
+    pub(crate) flags: i32,
 }
 
 struct Resolved<'c> {
@@ -586,7 +586,7 @@ async fn printed_labels(
     Ok(found.into_iter().collect())
 }
 
-mod budget;
+pub(crate) mod budget;
 
 pub async fn series(
     pool: &PgPool,

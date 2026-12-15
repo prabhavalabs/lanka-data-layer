@@ -5,7 +5,7 @@
 use super::{Catalog, SeriesRow};
 use std::collections::HashMap;
 
-pub(super) struct Erratum {
+pub(crate) struct Erratum {
     wrong: i32,
     correct: i32,
     year: i32,
@@ -39,6 +39,34 @@ impl Erratum {
             year,
             sector,
         })
+    }
+
+    /// For an exact year, move the OCR key. For a multi-year frame
+    /// retain the old column too if it occurs in another year.
+    pub fn correct_keys(&self, keys: &mut Vec<i32>, dates: &[chrono::NaiveDate]) {
+        use chrono::Datelike;
+        if !dates.iter().any(|d| d.year() == self.year) || !keys.contains(&self.wrong) {
+            return;
+        }
+        if self.sector && !keys.contains(&self.correct) {
+            return;
+        }
+        if dates.len() == 1 {
+            keys.retain(|k| *k != self.wrong);
+        }
+        if !keys.contains(&self.correct) {
+            keys.push(self.correct);
+        }
+    }
+
+    pub fn include_pair(&self, keys: &mut Vec<i32>) {
+        if keys.iter().any(|k| self.affects(*k)) {
+            for k in [self.wrong, self.correct] {
+                if !keys.contains(&k) {
+                    keys.push(k);
+                }
+            }
+        }
     }
 
     // Both keys must be available before applying an exact dimension filter.
