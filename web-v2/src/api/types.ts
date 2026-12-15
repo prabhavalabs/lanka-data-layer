@@ -133,7 +133,7 @@ export type Dataset = {
   updated: string
   freshness: 'fresh' | 'due' | 'stale' | 'unconfirmed'
   formats: string[]
-  sizeMb: number
+  sizeMb?: number
   spark?: number[]
   sample?: SampleKeys
 }
@@ -146,8 +146,8 @@ export type DatasetDetail = Dataset & {
   sources: { n: number; title: string; publisher: string; url: string; licence: string; status: LicenceStatus; retrieved: string; sha256: string }[]
   columns: { name: string; type: string; note: string }[]
   preview: (string | number)[][]
-  downloads: { format: string; label: string; size: string; href: string }[]
-  versions: { dsv: string; date: string; note: string; added: number; changed: number; removed: number }[]
+  downloads: { format: string; label: string; size?: string; href: string }[]
+  versions: { dsv: string; date: string; note?: string; added?: number; changed?: number; removed?: number }[]
   usedIn: { label: string; href: string }[]
   citation: string
   /** Column headers of `preview` when they differ from `columns` (live data) */

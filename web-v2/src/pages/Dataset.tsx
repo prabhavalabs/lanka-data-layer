@@ -2,7 +2,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
 import { useQueries, useQuery } from '@tanstack/react-query'
-import { ArrowUpRight, Check, ChevronRight, CircleHelp, Copy, Download, Minus, Plus, TriangleAlert } from 'lucide-react'
+import { ArrowUpRight, Check, ChevronRight, CircleHelp, Copy, TriangleAlert } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useParams, useSearchParams } from 'react-router'
@@ -22,7 +22,6 @@ import { MapPreview } from '@/features/dataset-map/MapPreview'
 import { Seg } from '@/features/workspace/inspector/controls'
 import { fmtInt, fmtNum } from '@/lib/format'
 import { useCopy } from '@/lib/hooks'
-import { API, DOWNLOADS } from '@/lib/site'
 import { cn } from '@/lib/utils'
 
 function Block({ id, title, kicker, children, className }: { id: string; title: string; kicker?: string; children: ReactNode; className?: string }) {
@@ -39,10 +38,8 @@ function Block({ id, title, kicker, children, className }: { id: string; title: 
 
 function snippets(d: DatasetDetail) {
   return {
-    api: `$ curl "${API}/datasets/${d.id}"\n$ curl "${API}/query" \\\n    -d '{"dataset":"${d.id}","filter":{"level":2},"limit":25}'`,
+    api: d.downloads.slice(0, 2).map((f) => `curl "${f.href}"`).join('\n'),
     mcp: `{\n  "method": "tools/call",\n  "params": {\n    "name": "describe_dataset",\n    "arguments": { "dataset_id": "${d.id}" }\n  }\n}`,
-    cli: `$ lanka pull core\n$ lanka export ${d.id} --format parquet --where "level = 2"\n$ lanka diff ${(d.versions[1] ?? d.versions[0])?.dsv ?? ''} ${d.versions[0]?.dsv ?? ''} --dataset ${d.id}`,
-    sql: `select *\nfrom '${DOWNLOADS}/${d.id}.parquet'\nlimit 10;`,
   }
 }
 
@@ -194,7 +191,6 @@ export default function DatasetPage() {
     [t('page.stats.vintage'), d.vintage],
     [t('page.stats.refresh'), d.cadence],
     [t('page.stats.updated'), fmtDay(d.updated) || '—'],
-    [t('page.stats.size'), <span key="size" className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">{`${fmtNum(d.sizeMb, 1, 1)} MB`}{isSample(d.sample, 'sizeMb') && <SampleMark />}</span>],
   ]
 
   return (
@@ -230,7 +226,7 @@ export default function DatasetPage() {
         <div className="flex flex-wrap gap-2.5">
           <Button size="lg" asChild>
             <a href="#downloads">
-              <Download /> {t('page.download')}
+              <ArrowUpRight /> {t('page.download')}
             </a>
           </Button>
           {mapHref ? (
@@ -407,31 +403,15 @@ export default function DatasetPage() {
           <Block id="versions" title={t('page.versions')} kicker={t('page.versionsKicker')}>
             <div className="overflow-hidden rounded-xl border border-line bg-bg2">
               {d.versions.map((v, i) => (
-                // id and pill, then the date; the note and the counts on a second line until there is room for all four
-                <div key={v.dsv} className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 border-b border-line px-4 py-3 last:border-0 xl:grid-cols-[232px_92px_minmax(0,1fr)_auto]">
+                <div key={v.dsv} className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 border-b border-line px-4 py-3 last:border-0">
                   <code className="flex min-w-0 items-center gap-2 text-[12.5px] text-ink">
                     <span className="truncate">{v.dsv}</span>
                     {i === 0 && <Badge variant="brand">{t('page.currentBadge')}</Badge>}
                   </code>
                   <span className="t-num text-[12.5px] whitespace-nowrap text-ink3 sm:text-right xl:text-left">{fmtDay(v.date)}</span>
-                  <span lang="en" className="min-w-0 text-[13.5px] text-ink2">
-                    {v.note}
-                  </span>
-                  <span className="t-num flex sm:justify-end gap-3 font-mono text-[11.5px] xl:justify-start">
-                    <span className="inline-flex items-center gap-0.5 text-ok">
-                      <Plus className="size-3" />
-                      {fmtInt(v.added)}
-                    </span>
-                    <span className="text-ink2">~{fmtInt(v.changed)}</span>
-                    <span className="inline-flex items-center gap-0.5 text-bad">
-                      <Minus className="size-3" />
-                      {fmtInt(v.removed)}
-                    </span>
-                  </span>
                 </div>
               ))}
             </div>
-            <p className="mt-2.5 text-xs text-ink3">{t('page.versionsNote')}</p>
           </Block>
         </div>
 
@@ -440,31 +420,26 @@ export default function DatasetPage() {
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-line px-4 py-3">
               <h2 className="text-[14px] font-semibold">{t('page.downloads')}</h2>
               <span className="t-label inline-flex items-center gap-2">
-                {isSample(d.sample, 'downloads') && <SampleMark title={t('page.downloadsSampleTitle')} />}
-                {t('page.release', { version: d.dataVersion ?? '20261118.1' })}
+                {t('page.release', { version: d.dataVersion ?? '—' })}
               </span>
             </div>
             <ul>
               {d.downloads.map((f) => (
-                <li key={f.format} className="border-b border-line last:border-0">
-                  <a href={f.href} className="group flex items-center gap-3 px-4 py-2.5 transition-colors duration-150 hover:bg-bg3/60">
+                <li key={f.href} className="border-b border-line last:border-0">
+                  <a href={f.href} target="_blank" rel="noopener noreferrer" className="group flex items-center gap-3 px-4 py-2.5 transition-colors duration-150 hover:bg-bg3/60">
                     <span className="w-[86px] shrink-0 text-[13px] font-medium text-ink">{f.format}</span>
-                    <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-ink3">{f.label}</span>
-                    <span className="t-num text-[12px] text-ink2">{f.size}</span>
-                    <Download className="size-3.5 text-ink3 transition-transform duration-200 ease-[var(--ease-out)] group-hover:translate-y-0.5 group-hover:text-ink" />
+                    <span className="min-w-0 flex-1 wrap-anywhere font-mono text-[11.5px] text-ink3">{f.label}</span>
+                    <ArrowUpRight className="size-3.5 text-ink3 transition-transform duration-200 ease-[var(--ease-out)] group-hover:translate-y-0.5 group-hover:text-ink" />
                   </a>
                 </li>
               ))}
             </ul>
-            <p className="border-t border-line px-4 py-2.5 text-[11.5px] leading-relaxed text-ink3">{t('page.checksummed')} {d.licence.status === 'unclear' ? t('page.notInBundle') : t('page.inBundle')}</p>
           </div>
 
           <Tabs defaultValue="api">
             <TabsList className="w-full [&>button]:flex-1 [&>button]:px-1.5">
               <TabsTrigger value="api">API</TabsTrigger>
               <TabsTrigger value="mcp">MCP</TabsTrigger>
-              <TabsTrigger value="cli">CLI</TabsTrigger>
-              <TabsTrigger value="sql">DuckDB</TabsTrigger>
             </TabsList>
             <TabsPanels>
               <TabsContent value="api" forceMount>
@@ -473,29 +448,11 @@ export default function DatasetPage() {
               <TabsContent value="mcp" forceMount>
                 <CodeBlock code={s.mcp} lang="json" className="h-full" />
               </TabsContent>
-              <TabsContent value="cli" forceMount>
-                <CodeBlock code={s.cli} className="h-full" />
-              </TabsContent>
-              <TabsContent value="sql" forceMount>
-                <CodeBlock code={s.sql} lang="sql" className="h-full" />
-              </TabsContent>
             </TabsPanels>
           </Tabs>
 
           <Cite text={d.citation} />
 
-          <div>
-            <div className="t-label mb-2.5">{t('page.usedIn')}</div>
-            <ul className="space-y-1.5">
-              {d.usedIn.map((u) => (
-                <li key={u.href}>
-                  <Link to={u.href} className="link-draw inline-flex items-center gap-1 text-[13.5px] text-ink2 hover:text-ink">
-                    {u.label}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </div>
         </aside>
       </div>
     </article>

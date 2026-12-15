@@ -156,7 +156,7 @@ export function datasetDetail(id: string): DatasetDetail {
     ],
     columns,
     preview,
-    downloads: base.formats.map((f) => ({ format: f, label: `${base.id}.${ext[f] ?? f.toLowerCase()}`, size: `${(base.sizeMb * (sizes[f] ?? 1)).toFixed(base.sizeMb < 5 ? 2 : 1)} MB`, href: `#/releases/20261118.1/${base.id}.${ext[f] ?? f.toLowerCase()}` })),
+    downloads: base.formats.map((f) => ({ format: f, label: `${base.id}.${ext[f] ?? f.toLowerCase()}`, size: `${((base.sizeMb ?? 0) * (sizes[f] ?? 1)).toFixed((base.sizeMb ?? 0) < 5 ? 2 : 1)} MB`, href: `#/releases/20261118.1/${base.id}.${ext[f] ?? f.toLowerCase()}` })),
     versions: [
       { dsv: `dsv_${hex(base.id + 'v4', 6)}`, date: base.updated, note: 'Scheduled refresh; source file changed', added: h(base.id) % 900, changed: h(base.id + 'c') % 4200, removed: h(base.id + 'r') % 40 },
       { dsv: `dsv_${hex(base.id + 'v3', 6)}`, date: '2026-07-14', note: 'Re-keyed 31 GN divisions after gazette amendment', added: 31, changed: 262, removed: 31 },

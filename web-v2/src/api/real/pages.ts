@@ -1,9 +1,8 @@
 // Adapters: live v2 payloads -> the page-level types in ../types.
 //
-import * as db from '@/mocks/db'
 import { SITE } from '@/lib/site'
 import type { Area, AreaProfile, ChildRow, Dataset, DatasetDetail, Headline, LicenceStatus, Meta, Provenance, Breakdown, RankItem, Stats, ThemeId } from '../types'
-import { getEnvelope, getJson, type Meta as ApiMeta } from '../http'
+import { absoluteApiUrl, getEnvelope, getJson, type Meta as ApiMeta } from '../http'
 import { units } from './names'
 import { datasetRecord } from './series'
 
@@ -132,7 +131,6 @@ function toDataset(e: CatalogEntry, raw: RawDataset | null): Dataset {
     : states.includes('due') ? 'due'
     : states.length && states.every(s => s === 'fresh') ? 'fresh' : 'unconfirmed'
   const cur = raw?.current
-  const sizeMb = 0.2 + (db.hash(`${e.id}:size`) % 480) / 100
   return {
     id: e.id,
     title: raw?.title ?? e.title,
@@ -148,9 +146,7 @@ function toDataset(e: CatalogEntry, raw: RawDataset | null): Dataset {
     vintage: cur?.vintage ?? '',
     updated: day(cur?.published_at),
     freshness,
-    formats: e.kind === 'indicators' ? ['JSON'] : ['GeoJSON', 'JSON'],
-    sizeMb: round(sizeMb, 1),
-    sample: ['sizeMb'],
+    formats: e.kind === 'features' ? ['GeoJSON', 'JSON'] : ['JSON'],
   }
 }
 
@@ -244,15 +240,13 @@ export async function dataset(id: string): Promise<DatasetDetail> {
   const pv = await orNull(preview(raw, base))
   // no rows from the engine: the page says so, rather than showing another dataset's sample rows
   const noRows = { columns: raw.indicators.map((i) => ({ name: i.id, type: 'real', note: `${i.label} · ${i.unit_label}` })), preview: [], previewColumns: [] as string[] }
-  const dataVersion = meta?.data_version ?? db.DATA_VERSION
+  const dataVersion = meta?.data_version ?? '—'
   const steps = (raw.method ?? '').split(/(?<=[.;])\s+/).filter(Boolean)
   const method = steps.length > 8 ? [...steps.slice(0, 7), steps.slice(7).join(' ')] : steps
   const year = (base.vintage.match(/\d{4}/)?.[0] ?? base.updated.slice(0, 4)) || String(new Date().getFullYear())
   const lic = (id: string | null) => raw.licences.find((l) => l.id === id)
-  const sample = ['downloads', 'sizeMb']
   return {
     ...base,
-    sample,
     description: raw.description,
     contains: [
       `${fmtN(base.rows)} rows${base.levels.length ? ` across ${base.levels.join(', ')}` : ''}`,
@@ -260,7 +254,7 @@ export async function dataset(id: string): Promise<DatasetDetail> {
       'An observation id on every value, resolving to document, locator and file hash',
       `Vintage ${base.vintage || 'not stated'}; refresh cadence: ${base.cadence.toLowerCase()}`,
     ],
-    method: method.length ? method : ['Fetched on schedule, parsed into rows, joined to p-codes by code and validated before release.'],
+    method: method.length ? method : ['No method is recorded for this dataset.'],
     limits: raw.limits?.length ? raw.limits : ['No limits have been recorded for this dataset yet.'],
     sources: raw.sources.map((s, i) => {
       const l = lic(s.licence_id)
@@ -270,13 +264,19 @@ export async function dataset(id: string): Promise<DatasetDetail> {
     preview: pv?.preview ?? noRows.preview,
     previewColumns: pv?.previewColumns ?? noRows.previewColumns,
     previewNote: pv?.previewNote,
-    downloads: base.formats.map((f) => ({ format: f, label: `${id}.${f === 'GeoJSON' ? 'geojson' : 'json'}`, size: `${base.sizeMb.toFixed(2)} MB`, href: '#' })),
-    versions: raw.current ? [{ dsv: raw.current.dsv, date: day(raw.current.published_at), note: 'Current release', added: raw.current.row_count ?? 0, changed: 0, removed: 0 }] : [],
-    usedIn: [
-      { label: 'Area profiles (all levels)', href: '/area/LK11' },
-      { label: 'Explore map', href: '/explore' },
+    downloads: [
+      { format: 'JSON', label: `datasets/${id}`, href: absoluteApiUrl(`/v2/datasets/${id}`) },
+      ...(raw.kind === 'features' ? [{ format: 'GeoJSON', label: `features/${id}?limit=25`, href: absoluteApiUrl(`/v2/features/${id}?limit=25`) }] : []),
+      ...(raw.kind === 'boundaries' ? [0, 1, 2, 3, 4].map(level => ({
+        format: 'JSON', label: `units?level=${level}`, href: absoluteApiUrl(`/v2/units?level=${level}`),
+      })) : []),
+      ...raw.indicators.filter(() => raw.kind === 'indicators').map(i => ({
+        format: 'JSON', label: `indicators/${i.id}/coverage`, href: absoluteApiUrl(`/v2/indicators/${encodeURIComponent(i.id)}/coverage`),
+      })),
     ],
-    citation: `${raw.sources[0]?.publisher ?? 'Lanka Data Layer'} (${year}). ${raw.title}. Retrieved ${base.updated} via Lanka Data Layer, data version ${dataVersion}, dataset ${raw.id}.`,
+    versions: raw.current ? [{ dsv: raw.current.dsv, date: day(raw.current.published_at) }] : [],
+    usedIn: [],
+    citation: `${raw.sources[0]?.publisher ?? 'Lanka Data Layer'} (${year}). ${raw.title}. Published ${base.updated} via Lanka Data Layer, data version ${dataVersion}, dataset ${raw.id}.`,
     dataVersion,
   }
 }
@@ -432,7 +432,7 @@ async function postalFor(pcode: string): Promise<AreaProfile['postal']> {
 /** Sources and licences as the envelope names them: each source with its licence, each licence with the attribution it requires. */
 function metaFor(env: ApiMeta | undefined): Meta {
   return {
-    data_version: env?.data_version ?? db.DATA_VERSION,
+    data_version: env?.data_version ?? '—',
     source: (env?.source ?? []).map((s) => ({ publisher: s.publisher, title: s.title, url: s.url || SITE })),
     licences: (env?.licences ?? []).map((l) => ({ id: l.id, status: licStatus(l.status), attribution: l.attribution })),
     completeness: { status: 'complete' },
