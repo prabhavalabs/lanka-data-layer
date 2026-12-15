@@ -1,7 +1,8 @@
 id: derived-census-2024-rollups
 title: 'Census 2024: province roll-ups'
-description: Census 2024 population counts summed from districts to provinces (ADM1), which the DCS tables do not print,
-  and the provincial sex ratio recomputed from the summed counts.
+description: Provincial population counts calculated from 2024 census district tables. The sex ratio is recomputed
+  from the summed counts. The Department of Census and Statistics also reports provincial population totals
+  in Table 3.2 of the final census report.
 source_ids:
 - lanka-data-layer-derived
 indicators:
