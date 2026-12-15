@@ -186,7 +186,7 @@ export default function GovernmentPage() {
 
       <section ref={timelineRef} className="mt-8" aria-label={t('page.timeline.label')}>
         {instruments.isPending ? (
-          <Skeleton className="h-[172px] w-full rounded-2xl" aria-busy aria-label={t('page.timeline.loading')} />
+          <Skeleton className="h-[280px] w-full rounded-2xl sm:h-[292px]" aria-busy aria-label={t('page.timeline.loading')} />
         ) : instruments.isError ? (
           <Failure error={instruments.error} retry={() => void instruments.refetch()} />
         ) : list && list.length ? (

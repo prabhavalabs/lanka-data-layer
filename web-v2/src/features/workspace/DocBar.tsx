@@ -1,3 +1,4 @@
+import { Skeleton } from '@/components/ui/skeleton'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Input } from '@/components/ui/input'
 // The document's own controls: its name, whether it is saved, and what can be done with it as a whole.
@@ -242,7 +243,7 @@ export function MapsDialog({ open, onOpenChange, doc, scheme }: { open: boolean;
         <ScrollArea className="min-h-0 flex-1 border-t border-line px-5 pt-4 pb-5">
           <h3 className="t-label mb-2.5 tracking-[0.08em] uppercase">{t('doc.dialog.starters')}</h3>
           <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">
-            {!maps && Array.from({ length: 4 }, (_, i) => <div key={i} className="skeleton h-[128px] rounded-xl" />)}
+            {!maps && Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-[128px] rounded-xl" />)}
             {starters.map((m) => (
               <MapCard key={m.id} m={m} current={m.id === currentId} scheme={scheme} onOpen={() => pick(m.id)} onFork={() => fork.mutate(m.id)} />
             ))}

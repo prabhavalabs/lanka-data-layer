@@ -1,3 +1,4 @@
+import { Skeleton } from '@/components/ui/skeleton'
 import { Button } from '@/components/ui/button'
 // /explore: opens a map document and hands it to the workspace.
 //
@@ -251,7 +252,7 @@ export default function Explore({ shared }: { shared?: MapDocument } = {}) {
             </Button>
           </div>
         ) : (
-          <div className="skeleton h-1 w-40" role="status" aria-label={tr('page.opening')} />
+          <Skeleton className="h-1 w-40" role="status" aria-label={tr('page.opening')} />
         )}
       </div>
     )

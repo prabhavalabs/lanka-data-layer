@@ -1,3 +1,4 @@
+import { Skeleton } from '@/components/ui/skeleton'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, TableCaption } from '@/components/ui/table'
 import { Button } from '@/components/ui/button'
@@ -132,7 +133,7 @@ export function Stat({ label, value, sub, tone, children }: { label: string; val
 /** Something to look at while a section's data is on its way: as tall as the finished chart, so nothing jumps. */
 export function ChartSkeleton({ h = 'h-72' }: { h?: string }) {
   const { t } = useTranslation('finances')
-  return <div className={cn('skeleton w-full rounded-xl', h)} aria-busy aria-label={t('loading')} />
+  return <Skeleton className={cn('w-full rounded-xl', h)} aria-busy aria-label={t('loading')} />
 }
 
 export function ErrorBox({ error, retry }: { error: unknown; retry: () => void }) {

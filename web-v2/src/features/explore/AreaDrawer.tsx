@@ -1,3 +1,4 @@
+import { Skeleton } from '@/components/ui/skeleton'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowDownRight, ArrowRight, ArrowUpRight, Equal, X } from 'lucide-react'
@@ -82,7 +83,7 @@ function Body({ pcode, model, areas, theme, year, onYear }: { pcode: string; mod
               {parent && parent.pcode !== 'LK' && <span className="text-ink3/80">&nbsp;·&nbsp;{t('drawer.provinceOf', { name: nameIn(parent, lang) })}</span>}
             </>
           ) : (
-            <span className="skeleton h-3 w-32" />
+            <Skeleton as="span" className="h-3 w-32" />
           )}
         </div>
         {area ? (
@@ -108,9 +109,9 @@ function Body({ pcode, model, areas, theme, year, onYear }: { pcode: string; mod
           </>
         ) : (
           <>
-            <div className="skeleton mt-1 h-8 w-44" />
-            <div className="skeleton mt-3 h-4 w-52" />
-            <div className="skeleton mt-3 h-7 w-20" />
+            <Skeleton className="mt-1 h-8 w-44" />
+            <Skeleton className="mt-3 h-4 w-52" />
+            <Skeleton className="mt-3 h-7 w-20" />
           </>
         )}
       </header>
@@ -158,9 +159,9 @@ function Body({ pcode, model, areas, theme, year, onYear }: { pcode: string; mod
           </>
         ) : (
           <>
-            <div className="skeleton mt-2 h-10 w-36" />
-            <div className="skeleton mt-3 h-3.5 w-48" />
-            <div className="skeleton mt-5 h-5 w-full" />
+            <Skeleton className="mt-2 h-10 w-36" />
+            <Skeleton className="mt-3 h-3.5 w-48" />
+            <Skeleton className="mt-5 h-5 w-full" />
           </>
         )}
       </section>
@@ -178,7 +179,7 @@ function Body({ pcode, model, areas, theme, year, onYear }: { pcode: string; mod
         {areaPoints && indicator && model ? (
           <TimeSeries points={areaPoints} reference={nationalPoints} year={year} unit={unit} color={model.colors[theme === 'dark' ? 4 : 5]} label={t('drawer.seriesLabel', { indicator: indicator.label, area: area ? nameIn(area, lang) : pcode })} onYear={onYear} />
         ) : (
-          <div className="skeleton h-[132px] w-full" />
+          <Skeleton className="h-[132px] w-full" />
         )}
       </section>
 
@@ -206,8 +207,8 @@ function Body({ pcode, model, areas, theme, year, onYear }: { pcode: string; mod
               ))
             : Array.from({ length: 4 }, (_, i) => (
                 <div key={i}>
-                  <div className="skeleton h-3 w-20" />
-                  <div className="skeleton mt-2 h-5 w-24" />
+                  <Skeleton className="h-3 w-20" />
+                  <Skeleton className="mt-2 h-5 w-24" />
                 </div>
               ))}
         </dl>

@@ -1,3 +1,4 @@
+import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowUpRight, FileText, Fingerprint, ScanSearch, UserCheck } from 'lucide-react'
@@ -81,9 +82,9 @@ export function ProvenanceDrawer({ observationId, onClose, title }: { observatio
     >
       {isPending || !p ? (
         <div className="space-y-3 pt-5">
-          <div className="skeleton h-14" />
-          <div className="skeleton h-40" />
-          <div className="skeleton h-24" />
+          <Skeleton className="h-14" />
+          <Skeleton className="h-40" />
+          <Skeleton className="h-24" />
         </div>
       ) : (
         <div className="divide-y divide-line">

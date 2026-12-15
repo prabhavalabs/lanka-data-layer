@@ -1,3 +1,4 @@
+import { Skeleton } from '@/components/ui/skeleton'
 // `/m/:id` and `/embed/m/:id`: a shared snapshot, read back from the app plane with its resolution.
 //
 // The resolution that comes with it (attribution, notices) seeds the workspace's own resolve query, so
@@ -56,7 +57,7 @@ export default function SharedMap() {
   const { id } = useParams()
   const q = useShared(id)
   if (q.isError) return <Missing />
-  if (!q.data) return <div className="grid h-[100dvh] place-items-center bg-bg"><div className="skeleton h-1 w-40" role="status" aria-label={t('opening')} /></div>
+  if (!q.data) return <div className="grid h-[100dvh] place-items-center bg-bg"><Skeleton className="h-1 w-40" role="status" aria-label={t('opening')} /></div>
   return <Explore shared={q.data.doc} />
 }
 

@@ -1,3 +1,4 @@
+import { Skeleton } from '@/components/ui/skeleton'
 import { Input } from '@/components/ui/input'
 // The layer inspector: what a layer shows (source, period), how it draws (per type), what it leaves
 // out (filter) and how it explains itself (labels, legend). Every control writes the document.
@@ -517,7 +518,7 @@ function ChoroplethSections({ layer, source, data, scheme }: P) {
   return (
     <>
       <Section title={t('section.colour')} aside={<span className="t-label">{unitSuffix(unit)}</span>}>
-        {values.length ? <ScaleEditor scale={binding.scale} values={values} unit={unit} scheme={scheme} onChange={(scale, key) => patch((s) => ({ ...s, fill: { ...binding, scale } }), key)} /> : <div className="skeleton h-[68px]" />}
+        {values.length ? <ScaleEditor scale={binding.scale} values={values} unit={unit} scheme={scheme} onChange={(scale, key) => patch((s) => ({ ...s, fill: { ...binding, scale } }), key)} /> : <Skeleton className="h-[68px]" />}
         {frame && columnsOf(frame, binding.field, source).length > 1 && (
           <Field label={t('choropleth.breaks')} htmlFor={`across-${layer.id}`} hint={t('choropleth.breaksHint')}>
             <Switch id={`across-${layer.id}`} checked={(binding.scale.across ?? 'all_periods') === 'all_periods'} onCheckedChange={(v) => patch((s) => ({ ...s, fill: { ...binding, scale: { ...binding.scale, across: v ? 'all_periods' : 'period' } } }))} />
@@ -615,7 +616,7 @@ function RasterSections({ layer, data, scheme }: P) {
         ) : grid && inRange.length ? (
           <ScaleEditor scale={binding.scale} values={inRange} unit={grid.unit} scheme={scheme} smooth onChange={(scale, key) => patch((s) => ({ ...s, fill: { ...binding, scale } }), key)} />
         ) : (
-          <div className="skeleton h-[68px]" />
+          <Skeleton className="h-[68px]" />
         )}
       </Section>
       {!categorical && <Section title={t('section.range')} aside={grid && <span className="t-label t-num">{fmt(shown[0], grid.unit)} – {fmt(shown[1], grid.unit)}</span>}>

@@ -1,3 +1,4 @@
+import { Skeleton } from '@/components/ui/skeleton'
 import { Button } from '@/components/ui/button'
 // A chart for a statistical dataset: the right chart for the data (ranking, trend, spread, makeup), a plain
 // sentence about it, the numbers as a table, and where they come from. Data comes from `useDatasetSeries`.
@@ -50,15 +51,15 @@ function Message({ icon, title, children, action }: { icon?: ReactNode; title: s
   )
 }
 
-function Skeleton() {
+function ChartSkeleton() {
   const { t } = useTranslation('dataset')
   return (
     <div aria-busy="true" aria-label={t('chart.skeleton')} className="space-y-3">
-      <div className="skeleton h-4 w-3/4" />
+      <Skeleton className="h-4 w-3/4" />
       {Array.from({ length: 8 }, (_, i) => (
         <div key={i} className="grid grid-cols-[110px_1fr] gap-3">
-          <div className="skeleton h-4" />
-          <div className="skeleton h-4" style={{ width: `${88 - i * 9}%` }} />
+          <Skeleton className="h-4" />
+          <Skeleton className="h-4" style={{ width: `${88 - i * 9}%` }} />
         </div>
       ))}
     </div>
@@ -127,7 +128,7 @@ export function DatasetChart({
   }
   if (s.metaError) return <Message title={t('chart.noStatsLive')}>{sample ? <SampleMark /> : t('chart.noStatsLiveHint')}</Message>
   if (!s.loading && !ind) return <Message title={t('chart.noStats')}>{t('chart.noStatsHint')}</Message>
-  if (!ind || !f || (s.loading && !s.view)) return <Skeleton />
+  if (!ind || !f || (s.loading && !s.view)) return <ChartSkeleton />
 
   const view = s.view
   const key = `${ind.id}|${s.level}|${s.period}`
@@ -357,7 +358,7 @@ export function DatasetChart({
               {s.error instanceof Error ? s.error.message : t('chart.error.noAnswer')}
             </Message>
           ) : s.loading && !body && !empty ? (
-            <Skeleton />
+            <ChartSkeleton />
           ) : empty ? (
             <DataSummary
               datasetId={datasetId}

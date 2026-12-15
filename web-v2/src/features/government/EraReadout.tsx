@@ -46,11 +46,13 @@ export function EraReadout({ at, today, structure, term, primeMinister, state, e
   if (compare) return <CompareReadout {...compare} />
   if (state === 'loading')
     return (
-      <div className="mt-6 flex items-start gap-4" aria-busy aria-label={t('loading')}>
+      <div className="mt-6 flex min-h-72 items-start gap-4 sm:min-h-44 lg:min-h-34" aria-busy aria-label={t('loading')}>
         <Skeleton className="size-10 shrink-0 rounded-full sm:size-14" />
         <div className="flex flex-1 flex-col gap-2">
           <Skeleton className="h-5 w-[min(560px,90%)]" />
           <Skeleton className="h-5 w-[min(420px,70%)]" />
+          <Skeleton className="mt-2 h-5 w-[min(520px,85%)]" />
+          <Skeleton className="h-4 w-[min(360px,65%)]" />
         </div>
       </div>
     )

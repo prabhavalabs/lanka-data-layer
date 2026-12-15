@@ -1,3 +1,4 @@
+import { Skeleton } from '@/components/ui/skeleton'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { SearchField } from '@/components/common/SearchField'
 // "Add layer": the mappable catalogue, searchable, with a real preview of the selected dataset drawn
@@ -109,7 +110,7 @@ function Preview({ preset, scheme: mapScheme }: { preset: Preset; scheme: Theme 
   return (
     <div className="relative overflow-hidden rounded-xl border border-line bg-bg3/50">
       <canvas ref={canvas} className="block h-[236px] w-full" role="img" aria-label={tr('add.previewOf', { name: preset.name })} />
-      {!data && <div className="skeleton absolute inset-0 rounded-none opacity-60" />}
+      {!data && <Skeleton className="absolute inset-0 rounded-none opacity-60" />}
       {tiledNote && <p className="absolute inset-x-0 bottom-2 text-center font-mono text-[10.5px] text-ink3">{tiledNote}</p>}
     </div>
   )
@@ -265,7 +266,7 @@ export function AddLayerDialog({ open, onOpenChange, scheme }: { open: boolean; 
         </div>
         <div className="flex min-h-0 flex-1 border-t border-line max-md:flex-col">
           <ScrollArea viewportRef={list} role="listbox" aria-label={t('add.datasets')} className="min-h-0 w-[340px] shrink-0 p-2 max-md:w-full max-md:flex-1">
-            {!catalogue && Array.from({ length: 8 }, (_, i) => <div key={i} className="skeleton mx-1 my-2 h-10" />)}
+            {!catalogue && Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="mx-1 my-2 h-10" />)}
             {catalogue && hits.length === 0 && <p className="px-3 py-10 text-center text-[13px] text-ink3">{t('add.empty', { q })}</p>}
             {groups.map((g) => (
               <div key={g.theme} className="mb-1">

@@ -1,3 +1,4 @@
+import { Skeleton } from '@/components/ui/skeleton'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
 import { useQueries, useQuery } from '@tanstack/react-query'
@@ -170,12 +171,12 @@ export default function DatasetPage() {
   if (isPending || !d || !metaSettled || !tilesSettled || (!plan && !error))
     return (
       <div className="mx-auto max-w-[1240px] px-5 pt-32 pb-24 sm:px-8">
-        <div className="skeleton h-4 w-40" />
-        <div className="skeleton mt-6 h-11 w-[min(560px,90%)]" />
-        <div className="skeleton mt-4 h-5 w-[min(680px,95%)]" />
-        <div className="skeleton mt-10 h-24 w-full" />
-        <div className="skeleton mt-8 h-80 w-full" />
-        <div className="skeleton mt-8 h-48 w-full" />
+        <Skeleton className="h-4 w-40" />
+        <Skeleton className="mt-6 h-11 w-[min(560px,90%)]" />
+        <Skeleton className="mt-4 h-5 w-[min(680px,95%)]" />
+        <Skeleton className="mt-10 h-24 w-full" />
+        <Skeleton className="mt-8 h-80 w-full" />
+        <Skeleton className="mt-8 h-48 w-full" />
       </div>
     )
 

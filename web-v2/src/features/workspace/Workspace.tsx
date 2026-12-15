@@ -1,3 +1,4 @@
+import { Skeleton } from '@/components/ui/skeleton'
 import { ScrollArea } from '@/components/ui/scroll-area'
 // The map workspace: a layered map document on the canvas, the layer stack on the left, the
 // inspector and the analysis on the right. On a phone the two docks fold into one bottom sheet.
@@ -48,9 +49,9 @@ const readUi = (): Ui => {
 const ctrl = 'pressable grid size-9 place-items-center text-ink2 outline-none [@media(hover:hover)_and_(pointer:fine)]:hover:bg-bg3/70 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink'
 const PanelFallback = () => (
   <div className="space-y-3 p-4">
-    <div className="skeleton h-9 w-full" />
-    <div className="skeleton h-9 w-full" />
-    <div className="skeleton h-40 w-full" />
+    <Skeleton className="h-9 w-full" />
+    <Skeleton className="h-9 w-full" />
+    <Skeleton className="h-40 w-full" />
   </div>
 )
 

@@ -1,3 +1,4 @@
+import { Skeleton } from '@/components/ui/skeleton'
 import { useTranslation } from 'react-i18next'
 import { creditOf, isFinal } from '@/api/finance'
 import { Sparkline } from '@/components/charts/Sparkline'
@@ -30,9 +31,9 @@ export function Headline() {
     <Section
       id="now"
       title={t('headline.title')}
-      lead={d ? t('headline.lead', { year: y }) : undefined}
+      lead={d ? t('headline.lead', { year: y }) : !f.error && <Skeleton as="span" className="inline-block h-[1lh] w-[min(25rem,100%)] align-top" />}
       controls={
-        d && (
+        !d && !f.error ? <Skeleton className="h-5 w-28" /> : d && (
           <span className="inline-flex items-center gap-2 text-[12.5px] text-ink2">
             <span className="t-num font-medium text-ink">{y}</span>
             {prov && <span className="rounded-full border border-dashed border-line2 px-2 py-0.5 font-mono text-[10.5px] text-ink3">{t('provisional')}</span>}

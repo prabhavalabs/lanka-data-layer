@@ -1,3 +1,4 @@
+import { Skeleton } from '@/components/ui/skeleton'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { SearchField } from '@/components/common/SearchField'
 import { useQuery } from '@tanstack/react-query'
@@ -259,7 +260,11 @@ export default function Catalogue() {
   }
 
   const chip = (k: FacetKey, v: string) => (k === 'theme' ? labels.theme(v) : k === 'licence' ? labels.licence(v) : k === 'publisher' ? labels.publisher(v) : k === 'level' ? labels.level(v) : v)
-  const facets = <Facets data={data} filters={filters} toggle={toggle} labels={labels} />
+  const facets = isPending ? (
+    <div aria-busy className="space-y-3">
+      {Array.from({ length: 16 }, (_, i) => <Skeleton key={i} className="h-5 w-3/4" />)}
+    </div>
+  ) : <Facets data={data} filters={filters} toggle={toggle} labels={labels} />
   // the filters modal is for widths where the side column is hidden; it closes if the window grows past that
   const [filtersOpen, setFiltersOpen] = useState(false)
   const desktop = useIsDesktop()
@@ -280,7 +285,7 @@ export default function Catalogue() {
           ].map(([k, v]) => (
             <div key={k} className="min-w-0 bg-bg2 px-2 py-3.5 sm:px-4">
               <dt className="text-[12px] text-ink3">{k}</dt>
-              <dd className="t-num mt-1 text-base sm:text-[19px] font-semibold tracking-[-0.02em]">{isPending ? <span className="skeleton inline-block h-5 w-14" /> : v}</dd>
+              <dd className="t-num mt-1 text-base sm:text-[19px] font-semibold tracking-[-0.02em]">{isPending ? <Skeleton as="span" className="inline-block h-5 w-14 align-middle" /> : v}</dd>
             </div>
           ))}
         </dl>
@@ -288,7 +293,7 @@ export default function Catalogue() {
 
       <div className="mt-8 grid grid-cols-1 gap-10 lg:grid-cols-[232px_minmax(0,1fr)]">
         <aside className="hidden lg:block">
-          <div className="sticky top-24"><ScrollArea className="max-h-[calc(100dvh-7.5rem)] pr-2">{facets}</ScrollArea></div>
+          <div className="sticky top-24"><ScrollArea className="max-h-[calc(100dvh-7.5rem)] pr-2">{desktop && facets}</ScrollArea></div>
         </aside>
 
         <div className="min-w-0">
@@ -380,8 +385,8 @@ export default function Catalogue() {
               {isPending &&
                 Array.from({ length: 6 }, (_, i) => (
                   <li key={i} className="min-h-80 border-b border-line p-5 last:border-0 md:min-h-48">
-                    <div className="skeleton h-5 w-3/4" />
-                    <div className="skeleton mt-3 h-4 w-[70%]" />
+                    <Skeleton className="h-5 w-3/4" />
+                    <Skeleton className="mt-3 h-4 w-[70%]" />
                   </li>
                 ))}
               {pageRows.map((d) => (
@@ -390,7 +395,7 @@ export default function Catalogue() {
             </ul>
           ) : (
             <ul className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-              {isPending && Array.from({ length: 6 }, (_, i) => <li key={i} className="skeleton h-[228px] rounded-2xl" />)}
+              {isPending && Array.from({ length: 6 }, (_, i) => <Skeleton as="li" key={i} className="h-[228px] rounded-2xl" />)}
               {pageRows.map((d) => (
                 <GridCard key={d.id} d={d} themeLabel={themeLabel} />
               ))}

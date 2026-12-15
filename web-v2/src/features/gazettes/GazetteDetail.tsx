@@ -1,3 +1,4 @@
+import { Skeleton } from '@/components/ui/skeleton'
 import { Button } from '@/components/ui/button'
 import { ArrowUpRight, Check, Copy } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -164,7 +165,7 @@ export function GazetteDetail({ docId, known, onClose, onOpen }: { docId: string
       }
       footerClassName="justify-start gap-x-5 gap-y-2 text-[13.5px]"
     >
-      {!g && q.isPending && <div className="skeleton h-40 w-full" />}
+      {!g && q.isPending && <Skeleton className="h-40 w-full" />}
       {g && (
         <>
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-5 gap-y-2.5 text-[13.5px]">

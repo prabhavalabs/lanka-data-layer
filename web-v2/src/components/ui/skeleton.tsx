@@ -1,13 +1,8 @@
-import { cn } from "@/lib/utils"
+import type { HTMLAttributes } from 'react'
+import { cn } from '@/lib/utils'
 
-function Skeleton({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div
-      data-slot="skeleton"
-      className={cn("skeleton", className)}
-      {...props}
-    />
-  )
+type Props = HTMLAttributes<HTMLElement> & { as?: 'div' | 'span' | 'li' }
+
+export function Skeleton({ as: Element = 'div', className, ...props }: Props) {
+  return <Element data-slot="skeleton" className={cn('skeleton', className)} {...props} />
 }
-
-export { Skeleton }

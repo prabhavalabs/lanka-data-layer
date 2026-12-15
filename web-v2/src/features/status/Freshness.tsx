@@ -1,3 +1,4 @@
+import { Skeleton } from '@/components/ui/skeleton'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronRight } from 'lucide-react'
@@ -55,7 +56,7 @@ function Fold({ label, rows, loading, error, empty, onOpen }: { label: string; r
       </CollapsibleTrigger>
       <CollapsibleContent>
         {loading ? (
-          <div className="skeleton mx-5 mb-4 h-24" />
+          <Skeleton className="mx-5 mb-4 h-24" />
         ) : error ? (
           <p className="px-5 pb-4 text-sm text-ink2">{t('fresh.loadError')}</p>
         ) : rows.length ? (

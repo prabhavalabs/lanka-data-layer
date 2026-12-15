@@ -1,3 +1,4 @@
+import { Skeleton } from '@/components/ui/skeleton'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowRight, ArrowUpRight, Bot, Braces, CircleHelp, Download, FileSearch, Fingerprint, MapPin, Terminal } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
@@ -74,7 +75,7 @@ export function StatsStrip() {
       <div className="mx-auto grid max-w-[1240px] grid-cols-2 px-5 sm:px-8 lg:grid-cols-4">
         {items.map((it, i) => (
           <div key={it.label} className={cn('py-7 pr-4 lg:py-9', i % 2 === 1 && 'border-l border-line pl-5 lg:pl-8', i >= 2 && 'max-lg:border-t max-lg:border-line', i === 2 && 'lg:border-l lg:border-line lg:pl-8')}>
-            <div className="text-[clamp(1.7rem,1.1rem+2.2vw,2.75rem)] leading-none font-semibold tracking-[-0.04em] text-ink">{s ? <CountUp to={it.value} /> : <span className="skeleton inline-block h-9 w-28 align-bottom" />}</div>
+            <div className="text-[clamp(1.7rem,1.1rem+2.2vw,2.75rem)] leading-none font-semibold tracking-[-0.04em] text-ink">{s ? <CountUp to={it.value} /> : <Skeleton as="span" className="inline-block h-9 w-28 align-bottom" />}</div>
             <div className="mt-2.5 text-[13.5px] font-medium text-ink">{it.label}</div>
             <div className="mt-0.5 text-[12.5px] text-ink3">{it.note}</div>
             {isSample(s?.sample, it.key) && <SampleMark className="mt-2" />}
@@ -207,7 +208,7 @@ export function ProvenanceShowcase() {
               </div>
             </div>
             <div className={cn('mt-3 transition-opacity duration-300 sm:mt-4', on(2))}>
-              {p ? <PageCrop p={p} className={cn('transition-shadow duration-300', step === 2 && 'shadow-soft')} /> : <div className="skeleton h-44" />}
+              {p ? <PageCrop p={p} className={cn('transition-shadow duration-300', step === 2 && 'shadow-soft')} /> : <Skeleton className="h-44" />}
             </div>
             <div className={cn('mt-3 flex items-start gap-3 rounded-xl border bg-bg2 p-3.5 transition-[opacity,border-color,box-shadow] duration-300 sm:mt-4', on(3), ring(3))}>
               <Fingerprint className="mt-0.5 size-4 shrink-0 text-ink3" />
@@ -416,8 +417,8 @@ export function AreaTeaser() {
                 <dl className="mt-7 grid grid-cols-2 gap-x-6 gap-y-5">
                   {(a?.headline ?? Array.from({ length: 4 }, () => null)).map((h, i) => (
                     <div key={h?.id ?? i} className="border-t border-line pt-3">
-                      <dt className="text-[12px] text-ink3">{h ? `${h.label} · ${h.year}` : <span className="skeleton inline-block h-3 w-20" />}</dt>
-                      <dd className="t-num mt-1 text-[21px] leading-tight font-semibold tracking-[-0.03em]">{h ? fmtValue(h.value, h.unit) : <span className="skeleton inline-block h-6 w-24" />}</dd>
+                      <dt className="text-[12px] text-ink3">{h ? `${h.label} · ${h.year}` : <Skeleton as="span" className="inline-block h-3 w-20" />}</dt>
+                      <dd className="t-num mt-1 text-[21px] leading-tight font-semibold tracking-[-0.03em]">{h ? fmtValue(h.value, h.unit) : <Skeleton as="span" className="inline-block h-6 w-24" />}</dd>
                     </div>
                   ))}
                 </dl>
@@ -499,7 +500,7 @@ export function CatalogueTeaser() {
                 </li>
               ) : (
                 <li key={i} className="px-5 py-4">
-                  <div className="skeleton h-9" />
+                  <Skeleton className="h-9" />
                 </li>
               ),
             )}

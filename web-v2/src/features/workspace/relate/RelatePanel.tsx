@@ -1,3 +1,4 @@
+import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
 // "Relate layers": put two variables on a common support, test the association, and say what it does
 // and does not mean. The request lives in the document (`analyses`), so every layer drawn from the
@@ -557,10 +558,10 @@ export function RelatePanel() {
         </section>
       ) : !r ? (
         <div className="space-y-3 border-t border-glass-line p-4">
-          <div className="skeleton h-14 w-full" />
-          <div className="skeleton h-5 w-10/12" />
-          <div className="skeleton h-3.5 w-full" />
-          <div className="skeleton mt-4 h-[248px] w-full" />
+          <Skeleton className="h-14 w-full" />
+          <Skeleton className="h-5 w-10/12" />
+          <Skeleton className="h-3.5 w-full" />
+          <Skeleton className="mt-4 h-[248px] w-full" />
           <p className="t-label pt-1">{t('relate.aligning', { units: levelPluralLc(req.support.level) })}</p>
         </div>
       ) : r.state === 'blocked' || !d || !e ? (
@@ -717,7 +718,7 @@ export function RelatePanel() {
                   </div>
                 </>
               ) : !z?.estimates ? (
-                <div className="skeleton h-28 w-full" />
+                <Skeleton className="h-28 w-full" />
               ) : (
                 <>
                   <Guards guards={z.guards} />
