@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button'
 import { useTranslation } from 'react-i18next'
 import type { Gazette } from '@/api/gazettes'
 import { Badge } from '@/components/ui/badge'
@@ -47,7 +48,7 @@ export function ResultRow({ g, words, isNew, onOpen, lead, showType, className }
   return (
     <li id={`gz-${g.doc_id}`} className={cn('border-t border-line py-5', className)}>
       {lead && <p className="mb-2 text-[12.5px] font-medium text-brand-ink">{lead}</p>}
-      <article aria-labelledby={`gz-${g.doc_id}-t`} className="grid grid-cols-1 gap-x-6 gap-y-3 md:grid-cols-[7.5rem_minmax(0,1fr)_9.5rem]">
+      <article aria-labelledby={`gz-${g.doc_id}-t`} className="grid grid-cols-1 gap-x-6 gap-y-3 md:grid-cols-[6rem_minmax(0,1fr)_minmax(0,10rem)] lg:grid-cols-[7.5rem_minmax(0,1fr)_minmax(0,13rem)] [overflow-wrap:anywhere]">
         <div className="flex flex-wrap items-baseline gap-x-2 md:block">
           <p className="t-num text-sm font-medium text-ink">{fmtDate(g.issued_on, 'medium')}</p>
           <p className="text-xs text-ink3">{weekday(g.issued_on)}</p>
@@ -55,7 +56,7 @@ export function ResultRow({ g, words, isNew, onOpen, lead, showType, className }
 
         <div className="min-w-0">
           <h3 id={`gz-${g.doc_id}-t`} className="text-base leading-snug font-semibold text-ink">
-            <button type="button" onClick={() => onOpen(g.doc_id)} data-row-title className="pressable rounded-sm text-left hover:underline hover:underline-offset-2 md:line-clamp-none line-clamp-2">
+            <button type="button" onClick={() => onOpen(g.doc_id)} data-row-title className="pressable rounded-sm text-left hover:underline hover:underline-offset-2 line-clamp-2 max-w-full">
               {g.untitled ? (
                 <>
                   {t('row.untitled', { number: g.number })} <span className="font-normal text-ink2">{t('row.untitledNote')}</span>
@@ -111,15 +112,15 @@ export function ResultRow({ g, words, isNew, onOpen, lead, showType, className }
           <FileLinks g={g} className="mt-3" />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 md:flex-col md:items-end md:gap-1.5 md:text-right">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 md:flex-col md:items-end md:gap-1.5 md:text-right">
           {g.number && <span className="t-num inline-flex items-center gap-1.5 font-mono text-[13px] font-medium text-ink">{g.number}</span>}
           {(showType || g.type !== 'extraordinary') && <Badge variant="brand">{typeName(g.type)}</Badge>}
           {/* an Act and a Bill have one kind, which the type badge already says */}
           {g.type !== 'act' && g.type !== 'bill' && <Badge variant="outline">{kindLabel(g.kind, g.kind_label)}</Badge>}
           {g.restricted && <Badge variant="neutral">{t('row.titleOnlyBadge')}</Badge>}
-          <button type="button" onClick={() => onOpen(g.doc_id)} className="pressable inline-flex min-h-11 items-center rounded-md px-2 text-[13px] text-brand-ink hover:underline sm:min-h-8 md:mt-1" aria-label={t('row.detailsFor', { name })}>
+          <Button variant="link" type="button" onClick={() => onOpen(g.doc_id)} className="pressable inline-flex min-h-11 items-center rounded-md px-2 text-[13px] text-brand-ink hover:underline sm:min-h-8 md:mt-1" aria-label={t('row.detailsFor', { name })}>
             {t('row.details')}
-          </button>
+          </Button>
         </div>
       </article>
     </li>
