@@ -1,5 +1,4 @@
 // "Where did a ministry come from?": one column per full list, ribbons for the institutions that carried over (design spec 8.3).
-import { Popover as PopoverPrimitive } from 'radix-ui'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import type { Lineage as LineageData, LineageRelation } from '@/api/civic'
@@ -7,7 +6,7 @@ import { SampleMark } from '@/components/common/bits'
 import { Button } from '@/components/ui/button'
 import { Combobox, type ComboGroup } from '@/components/ui/combobox'
 import { PanArea } from '@/components/ui/pan-area'
-import { PopoverContent } from '@/components/ui/popover'
+import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { L } from '@/i18n/localized'
 import { fmtInt } from '@/lib/format'
 import { useMediaQuery, useTheme } from '@/lib/hooks'
@@ -310,7 +309,7 @@ export function LineageBlock({ lineage, sample, loading, terms, onAt, onCompare 
                 const sel = n.id === followed
                 return (
                   <div key={n.id}>
-                    <button
+                    <Button variant="inline"
                       type="button"
                       data-node={n.id}
                       tabIndex={n.id === roveId ? 0 : -1}
@@ -327,7 +326,7 @@ export function LineageBlock({ lineage, sample, loading, terms, onAt, onCompare 
                       onClick={() => setFollowed(sel ? null : n.id)}
                     >
                       <span className={cn('block h-full rounded-[2px] transition-[background-color,opacity] duration-[180ms]', on ? 'bg-brand' : 'bg-ink2', dim && 'opacity-40')} style={{ width: NODE_W }} />
-                    </button>
+                    </Button>
                     {named && (
                       <span
                         className={cn('pointer-events-none absolute truncate text-[11px] leading-[14px]', on ? 'font-semibold text-ink' : 'text-ink2', dim && 'opacity-40')}
@@ -340,10 +339,10 @@ export function LineageBlock({ lineage, sample, loading, terms, onAt, onCompare 
                   </div>
                 )
               })}
-              <PopoverPrimitive.Root open={!!pop} onOpenChange={(o) => !o && setPop(null)}>
-                <PopoverPrimitive.Anchor asChild>
+              <Popover open={!!pop} onOpenChange={(o) => !o && setPop(null)}>
+                <PopoverAnchor asChild>
                   <span className="pointer-events-none absolute size-px" style={{ left: pop?.x ?? 0, top: pop?.y ?? 0 }} />
-                </PopoverPrimitive.Anchor>
+                </PopoverAnchor>
                 {pop && (
                   <PopoverContent className="w-72 max-w-[calc(100vw-24px)]">
                     <p className="text-sm text-ink">
@@ -369,7 +368,7 @@ export function LineageBlock({ lineage, sample, loading, terms, onAt, onCompare 
                     </Button>
                   </PopoverContent>
                 )}
-              </PopoverPrimitive.Root>
+              </Popover>
             </div>
           </PanArea>
           {interimNote && <div className="border-t border-line px-4 py-2">{interimNote}</div>}

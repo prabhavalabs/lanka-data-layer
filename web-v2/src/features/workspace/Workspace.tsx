@@ -298,9 +298,9 @@ export function Workspace({ doc, docActions, initialView, docKey, onView, area, 
                     doc={all}
                     onMaps={openMaps}
                     extra={
-                      <button type="button" onClick={() => setUi((u) => ({ ...u, leftOpen: false }))} aria-label={t('dock.hideLayers')} className="pressable grid size-7 shrink-0 place-items-center rounded-md text-ink3 outline-none [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color-mix(in_oklab,var(--ink)_9%,transparent)] [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink">
+                      <Button variant="inline" type="button" onClick={() => setUi((u) => ({ ...u, leftOpen: false }))} aria-label={t('dock.hideLayers')} className="pressable grid size-7 shrink-0 place-items-center rounded-md text-ink3 outline-none [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color-mix(in_oklab,var(--ink)_9%,transparent)] [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink">
                         <PanelLeftClose className="size-4" />
-                      </button>
+                      </Button>
                     }
                   />
                 }
@@ -393,17 +393,17 @@ export function Workspace({ doc, docActions, initialView, docKey, onView, area, 
         <div className={cn('glass ws-float absolute right-4 z-20 flex flex-col overflow-hidden rounded-xl max-md:top-[68px] max-md:right-3 md:bottom-12', loading && 'after:absolute after:inset-x-0 after:bottom-0 after:h-px after:animate-pulse after:bg-ink2')} style={{ transform: desktop ? 'translateX(calc(-1 * var(--inset-r)))' : undefined }}>
           {desktop && (
             <>
-              <button type="button" onClick={() => engine.current?.zoomIn()} aria-label={t('controls.zoomIn')} className={ctrl}>
+              <Button variant="inline" type="button" onClick={() => engine.current?.zoomIn()} aria-label={t('controls.zoomIn')} className={ctrl}>
                 <Plus className="size-4" />
-              </button>
-              <button type="button" onClick={() => engine.current?.zoomOut()} aria-label={t('controls.zoomOut')} className={cn(ctrl, 'border-t border-glass-line')}>
+              </Button>
+              <Button variant="inline" type="button" onClick={() => engine.current?.zoomOut()} aria-label={t('controls.zoomOut')} className={cn(ctrl, 'border-t border-glass-line')}>
                 <Minus className="size-4" />
-              </button>
+              </Button>
             </>
           )}
-          <button type="button" onClick={() => engine.current?.reset(doc.view)} aria-label={t('controls.resetView')} className={cn(ctrl, 'max-md:size-11 md:border-t md:border-glass-line')}>
+          <Button variant="inline" type="button" onClick={() => engine.current?.reset(doc.view)} aria-label={t('controls.resetView')} className={cn(ctrl, 'max-md:size-11 md:border-t md:border-glass-line')}>
             <LocateFixed className="size-4" />
-          </button>
+          </Button>
         </div>
 
         <AreaDrawer pcode={areaShown} model={areaModel} areas={areas} theme={scheme} year={year} mobile={!desktop} onYear={(y) => actions.setCursor(String(y))} onClose={() => onArea(null)} />

@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button'
 import { useQueries } from '@tanstack/react-query'
 import { ChevronDown, TriangleAlert } from 'lucide-react'
 import { useMemo, useState } from 'react'
@@ -167,7 +168,7 @@ function SectorLine({ r, scale, color, open, onToggle }: { r: SectorRow; scale: 
   const name = t(`sector.name.${r.sector}`)
   const rate = r.rate === undefined ? '–' : fmtPct(r.rate, 0)
   return (
-    <button type="button" aria-expanded={open} onClick={onToggle} className={cn('block w-full px-4 py-2.5 text-left hover:bg-bg3/60 sm:px-5', open && 'bg-bg3/60')}>
+    <Button variant="inline" type="button" aria-expanded={open} onClick={onToggle} className={cn('block w-full px-4 py-2.5 text-left hover:bg-bg3/60 sm:px-5', open && 'bg-bg3/60')}>
       <span className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-0.5 md:grid-cols-[minmax(0,1fr)_5rem_9rem_9rem_7rem]">
         <span className="flex items-baseline gap-1.5 text-[13.5px] font-medium leading-snug text-ink">
           <ChevronDown className={cn('size-3.5 shrink-0 translate-y-0.5 text-ink3 transition-transform motion-reduce:transition-none', !open && '-rotate-90')} aria-hidden />
@@ -195,7 +196,7 @@ function SectorLine({ r, scale, color, open, onToggle }: { r: SectorRow; scale: 
         {r.estimate !== undefined && <span className="absolute inset-y-0 left-0 rounded-[3px]" style={{ width: `${Math.max(0.3, (r.estimate / scale) * 100)}%`, background: `${color}55`, outline: `1px solid ${color}`, outlineOffset: -1 }} />}
         {r.actual !== undefined && <span className="absolute inset-y-[2px] left-0 rounded-[2px]" style={{ width: `${Math.max(0.3, (r.actual / scale) * 100)}%`, background: color }} />}
       </span>
-    </button>
+    </Button>
   )
 }
 
@@ -275,9 +276,9 @@ function SectorHeads({ sector, year, type, onShowHeads }: { sector: Sector; year
               </tbody>
             </table>
           </div>
-          <button type="button" onClick={() => onShowHeads(sector)} className="pressable mt-2.5 inline-flex h-8 items-center rounded-md border border-line2 px-3 text-[12.5px] text-ink hover:bg-bg3">
+          <Button variant="inline" type="button" onClick={() => onShowHeads(sector)} className="pressable mt-2.5 inline-flex h-8 items-center rounded-md border border-line2 px-3 text-[12.5px] text-ink hover:bg-bg3">
             {t('sector.showInTable')}
-          </button>
+          </Button>
         </>
       )}
     </div>

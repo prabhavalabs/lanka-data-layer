@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button'
 // A chart for a statistical dataset: the right chart for the data (ranking, trend, spread, makeup), a plain
 // sentence about it, the numbers as a table, and where they come from. Data comes from `useDatasetSeries`.
 import { ArrowUpRight, CircleAlert, RotateCcw, X } from 'lucide-react'
@@ -228,11 +229,11 @@ export function DatasetChart({
           {s.level > 0 && (
             <div className="mt-3 flex flex-wrap items-center gap-2">
               {s.selected.map((id, i) => (
-                <button key={id} type="button" onClick={() => s.toggle(id)} className="pressable inline-flex min-h-8 items-center gap-1.5 rounded-full border border-line2 bg-bg3 px-2.5 text-[12.5px] text-ink max-md:min-h-10" aria-label={t('chart.trendUi.remove', { name: s.names.get(id) ?? id })}>
+                <Button variant="inline" key={id} type="button" onClick={() => s.toggle(id)} className="pressable inline-flex min-h-8 items-center gap-1.5 rounded-full border border-line2 bg-bg3 px-2.5 text-[12.5px] text-ink max-md:min-h-10" aria-label={t('chart.trendUi.remove', { name: s.names.get(id) ?? id })}>
                   <span className="size-2 rounded-full" style={{ background: col.compare[i % col.compare.length] }} />
                   {s.names.get(id) ?? id}
                   <X className="size-3 text-ink3" />
-                </button>
+                </Button>
               ))}
               <span className="text-[12px] text-ink3">{s.selected.length === 0 ? t('chart.trendUi.pickUnits', { max: MAX_COMPARE, level: lvlPlural }) : s.selected.length >= MAX_COMPARE ? t('chart.trendUi.maxUnits', { max: MAX_COMPARE }) : ''}</span>
             </div>
@@ -352,7 +353,7 @@ export function DatasetChart({
         )}
         <div className={cn('transition-opacity duration-150', s.fetching && 'opacity-60')}>
           {s.error ? (
-            <Message icon={<CircleAlert className="size-5 text-bad" />} title={t('chart.error.title')} action={<button type="button" onClick={() => window.location.reload()} className="pressable inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-line2 px-3 text-[13px] text-ink hover:bg-bg3 max-md:min-h-10"><RotateCcw className="size-3.5" />{t('chart.error.retry')}</button>}>
+            <Message icon={<CircleAlert className="size-5 text-bad" />} title={t('chart.error.title')} action={<Button variant="inline" type="button" onClick={() => window.location.reload()} className="pressable inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-line2 px-3 text-[13px] text-ink hover:bg-bg3 max-md:min-h-10"><RotateCcw className="size-3.5" />{t('chart.error.retry')}</Button>}>
               {s.error instanceof Error ? s.error.message : t('chart.error.noAnswer')}
             </Message>
           ) : s.loading && !body && !empty ? (

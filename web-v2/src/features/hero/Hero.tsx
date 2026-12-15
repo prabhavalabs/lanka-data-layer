@@ -493,7 +493,7 @@ export function Hero() {
                 </span>
               </p>
 
-              <button
+              <Button variant="inline"
                 type="button"
                 onClick={open}
                 className="pressable-flat glass pointer-events-auto mt-5 flex h-12 w-full sm:mt-7 sm:h-[52px] max-w-[520px] items-center gap-3 rounded-[14px] px-4 text-left [animation-delay:180ms] hover:border-[var(--ink3)]"
@@ -504,13 +504,13 @@ export function Hero() {
                   <Kbd>⌘</Kbd>
                   <Kbd>K</Kbd>
                 </span>
-              </button>
+              </Button>
               <div className="pointer-events-auto mt-3 hidden flex-wrap items-center gap-1.5 [animation-delay:220ms] sm:flex">
                 <span className="mr-1 text-[12.5px] text-ink3">{t('hero.try')}</span>
                 {EXAMPLES.map((e) => (
-                  <button key={e} type="button" onClick={open} className="pressable rounded-md border border-glass-line bg-[var(--glass)] px-2 py-0.5 font-mono text-[11.5px] text-ink2 backdrop-blur-md hover:text-ink">
+                  <Button variant="inline" key={e} type="button" onClick={open} className="pressable rounded-md border border-glass-line bg-[var(--glass)] px-2 py-0.5 font-mono text-[11.5px] text-ink2 backdrop-blur-md hover:text-ink">
                     {e === 'colombo' ? t('hero.exampleColombo') : e}
-                  </button>
+                  </Button>
                 ))}
               </div>
 
@@ -549,7 +549,7 @@ export function Hero() {
             </div>
             <div ref={bar} className="glass pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-[13px] p-1" role="group" aria-label={t('hero.layers')}>
               {chips.map(({ k, label, Icon }) => (
-                <button
+                <Button variant="inline"
                   key={k}
                   type="button"
                   aria-pressed={layers[k]}
@@ -564,10 +564,10 @@ export function Hero() {
                   <Icon className="size-3.5" />
                   {/* phones: only the layers that are on keep their label, so the whole bar fits */}
                   <span className={cn(!layers[k] && 'max-sm:sr-only')}>{label}</span>
-                </button>
+                </Button>
               ))}
               <span className="mx-1 h-4 w-px shrink-0 bg-glass-line" />
-              <button
+              <Button variant="inline"
                 type="button"
                 onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
                 className="pressable flex h-8 shrink-0 items-center gap-1.5 rounded-[9px] px-2.5 text-[12.5px] font-medium text-ink2 hover:bg-bg4/60 hover:text-ink"
@@ -575,7 +575,7 @@ export function Hero() {
               >
                 {mood === 'night' ? <Moon className="size-3.5" /> : <Sun className="size-3.5" />}
                 <span className="max-sm:sr-only">{mood === 'night' ? t('hero.night') : t('hero.day')}</span>
-              </button>
+              </Button>
             </div>
           </div>
         </>

@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button'
 // The strip itself: left gutter with the lane names, then a pannable region holding bands, axis, marks and handles.
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -141,7 +142,7 @@ export function Track(p: TrackProps) {
           />
           {current && away && (
             <div className="pointer-events-none absolute inset-x-0 z-[3] flex" style={{ top: geo.faces + 8 }}>
-              <button
+              <Button variant="inline"
                 type="button"
                 aria-label={t('timeline.showCurrent', { number: current.number })}
                 onClick={() => p.onReveal(current.effective_from)}
@@ -149,7 +150,7 @@ export function Track(p: TrackProps) {
                 style={away === 'l' ? { left: 'calc(var(--fade-l, 0px) + 8px)' } : { right: 'calc(var(--fade-r, 0px) + 8px)' }}
               >
                 {away === 'l' ? `‹ ${current.number}` : `${current.number} ›`}
-              </button>
+              </Button>
             </div>
           )}
           {mode === 'date' && p.at >= START_ISO && (

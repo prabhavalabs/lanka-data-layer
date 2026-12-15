@@ -73,9 +73,9 @@ export function Legend({ instruments, only, onOnly, onPreview, onGo, compact }: 
   const chip = only && (
     <span className="inline-flex h-8 items-center gap-1.5 rounded-full bg-brand-soft pr-1 pl-3 text-xs font-medium text-brand-ink">
       {t('timeline.legend.showing', { mark: MARK_LABEL[only] })}
-      <button type="button" aria-label={t('timeline.legend.showAll')} onClick={() => onOnly(null)} className="pressable flex size-6 items-center justify-center rounded-full outline-none hover:bg-brand/15">
+      <Button variant="inline" type="button" aria-label={t('timeline.legend.showAll')} onClick={() => onOnly(null)} className="pressable flex size-6 items-center justify-center rounded-full outline-none hover:bg-brand/15">
         <X className="size-3.5" aria-hidden />
-      </button>
+      </Button>
     </span>
   )
 

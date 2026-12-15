@@ -87,9 +87,9 @@ function Institutions({ p, onEntity, theme }: { p: StructurePortfolio; onEntity(
                       <KindDot kind={i.kind} theme={theme} />
                     </span>
                     {i.entity_key ? (
-                      <button type="button" lang="en" onClick={() => onEntity(i.entity_key!)} aria-label={t('ministry.history', { name: i.text })} className="min-h-9 min-w-0 flex-1 rounded px-1.5 py-1.5 text-left text-sm leading-snug text-ink hover:text-brand-ink">
+                      <Button variant="inline" type="button" lang="en" onClick={() => onEntity(i.entity_key!)} aria-label={t('ministry.history', { name: i.text })} className="min-h-9 min-w-0 flex-1 rounded px-1.5 py-1.5 text-left text-sm leading-snug text-ink hover:text-brand-ink">
                         <Mark text={i.text} q={find} />
-                      </button>
+                      </Button>
                     ) : (
                       <span lang="en" className="min-h-9 min-w-0 flex-1 px-1.5 py-1.5 text-sm leading-snug text-ink">
                         <Mark text={i.text} q={find} />

@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button'
 import { ArrowUpRight, Check, Copy } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
@@ -29,7 +30,7 @@ function Sha({ f }: { f: GazetteFileFull }) {
       <code title={sha} aria-label={`${t('detail.sha256')} ${sha}`} className="t-num font-mono text-[12px] text-ink">
         {t('detail.shaShown', shortSha(sha))}
       </code>
-      <button
+      <Button variant="inline"
         type="button"
         onClick={() => copy(sha)}
         aria-label={t('detail.shaCopy', { language: NATIVE[f.lang] })}
@@ -38,7 +39,7 @@ function Sha({ f }: { f: GazetteFileFull }) {
       >
         {copied ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
         <SwapLabel on={copied} off={tc('copy')} onLabel={tc('copied')} />
-      </button>
+      </Button>
       <span className="sr-only" aria-live="polite">
         {copied ? t('detail.shaCopied') : ''}
       </span>
@@ -110,9 +111,9 @@ function Related({ g, onOpen }: { g: GazetteFull; onOpen: (docId: string) => voi
         {links.map((r) => (
           <li key={r.doc_id}>
             <span className="text-ink3">{r.rel === 'bill' ? t('detail.relatedBill') : t('detail.relatedAct')}</span>{' '}
-            <button type="button" onClick={() => onOpen(r.doc_id!)} className="link-draw pressable text-left text-ink">
+            <Button variant="inline" type="button" onClick={() => onOpen(r.doc_id!)} className="link-draw pressable text-left text-ink">
               {r.label || r.doc_id}
-            </button>
+            </Button>
           </li>
         ))}
       </ul>

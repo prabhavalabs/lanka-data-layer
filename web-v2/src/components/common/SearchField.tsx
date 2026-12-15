@@ -1,5 +1,5 @@
 import { Search, X } from 'lucide-react'
-import { useRef, type RefObject } from 'react'
+import { useRef, type KeyboardEventHandler, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -14,13 +14,15 @@ interface SearchFieldProps {
   clearLabel?: string
   onClear?: () => void
   shortcut?: string
+  autoFocus?: boolean
+  onKeyDown?: KeyboardEventHandler<HTMLInputElement>
   id?: string
   inputRef?: RefObject<HTMLInputElement | null>
   maxLength?: number
   className?: string
 }
 
-export function SearchField({ value, onValueChange, label, placeholder, clearLabel, onClear, shortcut, id, inputRef, maxLength, className }: SearchFieldProps) {
+export function SearchField({ value, onValueChange, label, placeholder, clearLabel, onClear, shortcut, autoFocus, onKeyDown, id, inputRef, maxLength, className }: SearchFieldProps) {
   const { t } = useTranslation()
   const local = useRef<HTMLInputElement>(null)
   const ref = inputRef ?? local
@@ -35,6 +37,7 @@ export function SearchField({ value, onValueChange, label, placeholder, clearLab
       <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink3" aria-hidden />
       <Input
         ref={ref}
+        autoFocus={autoFocus}
         id={id}
         type="search"
         enterKeyHint="search"
@@ -47,7 +50,8 @@ export function SearchField({ value, onValueChange, label, placeholder, clearLab
         placeholder={placeholder ?? label}
         onChange={event => onValueChange(event.target.value)}
         onKeyDown={event => {
-          if (event.key === 'Escape' && value && !event.nativeEvent.isComposing) {
+          onKeyDown?.(event)
+          if (!event.defaultPrevented && event.key === 'Escape' && value && !event.nativeEvent.isComposing) {
             event.preventDefault()
             event.stopPropagation()
             clear()

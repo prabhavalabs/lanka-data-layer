@@ -276,9 +276,9 @@ export function FocusPanel({
               }}
             />
             {more > 0 && (
-              <button type="button" onClick={onMinistry} className="mt-2 break-inside-avoid rounded text-[13px] font-medium text-brand-ink underline-offset-2 hover:underline">
+              <Button variant="inline" type="button" onClick={onMinistry} className="mt-2 break-inside-avoid rounded text-[13px] font-medium text-brand-ink underline-offset-2 hover:underline">
                 {t('orgchart.more', { n: fmtInt(more) })}
-              </button>
+              </Button>
             )}
           </div>
         </div>

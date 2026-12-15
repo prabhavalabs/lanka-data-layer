@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button'
 // The president row: neutral grey bands (never a party colour) with a sticky chip, a face and a name, that stays at the left edge of the visible part of its band.
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -64,7 +65,7 @@ export function EraBands({ terms, instruments, scale, geo, mode, onPresident, on
           </>
         )
         const button = (
-          <button
+          <Button variant="inline"
             type="button"
             aria-label={label}
             onClick={mode === 'time' ? () => onPresident(term.person_key) : undefined}
@@ -75,7 +76,7 @@ export function EraBands({ terms, instruments, scale, geo, mode, onPresident, on
             )}
           >
             {body}
-          </button>
+          </Button>
         )
         return (
           <div

@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button'
 import { SearchField } from '@/components/common/SearchField'
 import { useQueries } from '@tanstack/react-query'
 import { ArrowDown, ArrowDownUp, ArrowUp, ChartLine, Info, TriangleAlert } from 'lucide-react'
@@ -111,15 +112,15 @@ export function Ministries({ onPickHead }: { onPickHead: (head: string) => void 
           {sector && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-line2 bg-bg3/60 px-3.5 py-2.5 text-[13px] text-ink">
               <span>{t('ministry.sectorOnly', { sector: t(`sector.name.${sector}`, { defaultValue: sector }) })}</span>
-              <button type="button" onClick={() => set({ sector: null })} className="pressable h-7 rounded-md border border-line2 px-2.5 text-[12.5px] text-ink2 hover:text-ink">
+              <Button variant="inline" type="button" onClick={() => set({ sector: null })} className="pressable h-7 rounded-md border border-line2 px-2.5 text-[12.5px] text-ink2 hover:text-ink">
                 {t('ministry.sectorClear')}
-              </button>
+              </Button>
             </div>
           )}
 
           <div className="flex flex-wrap items-center gap-2" role="group" aria-label={t('ministry.filterType')}>
             {types.map((ty) => (
-              <button
+              <Button variant="inline"
                 key={ty}
                 type="button"
                 aria-pressed={filter === ty}
@@ -127,7 +128,7 @@ export function Ministries({ onPickHead }: { onPickHead: (head: string) => void 
                 className={cn('pressable h-8 rounded-full border px-3 text-[12.5px]', filter === ty ? 'border-ink bg-ink text-bg' : 'border-line2 bg-bg2/60 text-ink2 hover:text-ink')}
               >
                 {ty === 'all' ? t('ministry.allTypes') : t(`ministry.headTypes.${ty}`, { defaultValue: ty })}
-              </button>
+              </Button>
             ))}
           </div>
 
@@ -155,10 +156,10 @@ export function Ministries({ onPickHead }: { onPickHead: (head: string) => void 
                     return (
                       <li key={r.head}>
                         <div className="flex items-baseline justify-between gap-3">
-                          <button type="button" onClick={() => onPickHead(r.head)} className="min-w-0 text-left text-[13px] leading-snug text-ink hover:underline focus-visible:underline" title={t('ministry.seeOverTime')}>
+                          <Button variant="inline" type="button" onClick={() => onPickHead(r.head)} className="min-w-0 text-left text-[13px] leading-snug text-ink hover:underline focus-visible:underline" title={t('ministry.seeOverTime')}>
                             <span className="t-num mr-1.5 font-mono text-[11px] text-ink3">{r.head}</span>
                             {r.name}
-                          </button>
+                          </Button>
                           <span className="t-num shrink-0 text-[12.5px] text-ink2">
                             {r.estimate === undefined ? '–' : fmtRs(r.estimate)}
                             {r.rate !== undefined && <span className={cn('ml-1.5 font-medium', band === 'under' && 'text-warn', band === 'over' && 'text-bad')}>{fmtPct(r.rate, 0)}</span>}
@@ -222,9 +223,9 @@ export function Ministries({ onPickHead }: { onPickHead: (head: string) => void 
                 </div>
                 {shown.length > PAGE && (
                   <div className="border-t border-line px-4 py-2.5 text-center sm:px-5">
-                    <button type="button" onClick={() => setAll((v) => !v)} className="pressable h-8 rounded-md px-3 text-[13px] text-ink2 hover:bg-bg3 hover:text-ink">
+                    <Button variant="inline" type="button" onClick={() => setAll((v) => !v)} className="pressable h-8 rounded-md px-3 text-[13px] text-ink2 hover:bg-bg3 hover:text-ink">
                       {all ? t('ministry.showFewer') : t('ministry.showAll', { n: fmtInt(shown.length) })}
-                    </button>
+                    </Button>
                   </div>
                 )}
               </div>
@@ -251,10 +252,10 @@ function Th({ k, sort, onSort, right, className, children }: { k: SortKey; sort:
   const on = sort.key === k
   return (
     <th scope="col" aria-sort={on ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'} className={cn('px-3 py-1 font-medium first:pl-4 sm:first:pl-5', right && 'text-right', className)}>
-      <button type="button" onClick={() => onSort(k)} className={cn('pressable inline-flex h-8 items-center gap-1 rounded-md px-1.5 hover:text-ink', on && 'text-ink', right && 'flex-row-reverse')}>
+      <Button variant="inline" type="button" onClick={() => onSort(k)} className={cn('pressable inline-flex h-8 items-center gap-1 rounded-md px-1.5 hover:text-ink', on && 'text-ink', right && 'flex-row-reverse')}>
         {children}
         {on ? sort.dir === 'asc' ? <ArrowUp className="size-3" aria-hidden /> : <ArrowDown className="size-3" aria-hidden /> : <ArrowDownUp className="size-3 opacity-50" aria-hidden />}
-      </button>
+      </Button>
     </th>
   )
 }
@@ -272,9 +273,9 @@ function TableRow({ r, year, selected, onPick }: { r: Row; year: number; selecte
         {differs && (
           <Tooltip>
             <TooltipTrigger asChild>
-              <button type="button" className="ml-1.5 inline-flex translate-y-0.5 text-ink3 hover:text-ink" aria-label={t('ministry.nameDiffers')}>
+              <Button variant="inline" type="button" className="ml-1.5 inline-flex translate-y-0.5 text-ink3 hover:text-ink" aria-label={t('ministry.nameDiffers')}>
                 <Info className="size-3.5" aria-hidden />
-              </button>
+              </Button>
             </TooltipTrigger>
             <TooltipContent className="max-w-xs">
               <p className="mb-1 font-medium">{t('ministry.nameDiffers')}</p>
@@ -311,9 +312,9 @@ function TableRow({ r, year, selected, onPick }: { r: Row; year: number; selecte
         )}
       </td>
       <td className="px-2 py-1">
-        <button type="button" onClick={onPick} title={t('ministry.seeOverTime')} aria-label={`${t('ministry.seeOverTime')}: ${r.name}`} className="pressable inline-flex size-8 items-center justify-center rounded-md text-ink3 hover:bg-bg3 hover:text-ink">
+        <Button variant="inline" type="button" onClick={onPick} title={t('ministry.seeOverTime')} aria-label={`${t('ministry.seeOverTime')}: ${r.name}`} className="pressable inline-flex size-8 items-center justify-center rounded-md text-ink3 hover:bg-bg3 hover:text-ink">
           <ChartLine className="size-4" aria-hidden />
-        </button>
+        </Button>
       </td>
     </tr>
   )

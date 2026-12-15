@@ -56,7 +56,7 @@ export function ResultRow({ g, words, isNew, onOpen, lead, showType, className }
 
         <div className="min-w-0">
           <h3 id={`gz-${g.doc_id}-t`} className="text-base leading-snug font-semibold text-ink">
-            <button type="button" onClick={() => onOpen(g.doc_id)} data-row-title className="pressable rounded-sm text-left hover:underline hover:underline-offset-2 line-clamp-2 max-w-full">
+            <Button variant="inline" type="button" onClick={() => onOpen(g.doc_id)} data-row-title className="pressable rounded-sm text-left hover:underline hover:underline-offset-2 line-clamp-2 max-w-full">
               {g.untitled ? (
                 <>
                   {t('row.untitled', { number: g.number })} <span className="font-normal text-ink2">{t('row.untitledNote')}</span>
@@ -64,7 +64,7 @@ export function ResultRow({ g, words, isNew, onOpen, lead, showType, className }
               ) : (
                 <DocTitle g={g} />
               )}
-            </button>
+            </Button>
             {isNew && (
               <Badge variant="brand" className="ml-2 align-[0.15em]">
                 {t('row.new')}

@@ -146,7 +146,7 @@ function Guards({ guards, onAction, onOverride, overriding }: { guards: Guard[];
       {quiet.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           {quiet.map((g) => (
-            <button
+            <Button variant="inline"
               key={g.code}
               type="button"
               aria-expanded={g.code === open}
@@ -155,7 +155,7 @@ function Guards({ guards, onAction, onOverride, overriding }: { guards: Guard[];
             >
               <Info className="size-3.5 shrink-0 text-ink3" />
               {guardName(g.code)}
-            </button>
+            </Button>
           ))}
         </div>
       )}
@@ -319,9 +319,9 @@ function Setup({ doc, req, write }: { doc: MapDocument; req: RelateRequest; writ
     return (
       <Tooltip>
         <TooltipTrigger asChild>
-          <button type="button" aria-pressed={on} aria-label={t('relate.logAria', { axis })} onClick={() => write({ ...req, variables: { ...req.variables, [axis]: { ...req.variables[axis], transform: on ? 'identity' : 'log' } } })} className={cn('pressable h-9 shrink-0 rounded-lg border px-2 font-mono text-[11px] outline-none max-md:h-10', on ? 'border-ink/60 bg-ink/10 text-ink' : 'border-line2 text-ink3 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink2')}>
+          <Button variant="inline" type="button" aria-pressed={on} aria-label={t('relate.logAria', { axis })} onClick={() => write({ ...req, variables: { ...req.variables, [axis]: { ...req.variables[axis], transform: on ? 'identity' : 'log' } } })} className={cn('pressable h-9 shrink-0 rounded-lg border px-2 font-mono text-[11px] outline-none max-md:h-10', on ? 'border-ink/60 bg-ink/10 text-ink' : 'border-line2 text-ink3 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink2')}>
             log
-          </button>
+          </Button>
         </TooltipTrigger>
         <TooltipContent>{t('relate.logTip')}</TooltipContent>
       </Tooltip>
@@ -339,9 +339,9 @@ function Setup({ doc, req, write }: { doc: MapDocument; req: RelateRequest; writ
         ))}
         <Tooltip>
           <TooltipTrigger asChild>
-            <button type="button" onClick={() => write({ ...req, variables: { ...req.variables, x: req.variables.y, y: req.variables.x } })} aria-label={t('relate.swapAria')} className="pressable absolute top-1/2 left-0 grid size-6 -translate-y-1/2 place-items-center rounded-full border border-line2 bg-bg2 text-ink3 outline-none [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink">
+            <Button variant="inline" type="button" onClick={() => write({ ...req, variables: { ...req.variables, x: req.variables.y, y: req.variables.x } })} aria-label={t('relate.swapAria')} className="pressable absolute top-1/2 left-0 grid size-6 -translate-y-1/2 place-items-center rounded-full border border-line2 bg-bg2 text-ink3 outline-none [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink">
               <ArrowDownUp className="size-3" />
-            </button>
+            </Button>
           </TooltipTrigger>
           <TooltipContent side="left">{t('relate.swap')}</TooltipContent>
         </Tooltip>
@@ -351,7 +351,7 @@ function Setup({ doc, req, write }: { doc: MapDocument; req: RelateRequest; writ
           {vars.filter((m) => m.id !== x && m.id !== y).map((m) => {
             const on = controls.includes(m.id)
             return (
-              <button
+              <Button variant="inline"
                 key={m.id}
                 type="button"
                 aria-pressed={on}
@@ -360,7 +360,7 @@ function Setup({ doc, req, write }: { doc: MapDocument; req: RelateRequest; writ
               >
                 {on ? <Check className="size-3" /> : <Plus className="size-3" />}
                 {m.short}
-              </button>
+              </Button>
             )
           })}
         </div>

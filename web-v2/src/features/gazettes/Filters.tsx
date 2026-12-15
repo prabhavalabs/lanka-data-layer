@@ -1,3 +1,4 @@
+import { Input } from '@/components/ui/input'
 import { ListFilter, MapPin, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -101,11 +102,11 @@ function DateFields({ s }: { s: S }) {
       <div className="grid grid-cols-2 gap-2">
         <label className="space-y-1 text-xs text-ink3">
           <span>{t('date.from')}</span>
-          <input type="date" value={search.from} max={search.to || undefined} onChange={(e) => set({ from: e.target.value })} className={field} aria-invalid={invertedDates || undefined} aria-describedby={invertedDates ? 'gz-date-err' : undefined} />
+          <Input type="date" value={search.from} max={search.to || undefined} onChange={(e) => set({ from: e.target.value })} className={field} aria-invalid={invertedDates || undefined} aria-describedby={invertedDates ? 'gz-date-err' : undefined} />
         </label>
         <label className="space-y-1 text-xs text-ink3">
           <span>{t('date.to')}</span>
-          <input type="date" value={search.to} min={search.from || undefined} onChange={(e) => set({ to: e.target.value })} className={field} aria-invalid={invertedDates || undefined} aria-describedby={invertedDates ? 'gz-date-err' : undefined} />
+          <Input type="date" value={search.to} min={search.from || undefined} onChange={(e) => set({ to: e.target.value })} className={field} aria-invalid={invertedDates || undefined} aria-describedby={invertedDates ? 'gz-date-err' : undefined} />
         </label>
       </div>
       {invertedDates && (
@@ -293,10 +294,10 @@ export function FilterChips({ chips, onClear }: { chips: Chip[]; onClear: () => 
     <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t('chips.label')}>
       {chips.map((c) => (
         <Badge key={c.id} variant="neutral" className="p-0">
-          <button type="button" onClick={c.onRemove} aria-label={t('chips.remove', { name: c.label })} className="pressable inline-flex min-h-8 items-center gap-1.5 rounded-full py-0.5 pr-2 pl-2.5 hover:text-ink">
+          <Button variant="inline" type="button" onClick={c.onRemove} aria-label={t('chips.remove', { name: c.label })} className="pressable inline-flex min-h-8 items-center gap-1.5 rounded-full py-0.5 pr-2 pl-2.5 hover:text-ink">
             {c.label}
             <X className="text-ink3" aria-hidden />
-          </button>
+          </Button>
         </Badge>
       ))}
       <Button type="button" variant="ghost" size="sm" onClick={onClear}>

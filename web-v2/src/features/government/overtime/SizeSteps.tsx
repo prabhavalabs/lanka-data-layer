@@ -139,10 +139,10 @@ export function SizeSteps({ instruments, terms, today, onAt, onCompare }: Props)
                         ) : (
                           <div className="sticky left-1 z-10 flex h-full w-fit max-w-full items-center">
                             <PresidentCard term={b.t} instruments={instruments} onShowTerm={(x) => onAt(termLanding(x, instruments, DOMAIN_START))} onCompareTerm={(x) => { const c = termCompare(x, instruments); if (c) onCompare(c[0], c[1]) }}>
-                              <button type="button" aria-label={b.t.name} className="pressable flex max-w-full items-center gap-1.5 rounded-full py-1 pr-2 pl-1 hover:bg-bg2/70">
+                              <Button variant="inline" type="button" aria-label={b.t.name} className="pressable flex max-w-full items-center gap-1.5 rounded-full py-1 pr-2 pl-1 hover:bg-bg2/70">
                                 <PresidentAvatar person={b.t} size={phone ? 20 : 28} />
                                 {chip !== 'face' && <span className="truncate text-xs font-semibold text-ink">{chip === 'full' ? b.t.name : b.t.short_name}</span>}
-                              </button>
+                              </Button>
                             </PresidentCard>
                           </div>
                         )}

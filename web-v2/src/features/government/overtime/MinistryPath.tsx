@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button'
 // The phone's answer to "Where did a ministry come from?": pick one ministry, read its history as a vertical path, newest first (design spec 8.3).
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -85,7 +86,7 @@ export function MinistryPath({ lineage, onAt }: { lineage: Lineage; onAt(iso: st
           {stops.map((s, i) => (
             <li key={s.column.doc_id} className="relative pb-4 pl-5 last:pb-0">
               <span className={`absolute top-[11px] -left-[7px] size-3 rounded-full border-2 border-bg ${i === 0 ? 'bg-brand' : 'bg-ink2'}`} aria-hidden />
-              <button type="button" onClick={() => onAt(s.column.effective_from)} className="pressable-flat -my-1 flex min-h-11 w-full flex-col items-start gap-0.5 rounded-lg py-1 text-left" aria-label={t('path.stopLabel', { date: fmtDay(s.column.effective_from), title: s.title, items: t('count.institutions', { count: s.institutions, n: fmtInt(s.institutions) }) })}>
+              <Button variant="inline" type="button" onClick={() => onAt(s.column.effective_from)} className="pressable-flat -my-1 flex min-h-11 w-full flex-col items-start gap-0.5 rounded-lg py-1 text-left" aria-label={t('path.stopLabel', { date: fmtDay(s.column.effective_from), title: s.title, items: t('count.institutions', { count: s.institutions, n: fmtInt(s.institutions) }) })}>
                 <span className="flex w-full items-baseline gap-2">
                   <span className="t-num shrink-0 text-xs text-ink2">{fmtDay(s.column.effective_from)}</span>
                   <span className="min-w-0 flex-1 text-sm font-semibold text-ink">
@@ -94,7 +95,7 @@ export function MinistryPath({ lineage, onAt }: { lineage: Lineage; onAt(iso: st
                   <span className="t-num shrink-0 text-sm text-ink">{fmtInt(s.institutions)}</span>
                 </span>
                 <span className="text-xs text-ink2">{s.note}</span>
-              </button>
+              </Button>
               <div className="mt-1">
                 <GazetteStamp docId={s.column.doc_id} number={s.column.number} />
               </div>

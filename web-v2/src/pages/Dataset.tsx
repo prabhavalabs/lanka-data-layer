@@ -50,10 +50,10 @@ function Cite({ text }: { text: string }) {
     <div className="surface p-4">
       <div className="flex items-center justify-between">
         <span className="t-label">{t('page.citeAs')}</span>
-        <button type="button" onClick={() => copy(text)} className="pressable inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[12px] text-ink2 hover:bg-bg3 hover:text-ink">
+        <Button variant="inline" type="button" onClick={() => copy(text)} className="pressable inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[12px] text-ink2 hover:bg-bg3 hover:text-ink">
           {copied ? <Check className="size-3.5 text-ok" /> : <Copy className="size-3.5" />}
           <SwapLabel on={copied} off={t('actions.copy')} onLabel={t('actions.copied')} />
-        </button>
+        </Button>
       </div>
       <p lang="en" className="mt-2 text-[13px] leading-relaxed text-ink2">
         {text}

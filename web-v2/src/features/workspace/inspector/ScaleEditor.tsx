@@ -1,3 +1,5 @@
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 // The one classification UI: every numeric scale in the workspace (choropleth fills, raster ramps,
 // point colours) is edited here, over a histogram of the values it classifies.
 import { Minus, Plus, X } from 'lucide-react'
@@ -120,21 +122,21 @@ export function ScaleEditor({ scale, values, unit, scheme, onChange, smooth = fa
               {breaks.map((b, i) => (
                 <span key={i} className="flex h-7 items-center rounded-md border border-line2 bg-bg2/60 pl-1.5 max-md:h-9">
                   <span className="mr-1 size-2 shrink-0 rounded-[2px]" style={{ background: resolved.colors[i + 1] }} />
-                  <input
+                  <Input
                     type="number"
                     value={b}
                     step="any"
                     aria-label={t('scale.breakN', { n: i + 1 })}
                     data-sheet-nodrag
                     onChange={(e) => e.target.value !== '' && setBreak(i, Number(e.target.value))}
-                    className="t-num w-[58px] bg-transparent font-mono text-[11.5px] text-ink outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+                    className="t-num h-auto w-[58px] border-0 p-0 shadow-none md:text-[11.5px] bg-transparent font-mono text-[11.5px] text-ink outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
                   />
-                  <button type="button" disabled={breaks.length <= 1} onClick={() => onChange({ ...scale, breaks: breaks.filter((_, k) => k !== i) })} aria-label={t('scale.removeBreak', { n: i + 1 })} className="grid h-full w-6 place-items-center text-ink3 outline-none disabled:opacity-30 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink">
+                  <Button variant="inline" type="button" disabled={breaks.length <= 1} onClick={() => onChange({ ...scale, breaks: breaks.filter((_, k) => k !== i) })} aria-label={t('scale.removeBreak', { n: i + 1 })} className="grid h-full w-6 place-items-center text-ink3 outline-none disabled:opacity-30 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink">
                     <X className="size-3" />
-                  </button>
+                  </Button>
                 </span>
               ))}
-              <button
+              <Button variant="inline"
                 type="button"
                 disabled={breaks.length >= 8}
                 onClick={() => {
@@ -148,7 +150,7 @@ export function ScaleEditor({ scale, values, unit, scheme, onChange, smooth = fa
               >
                 <Plus className="size-3" />
                 {t('scale.addBreak')}
-              </button>
+              </Button>
             </>
           ) : (
             <>
@@ -161,13 +163,13 @@ export function ScaleEditor({ scale, values, unit, scheme, onChange, smooth = fa
                 ))}
               </span>
               <span className="flex h-7 shrink-0 items-center rounded-md border border-line2 bg-bg2/60 max-md:h-9" role="group" aria-label={t('scale.numClasses')}>
-                <button type="button" disabled={classes <= 2} onClick={() => onChange({ ...scale, classes: classes - 1 })} aria-label={t('scale.fewer')} className="grid h-full w-7 place-items-center text-ink2 outline-none disabled:opacity-30 max-md:w-9">
+                <Button variant="inline" type="button" disabled={classes <= 2} onClick={() => onChange({ ...scale, classes: classes - 1 })} aria-label={t('scale.fewer')} className="grid h-full w-7 place-items-center text-ink2 outline-none disabled:opacity-30 max-md:w-9">
                   <Minus className="size-3" />
-                </button>
+                </Button>
                 <span className="t-num w-4 text-center font-mono text-[11.5px] text-ink">{classes}</span>
-                <button type="button" disabled={classes >= 9} onClick={() => onChange({ ...scale, classes: classes + 1 })} aria-label={t('scale.more')} className="grid h-full w-7 place-items-center text-ink2 outline-none disabled:opacity-30 max-md:w-9">
+                <Button variant="inline" type="button" disabled={classes >= 9} onClick={() => onChange({ ...scale, classes: classes + 1 })} aria-label={t('scale.more')} className="grid h-full w-7 place-items-center text-ink2 outline-none disabled:opacity-30 max-md:w-9">
                   <Plus className="size-3" />
-                </button>
+                </Button>
               </span>
             </>
           )}

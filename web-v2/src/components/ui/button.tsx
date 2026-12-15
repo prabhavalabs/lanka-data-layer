@@ -4,10 +4,12 @@ import type * as React from 'react'
 import { cn } from '@/lib/utils'
 
 const buttonVariants = cva(
-  "pressable inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap font-medium outline-none focus-visible:outline-solid disabled:pointer-events-none disabled:opacity-45 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  'outline-none focus-visible:outline-solid disabled:pointer-events-none disabled:opacity-45',
   {
     variants: {
       variant: {
+        // Buttons embedded in data marks, tree rows and editable cells inherit the surrounding geometry.
+        inline: 'focus-visible:ring-2 focus-visible:ring-ring/60',
         primary:
           'bg-ink text-bg shadow-[inset_0_1px_0_rgba(255,255,255,0.25)] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-ink/88',
         brand:
@@ -27,6 +29,12 @@ const buttonVariants = cva(
         'icon-sm': 'size-8 rounded-md',
       },
     },
+    compoundVariants: [
+      {
+        variant: ['primary', 'brand', 'outline', 'glass', 'ghost', 'link'],
+        className: "pressable inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap font-medium [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+      },
+    ],
     defaultVariants: { variant: 'primary', size: 'md' },
   },
 )
@@ -39,7 +47,7 @@ function Button({
   ...props
 }: React.ComponentProps<'button'> & VariantProps<typeof buttonVariants> & { asChild?: boolean }) {
   const Comp = asChild ? Slot.Root : 'button'
-  return <Comp data-slot="button" className={cn(buttonVariants({ variant, size }), className)} {...props} />
+  return <Comp data-slot="button" className={cn(buttonVariants({ variant, size: variant === 'inline' ? null : size }), className)} {...props} />
 }
 
 export { Button, buttonVariants }

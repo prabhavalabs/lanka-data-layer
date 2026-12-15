@@ -353,15 +353,15 @@ export default function Catalogue() {
               </span>
             )}
             {active.map(([k, v]) => (
-              <button key={k + v} type="button" onClick={() => toggle(k, v)} className="pressable inline-flex h-6 items-center gap-1 rounded-full border border-line2 bg-bg3 pr-1.5 pl-2.5 text-[12px] text-ink hover:border-ink3" aria-label={t('summary.removeFilter', { name: chip(k, v) })}>
+              <Button variant="inline" key={k + v} type="button" onClick={() => toggle(k, v)} className="pressable inline-flex h-6 items-center gap-1 rounded-full border border-line2 bg-bg3 pr-1.5 pl-2.5 text-[12px] text-ink hover:border-ink3" aria-label={t('summary.removeFilter', { name: chip(k, v) })}>
                 {chip(k, v)}
                 <X className="size-3 text-ink3" />
-              </button>
+              </Button>
             ))}
             {active.length > 0 && (
-              <button type="button" onClick={() => refine(EMPTY)} className="ml-1 text-[12.5px] text-brand-ink hover:underline">
+              <Button variant="link" size="sm" type="button" onClick={() => refine(EMPTY)}>
                 {t('summary.clearAll')}
-              </button>
+              </Button>
             )}
           </div>
 

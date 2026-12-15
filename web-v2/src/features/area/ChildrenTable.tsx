@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button'
 import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-react'
 import { Fragment, useMemo, useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
@@ -91,7 +92,7 @@ export function ChildrenTable({ profile }: { profile: AreaProfile }) {
                       aria-sort={on ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}
                       className={cn('sticky top-0 z-10 border-b border-line2 bg-bg3 p-0 font-medium', i === 0 && 'left-0 z-20')}
                     >
-                      <button
+                      <Button variant="inline"
                         type="button"
                         onClick={() => setSort((s) => (s.key === c.key ? { key: c.key, dir: s.dir === 1 ? -1 : 1 } : { key: c.key, dir: c.num ? -1 : 1 }))}
                         className={cn('flex h-11 w-full items-center gap-1.5 px-4 text-[12px] whitespace-nowrap hover:text-ink', c.num && 'justify-end', on ? 'text-ink' : 'text-ink2')}
@@ -102,7 +103,7 @@ export function ChildrenTable({ profile }: { profile: AreaProfile }) {
                         </span>
                         {sampleCol(c.key) && <SampleMark />}
                         <Icon className={cn('size-3 shrink-0', on ? 'text-ink' : 'text-ink3')} aria-hidden />
-                      </button>
+                      </Button>
                     </th>
                   )
                 })}

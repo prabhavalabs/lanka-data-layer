@@ -139,10 +139,10 @@ function ClientRow({ s, compact, disabled, stdio }: { s: ClientSetup; compact: b
     <div role="row" className="border-b border-line last:border-0">
       <div className={cn('grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4', compact ? 'py-2' : 'py-2.5')}>
         <div role="cell" className="min-w-0">
-          <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="group flex min-w-0 items-center gap-1.5 text-left">
+          <Button variant="inline" type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="group flex min-w-0 items-center gap-1.5 text-left">
             <span className="truncate text-[13px] font-medium text-ink">{name}</span>
             <ChevronDown className={cn('size-3.5 shrink-0 text-ink3 transition-transform duration-150', open && 'rotate-180')} />
-          </button>
+          </Button>
           <span className="block truncate text-[12px] text-ink3">{disabled ? t('connect.needsPublic') : where}</span>
         </div>
         <div role="cell" className="flex shrink-0 items-center gap-1.5">

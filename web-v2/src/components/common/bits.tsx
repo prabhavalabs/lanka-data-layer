@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button'
 import { CircleAlert, CircleCheck, CircleHelp, Copy, Check } from 'lucide-react'
 import type { CSSProperties, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -48,10 +49,10 @@ export function PcodePlate({ code, size = 'md', className, copyable = false }: {
   )
   if (!copyable) return <span className={cls}>{inner}</span>
   return (
-    <button type="button" onClick={() => copy(code)} className={cn(cls, 'pressable hover:border-ink3/60')} aria-label={t('pcode.copyLabel', { code })}>
+    <Button variant="inline" type="button" onClick={() => copy(code)} className={cn(cls, 'pressable hover:border-ink3/60')} aria-label={t('pcode.copyLabel', { code })}>
       {inner}
       {copied ? <Check className="size-3.5 text-ok" /> : <Copy className="size-3.5 text-ink3" />}
-    </button>
+    </Button>
   )
 }
 

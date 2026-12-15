@@ -1,3 +1,4 @@
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useTranslation } from 'react-i18next'
 import { EXP_TYPES, type ExpType } from '@/api/finance'
 import { Seg } from './parts'
@@ -12,22 +13,22 @@ export function BudgetControls({ draft }: { draft: boolean }) {
   const { type, set, year, by } = useBudgetYear()
   return (
     <>
-      <label className="inline-flex items-center gap-2 text-[12.5px] text-ink2">
-        {t('ministry.year')}
-        <select
-          value={year}
-          onChange={(e) => set({ year: Number(e.target.value) })}
-          className="pressable-flat h-9 rounded-lg border border-line2 bg-bg2/60 px-2.5 text-[13px] text-ink outline-none hover:border-ink3/60"
-          disabled={!by.years.length}
-        >
-          {[...by.years].reverse().map((y) => (
-            <option key={y} value={y}>
-              {y}
-              {y > by.latestActual ? ` · ${y === by.years[by.years.length - 1] && draft ? t('ministry.draftTag') : t('ministry.noActualTag')}` : ''}
-            </option>
-          ))}
-        </select>
-      </label>
+      <div className="flex min-w-0 max-w-full items-center gap-2 text-[12.5px] text-ink2">
+        <span>{t('ministry.year')}</span>
+        <Select value={String(year)} onValueChange={value => set({ year: Number(value) })} disabled={!by.years.length}>
+          <SelectTrigger aria-label={t('ministry.year')} className="w-auto min-w-0">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {[...by.years].reverse().map((y) => (
+              <SelectItem key={y} value={String(y)}>
+                {y}
+                {y > by.latestActual ? ` · ${y === by.years[by.years.length - 1] && draft ? t('ministry.draftTag') : t('ministry.noActualTag')}` : ''}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
       <Seg
         value={type}
         onChange={(v: ExpType) => set({ type: v })}

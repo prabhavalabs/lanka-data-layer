@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button'
 import { Pause, Play, SkipForward } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -37,7 +38,7 @@ export function Timeline({ reducedMotion, className, style }: { reducedMotion: b
   const step = () => actions.setCursor(String(cur >= to ? from : cur + 1))
   return (
     <div className={cn('glass flex h-12 w-[min(420px,calc(100vw-24px))] items-center gap-3 rounded-2xl pr-4 pl-1.5', className)} style={style} role="group" aria-label={t('timeline.label')}>
-      <button
+      <Button variant="inline"
         type="button"
         // reduced motion: step once instead of animating the colours
         onClick={() => (reducedMotion ? step() : setPlaying((p) => !p))}
@@ -46,7 +47,7 @@ export function Timeline({ reducedMotion, className, style }: { reducedMotion: b
         className="pressable grid size-9 shrink-0 place-items-center rounded-xl text-ink outline-none max-md:size-10 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color-mix(in_oklab,var(--ink)_9%,transparent)]"
       >
         {reducedMotion ? <SkipForward className="size-4" /> : playing ? <Pause className="size-4" /> : <Play className="size-4 translate-x-px" />}
-      </button>
+      </Button>
       <span className="t-num w-[46px] shrink-0 font-mono text-[19px] leading-none font-medium tracking-[-0.04em] text-ink" aria-live="off">
         {time.cursor}
       </span>

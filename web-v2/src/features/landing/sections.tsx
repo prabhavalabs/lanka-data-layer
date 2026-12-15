@@ -158,7 +158,7 @@ export function ProvenanceShowcase() {
             <ol className="mt-9">
               {STEPS.map((s, i) => (
                 <li key={s}>
-                  <button
+                  <Button variant="inline"
                     type="button"
                     onClick={() => pick(i)}
                     onMouseEnter={() => pick(i)}
@@ -174,7 +174,7 @@ export function ProvenanceShowcase() {
                       <span className={cn('block text-[15.5px] font-medium tracking-[-0.01em] transition-colors duration-200', step === i ? 'text-ink' : 'text-ink2')}>{t(`provenance.${s}.title`)}</span>
                       <span className="mt-0.5 block text-[13.5px] text-ink3">{t(`provenance.${s}.body`)}</span>
                     </span>
-                  </button>
+                  </Button>
                 </li>
               ))}
             </ol>

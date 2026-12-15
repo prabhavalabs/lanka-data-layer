@@ -3,6 +3,7 @@ import type * as React from 'react'
 import { cn } from '@/lib/utils'
 
 const Popover = PopoverPrimitive.Root
+const PopoverAnchor = PopoverPrimitive.Anchor
 const PopoverTrigger = PopoverPrimitive.Trigger
 
 function PopoverContent({ className, align = 'start', sideOffset = 8, ...props }: React.ComponentProps<typeof PopoverPrimitive.Content>) {
@@ -20,4 +21,4 @@ function PopoverContent({ className, align = 'start', sideOffset = 8, ...props }
     </PopoverPrimitive.Portal>
   )
 }
-export { Popover, PopoverTrigger, PopoverContent }
+export { Popover, PopoverAnchor, PopoverTrigger, PopoverContent }

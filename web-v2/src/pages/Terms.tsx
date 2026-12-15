@@ -1,3 +1,4 @@
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { CircleAlert, CircleCheck, CircleHelp, Mail } from 'lucide-react'
 import { useEffect, type ReactNode } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
@@ -619,12 +620,14 @@ function EnglishText({ id }: { id: (typeof NAV)[number] }) {
   const { t } = useTranslation('terms')
   const Body = ENGLISH_BODIES[id]
   return (
-    <details className="rounded-xl border border-line bg-bg2">
-      <summary className="cursor-pointer px-4 py-3 text-[13.5px] font-medium text-ink outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">{t('english.label')}</summary>
+    <Collapsible className="rounded-xl border border-line bg-bg2">
+      <CollapsibleTrigger className="group flex w-full items-center justify-between px-4 py-3 text-[13.5px] font-medium text-ink outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">{t('english.label')}<span aria-hidden className="group-data-[state=open]:rotate-180">⌄</span></CollapsibleTrigger>
+      <CollapsibleContent asChild>
       <div lang="en" className="space-y-5 border-t border-line p-5">
         <Body />
       </div>
-    </details>
+      </CollapsibleContent>
+    </Collapsible>
   )
 }
 

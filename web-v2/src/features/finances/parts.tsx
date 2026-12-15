@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button'
 import { ExternalLink } from 'lucide-react'
 import { type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -138,9 +139,9 @@ export function ErrorBox({ error, retry }: { error: unknown; retry: () => void }
     <div role="alert" className="rounded-2xl border border-dashed border-bad/40 bg-bad-soft p-6 text-center">
       <p className="text-[15px] font-semibold text-ink">{t('error.title')}</p>
       <p className="mx-auto mt-1 max-w-[56ch] text-[13.5px] text-ink2">{error instanceof Error ? error.message : t('error.body')}</p>
-      <button type="button" onClick={retry} className="pressable mt-3 inline-flex h-8 items-center rounded-md border border-line2 px-3 text-[13px] text-ink hover:bg-bg3">
+      <Button variant="inline" type="button" onClick={retry} className="pressable mt-3 inline-flex h-8 items-center rounded-md border border-line2 px-3 text-[13px] text-ink hover:bg-bg3">
         {t('error.retry')}
-      </button>
+      </Button>
     </div>
   )
 }

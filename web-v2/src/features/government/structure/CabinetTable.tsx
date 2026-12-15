@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button'
 // "Who is in the Cabinet on this day?": one row per ministry in the gazette's order, then the deputy and state ministers.
 // One full-width block under whichever layout is on screen, so there are no columns to level. A name appears only where a gazette prints it.
 import { useQuery } from '@tanstack/react-query'
@@ -91,9 +92,9 @@ export function CabinetTable({ s, at, onMinistry }: { s: Structure; at: string; 
                 <tr key={`${p.doc_id}-${p.seq}`} className="border-b border-line align-top last:border-b-0">
                   <td className="t-label t-num px-4 py-3">{String(p.seq).padStart(2, '0')}</td>
                   <td className="px-2 py-3">
-                    <button type="button" onClick={() => onMinistry(p.portfolio_key)} data-ministry={p.portfolio_key} title={p.title} className="rounded-sm text-left font-medium text-ink underline-offset-2 hover:text-brand-ink hover:underline">
+                    <Button variant="inline" type="button" onClick={() => onMinistry(p.portfolio_key)} data-ministry={p.portfolio_key} title={p.title} className="rounded-sm text-left font-medium text-ink underline-offset-2 hover:text-brand-ink hover:underline">
                       <L v={shortOf(p)} marker={false} />
-                    </button>
+                    </Button>
                   </td>
                   <td className="px-2 py-2.5">
                     <HolderLine info={info(p)!} coverageFrom={cov} cell />
@@ -113,10 +114,10 @@ export function CabinetTable({ s, at, onMinistry }: { s: Structure; at: string; 
         <ol className="divide-y divide-line rounded-xl border border-line bg-bg2" aria-label={t('cabinet.caption', { date: fmtDay(at) })}>
           {rows.map((p) => (
             <li key={`${p.doc_id}-${p.seq}`} className="flex flex-col gap-1.5 px-4 py-3">
-              <button type="button" onClick={() => onMinistry(p.portfolio_key)} data-ministry={p.portfolio_key} className="self-start rounded-sm text-left text-sm font-semibold text-ink">
+              <Button variant="inline" type="button" onClick={() => onMinistry(p.portfolio_key)} data-ministry={p.portfolio_key} className="self-start rounded-sm text-left text-sm font-semibold text-ink">
                 <span className="t-label t-num mr-2">{String(p.seq).padStart(2, '0')}</span>
                 <L v={shortOf(p)} marker={false} />
-              </button>
+              </Button>
               <HolderLine info={info(p)!} coverageFrom={cov} />
             </li>
           ))}

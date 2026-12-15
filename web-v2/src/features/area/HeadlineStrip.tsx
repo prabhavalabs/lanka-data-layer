@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button'
 import { FileSearch } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -38,14 +39,14 @@ export function HeadlineStrip({ profile }: { profile: AreaProfile }) {
               <span className="t-label">{label}</span>
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <button
+                  <Button variant="inline"
                     type="button"
                     onClick={() => setObs({ id: h.observationId, title: `${label} · ${text(profile.area.name)}` })}
                     aria-label={t('headline.sourceAria', { label: label.toLowerCase() })}
                     className="pressable -m-1.5 grid size-8 place-items-center rounded-md text-ink3 hover:bg-bg3 hover:text-ink"
                   >
                     <FileSearch className="size-[15px]" />
-                  </button>
+                  </Button>
                 </TooltipTrigger>
                 <TooltipContent>{t('headline.sourceTip')}</TooltipContent>
               </Tooltip>

@@ -199,9 +199,9 @@ export function Results({ s, query, meta, isNew, seen, chips, onOpen, onFollow }
                   {t('empty.remove')}{' '}
                   <span className="inline-flex flex-wrap gap-1.5 align-middle">
                     {chips.map((c) => (
-                      <button key={c.id} type="button" onClick={c.onRemove} className="pressable inline-flex min-h-8 items-center rounded-full border border-line2 bg-bg3 px-2.5 text-[12.5px] text-ink hover:border-ink3" aria-label={t('chips.remove', { name: c.label })}>
+                      <Button variant="inline" key={c.id} type="button" onClick={c.onRemove} className="pressable inline-flex min-h-8 items-center rounded-full border border-line2 bg-bg3 px-2.5 text-[12.5px] text-ink hover:border-ink3" aria-label={t('chips.remove', { name: c.label })}>
                         {c.label} ✕
-                      </button>
+                      </Button>
                     ))}
                   </span>
                 </li>
@@ -210,9 +210,9 @@ export function Results({ s, query, meta, isNew, seen, chips, onOpen, onFollow }
               {s.search.type !== 'all' && (
                 <li>
                   {t('empty.notHere')}{' '}
-                  <button type="button" onClick={() => s.set({ type: 'all', kind: [] }, { push: true })} className="link-draw pressable text-ink">
+                  <Button variant="inline" type="button" onClick={() => s.set({ type: 'all', kind: [] }, { push: true })} className="link-draw pressable text-ink">
                     {t('empty.allTypes')}
-                  </button>
+                  </Button>
                 </li>
               )}
             </ul>

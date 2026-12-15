@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button'
 // What a chart or table shows when the current selection has nothing to draw: the dataset in figures (its
 // features, extent, release, the levels and the latest period that do have values), its features by kind,
 // and one-click ways to something that does draw. Every number comes from the engine; nothing is estimated.
@@ -119,24 +120,24 @@ export function DataSummary({
       {(onMap || (onLevel && withValues.some((l) => l.level !== level)) || (onIndicator && others.length > 0)) && (
         <div className="mt-4 flex flex-wrap gap-2">
           {onMap && (
-            <button type="button" onClick={onMap} className={ACTION}>
+            <Button variant="inline" type="button" onClick={onMap} className={ACTION}>
               <MapIcon className="size-3.5" />
               {t('chart.preview.showMap')}
-            </button>
+            </Button>
           )}
           {onLevel &&
             withValues
               .filter((l) => l.level !== level)
               .map((l) => (
-                <button key={l.level} type="button" onClick={() => onLevel(l.level)} className={ACTION}>
+                <Button variant="inline" key={l.level} type="button" onClick={() => onLevel(l.level)} className={ACTION}>
                   {t('chart.fallback.showLevel', { level: levelPlural(l.level) })}
-                </button>
+                </Button>
               ))}
           {onIndicator &&
             others.slice(0, 3).map((o) => (
-              <button key={o.id} type="button" onClick={() => onIndicator(o.id)} className={ACTION}>
+              <Button variant="inline" key={o.id} type="button" onClick={() => onIndicator(o.id)} className={ACTION}>
                 {t('chart.fallback.showIndicator', { label: o.label })}
-              </button>
+              </Button>
             ))}
         </div>
       )}

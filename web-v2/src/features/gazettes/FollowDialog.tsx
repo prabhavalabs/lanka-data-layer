@@ -1,3 +1,4 @@
+import { Input } from '@/components/ui/input'
 import { Check, Copy, ExternalLink, Rss } from 'lucide-react'
 import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -57,7 +58,7 @@ function Body({ params, summary, newest, phone }: Omit<Props, 'open' | 'onOpenCh
               {t('follow.step1')}
             </h3>
             <div className="mt-2.5 flex gap-2">
-              <input
+              <Input
                 id={field}
                 readOnly
                 value={link}

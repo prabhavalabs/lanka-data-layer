@@ -1,3 +1,4 @@
+import { Input } from '@/components/ui/input'
 // The layer inspector: what a layer shows (source, period), how it draws (per type), what it leaves
 // out (filter) and how it explains itself (labels, legend). Every control writes the document.
 import { ChartScatter, Plus, TriangleAlert, Ungroup, X } from 'lucide-react'
@@ -426,9 +427,9 @@ function FilterSection({ layer, data }: { layer: Layer; data: LayerData | undefi
         unused.length > 0 && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button type="button" aria-label={t('filter.add')} className="pressable grid size-7 place-items-center rounded-md text-ink3 outline-none max-md:size-10 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-bg4 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink">
+              <Button variant="inline" type="button" aria-label={t('filter.add')} className="pressable grid size-7 place-items-center rounded-md text-ink3 outline-none max-md:size-10 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-bg4 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink">
                 <Plus className="size-3.5" />
-              </button>
+              </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               {unused.map((f) => (
@@ -445,9 +446,9 @@ function FilterSection({ layer, data }: { layer: Layer; data: LayerData | undefi
       {clauses.map((c, i) => {
         const f = fields.find((x) => x.id === c.field)
         const remove = (
-          <button type="button" onClick={() => write(clauses.filter((_, k) => k !== i))} aria-label={t('filter.remove', { field: f?.label ?? c.field })} className="pressable ml-auto grid size-6 shrink-0 place-items-center rounded-md text-ink3 outline-none max-md:size-9 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-bg4 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink">
+          <Button variant="inline" type="button" onClick={() => write(clauses.filter((_, k) => k !== i))} aria-label={t('filter.remove', { field: f?.label ?? c.field })} className="pressable ml-auto grid size-6 shrink-0 place-items-center rounded-md text-ink3 outline-none max-md:size-9 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-bg4 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink">
             <X className="size-3" />
-          </button>
+          </Button>
         )
         if (c.kind === 'in') {
           const all = f?.categories ?? c.values
@@ -461,7 +462,7 @@ function FilterSection({ layer, data }: { layer: Layer; data: LayerData | undefi
                 {all.map((v) => {
                   const on = c.values.includes(v)
                   return (
-                    <button
+                    <Button variant="inline"
                       key={v}
                       type="button"
                       aria-pressed={on}
@@ -469,7 +470,7 @@ function FilterSection({ layer, data }: { layer: Layer; data: LayerData | undefi
                       className={cn('pressable h-7 rounded-full border px-2.5 text-[12px] capitalize outline-none max-md:h-9', on ? 'border-ink/70 bg-ink/10 text-ink' : 'border-line2 text-ink3 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink2')}
                     >
                       {v}
-                    </button>
+                    </Button>
                   )
                 })}
               </div>
@@ -569,14 +570,14 @@ function BivariateSections({ layer, source, data, scheme }: P) {
             const cs = bivariateColors(p.name, scheme)
             const on = fill.palette === p.name
             return (
-              <button key={p.name} type="button" role="radio" aria-checked={on} onClick={() => patch((s) => ({ ...s, fill: { bivariate: { ...fill, palette: p.name } } }))} className={cn('pressable flex flex-col items-center gap-2 rounded-xl border p-2.5 outline-none', on ? 'border-ink/60 bg-ink/[0.06]' : 'border-line2 [@media(hover:hover)_and_(pointer:fine)]:hover:border-ink3/60')}>
+              <Button variant="inline" key={p.name} type="button" role="radio" aria-checked={on} onClick={() => patch((s) => ({ ...s, fill: { bivariate: { ...fill, palette: p.name } } }))} className={cn('pressable flex flex-col items-center gap-2 rounded-xl border p-2.5 outline-none', on ? 'border-ink/60 bg-ink/[0.06]' : 'border-line2 [@media(hover:hover)_and_(pointer:fine)]:hover:border-ink3/60')}>
                 <span className="grid size-12 grid-cols-3 grid-rows-3 overflow-hidden rounded-[5px]">
                   {[6, 7, 8, 3, 4, 5, 0, 1, 2].map((i) => (
                     <span key={i} style={{ background: cs[i] }} />
                   ))}
                 </span>
                 <span className={cn('text-[11.5px] leading-tight', on ? 'text-ink' : 'text-ink2')}>{p.label}</span>
-              </button>
+              </Button>
             )
           })}
         </div>
@@ -845,7 +846,7 @@ function LegendSection({ layer }: { layer: Layer }) {
         <Switch id={`legend-${layer.id}`} checked={layer.legend.show} onCheckedChange={(show) => actions.setLegend(layer.id, { ...layer.legend, show })} />
       </Field>
       <Field label={t('legend.title')} stack>
-        <input
+        <Input
           value={layer.legend.title ?? ''}
           placeholder={layer.name}
           aria-label={t('legend.titleAria')}
@@ -865,7 +866,7 @@ function Header({ node, scheme, children }: { node: Layer | Group; scheme: Theme
     <div className="flex items-start gap-3 px-4 pt-3.5 pb-3.5">
       <LayerThumb node={node} scheme={scheme} className="mt-0.5 size-8 rounded-lg" />
       <div className="min-w-0 flex-1">
-        <input
+        <Input
           key={node.id}
           defaultValue={node.name}
           aria-label={t('header.layerName')}
@@ -873,7 +874,7 @@ function Header({ node, scheme, children }: { node: Layer | Group; scheme: Theme
           disabled={node.locked}
           onBlur={(e) => (e.target.value.trim() ? actions.rename(node.id, e.target.value) : (e.target.value = node.name))}
           onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
-          className="-mx-1.5 -my-0.5 w-[calc(100%+12px)] truncate rounded-md border border-transparent bg-transparent px-1.5 py-0.5 text-[14.5px] font-semibold tracking-[-0.015em] text-ink outline-none focus:border-line2 focus:bg-bg2/70 [@media(hover:hover)_and_(pointer:fine)]:hover:border-line2"
+          className="-mx-1.5 h-auto shadow-none -my-0.5 w-[calc(100%+12px)] truncate rounded-md border border-transparent bg-transparent px-1.5 py-0.5 text-[14.5px] font-semibold tracking-[-0.015em] text-ink outline-none focus:border-line2 focus:bg-bg2/70 [@media(hover:hover)_and_(pointer:fine)]:hover:border-line2"
         />
         <div className="t-label mt-1.5 truncate">{children}</div>
       </div>

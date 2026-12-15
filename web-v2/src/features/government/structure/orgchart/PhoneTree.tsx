@@ -63,11 +63,11 @@ export function PhoneTree({
           </span>
           {pm && <span className="block text-xs text-ink2">{t('orgchart.primeMinister', { name: pm.name })}</span>}
           {holders && (
-            <button type="button" onClick={() => document.getElementById('cabinet-table')?.scrollIntoView({ block: 'start' })} className="block min-h-6 text-left text-xs text-brand-ink underline-offset-2 hover:underline">
+            <Button variant="inline" type="button" onClick={() => document.getElementById('cabinet-table')?.scrollIntoView({ block: 'start' })} className="block min-h-6 text-left text-xs text-brand-ink underline-offset-2 hover:underline">
               {holders.with_holder >= holders.ministries
                 ? tp('cabinet.node.all', { count: holders.with_holder, n: fmtInt(holders.with_holder) })
                 : tp('cabinet.node.some', { named: fmtInt(holders.with_holder), without: fmtInt(holders.ministries - holders.with_holder) })}
-            </button>
+            </Button>
           )}
         </p>
         <Accordion type="single" collapsible value={openKey ?? ''} onValueChange={(v) => onOpen(v || null)} className="border-l border-line2 pl-3">
@@ -120,7 +120,7 @@ export function PhoneTree({
                       q={q}
                       listClassName="flex flex-col gap-0.5"
                       renderName={(i, label) => (
-                        <button
+                        <Button variant="inline"
                           key={i.item_no}
                           type="button"
                           disabled={!i.entity_key}
@@ -128,7 +128,7 @@ export function PhoneTree({
                           className="min-h-9 rounded px-1 text-left text-[13px] leading-snug text-ink enabled:hover:text-brand-ink"
                         >
                           {label}
-                        </button>
+                        </Button>
                       )}
                     />
                     {more > 0 && <p className="mt-2 text-xs text-ink2">{t('orgchart.more', { n: fmtInt(more) })}</p>}
