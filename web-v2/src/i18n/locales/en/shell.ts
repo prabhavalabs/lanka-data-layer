@@ -6,6 +6,8 @@ const shell = {
   },
   skipToContent: 'Skip to content',
   nav: {
+    records: 'Public records',
+    resources: 'Resources',
     home: 'Home',
     explore: 'Explore',
     areas: 'Areas',

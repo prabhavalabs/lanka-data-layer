@@ -7,6 +7,8 @@ const shell: Namespace<'shell'> = {
   },
   skipToContent: 'අන්තර්ගතයට පිවිසෙන්න',
   nav: {
+    records: 'පොදු වාර්තා',
+    resources: 'සම්පත්',
     home: 'මුල් පිටුව',
     explore: 'ගවේෂණය',
     areas: 'ප්‍රදේශ',
