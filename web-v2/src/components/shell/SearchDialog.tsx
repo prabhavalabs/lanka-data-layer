@@ -1,5 +1,5 @@
 import { FileText, Database, LineChart, MapPin, Moon, Sun, UserRound, Languages } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router'
 import { useSearch } from '@/api/real/search'
@@ -17,6 +17,8 @@ export default function SearchDialog({ close }: { close: () => void }) {
   const { t } = useTranslation('shell')
   const { t: tc } = useTranslation()
   const [text, setText] = useState('')
+  const manual = useRef(false)
+  const [selected, setSelected] = useState('')
   const q = text.trim()
   const { hits, busy } = useSearch(q)
   const navigate = useNavigate()
@@ -40,15 +42,35 @@ export default function SearchDialog({ close }: { close: () => void }) {
   const showTheme = tokenFilter(toggle, q, ['theme', 'light', 'dark']) > 0
   const languages = LANGS.filter(l => l.code !== lang && tokenFilter(l.native, q, [l.english, tc('language.label')]))
   const number = NUMBER_RE.test(q)
+  const exact = (id: string) => id.toLowerCase() === q.toLowerCase()
   const groups = (['area', 'place', 'dataset', 'indicator', 'person', 'document'] as const)
     .map(kind => ({ kind, items: hits.filter(h => h.kind === kind).slice(0, 5) })).filter(g => g.items.length)
-    .sort((a, b) => Number(b.items.some(h => h.id === q)) - Number(a.items.some(h => h.id === q)))
+    .sort((a, b) => Number(b.items.some(h => exact(h.id))) - Number(a.items.some(h => exact(h.id))))
+  // Results arrive independently. Follow the top match until the reader chooses another item.
+  const archive = !busy && q && !number && q.split(/\s+/).length <= 12
+  const firstHit = groups[0]?.items[0]
+  const preferred = number ? 'number' : firstHit && exact(firstHit.id) ? firstHit.href
+    : pages[0]?.to ?? firstHit?.href ?? (showTheme ? 'theme' : languages[0]?.code) ?? (archive ? 'archive' : '')
   return (
     <Dialog open onOpenChange={v => { if (!v) close() }}>
       <DialogContent showClose={false} className="top-[10dvh] max-w-[620px] overflow-hidden p-0" aria-describedby={undefined}>
         <DialogTitle className="sr-only">{t('palette.title')}</DialogTitle>
-        <Command shouldFilter={false} loop label={t('palette.title')}>
-          <CommandInput value={text} onValueChange={setText} maxLength={200} placeholder={t('palette.placeholder')} aria-label={t('palette.description')} />
+        <Command
+          shouldFilter={false}
+          loop
+          label={t('palette.title')}
+          value={selected || preferred}
+          onKeyDownCapture={e => {
+            if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) manual.current = true
+          }}
+          onPointerMoveCapture={() => { manual.current = true }}
+          onValueChange={value => { if (manual.current) setSelected(value) }}
+        >
+          <CommandInput value={text} onValueChange={value => {
+            manual.current = false
+            setSelected('')
+            setText(value)
+          }} maxLength={200} placeholder={t('palette.placeholder')} aria-label={t('palette.description')} />
           <CommandList className="h-[min(56dvh,420px)] max-h-none" aria-busy={busy}>
             {number && (
               <CommandItem value="number" onSelect={() => go('/gazettes?type=all&no=' + encodeURIComponent(tidyNumber(q)))}>
@@ -88,7 +110,7 @@ export default function SearchDialog({ close }: { close: () => void }) {
             {busy ? <p role="status" className="p-3 text-sm text-ink3">{tc('loading')}</p>
               : !pages.length && !hits.length && !number && !showTheme && !languages.length &&
                 <p className="p-4 text-sm break-words text-ink2">{t('palette.empty', { q })}</p>}
-            {!busy && q && !number && q.split(/\s+/).length <= 12 && <CommandItem value="archive" onSelect={() => go('/gazettes?type=all&q=' + encodeURIComponent(q))}>
+            {archive && <CommandItem value="archive" onSelect={() => go('/gazettes?type=all&q=' + encodeURIComponent(q))}>
               <FileText /> <span className="truncate">{t('palette.searchGazettes')} · {q}</span>
             </CommandItem>}
           </CommandList>
