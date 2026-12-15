@@ -1,3 +1,4 @@
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, TableCaption } from '@/components/ui/table'
 import { Button } from '@/components/ui/button'
 import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-react'
 import { Fragment, useMemo, useState } from 'react'
@@ -76,17 +77,17 @@ export function ChildrenTable({ profile }: { profile: AreaProfile }) {
           <p className="t-label">{navigable ? t('children.openHint') : t('children.noProfiles')}</p>
         </div>
         <div className="surface scroll-thin mt-5 max-h-[620px] overflow-auto shadow-[var(--shadow-sm)]">
-          <table className="w-full min-w-[760px] border-collapse text-[13.5px]">
-            <caption className="sr-only">
+          <Table className="w-full min-w-[760px] border-collapse text-[13.5px]">
+            <TableCaption className="sr-only">
               {t('children.caption', { kind, name: text(area.name) })}
-            </caption>
-            <thead>
-              <tr>
+            </TableCaption>
+            <TableHeader>
+              <TableRow>
                 {COLS.map((c, i) => {
                   const on = sort.key === c.key
                   const Icon = !on ? ChevronsUpDown : sort.dir === 1 ? ArrowUp : ArrowDown
                   return (
-                    <th
+                    <TableHead
                       key={c.key}
                       scope="col"
                       aria-sort={on ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}
@@ -104,19 +105,19 @@ export function ChildrenTable({ profile }: { profile: AreaProfile }) {
                         {sampleCol(c.key) && <SampleMark />}
                         <Icon className={cn('size-3 shrink-0', on ? 'text-ink' : 'text-ink3')} aria-hidden />
                       </Button>
-                    </th>
+                    </TableHead>
                   )
                 })}
-                <th scope="col" className="sticky top-0 z-10 border-b border-line2 bg-bg3 px-4 text-right text-[12px] font-medium whitespace-nowrap text-ink2">
+                <TableHead scope="col" className="sticky top-0 z-10 border-b border-line2 bg-bg3 px-4 text-right text-[12px] font-medium whitespace-nowrap text-ink2">
                   {t('children.colTrend')} <span className="ml-1 font-normal text-ink3">2012–24</span>
                   {isSample(profile.sample, 'children') && <SampleMark className="ml-1.5" />}
-                </th>
-              </tr>
-            </thead>
-            <tbody>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {rows.map((r) => (
-                <tr key={r.pcode} className="group border-b border-line last:border-0 hover:bg-bg3/50">
-                  <th scope="row" className="sticky left-0 z-[5] bg-bg2 px-4 py-2.5 text-left font-normal group-hover:bg-[color-mix(in_oklab,var(--bg3)_50%,var(--bg2))]">
+                <TableRow key={r.pcode} className="group border-b border-line last:border-0 hover:bg-bg3/50">
+                  <TableHead scope="row" className="sticky left-0 z-[5] bg-bg2 px-4 py-2.5 text-left font-normal group-hover:bg-[color-mix(in_oklab,var(--bg3)_50%,var(--bg2))]">
                     <div className="flex items-center gap-3">
                       <PcodePlate code={r.pcode} size="sm" className="shrink-0" />
                       <div className="min-w-0">
@@ -132,30 +133,30 @@ export function ChildrenTable({ profile }: { profile: AreaProfile }) {
                         <OtherNames name={r.name} lang={lang} />
                       </div>
                     </div>
-                  </th>
-                  <td className="t-num px-4 text-right text-ink">{fmtInt(r.population)}</td>
-                  <td className="px-4">
+                  </TableHead>
+                  <TableCell className="t-num px-4 text-right text-ink">{fmtInt(r.population)}</TableCell>
+                  <TableCell className="px-4">
                     <div className="flex items-center justify-end gap-3">
                       <span aria-hidden className="relative h-2.5 w-[72px] shrink-0 border-l border-[var(--chart-axis)]">
                         <span className="absolute inset-y-0 left-0 rounded-r-[3px]" style={{ width: `${Math.max(2, (r.density / maxDensity) * 100)}%`, background: fill }} />
                       </span>
                       <span className="t-num w-[52px] text-right text-ink">{fmtInt(r.density)}</span>
                     </div>
-                  </td>
-                  <td className={cn('t-num px-4 text-right font-medium whitespace-nowrap', r.change >= 0 ? 'text-ok' : 'text-bad')}>
+                  </TableCell>
+                  <TableCell className={cn('t-num px-4 text-right font-medium whitespace-nowrap', r.change >= 0 ? 'text-ok' : 'text-bad')}>
                     <span aria-hidden className="mr-1 text-[9px]">
                       {r.change >= 0 ? '▲' : '▼'}
                     </span>
                     {fmtSigned(r.change)}%
-                  </td>
-                  <td className="t-num px-4 text-right text-ink2">{fmt1(r.hospitalMin)}</td>
-                  <td className="px-4">
+                  </TableCell>
+                  <TableCell className="t-num px-4 text-right text-ink2">{fmt1(r.hospitalMin)}</TableCell>
+                  <TableCell className="px-4">
                     <Sparkline data={r.spark} width={84} height={24} className="ml-auto" />
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         </div>
       </Reveal>
     </section>

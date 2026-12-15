@@ -1,3 +1,4 @@
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, TableCaption } from '@/components/ui/table'
 // "Has the government grown or shrunk?": two small step charts, each from zero, on one time axis with the presidents behind them (design spec 8.1).
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
@@ -306,29 +307,29 @@ export function SizeSteps({ instruments, terms, today, onAt, onCompare }: Props)
         </span>
       </div>
       <div className="sr-only">
-      <table>
-        <caption>{t('steps.caption')}</caption>
-        <thead>
-          <tr>
-            <th>{t('steps.colDate')}</th>
-            <th>{t('steps.colGazette')}</th>
-            <th>{t('steps.colMinistries')}</th>
-            <th>{t('steps.colInstitutions')}</th>
-            <th>{t('steps.colNote')}</th>
-          </tr>
-        </thead>
-        <tbody>
+      <Table>
+        <TableCaption>{t('steps.caption')}</TableCaption>
+        <TableHeader>
+          <TableRow>
+            <TableHead>{t('steps.colDate')}</TableHead>
+            <TableHead>{t('steps.colGazette')}</TableHead>
+            <TableHead>{t('steps.colMinistries')}</TableHead>
+            <TableHead>{t('steps.colInstitutions')}</TableHead>
+            <TableHead>{t('steps.colNote')}</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {pts.map((p) => (
-            <tr key={p.doc_id}>
-              <td>{fmtDay(p.date)}</td>
-              <td>{p.number}</td>
-              <td>{fmtInt(p.ministries)}</td>
-              <td>{fmtInt(p.institutions)}</td>
-              <td>{p.interim ? t('steps.interimTip', { days: t('count.days', { count: p.inForce ?? 0, n: fmtInt(p.inForce ?? 0) }) }) : p.partial ? t('steps.partialTip') : ''}</td>
-            </tr>
+            <TableRow key={p.doc_id}>
+              <TableCell>{fmtDay(p.date)}</TableCell>
+              <TableCell>{p.number}</TableCell>
+              <TableCell>{fmtInt(p.ministries)}</TableCell>
+              <TableCell>{fmtInt(p.institutions)}</TableCell>
+              <TableCell>{p.interim ? t('steps.interimTip', { days: t('count.days', { count: p.inForce ?? 0, n: fmtInt(p.inForce ?? 0) }) }) : p.partial ? t('steps.partialTip') : ''}</TableCell>
+            </TableRow>
           ))}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
       </div>
     </section>
   )

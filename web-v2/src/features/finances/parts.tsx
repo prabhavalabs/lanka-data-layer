@@ -1,3 +1,4 @@
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, TableCaption } from '@/components/ui/table'
 import { Button } from '@/components/ui/button'
 import { ExternalLink } from 'lucide-react'
 import { type ReactNode } from 'react'
@@ -86,29 +87,29 @@ export function ChartData({ columns, rows, caption }: { columns: string[]; rows:
       </CollapsibleTrigger>
       <CollapsibleContent>
         <div className="relative max-h-72 overflow-auto rounded-lg border border-line" tabIndex={0} role="region" aria-label={caption}>
-          <table className="w-full min-w-max border-collapse text-[12.5px]">
-            <caption className="sr-only">{caption}</caption>
-            <thead className="sticky top-0 bg-bg3">
-              <tr>
+          <Table className="w-full min-w-max border-collapse text-[12.5px]">
+            <TableCaption className="sr-only">{caption}</TableCaption>
+            <TableHeader className="sticky top-0 bg-bg3">
+              <TableRow>
                 {columns.map((c, k) => (
-                  <th key={c} scope="col" className={cn('px-3 py-2 font-medium text-ink2', k === 0 ? 'text-left' : 'text-right')}>
+                  <TableHead key={c} scope="col" className={cn('px-3 py-2 font-medium text-ink2', k === 0 ? 'text-left' : 'text-right')}>
                     {c}
-                  </th>
+                  </TableHead>
                 ))}
-              </tr>
-            </thead>
-            <tbody>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {rows.map((r) => (
-                <tr key={String(r[0])} className="border-t border-line">
+                <TableRow key={String(r[0])} className="border-t border-line">
                   {r.map((c, k) => (
-                    <td key={k} className={cn('t-num px-3 py-1.5', k === 0 ? 'text-left font-medium text-ink' : 'text-right text-ink2')}>
+                    <TableCell key={k} className={cn('t-num px-3 py-1.5', k === 0 ? 'text-left font-medium text-ink' : 'text-right text-ink2')}>
                       {c}
-                    </td>
+                    </TableCell>
                   ))}
-                </tr>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         </div>
       </CollapsibleContent>
     </Collapsible>

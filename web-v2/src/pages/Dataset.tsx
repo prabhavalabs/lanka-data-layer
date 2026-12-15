@@ -1,3 +1,4 @@
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { ArrowUpRight, Check, ChevronRight, CircleHelp, Copy, Download, Minus, Plus, TriangleAlert } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
@@ -271,28 +272,28 @@ export default function DatasetPage() {
                   <p className="rounded-xl border border-dashed border-line2 px-5 py-8 text-center text-[13.5px] text-ink2">{t('page.noPreviewRows')}</p>
                 ) : (
                 <div className="scroll-thin overflow-x-auto rounded-xl border border-line bg-bg2">
-                  <table className="w-full min-w-[720px] border-collapse text-[12.5px]">
-                    <thead>
-                      <tr className="border-b border-line">
+                  <Table className="w-full min-w-[720px] border-collapse text-[12.5px]">
+                    <TableHeader>
+                      <TableRow className="border-b border-line">
                         {(d.previewColumns ?? d.columns.map((c) => c.name)).map((name) => (
-                          <th key={name} className="px-3.5 py-2.5 text-left font-mono text-[11px] font-normal whitespace-nowrap text-ink3">
+                          <TableHead key={name} className="px-3.5 py-2.5 text-left font-mono text-[11px] font-normal whitespace-nowrap text-ink3">
                             {name}
-                          </th>
+                          </TableHead>
                         ))}
-                      </tr>
-                    </thead>
-                    <tbody>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
                       {d.preview.map((r, i) => (
-                        <tr key={i} className="border-b border-line last:border-0 hover:bg-bg3/50">
+                        <TableRow key={i} className="border-b border-line last:border-0 hover:bg-bg3/50">
                           {r.map((cell, j) => (
-                            <td key={j} className={cn('t-num px-3.5 py-2 whitespace-nowrap', typeof cell === 'number' ? 'text-right text-ink' : 'font-mono text-[12px] text-ink2')}>
+                            <TableCell key={j} className={cn('t-num px-3.5 py-2 whitespace-nowrap', typeof cell === 'number' ? 'text-right text-ink' : 'font-mono text-[12px] text-ink2')}>
                               {typeof cell === 'number' ? fmtNum(cell, 3) : cell}
-                            </td>
+                            </TableCell>
                           ))}
-                        </tr>
+                        </TableRow>
                       ))}
-                    </tbody>
-                  </table>
+                    </TableBody>
+                  </Table>
                 </div>
                 )}
               </TabsContent>

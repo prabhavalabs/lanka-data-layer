@@ -1,3 +1,4 @@
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, TableCaption } from '@/components/ui/table'
 import { Button } from '@/components/ui/button'
 import { useQueries } from '@tanstack/react-query'
 import { ChevronDown, TriangleAlert } from 'lucide-react'
@@ -242,25 +243,25 @@ function SectorHeads({ sector, year, type, onShowHeads }: { sector: Sector; year
       ) : (
         <>
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-[12.5px]">
-              <caption className="sr-only">{t('sector.headsCaption', { sector: t(`sector.name.${sector}`), year })}</caption>
-              <thead>
-                <tr className="text-left text-ink2">
-                  <th scope="col" className="py-1 pr-3 font-medium">
+            <Table className="w-full border-collapse text-[12.5px]">
+              <TableCaption className="sr-only">{t('sector.headsCaption', { sector: t(`sector.name.${sector}`), year })}</TableCaption>
+              <TableHeader>
+                <TableRow className="text-left text-ink2">
+                  <TableHead scope="col" className="py-1 pr-3 font-medium">
                     {t('ministry.col.name')}
-                  </th>
-                  <th scope="col" className="py-1 pr-3 text-right font-medium">
+                  </TableHead>
+                  <TableHead scope="col" className="py-1 pr-3 text-right font-medium">
                     {t('ministry.legendAllocated')}
-                  </th>
-                  <th scope="col" className="py-1 text-right font-medium">
+                  </TableHead>
+                  <TableHead scope="col" className="py-1 text-right font-medium">
                     {t('ministry.legendSpent')}
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {list.map((h) => (
-                  <tr key={h.head} className="border-t border-line align-top">
-                    <td className="py-1.5 pr-3 leading-snug text-ink">
+                  <TableRow key={h.head} className="border-t border-line align-top">
+                    <TableCell className="py-1.5 pr-3 leading-snug text-ink">
                       <span className="t-num mr-1.5 font-mono text-[11px] text-ink3">{h.head}</span>
                       {h.name}
                       {h.actualName && (
@@ -268,13 +269,13 @@ function SectorHeads({ sector, year, type, onShowHeads }: { sector: Sector; year
                           {t('ministry.book', { year: year + 2 })}: {h.actualName}
                         </span>
                       )}
-                    </td>
-                    <td className="t-num py-1.5 pr-3 text-right whitespace-nowrap text-ink">{money(h.estimate)}</td>
-                    <td className="t-num py-1.5 text-right whitespace-nowrap text-ink">{money(h.actual)}</td>
-                  </tr>
+                    </TableCell>
+                    <TableCell className="t-num py-1.5 pr-3 text-right whitespace-nowrap text-ink">{money(h.estimate)}</TableCell>
+                    <TableCell className="t-num py-1.5 text-right whitespace-nowrap text-ink">{money(h.actual)}</TableCell>
+                  </TableRow>
                 ))}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           </div>
           <Button variant="inline" type="button" onClick={() => onShowHeads(sector)} className="pressable mt-2.5 inline-flex h-8 items-center rounded-md border border-line2 px-3 text-[12.5px] text-ink hover:bg-bg3">
             {t('sector.showInTable')}

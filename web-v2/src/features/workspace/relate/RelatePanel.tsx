@@ -1,3 +1,4 @@
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
 // "Relate layers": put two variables on a common support, test the association, and say what it does
 // and does not mean. The request lives in the document (`analyses`), so every layer drawn from the
 // result follows it; this panel only edits the request and reads the result.
@@ -657,26 +658,26 @@ export function RelatePanel() {
             {(e.scale_sensitivity?.length ?? 0) > 1 && (
               <>
                 <h3 className="t-label mt-4 mb-2 tracking-[0.08em] uppercase">{t('relate.sameQuestion')}</h3>
-                <table className="w-full text-[12.5px]">
-                  <thead className="sr-only">
-                    <tr>
-                      <th>{t('relate.unitsCol')}</th>
-                      <th>n</th>
-                      <th>{t('stat.spearmanCol')}</th>
-                      <th>{t('stat.pearsonCol')}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
+                <Table className="w-full text-[12.5px]">
+                  <TableHeader className="sr-only">
+                    <TableRow>
+                      <TableHead>{t('relate.unitsCol')}</TableHead>
+                      <TableHead>n</TableHead>
+                      <TableHead>{t('stat.spearmanCol')}</TableHead>
+                      <TableHead>{t('stat.pearsonCol')}</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
                     {e.scale_sensitivity!.map((s) => (
-                      <tr key={s.level} className={cn('border-t border-line first:border-t-0', s.level === d.support.level ? 'text-ink' : 'text-ink2')}>
-                        <td className="py-1.5 first-letter:uppercase">{levelPlural(s.level)}</td>
-                        <td className="t-num py-1.5 text-right font-mono text-[11.5px] text-ink3">{t('stat.nUnits', { n: fmtInt(s.n) })}</td>
-                        <td className="t-num w-[72px] py-1.5 text-right font-mono text-[11.5px]">{s['x-spearman'] === undefined ? '' : `ρ ${signed(s['x-spearman'])}`}</td>
-                        <td className="t-num w-[72px] py-1.5 text-right font-mono text-[11.5px]">r {signed(s.pearson_r)}</td>
-                      </tr>
+                      <TableRow key={s.level} className={cn('border-t border-line first:border-t-0', s.level === d.support.level ? 'text-ink' : 'text-ink2')}>
+                        <TableCell className="py-1.5 first-letter:uppercase">{levelPlural(s.level)}</TableCell>
+                        <TableCell className="t-num py-1.5 text-right font-mono text-[11.5px] text-ink3">{t('stat.nUnits', { n: fmtInt(s.n) })}</TableCell>
+                        <TableCell className="t-num w-[72px] py-1.5 text-right font-mono text-[11.5px]">{s['x-spearman'] === undefined ? '' : `ρ ${signed(s['x-spearman'])}`}</TableCell>
+                        <TableCell className="t-num w-[72px] py-1.5 text-right font-mono text-[11.5px]">r {signed(s.pearson_r)}</TableCell>
+                      </TableRow>
                     ))}
-                  </tbody>
-                </table>
+                  </TableBody>
+                </Table>
               </>
             )}
             <div className="mt-4">

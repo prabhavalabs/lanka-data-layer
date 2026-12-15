@@ -1,3 +1,4 @@
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, TableCaption } from '@/components/ui/table'
 import { Button } from '@/components/ui/button'
 import { SearchField } from '@/components/common/SearchField'
 import { useQueries } from '@tanstack/react-query'
@@ -187,10 +188,10 @@ export function Ministries({ onPickHead }: { onPickHead: (head: string) => void 
                   <SearchField className="w-full sm:w-64" value={q} onValueChange={setQ} label={t('ministry.search')} />
                 </div>
                 <div className="relative overflow-x-auto">
-                  <table className="w-full min-w-[40rem] border-collapse text-[13px]">
-                    <caption className="sr-only">{t('ministry.tableCaption', { year, type: t(`ministry.types.${type}`) })}</caption>
-                    <thead>
-                      <tr className="border-b border-line text-left text-[12px] text-ink2">
+                  <Table className="w-full min-w-[40rem] border-collapse text-[13px]">
+                    <TableCaption className="sr-only">{t('ministry.tableCaption', { year, type: t(`ministry.types.${type}`) })}</TableCaption>
+                    <TableHeader>
+                      <TableRow className="border-b border-line text-left text-[12px] text-ink2">
                         <Th k="head" sort={sort} onSort={sortBy} className="w-16">
                           {t('ministry.col.head')}
                         </Th>
@@ -209,17 +210,17 @@ export function Ministries({ onPickHead }: { onPickHead: (head: string) => void 
                         <Th k="rate" sort={sort} onSort={sortBy} className="w-[10.5rem]">
                           {t('ministry.col.rate')}
                         </Th>
-                        <th scope="col" className="w-10 px-2 py-2">
+                        <TableHead scope="col" className="w-10 px-2 py-2">
                           <span className="sr-only">{t('ministry.seeOverTime')}</span>
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
+                        </TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
                       {visible.map((r) => (
-                        <TableRow key={r.head} r={r} year={year} selected={r.head === head} onPick={() => onPickHead(r.head)} />
+                        <MinistryRow key={r.head} r={r} year={year} selected={r.head === head} onPick={() => onPickHead(r.head)} />
                       ))}
-                    </tbody>
-                  </table>
+                    </TableBody>
+                  </Table>
                 </div>
                 {shown.length > PAGE && (
                   <div className="border-t border-line px-4 py-2.5 text-center sm:px-5">
@@ -251,24 +252,24 @@ export function Ministries({ onPickHead }: { onPickHead: (head: string) => void 
 function Th({ k, sort, onSort, right, className, children }: { k: SortKey; sort: { key: SortKey; dir: 'asc' | 'desc' }; onSort: (k: SortKey) => void; right?: boolean; className?: string; children: React.ReactNode }) {
   const on = sort.key === k
   return (
-    <th scope="col" aria-sort={on ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'} className={cn('px-3 py-1 font-medium first:pl-4 sm:first:pl-5', right && 'text-right', className)}>
+    <TableHead scope="col" aria-sort={on ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'} className={cn('px-3 py-1 font-medium first:pl-4 sm:first:pl-5', right && 'text-right', className)}>
       <Button variant="inline" type="button" onClick={() => onSort(k)} className={cn('pressable inline-flex h-8 items-center gap-1 rounded-md px-1.5 hover:text-ink', on && 'text-ink', right && 'flex-row-reverse')}>
         {children}
         {on ? sort.dir === 'asc' ? <ArrowUp className="size-3" aria-hidden /> : <ArrowDown className="size-3" aria-hidden /> : <ArrowDownUp className="size-3 opacity-50" aria-hidden />}
       </Button>
-    </th>
+    </TableHead>
   )
 }
 
-function TableRow({ r, year, selected, onPick }: { r: Row; year: number; selected: boolean; onPick: () => void }) {
+function MinistryRow({ r, year, selected, onPick }: { r: Row; year: number; selected: boolean; onPick: () => void }) {
   const { t } = useTranslation('finances')
   const differs = namesDiffer(r.names)
   const band = bandOf(r.rate)
   const width = r.rate === undefined ? 0 : Math.min(r.rate, 150) / 1.5
   return (
-    <tr className={cn('border-b border-line last:border-b-0', selected && 'bg-brand-soft')} aria-current={selected || undefined}>
-      <td className="t-num px-3 py-2 pl-4 font-mono text-[12px] text-ink3 sm:pl-5">{r.head}</td>
-      <td className="max-w-[26rem] px-3 py-2 leading-snug text-ink">
+    <TableRow className={cn('border-b border-line last:border-b-0', selected && 'bg-brand-soft')} aria-current={selected || undefined}>
+      <TableCell className="t-num px-3 py-2 pl-4 font-mono text-[12px] text-ink3 sm:pl-5">{r.head}</TableCell>
+      <TableCell className="max-w-[26rem] px-3 py-2 leading-snug text-ink">
         {r.name}
         {differs && (
           <Tooltip>
@@ -289,11 +290,11 @@ function TableRow({ r, year, selected, onPick }: { r: Row; year: number; selecte
             </TooltipContent>
           </Tooltip>
         )}
-      </td>
-      <td className="t-num px-3 py-2 text-right text-ink">{r.estimate === undefined ? '–' : fmtRs(r.estimate)}</td>
-      <td className="t-num hidden px-3 py-2 text-right text-ink2 md:table-cell">{r.revised === undefined ? '–' : fmtRs(r.revised)}</td>
-      <td className="t-num px-3 py-2 text-right text-ink">{r.actual === undefined ? '–' : fmtRs(r.actual)}</td>
-      <td className="px-3 py-2">
+      </TableCell>
+      <TableCell className="t-num px-3 py-2 text-right text-ink">{r.estimate === undefined ? '–' : fmtRs(r.estimate)}</TableCell>
+      <TableCell className="t-num hidden px-3 py-2 text-right text-ink2 md:table-cell">{r.revised === undefined ? '–' : fmtRs(r.revised)}</TableCell>
+      <TableCell className="t-num px-3 py-2 text-right text-ink">{r.actual === undefined ? '–' : fmtRs(r.actual)}</TableCell>
+      <TableCell className="px-3 py-2">
         {r.rate === undefined ? (
           <span className="text-ink3">–</span>
         ) : (
@@ -310,12 +311,12 @@ function TableRow({ r, year, selected, onPick }: { r: Row; year: number; selecte
             </span>
           </div>
         )}
-      </td>
-      <td className="px-2 py-1">
+      </TableCell>
+      <TableCell className="px-2 py-1">
         <Button variant="inline" type="button" onClick={onPick} title={t('ministry.seeOverTime')} aria-label={`${t('ministry.seeOverTime')}: ${r.name}`} className="pressable inline-flex size-8 items-center justify-center rounded-md text-ink3 hover:bg-bg3 hover:text-ink">
           <ChartLine className="size-4" aria-hidden />
         </Button>
-      </td>
-    </tr>
+      </TableCell>
+    </TableRow>
   )
 }

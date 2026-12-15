@@ -1,3 +1,4 @@
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
 import { ArrowRight, Bot, Braces, Download, Terminal } from 'lucide-react'
 import { Fragment, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -42,28 +43,28 @@ function Part({ id, n, title, lead, children }: { id: string; n: string; title: 
 function RefTable({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
   return (
     <div className="scroll-thin overflow-x-auto rounded-xl border border-line bg-bg2">
-      <table className="w-full min-w-[560px] border-collapse text-left text-[13.5px]">
-        <thead>
-          <tr className="border-b border-line">
+      <Table className="w-full min-w-[560px] border-collapse text-left text-[13.5px]">
+        <TableHeader>
+          <TableRow className="border-b border-line">
             {head.map((h) => (
-              <th key={h} className="px-4 py-2.5 font-mono text-[11px] font-normal text-ink3">
+              <TableHead key={h} className="px-4 py-2.5 font-mono text-[11px] font-normal text-ink3">
                 {h}
-              </th>
+              </TableHead>
             ))}
-          </tr>
-        </thead>
-        <tbody>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {rows.map((r, i) => (
-            <tr key={i} className="border-b border-line align-top last:border-0">
+            <TableRow key={i} className="border-b border-line align-top last:border-0">
               {r.map((c, j) => (
-                <td key={j} className={cn('px-4 py-2.5', j === r.length - 1 ? 'text-ink2' : 'whitespace-nowrap')}>
+                <TableCell key={j} className={cn('px-4 py-2.5', j === r.length - 1 ? 'text-ink2' : 'whitespace-nowrap')}>
                   {c}
-                </td>
+                </TableCell>
               ))}
-            </tr>
+            </TableRow>
           ))}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
     </div>
   )
 }

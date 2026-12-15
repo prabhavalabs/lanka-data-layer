@@ -1,3 +1,4 @@
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowUpRight, FileText, Fingerprint, ScanSearch, UserCheck } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -19,32 +20,32 @@ export function PageCrop({ p, className }: { p: Pick<Provenance, 'crop' | 'locat
         <span>{p.locator.table} · {t('provenance.cropTitle')}</span>
         <span>{p.locator.page ? t('provenance.pageShort', { page: fmtInt(p.locator.page) }) : p.locator.table}</span>
       </div>
-      <table className="w-full border-collapse font-serif text-[12.5px] leading-tight">
-        <thead>
-          <tr className="border-b border-black/25">
+      <Table className="w-full border-collapse font-serif text-[12.5px] leading-tight">
+        <TableHeader>
+          <TableRow className="border-b border-black/25">
             {p.crop.header.map((h, i) => (
-              <th key={h} className={cn('px-3 py-1.5 font-semibold', i === 0 ? 'text-left' : 'text-right')}>
+              <TableHead key={h} className={cn('px-3 py-1.5 font-semibold', i === 0 ? 'text-left' : 'text-right')}>
                 {h}
-              </th>
+              </TableHead>
             ))}
-          </tr>
-        </thead>
-        <tbody>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {p.crop.rows.map((r) => (
-            <tr key={r.label} className="border-b border-black/[0.07] last:border-0">
-              <td className="px-3 py-[5px]">{r.label}</td>
+            <TableRow key={r.label} className="border-b border-black/[0.07] last:border-0">
+              <TableCell className="px-3 py-[5px]">{r.label}</TableCell>
               {r.cells.map((c, i) => (
-                <td key={i} className="t-num px-3 py-[5px] text-right">
+                <TableCell key={i} className="t-num px-3 py-[5px] text-right">
                   <span className={cn('relative', r.hit === i && 'font-semibold')}>
                     {r.hit === i && <span className="absolute -inset-x-1.5 -inset-y-0.5 rounded-[3px] bg-[#d8446b]/20 ring-1 ring-[#d8446b]" />}
                     <span className="relative">{c}</span>
                   </span>
-                </td>
+                </TableCell>
               ))}
-            </tr>
+            </TableRow>
           ))}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
     </figure>
   )
 }
