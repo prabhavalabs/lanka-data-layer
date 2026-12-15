@@ -1,6 +1,6 @@
 source: treasury-budget-estimates
 driver: pdf_table
-version: 1.0.0
+version: 1.0.1
 description: >-
   Ministry of Finance, National Budget Department, Detailed Budget Estimates, Volume I (English), table 4.4
   "Government Expenditure by Ministry / Special Spending Unit" (Rs '000), one book per year 2017-2027: for every
@@ -52,6 +52,9 @@ standardise:
       rows_from_label: &rows
         head: &head { pattern: '^(?:[IVXLC]+\s+)?[0O]*(\d{1,4})(?:[\s.),°]|[A-Za-z])', dim: head, pad: 3 }
         lines:
+          # Draft 2027, Vol I, table 4.4, p. 38 prints 013. OCR appends a 5
+          # on the recurrent line. Keep the scanned label in the locator.
+          - { labels: ["0135 Human Rights Commission of Sri Lanka"], dims: { head: "013" } }
           - { labels: ["Recurrent Expenditure"], set: { expenditure_type: recurrent, head_type: total }, dims: { head: total } }
           - { labels: ["Capital Expenditure"], set: { expenditure_type: capital, head_type: total }, dims: { head: total } }
           - { labels: ["Public Debt Amortization", "Public Debt Amortisation"], set: { expenditure_type: debt_amortization, head_type: total }, dims: { head: total } }
