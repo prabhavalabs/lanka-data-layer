@@ -1,3 +1,4 @@
+import { Label } from '@/components/ui/label'
 // "What the marks mean": every item explains itself on click, tap, Enter or Space, and can dim the rest ("Show only these").
 import { ChevronDown, X } from 'lucide-react'
 import { useId, useMemo, useRef } from 'react'
@@ -58,10 +59,10 @@ export function Legend({ instruments, only, onOnly, onPreview, onGo, compact }: 
         <span className="t-num ml-auto font-normal text-ink2">{counts[s]}</span>
       </p>
       <p className="text-xs leading-relaxed text-ink2">{MARK_NOTE[s]}</p>
-      <label className="flex cursor-pointer items-center justify-between gap-3 text-sm text-ink" htmlFor={`${id}-${s}`}>
+      <Label className="flex cursor-pointer items-center justify-between gap-3 text-sm text-ink" htmlFor={`${id}-${s}`}>
         {t('timeline.legend.only')}
         <Switch id={`${id}-${s}`} checked={only === s} onCheckedChange={(on) => onOnly(on ? s : null)} aria-label={t('timeline.legend.onlyAria', { mark: MARK_LABEL[s].toLowerCase() })} />
-      </label>
+      </Label>
       {latest[s] && (
         <Button type="button" variant="link" size="sm" className="h-auto justify-start p-0 text-[13px]" onClick={() => onGo(latest[s]!)}>
           {t('timeline.legend.latest')}

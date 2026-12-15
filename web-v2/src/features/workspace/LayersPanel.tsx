@@ -1,3 +1,4 @@
+import { Label } from '@/components/ui/label'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Input } from '@/components/ui/input'
 import { ArrowDownToLine, ArrowUpToLine, ChevronRight, CircleDot, Copy, Ellipsis, Eye, EyeOff, FolderPlus, GripVertical, Group as GroupIcon, Lock, LockOpen, Map as MapIcon, Pencil, Plus, Redo2, ScanSearch, Trash2, Undo2, Ungroup } from 'lucide-react'
@@ -647,13 +648,13 @@ function BasemapRow() {
           <ToggleGroupItem value="bottom">{t('layers.basemap.bottom')}</ToggleGroupItem>
           <ToggleGroupItem value="off">{t('layers.basemap.off')}</ToggleGroupItem>
         </ToggleGroup>
-        <label htmlFor="ws-coast" className="mt-4 flex cursor-pointer items-center gap-3">
+        <Label htmlFor="ws-coast" className="mt-4 flex cursor-pointer items-center gap-3">
           <span className="min-w-0 flex-1">
             <span className="block text-[13px] text-ink">{t('layers.basemap.coast')}</span>
             <span className="mt-0.5 block text-[12px] leading-[1.4] text-ink3">{t('layers.basemap.coastNote')}</span>
           </span>
           <Switch id="ws-coast" checked={basemap['x-coast'] !== false} onCheckedChange={(v) => set({ 'x-coast': v })} />
-        </label>
+        </Label>
       </PopoverContent>
     </Popover>
   )

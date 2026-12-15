@@ -1,3 +1,4 @@
+import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
 import { ListFilter, MapPin, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
@@ -64,14 +65,14 @@ function KindList({ s, counts }: { s: S; counts: Record<string, number> }) {
         const n = counts[id]
         return (
           <li key={id}>
-            <label htmlFor={dom} className="flex min-h-11 cursor-pointer items-start gap-2.5 rounded-md px-1.5 py-2 text-[13.5px] text-ink2 hover:bg-bg3 hover:text-ink sm:min-h-9 sm:py-1.5">
+            <Label htmlFor={dom} className="flex min-h-11 cursor-pointer items-start gap-2.5 rounded-md px-1.5 py-2 text-[13.5px] text-ink2 hover:bg-bg3 hover:text-ink sm:min-h-9 sm:py-1.5">
               <Checkbox id={dom} className="mt-0.5" checked={search.kind.includes(id)} onCheckedChange={(v) => toggle(id, v === true)} />
               <span className="min-w-0 flex-1">
                 <span className="block">{kindLabel(id)}</span>
                 {RESTRICTED_KINDS.has(id) && <span className="block text-[11.5px] text-ink3">{t('kinds.titleOnly')}</span>}
               </span>
               {n !== undefined && <span className="t-num font-mono text-[11px] text-ink3">{fmtInt(n)}</span>}
-            </label>
+            </Label>
           </li>
         )
       })}
@@ -100,14 +101,14 @@ function DateFields({ s }: { s: S }) {
         ))}
       </div>
       <div className="grid grid-cols-2 gap-2">
-        <label className="space-y-1 text-xs text-ink3">
+        <Label className="block min-w-0 space-y-1 text-xs text-ink3">
           <span>{t('date.from')}</span>
           <Input type="date" value={search.from} max={search.to || undefined} onChange={(e) => set({ from: e.target.value })} className={field} aria-invalid={invertedDates || undefined} aria-describedby={invertedDates ? 'gz-date-err' : undefined} />
-        </label>
-        <label className="space-y-1 text-xs text-ink3">
+        </Label>
+        <Label className="block min-w-0 space-y-1 text-xs text-ink3">
           <span>{t('date.to')}</span>
           <Input type="date" value={search.to} min={search.from || undefined} onChange={(e) => set({ to: e.target.value })} className={field} aria-invalid={invertedDates || undefined} aria-describedby={invertedDates ? 'gz-date-err' : undefined} />
-        </label>
+        </Label>
       </div>
       {invertedDates && (
         <p id="gz-date-err" role="alert" className="text-[12.5px] text-bad">

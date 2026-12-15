@@ -1,10 +1,10 @@
+import { Kbd } from '@/components/ui/kbd'
 import { Search, X } from 'lucide-react'
 import { useRef, type KeyboardEventHandler, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
-import { Kbd } from './bits'
 
 interface SearchFieldProps {
   value: string

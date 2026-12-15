@@ -1,3 +1,4 @@
+import { Label } from '@/components/ui/label'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { SearchField } from '@/components/common/SearchField'
 import { useQuery } from '@tanstack/react-query'
@@ -280,10 +281,10 @@ export default function Credits() {
                 <SearchField id="credits-q" value={q} onValueChange={setQ} label={t('filter.searchLabel')} placeholder={t('filter.searchPlaceholder')} clearLabel={t('filter.clear')} />
               </div>
               {plannedCount > 0 && (
-                <label className="flex cursor-pointer items-center gap-2 text-[13px] text-ink2">
+                <Label className="flex cursor-pointer items-center gap-2 text-[13px] text-ink2">
                   <Switch checked={planned} onCheckedChange={setPlanned} aria-label={t('filter.plannedAria', { count: plannedCount })} />
                   {t('filter.planned', { count: plannedCount })}
-                </label>
+                </Label>
               )}
             </div>
           </div>

@@ -1,3 +1,4 @@
+import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
 // The phone's answer to "Where did a ministry come from?": pick one ministry, read its history as a vertical path, newest first (design spec 8.3).
 import { useMemo, useState } from 'react'
@@ -64,7 +65,7 @@ export function MinistryPath({ lineage, onAt }: { lineage: Lineage; onAt(iso: st
 
   return (
     <div className="flex flex-col gap-4">
-      <label className="flex flex-col gap-1.5 text-xs text-ink2">
+      <Label className="flex flex-col items-stretch gap-1.5 text-xs text-ink2">
         <span className="t-label">{t('path.follow')}</span>
         <Select value={key} onValueChange={setKey}>
           <SelectTrigger className="h-11 text-sm" aria-label={t('path.follow')}>
@@ -78,7 +79,7 @@ export function MinistryPath({ lineage, onAt }: { lineage: Lineage; onAt(iso: st
             ))}
           </SelectContent>
         </Select>
-      </label>
+      </Label>
       {stops.length === 0 ? (
         <p className="text-sm text-ink2">{t('path.prompt')}</p>
       ) : (

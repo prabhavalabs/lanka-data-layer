@@ -123,10 +123,6 @@ export function Eyebrow({ children, n, className }: { children: ReactNode; n?: s
   )
 }
 
-export function Kbd({ children, className }: { children: ReactNode; className?: string }) {
-  return <kbd className={cn('inline-grid h-5 min-w-5 place-items-center rounded-[5px] border border-line2 bg-bg3 px-1 font-mono text-[10.5px] text-ink2', className)}>{children}</kbd>
-}
-
 /** Marks values that are bundled sample data, not (yet) served by the live API. Quiet by design: dashed outline, mono, muted. */
 export function SampleMark({ className, title }: { className?: string; title?: string }) {
   const { t } = useTranslation('dataset')

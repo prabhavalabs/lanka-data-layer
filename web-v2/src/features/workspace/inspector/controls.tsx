@@ -1,3 +1,4 @@
+import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
 // Small parts every inspector section is built from. Consistent rhythm: 12.5 px labels on the left,
 // controls on the right, 32 px rows on a pointer and 44 px under a finger.
@@ -34,10 +35,10 @@ export function Field({ label, hint, children, stack = false, htmlFor }: { label
   if (htmlFor)
     return (
       <div className="flex min-h-8 items-center gap-3 max-md:min-h-11">
-        <label htmlFor={htmlFor} className="min-w-0 flex-1 cursor-pointer truncate text-[12.5px] text-ink2">
+        <Label htmlFor={htmlFor} className="min-w-0 flex-1 cursor-pointer truncate text-[12.5px] text-ink2">
           {label}
           {hint && <span className="ml-1.5 text-ink3">{hint}</span>}
-        </label>
+        </Label>
         <div className="flex shrink-0 items-center">{children}</div>
       </div>
     )

@@ -1,3 +1,4 @@
+import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { SearchField } from '@/components/common/SearchField'
@@ -68,11 +69,11 @@ function Facets({ data, filters, toggle, labels }: { data: Dataset[]; filters: F
               const id = `f-${g.key}-${o}`
               return (
                 <li key={o}>
-                  <label htmlFor={id} className={cn('flex min-h-8 cursor-pointer items-center gap-2.5 rounded-md px-1.5 text-[13.5px] text-ink2 hover:bg-bg3 hover:text-ink', count === 0 && 'opacity-45')}>
+                  <Label htmlFor={id} className={cn('flex min-h-8 cursor-pointer items-center gap-2.5 rounded-md px-1.5 text-[13.5px] text-ink2 hover:bg-bg3 hover:text-ink', count === 0 && 'opacity-45')}>
                     <Checkbox id={id} checked={filters[g.key].includes(o)} onCheckedChange={() => toggle(g.key, o)} />
                     <span className="flex-1 truncate">{g.label(o)}</span>
                     <span className="t-num font-mono text-[11px] text-ink3">{count}</span>
-                  </label>
+                  </Label>
                 </li>
               )
             })}
