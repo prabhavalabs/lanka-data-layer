@@ -271,7 +271,7 @@ export default function Credits() {
                   <TabsTrigger key={id} value={id} className="h-8 focus-visible:ring-[3px] focus-visible:ring-ring/50">
                     <Icon aria-hidden />
                     {t(`tabs.${id}`)}
-                    {id !== 'all' && <span className="t-num font-mono text-[10.5px] text-ink3">{counts[id]}</span>}
+                    {id !== 'all' && <span className="t-num w-5 text-center font-mono text-[10.5px] text-ink3">{counts[id]}</span>}
                   </TabsTrigger>
                 ))}
               </TabsList>

@@ -100,7 +100,7 @@ export default function Developers() {
             <div key={k} className="bg-bg2 p-4">
               <dt className="text-[12px] text-ink3">{k}</dt>
               {/* an address may wrap after a dot or a slash, never in the middle of a word; <wbr> adds no character to what is copied */}
-              <dd className="mt-1.5 min-h-[2lh] font-mono text-[12.5px] [overflow-wrap:anywhere] text-ink">
+              <dd className="mt-1.5 min-h-[3lh] font-mono text-[12.5px] leading-5 sm:min-h-[2lh] [overflow-wrap:anywhere] text-ink">
                 {v.split(/(?<=[./])/).map((part, i) => (
                   <Fragment key={i}>
                     {i > 0 && <wbr />}
