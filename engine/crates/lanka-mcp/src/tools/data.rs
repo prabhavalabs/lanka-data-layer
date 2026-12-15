@@ -149,6 +149,10 @@ pub async fn query_indicator(
                         "value": p.value, "lo": p.lo, "hi": p.hi, "basis": p.basis, "status": p.status,
                         "flags": p.flags, "obs_id": p.obs_id,
                     });
+                    if let Some(id) = &line.completed_from {
+                        row["completed_from"] = json!(id);
+                        row["source_dataset"] = json!(line.source_dataset);
+                    }
                     if let Some(label) = &p.printed_label {
                         row["printed_label"] = json!(label);
                     }
@@ -211,6 +215,7 @@ pub async fn query_indicator(
             text,
         )
         .datasets([ind.dataset_id.clone()])
+        .datasets(s.series.iter().filter_map(|line| line.source_dataset.as_deref()))
         .datasets(cat.boundary_dataset().map(str::to_owned))
         .estimate(estimate);
         if more {
@@ -594,6 +599,11 @@ pub async fn compare_areas(
         .map_err(|e| indicator_not_found(e, id))?;
         let ind = &s.indicator;
         datasets.push(ind.dataset_id.clone());
+        datasets.extend(
+            s.series
+                .iter()
+                .filter_map(|line| line.source_dataset.clone()),
+        );
         estimate |= is_estimate_indicator(&ind.id, &ind.class);
         // the latest point of every (geo, dims) line, grouped by dims
         let mut groups: BTreeMap<String, Vec<(&query::SeriesLine, &query::SeriesPoint)>> =
@@ -660,6 +670,7 @@ pub async fn compare_areas(
                     .filter(|((m, _), _)| m.period == p.period)
                     .map(|((_, vals), v)| (rank_of(vals, v, true), vals.len()));
                 rows.push(json!({
+                    "completed_from": line.completed_from, "source_dataset": line.source_dataset,
                     "indicator_id": ind.id, "dims": gdims, "geo": line.geo, "name": line.name, "period": p.period,
                     "value": p.value, "lo": p.lo, "hi": p.hi, "basis": p.basis, "status": p.status, "obs_id": p.obs_id,
                     "rank": rank.map(|r| r.0), "of": rank.map(|r| r.1),

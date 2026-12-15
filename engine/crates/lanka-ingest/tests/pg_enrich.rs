@@ -760,6 +760,26 @@ async fn run_cycle(url: String) {
         cat.completed_by.get("it.pop").map(Vec::as_slice),
         Some(&["rollup.it.pop".to_owned()][..])
     );
+    let mixed = lanka_core::query::series(
+        &pool,
+        &cat,
+        "it.pop",
+        &lanka_core::query::SeriesQuery {
+            geos: vec!["ZZ11".into(), "ZZ1".into()],
+            dims: Some("sex=total".into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("mixed reported and computed series");
+    assert_eq!(mixed.series.len(), 2);
+    let region = &mixed.series[0];
+    assert_eq!(region.geo, "ZZ1");
+    assert_eq!(region.completed_from.as_deref(), Some("rollup.it.pop"));
+    assert_eq!(region.source_dataset.as_deref(), Some("derived-it-rollup"));
+    assert_eq!(region.points[0].value, zz1);
+    assert_eq!(mixed.series[1].geo, "ZZ11");
+    assert_eq!(mixed.series[1].completed_from, None);
     let fq = |level: i16| lanka_core::frame::FrameQuery {
         indicators: vec!["it.pop".into()],
         level,

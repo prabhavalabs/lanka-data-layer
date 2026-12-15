@@ -896,7 +896,14 @@ async fn series(
             )
         })
         .collect();
-    let meta = cat.meta_for([s.indicator.dataset_id.as_str()], next);
+    let sources = s
+        .series
+        .iter()
+        .filter_map(|line| line.source_dataset.as_deref());
+    let meta = cat.meta_for(
+        std::iter::once(s.indicator.dataset_id.as_str()).chain(sources),
+        next,
+    );
     respond(&headers, &uri, s, meta)
 }
 

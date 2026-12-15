@@ -471,6 +471,11 @@ pub struct SeriesPoint {
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct SeriesLine {
+    /// Source for a level completed from a published roll-up.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub completed_from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_dataset: Option<String>,
     pub geo: String,
     pub name: Option<String>,
     pub dims: String,
@@ -682,23 +687,63 @@ pub async fn series(
             "at most {MAX_SERIES_GEOS} geographies per request"
         )));
     }
-    let codes: Vec<String> = q
-        .geos
-        .iter()
-        .map(|g| {
-            profile
-                .admin
-                .parse_geo(g)
-                .map(|g| g.to_code())
-                .map_err(|e| CoreError::bad_request(e.to_string()))
-        })
-        .collect::<CoreResult<_>>()?;
+    // A request can mix reported districts and computed provinces. Resolve
+    // once per level, then read each source only for its own geographies.
+    let mut groups = BTreeMap::<_, Vec<String>>::new();
+    for code in &q.geos {
+        let geo = profile
+            .admin
+            .parse_geo(code)
+            .map_err(|e| CoreError::bad_request(e.to_string()))?;
+        let level = match &geo {
+            GeoCode::Admin(pc) if cat.completed_by.contains_key(indicator_id) => {
+                Some(i16::from(pc.level()))
+            }
+            _ => None,
+        };
+        groups.entry(level).or_default().push(geo.to_code());
+    }
+    let mut series = Vec::new();
+    for (level, codes) in groups {
+        let source = match level {
+            Some(level) => {
+                crate::frame::source_at_level(pool, cat, r.ind, level, |ds| {
+                    cat.datasets
+                        .get(ds)?
+                        .current
+                        .as_ref()
+                        .map(|v| (v.seq, true))
+                })
+                .await?
+            }
+            None => r.ind,
+        };
+        let mut lines = series_lines(pool, cat, &source.id, q, &codes).await?;
+        if source.id != indicator_id {
+            for line in &mut lines {
+                line.completed_from = Some(source.id.clone());
+                line.source_dataset = Some(source.dataset_id.clone());
+            }
+        }
+        series.extend(lines);
+    }
+    series.sort_by(|a, b| (&a.geo, &a.dims).cmp(&(&b.geo, &b.dims)));
+    Ok(Series {
+        indicator: r.ind.clone(),
+        series,
+    })
+}
+
+async fn series_lines(
+    pool: &PgPool,
+    cat: &Catalog,
+    indicator_id: &str,
+    q: &SeriesQuery,
+    codes: &[String],
+) -> CoreResult<Vec<SeriesLine>> {
+    let r = resolve_indicator(cat, indicator_id)?;
     let from = parse_bound(cat, q.from.as_ref())?;
     let to = parse_bound(cat, q.to.as_ref())?;
-    let empty = || Series {
-        indicator: r.ind.clone(),
-        series: Vec::new(),
-    };
     // a full combination reads one interned key; some of its pairs read every combination holding them
     let (dims_key, pairs) = match dims_filter(cat, q.dims.as_deref())? {
         Ok(key) => (key, None),
@@ -709,10 +754,10 @@ pub async fn series(
             .transpose()?
         {
             Some(Some(p)) if !p.is_empty() => (None, Some(p)),
-            _ => return Ok(empty()),
+            _ => return Ok(Vec::new()),
         },
     };
-    let units = resolve_geos(pool, &codes).await?;
+    let units = resolve_geos(pool, codes).await?;
     let keys: Vec<i32> = units.iter().map(|u| u.0).collect();
     let by_key: HashMap<i32, (&str, &str)> = units
         .iter()
@@ -785,6 +830,8 @@ pub async fn series(
         match series.last_mut() {
             Some(l) if l.geo == code && l.dims == dims => l.points.push(point),
             _ => series.push(SeriesLine {
+                completed_from: None,
+                source_dataset: None,
                 geo: code.to_owned(),
                 name: Some(name.to_owned()),
                 dims,
@@ -792,10 +839,7 @@ pub async fn series(
             }),
         }
     }
-    Ok(Series {
-        indicator: r.ind.clone(),
-        series,
-    })
+    Ok(series)
 }
 
 // ───────────────────────────── choropleth map ──────────────────────────────
