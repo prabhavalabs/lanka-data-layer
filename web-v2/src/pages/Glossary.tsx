@@ -1,9 +1,9 @@
-import { ExternalLink, Search } from 'lucide-react'
+import { SearchField } from '@/components/common/SearchField'
+import { ExternalLink } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Eyebrow } from '@/components/common/bits'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { GLOSSARY, type Alt, type Lg, type Mark, type Term } from '@/data/glossary'
 import { useLang } from '@/i18n'
 import { translationUrl } from '@/i18n/translate'
@@ -94,11 +94,7 @@ export default function Glossary() {
       </section>
 
       <div className="mt-10 flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-        <label className="relative block w-full sm:max-w-sm">
-          <span className="sr-only">{t('glossary.search')}</span>
-          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink3" aria-hidden />
-          <Input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('glossary.searchPlaceholder')} className="h-10 pl-9" />
-        </label>
+        <SearchField className="w-full sm:max-w-sm" value={q} onValueChange={setQ} label={t('glossary.search')} placeholder={t('glossary.searchPlaceholder')} />
         <p role="status" className="t-num text-sm text-ink2">
           {t('glossary.results', { count: rows.length, n: fmtInt(rows.length) })}
         </p>

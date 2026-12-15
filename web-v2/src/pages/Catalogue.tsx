@@ -1,5 +1,6 @@
+import { SearchField } from '@/components/common/SearchField'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowUpRight, LayoutGrid, List, Search, SlidersHorizontal, X } from 'lucide-react'
+import { ArrowUpRight, LayoutGrid, List, SlidersHorizontal, X } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useSearchParams } from 'react-router'
@@ -291,18 +292,7 @@ export default function Catalogue() {
 
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
-            <label className="relative min-w-0 flex-1 basis-full sm:basis-56">
-              <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink3" />
-              <input
-                value={q}
-                onChange={(e) => refine({ q: e.target.value })}
-                type="search"
-                enterKeyHint="search"
-                placeholder={t('toolbar.filterPlaceholder')}
-                aria-label={t('toolbar.filterLabel')}
-                className="h-10 w-full rounded-lg border border-line2 bg-bg2 pr-3 pl-9 text-[14px] text-ink outline-none placeholder:text-ink3 focus-visible:border-ink3"
-              />
-            </label>
+            <SearchField className="flex-1 basis-full sm:basis-56" value={q} onValueChange={q => refine({ q })} label={t('toolbar.filterLabel')} placeholder={t('toolbar.filterPlaceholder')} />
             <Button variant="outline" className="h-10 lg:hidden" aria-haspopup="dialog" onClick={() => setFiltersOpen(true)}>
               <SlidersHorizontal /> {active.length ? t('toolbar.filtersCount', { count: active.length }) : t('toolbar.filters')}
             </Button>

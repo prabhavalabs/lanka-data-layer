@@ -1,5 +1,6 @@
+import { SearchField } from '@/components/common/SearchField'
 import { useQuery } from '@tanstack/react-query'
-import { Archive, Building2, Fingerprint, Globe2, Landmark, Map as MapIcon, Package, ScrollText, Search, ShieldCheck, Users, X, Image as ImageIcon, type LucideIcon } from 'lucide-react'
+import { Archive, Building2, Fingerprint, Globe2, Landmark, Map as MapIcon, Package, ScrollText, ShieldCheck, Users, Image as ImageIcon, type LucideIcon } from 'lucide-react'
 import { useDeferredValue, useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import { Link, useLocation } from 'react-router'
@@ -7,7 +8,6 @@ import { Eyebrow } from '@/components/common/bits'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { CC_BY_4, HOSTING, MAPS, OFFICIAL_EXTRA, SOFTWARE_EXTRA, type StaticEntry } from '@/data/credits-static'
@@ -276,16 +276,7 @@ export default function Credits() {
             </div>
             <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
               <div className="relative w-full min-w-0 sm:w-64">
-                <label htmlFor="credits-q" className="sr-only">
-                  {t('filter.searchLabel')}
-                </label>
-                <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink3" aria-hidden />
-                <Input id="credits-q" type="search" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setQ('')} placeholder={t('filter.searchPlaceholder')} autoComplete="off" className="pr-9 pl-9 [&::-webkit-search-cancel-button]:hidden" />
-                {q && (
-                  <button type="button" onClick={() => setQ('')} aria-label={t('filter.clear')} className="absolute top-1/2 right-1.5 grid size-7 -translate-y-1/2 place-items-center rounded-md text-ink3 outline-none hover:bg-bg3 hover:text-ink focus-visible:ring-[3px] focus-visible:ring-ring/50">
-                    <X className="size-4" />
-                  </button>
-                )}
+                <SearchField id="credits-q" value={q} onValueChange={setQ} label={t('filter.searchLabel')} placeholder={t('filter.searchPlaceholder')} clearLabel={t('filter.clear')} />
               </div>
               {plannedCount > 0 && (
                 <label className="flex cursor-pointer items-center gap-2 text-[13px] text-ink2">

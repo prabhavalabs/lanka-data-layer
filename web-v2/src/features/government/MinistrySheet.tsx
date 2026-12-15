@@ -1,12 +1,11 @@
+import { SearchField } from '@/components/common/SearchField'
 // One ministry in full, in a modal (the whole screen on a phone), URL `m=<portfolio_key>`: its institutions by kind, its functions and its laws.
 import { useQuery } from '@tanstack/react-query'
-import { ChevronLeft, ChevronRight, Search, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import { instrumentsQuery, KINDS, shortOf, type Structure, type StructurePortfolio } from '@/api/civic'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { DetailModal } from '@/components/ui/dialog'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -70,24 +69,7 @@ function Institutions({ p, onEntity, theme }: { p: StructurePortfolio; onEntity(
   return (
     <>
       <div className="relative shrink-0 px-5 pt-3 pb-2 sm:px-6">
-        <Label htmlFor="ministry-find" className="sr-only">
-          {t('ministry.find')}
-        </Label>
-        <Search className="pointer-events-none absolute top-1/2 left-8 size-4 sm:left-9 -translate-y-[40%] text-ink3" aria-hidden />
-        <Input
-          id="ministry-find"
-          type="search"
-          value={find}
-          onChange={(e) => setFind(e.target.value)}
-          placeholder={t('ministry.find')}
-          autoComplete="off"
-          className="h-11 rounded-xl border-line2 bg-bg2 pr-10 pl-9 text-base text-ink sm:h-10 sm:text-sm dark:bg-bg2 [&::-webkit-search-cancel-button]:hidden"
-        />
-        {find && (
-          <Button type="button" variant="ghost" size="icon-sm" onClick={() => setFind('')} aria-label={t('ministry.clear')} className="absolute top-1/2 right-6 size-8 -translate-y-[40%] text-ink3 sm:right-7">
-            <X className="size-4" />
-          </Button>
-        )}
+        <SearchField id="ministry-find" value={find} onValueChange={setFind} label={t('ministry.find')} clearLabel={t('ministry.clear')} />
       </div>
       <div className={SCROLL}>
         {groups.length === 0 ? (

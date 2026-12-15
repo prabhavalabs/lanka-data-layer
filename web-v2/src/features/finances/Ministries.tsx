@@ -1,3 +1,4 @@
+import { SearchField } from '@/components/common/SearchField'
 import { useQueries } from '@tanstack/react-query'
 import { ArrowDown, ArrowDownUp, ArrowUp, ChartLine, Info, TriangleAlert } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
@@ -182,14 +183,7 @@ export function Ministries({ onPickHead }: { onPickHead: (head: string) => void 
                   <h3 className="text-[15px] font-semibold text-ink">
                     {t('ministry.tableTitle', { year })} <span className="t-num font-normal text-ink3">· {fmtInt(shown.length)}</span>
                   </h3>
-                  <input
-                    type="search"
-                    value={q}
-                    onChange={(e) => setQ(e.target.value)}
-                    placeholder={t('ministry.search')}
-                    aria-label={t('ministry.search')}
-                    className="h-9 w-full max-w-[18rem] rounded-lg border border-line2 bg-bg2/60 px-3 text-[13px] text-ink outline-none placeholder:text-ink3 hover:border-ink3/60 sm:w-64"
-                  />
+                  <SearchField className="w-full sm:w-64" value={q} onValueChange={setQ} label={t('ministry.search')} />
                 </div>
                 <div className="relative overflow-x-auto">
                   <table className="w-full min-w-[40rem] border-collapse text-[13px]">
