@@ -44,6 +44,7 @@ const READS: &[(&str, &str)] = &[
     ("civic/tenures", "office person family"),
     ("places/{pcode}/government", ""),
     ("observations/{id}/provenance", ""),
+    ("indicators/{id}/coverage", ""),
     ("status", ""),
     ("status/sources", "state schedulable"),
     ("status/datasets", "state"),

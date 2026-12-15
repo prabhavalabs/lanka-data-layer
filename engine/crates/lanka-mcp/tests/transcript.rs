@@ -242,6 +242,22 @@ async fn published_finance_series_resume_without_loss() {
             )
             .await
             .unwrap();
+            let coverage = query::indicator_coverage(&pool, &cat, id)
+                .await
+                .expect("coverage");
+            let national = coverage
+                .iter()
+                .find(|c| c.level == 0)
+                .expect("national coverage");
+            for line in &series.series {
+                let dates: Vec<_> = line
+                    .points
+                    .iter()
+                    .filter(|p| p.value.is_some())
+                    .map(|p| p.period.clone())
+                    .collect();
+                assert_eq!(national.periods.get(&line.dims), Some(&dates), "{id}");
+            }
             let expected: Vec<_> = series
                 .series
                 .iter()

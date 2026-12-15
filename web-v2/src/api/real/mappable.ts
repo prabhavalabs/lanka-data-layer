@@ -13,7 +13,7 @@ import { describeFeatureSet, describeIndicator, geomOf as geomOfType, type Catal
 import { featureSample, GEOJSON_MAX, tilesetOf, tilesets, type TilesetInfo } from './layers'
 import { POINT_KINDS, REAL_PRESET, realCatalogue, realChoropleth, REAL_INDICATORS } from './registry'
 import { indicatorCoverage, mappedLevels, type IndicatorCoverage } from './coverage'
-import { datasetMeta, dimCombos, levelsOf, withdrawnReason, type DatasetMeta, type RawIndicator } from './series'
+import { datasetMeta, dimensionChoices, levelsOf, withdrawnReason, type DatasetMeta, type RawIndicator } from './series'
 
 /** What a dataset's map preview first shows, which words its caption uses. */
 export type PreviewLook = 'features' | 'boundaries' | 'choropleth' | 'grid'
@@ -227,7 +227,7 @@ const levelFor = (ind: RawIndicator, cov?: IndicatorCoverage) => {
 /** One series of an indicator with dimensions: each dimension at its total, else at its first value. */
 async function totalDims(ind: RawIndicator, level: number): Promise<Record<string, string> | undefined> {
   if (!ind.dims.length) return undefined
-  const { combos } = await dimCombos(ind, [level])
+  const { combos } = dimensionChoices((await indicatorCoverage(ind))[level]?.periods ?? {})
   if (!combos.length) return undefined
   return combos.find((c) => Object.values(c).every((v) => /^(total|all|_t|_z)$/i.test(v))) ?? combos.find((c) => Object.values(c).some((v) => /^(total|all)$/i.test(v))) ?? combos[0]
 }

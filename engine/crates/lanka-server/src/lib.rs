@@ -831,6 +831,28 @@ pub struct SeriesParams {
     pub include: Option<String>,
 }
 
+/// Levels, current unit counts and available periods for each dimension combination.
+#[utoipa::path(get,path="/v2/indicators/{id}/coverage",tag="indicators",
+    params(("id" = String, Path, description="Indicator id")),
+    responses((status=200,body=Envelope<Vec<query::LevelCoverage>>),(status=404,body=ErrorBody),(status=410,body=ErrorBody)))]
+async fn indicator_coverage(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> ApiResult {
+    let cat = st.catalog();
+    let rows = query::indicator_coverage(&st.pool, &cat, &id)
+        .await
+        .map_err(|e| ApiError::from(e).with_version(cat.data_version.clone()))?;
+    let ids = rows
+        .iter()
+        .map(|r| r.dataset_id.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    let meta = cat.meta_for(ids, vec![]);
+    respond(&headers, &uri, rows, meta)
+}
+
 /// Time series of one indicator for up to 25 areas.
 #[utoipa::path(get, path = "/v2/indicators/{id}/series", tag = "indicators",
     params(("id" = String, Path, description = "Indicator id, e.g. wdi.sp_pop_totl"), SeriesParams),
@@ -1371,6 +1393,7 @@ fn public_routes() -> Router<AppState> {
         .route("/v2/catalog", get(catalog))
         .route("/v2/datasets/{id}", get(dataset))
         .route("/v2/areas/{pcode}", get(area))
+        .route("/v2/indicators/{id}/coverage", get(indicator_coverage))
         .route("/v2/indicators/{id}/series", get(series))
         .route("/v2/indicators/{id}/map", get(indicator_map))
         .route("/v2/frame", get(frame))

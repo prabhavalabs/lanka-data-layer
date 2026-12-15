@@ -521,6 +521,81 @@ fn resolve_indicator<'c>(cat: &'c Catalog, id: &str) -> CoreResult<Resolved<'c>>
     })
 }
 
+/// Published support by administrative level. The unit count is for the latest
+/// non-null period across all dimensions. Periods are specific to a combination.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct LevelCoverage {
+    pub level: i16,
+    pub units: i64,
+    pub period: String,
+    pub periods: BTreeMap<String, Vec<String>>,
+    pub dataset_id: String,
+}
+
+pub async fn indicator_coverage(
+    pool: &PgPool,
+    cat: &Catalog,
+    id: &str,
+) -> CoreResult<Vec<LevelCoverage>> {
+    let shown = resolve_indicator(cat, id)?.ind;
+    let cal = &cat.profile()?.calendars;
+    let mut result = Vec::new();
+    for level in 0..=4 {
+        let source = crate::frame::source_at_level(pool, cat, shown, level, |ds| {
+            cat.datasets
+                .get(ds)?
+                .current
+                .as_ref()
+                .map(|v| (v.seq, true))
+        })
+        .await?;
+        let r = resolve_indicator(cat, &source.id)?;
+        let freq = source.frequency()?;
+        let rows: Vec<(NaiveDate, i64, Vec<i32>)> = sqlx::query_as(
+            "SELECT time_start, count(DISTINCT geo_key), array_agg(DISTINCT dims_key)
+           FROM data.observations WHERE dataset_key=$1 AND indicator_key=$2
+           AND geo_level=$3 AND freq=$4 AND vfrom <= $5 AND vto=2147483647
+           AND value IS NOT NULL GROUP BY time_start ORDER BY time_start",
+        )
+        .bind(r.dataset_key)
+        .bind(source.key)
+        .bind(level)
+        .bind(freq.as_db())
+        .bind(r.ver.seq)
+        .fetch_all(pool)
+        .await?;
+        let Some(&(start, units, _)) = rows.last() else {
+            continue;
+        };
+        let mut periods: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let fix = budget::Erratum::resolve(cat, &r.ver.dsv, &source.id);
+        for (date, _, mut keys) in rows {
+            if let Some(fix) = &fix {
+                fix.correct_keys(&mut keys, &[date]);
+            }
+            let period = Period { freq, start: date }.render(cal);
+            for k in keys {
+                let text = cat
+                    .dims
+                    .text(k)
+                    .ok_or_else(|| CoreError::not_found("missing dimension key"))?;
+                periods
+                    .entry(text.to_owned())
+                    .or_default()
+                    .push(period.clone());
+            }
+        }
+        result.push(LevelCoverage {
+            level,
+            units,
+            period: Period { freq, start }.render(cal),
+            periods,
+            dataset_id: source.dataset_id.clone(),
+        });
+    }
+    Ok(result)
+}
+
 fn parse_bound(cat: &Catalog, p: Option<&String>) -> CoreResult<Option<NaiveDate>> {
     let cal = &cat.profile()?.calendars;
     p.map(|s| {

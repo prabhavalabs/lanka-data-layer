@@ -6,8 +6,8 @@
 //   GET /v2/datasets/{id}                     indicators with dims, levels, unit; sources; current dsv
 //   GET /v2/frame?indicators&level&dims&periods
 //   GET /v2/indicators/{id}/series?geo&dims&from&to
-import { keepPreviousData, queryOptions } from '@tanstack/react-query'
-import { ApiError, getEnvelope, getJson, type Meta } from '@/api/http'
+import { queryOptions } from '@tanstack/react-query'
+import { ApiError, getEnvelope, type Meta } from '@/api/http'
 import { units, type Unit } from './names'
 
 const HOUR = 60 * 60 * 1000
@@ -93,32 +93,19 @@ export const dimsKey = (d: Record<string, string>) =>
     .join(';')
 const parseDims = (s: string): Record<string, string> => Object.fromEntries(s.split(';').filter(Boolean).map((p) => [p.slice(0, p.indexOf('=')), p.slice(p.indexOf('=') + 1)]))
 
-/**
- * The dimension values an indicator takes. The engine has no endpoint for this: a frame request for a value
- * that cannot match answers `DIMS_NO_MATCH` with the valid values and every combination that exists, which
- * is what is read here. See the gaps in the track report.
- */
-export async function dimCombos(ind: RawIndicator, levels: number[]): Promise<DimCombos> {
-  for (const level of levels) {
-    try {
-      await getJson('/v2/frame', { indicators: ind.id, level, dims: `${ind.dims[0]}=__probe__` })
-    } catch (e) {
-      const p = e instanceof ApiError ? e.problem?.problem : undefined
-      const combos = p?.combinations as string[] | undefined
-      const values = p?.valid as Record<string, string[]> | undefined
-      if (values && combos?.length) return { values, combos: combos.map(parseDims) }
+export function dimensionChoices(periods: Record<string, string[]>): DimCombos {
+  const combos = Object.keys(periods).map(parseDims)
+  const sets = new Map<string, Set<string>>()
+  for (const combo of combos) {
+    for (const [k,v] of Object.entries(combo)) {
+      if (!sets.has(k)) sets.set(k, new Set())
+      sets.get(k)!.add(v)
     }
   }
-  return { values: {}, combos: [] }
+  return { values: Object.fromEntries([...sets].map(([k, values]) => [k, [...values]])), combos }
 }
-export const dimCombosQuery = (ind: RawIndicator, levels: number[]) =>
-  queryOptions({
-    queryKey: ['chart', 'dims', ind.id],
-    queryFn: () => dimCombos(ind, levels),
-    staleTime: HOUR,
-    retry: false,
-    enabled: ind.dims.length > 0,
-  })
+
+
 
 /* ------------------------------ series ------------------------------ */
 export type SeriesPoint = { period: string; value: number | null; basis: string; status: string }
@@ -133,7 +120,6 @@ export const seriesQuery = (indicator: string, geos: string[], dims: string, ena
     },
     staleTime: HOUR,
     enabled: enabled && geos.length > 0,
-    placeholderData: keepPreviousData,
     retry: false,
   })
 
@@ -150,6 +136,5 @@ export const frameQuery = (indicator: string, level: number, dims: string, perio
     },
     staleTime: HOUR,
     enabled: enabled && !!period,
-    placeholderData: keepPreviousData,
     retry: false,
   })
