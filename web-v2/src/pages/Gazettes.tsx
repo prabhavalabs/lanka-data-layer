@@ -9,7 +9,7 @@ import { FollowDialog } from '@/features/gazettes/FollowDialog'
 import { GazetteDetail } from '@/features/gazettes/GazetteDetail'
 import { Results } from '@/features/gazettes/Results'
 import { SearchBar } from '@/features/gazettes/SearchBar'
-import { TypeTabs } from '@/features/gazettes/TypeTabs'
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
 import { NUMBER_RE, SINHALA, TAMIL, tidyNumber, useGazetteSearch } from '@/features/gazettes/state'
 import { useLastSeen } from '@/features/gazettes/useLastSeen'
 import { fmtDate, fmtInt, fmtPct } from '@/lib/format'
@@ -92,24 +92,31 @@ export default function Gazettes() {
           {t('hero.title')}
           {meta?.sample && <SampleMark className="ml-3 align-middle" title={t('sample.note')} />}
         </h1>
-        <p className="t-lead mt-4">{lead}</p>
+        <p className="t-lead mt-4 min-h-[2lh]">{lead}</p>
         <p className="mt-2 text-[14px] leading-relaxed text-ink2">
           <Trans t={t} i18nKey="hero.official" components={{ 0: <a href={GOVERNMENT_PRINTER_URL} target="_blank" rel="noreferrer noopener" className="link-draw text-ink" /> }} />
         </p>
-        <p className="mt-2 text-[13px] leading-relaxed text-ink3">{t('hero.coverage', { en: pct('en'), si: pct('si'), ta: pct('ta') })}</p>
       </header>
 
       <div className="mt-8 space-y-3">
-        <div className="sticky top-[calc(var(--nav-h)+8px)] z-30 -mx-5 bg-bg px-5 py-2 sm:static sm:mx-0 sm:bg-transparent sm:p-0">
+        <div className="grid min-w-0 items-center gap-2.5 md:grid-cols-[minmax(0,1fr)_auto]">
           <SearchBar value={s.search.q || s.search.no} onSubmit={submit} onClear={() => s.set({ q: '', no: '' }, { push: true })} />
+          <Filters s={s} places={places} meta={meta} kindCounts={kindCounts} total={s.searching ? first?.total : meta?.total} />
         </div>
-        <TypeTabs s={s} meta={meta} />
-        <Filters s={s} places={places} meta={meta} kindCounts={kindCounts} total={s.searching ? first?.total : meta?.total} />
         <FilterChips chips={chips} onClear={s.clear} />
       </div>
 
-      <div className="mt-8 space-y-10">
-        {!s.searching && <FirstRun meta={meta} onPick={(patch) => s.set(patch, { push: true })} />}
+      <Accordion type="single" collapsible className="mt-1">
+        <AccordionItem value="help">
+          <AccordionTrigger className="w-fit gap-2 text-ink2">{t('first.howTitle')}</AccordionTrigger>
+          <AccordionContent className="max-w-[85ch] space-y-4">
+            <FirstRun meta={meta} onPick={(patch) => s.set(patch, { push: true })} />
+            <p className="mt-2 text-[13px] leading-relaxed text-ink3">{t('hero.coverage', { en: pct('en'), si: pct('si'), ta: pct('ta') })}</p>
+          </AccordionContent>
+        </AccordionItem>
+      </Accordion>
+
+      <div className="mt-5">
         <Results
           s={s}
           query={query}

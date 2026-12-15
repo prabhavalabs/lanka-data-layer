@@ -1,4 +1,4 @@
-import { CalendarDays, ListFilter, MapPin, X } from 'lucide-react'
+import { ListFilter, MapPin, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { DEFAULT_TYPE, FILE_LANGS, type FileLang, type GazetteMeta, type PlaceOption, type SortId } from '@/api/gazettes'
@@ -6,18 +6,16 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Combobox, type ComboGroup } from '@/components/ui/combobox'
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { DetailModal } from '@/components/ui/dialog'
 import { useLang } from '@/i18n'
 import { pickLocalized, useLocalizedText } from '@/i18n/localized'
 import { fmtDate, fmtInt } from '@/lib/format'
-import { useMediaQuery } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 import { NATIVE } from './FileLinks'
 import { kindsOf, RESTRICTED_KINDS, useKindLabel } from './kinds'
 import type { useGazetteSearch } from './state'
-import { useTypeLabel } from './TypeTabs'
+import { TypeTabs, useTypeLabel } from './TypeTabs'
 
 type S = ReturnType<typeof useGazetteSearch>
 const iso = (d: Date) => d.toISOString().slice(0, 10)
@@ -44,8 +42,8 @@ export function useFilterChips(s: S, places: PlaceOption[], knownPlace?: string)
       chips.push({ id: 'place', label: p ? text(p.name) : (knownPlace ?? search.place), onRemove: () => set({ place: '' }) })
     }
     if (search.in) chips.push({ id: 'in', label: t('chips.in', { language: NATIVE[search.in] }), onRemove: () => set({ in: '' }) })
-    // the type is a tab, not a chip, but it says what a followed search covers
-    const words: string[] = [search.type !== DEFAULT_TYPE && typeLabel(search.type), search.q.trim() && `“${search.q.trim()}”`, search.no && t('chips.number', { number: search.no })].filter(Boolean) as string[]
+    if (search.type !== DEFAULT_TYPE) chips.unshift({ id: 'type', label: typeLabel(search.type), onRemove: () => set({ type: DEFAULT_TYPE, kind: [] }) })
+    const words: string[] = [search.q.trim() && `“${search.q.trim()}”`, search.no && t('chips.number', { number: search.no })].filter(Boolean) as string[]
     return { chips, summary: [...words, ...chips.map((c) => c.label)] }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `text`, `kindLabel` and `typeLabel` change with the language, which `t` already tracks
   }, [search, places, knownPlace, set, t, text, kindLabel, typeLabel])
@@ -121,7 +119,7 @@ function DateFields({ s }: { s: S }) {
 
 const triggerCls = 'h-9 w-auto min-w-0 max-w-full gap-2 rounded-lg px-3 text-[13px] font-normal sm:h-9'
 
-function PlaceFilter({ s, places, full }: { s: S; places: PlaceOption[]; full: boolean }) {
+function PlaceFilter({ s, places }: { s: S; places: PlaceOption[] }) {
   const { t } = useTranslation('gazettes')
   const lang = useLang()
   const text = useLocalizedText()
@@ -146,8 +144,8 @@ function PlaceFilter({ s, places, full }: { s: S; places: PlaceOption[]; full: b
       description={t('place.description')}
       placeholder={t('place.search')}
       emptyText={t('place.empty')}
-      className={full ? 'w-full' : undefined}
-      triggerClassName={cn(triggerCls, full && 'w-full')}
+      className="w-full"
+      triggerClassName={cn(triggerCls, 'w-full')}
       renderItem={(it) => (
         <span className="flex items-baseline justify-between gap-3">
           <span>{it.data ? text(it.data.name) : t('place.any')}</span>
@@ -164,12 +162,12 @@ function PlaceFilter({ s, places, full }: { s: S; places: PlaceOption[]; full: b
   )
 }
 
-function LangFilter({ s, meta, full }: { s: S; meta?: GazetteMeta; full: boolean }) {
+function LangFilter({ s, meta }: { s: S; meta?: GazetteMeta }) {
   const { t } = useTranslation('gazettes')
   const coverage = (l: FileLang) => meta?.text_coverage[l]
   return (
     <Select value={s.search.in || 'any'} onValueChange={(v) => s.set({ in: v === 'any' ? '' : (v as FileLang) })}>
-      <SelectTrigger className={cn('h-11 sm:h-9', full ? 'w-full' : 'w-auto min-w-[10rem]')} aria-label={t('lang.label')}>
+      <SelectTrigger className="h-10 w-full" aria-label={t('lang.label')}>
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
@@ -193,7 +191,7 @@ export function SortSelect({ s, className }: { s: S; className?: string }) {
   const hasWords = !!s.search.q.trim()
   return (
     <Select value={s.sort} onValueChange={(v) => s.set({ sort: v as SortId })}>
-      <SelectTrigger className={cn('h-11 w-auto min-w-[9.5rem] sm:h-9', className)} aria-label={t('sort.label')}>
+      <SelectTrigger className={cn('h-10 min-w-0 flex-1 md:w-44', className)} aria-label={t('sort.label')}>
         <SelectValue />
       </SelectTrigger>
       <SelectContent align="end">
@@ -207,113 +205,82 @@ export function SortSelect({ s, className }: { s: S; className?: string }) {
   )
 }
 
-/* ---------------- the row and the phone modal ---------------- */
+/* ---------------- the row and the filter dialog ---------------- */
 
 type FiltersProps = {
   s: S
   places: PlaceOption[]
   meta?: GazetteMeta
   kindCounts: Record<string, number>
-  /** how many gazettes the filters leave, once known: the count on the phone modal's button */
+  /** how many gazettes the filters leave, once known: the count on the filter dialog's button */
   total?: number
 }
 
 export function Filters({ s, places, meta, kindCounts, total }: FiltersProps) {
   const { t } = useTranslation('gazettes')
-  const wide = useMediaQuery('(min-width: 768px)')
   const [open, setOpen] = useState(false)
-  const kindCount = s.search.kind.length
+  const count = s.filters + Number(s.typed)
   // an Act and a Bill each have one kind: nothing to filter by
   const hasKinds = kindsOf(s.search.type).length > 1
   const coverageNote = t('lang.note')
 
-  if (!wide) {
-    return (
-      <div className="flex items-center gap-2">
-        <Button variant="outline" className="h-11 flex-1 justify-start" aria-haspopup="dialog" onClick={() => setOpen(true)}>
-          <ListFilter /> {s.filters ? t('filtersCount', { count: s.filters }) : t('filters')}
-        </Button>
-        <DetailModal
-          open={open}
-          onOpenChange={setOpen}
-          size="md"
-          title={t('filtersTitle')}
-          description={t('filtersDescription')}
-          bodyClassName="space-y-6 pt-2"
-          footerClassName="justify-between"
-          footer={
-            <>
-              <Button type="button" variant="ghost" className="h-11" disabled={!s.filters} onClick={() => s.set({ from: '', to: '', kind: [], place: '', in: '' })}>
-                {t('chips.clear')}
-              </Button>
-              <Button type="button" className="h-11" onClick={() => setOpen(false)}>
-                {total == null ? t('filtersShowAny') : t('filtersShow', { count: total, n: fmtInt(total) })}
-              </Button>
-            </>
-          }
-        >
-          {hasKinds && (
-            <section aria-labelledby="gz-f-kind">
-              <h3 id="gz-f-kind" className="t-label mb-2">
-                {t('kinds.label')}
-              </h3>
-              <KindList s={s} counts={kindCounts} />
-            </section>
-          )}
-          <section aria-labelledby="gz-f-date">
-            <h3 id="gz-f-date" className="t-label mb-2">
-              {t('date.label')}
-            </h3>
-            <DateFields s={s} />
-          </section>
-          <section aria-labelledby="gz-f-place">
-            <h3 id="gz-f-place" className="t-label mb-2">
-              {t('place.label')}
-            </h3>
-            <PlaceFilter s={s} places={places} full />
-          </section>
-          <section aria-labelledby="gz-f-lang">
-            <h3 id="gz-f-lang" className="t-label mb-2">
-              {t('lang.label')}
-            </h3>
-            <LangFilter s={s} meta={meta} full />
-            <p className="mt-2 text-[12.5px] leading-relaxed text-ink3">{coverageNote}</p>
-          </section>
-        </DetailModal>
-        <SortSelect s={s} />
-      </div>
-    )
-  }
-
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      {hasKinds && (
-        <Popover>
-          <PopoverTrigger asChild>
-            <Button variant="outline" className={triggerCls}>
-              <ListFilter aria-hidden /> {kindCount ? t('kinds.some', { count: kindCount }) : t('kinds.all')}
+    <div className="flex min-w-0 items-center gap-2">
+      <Button variant="outline" className="h-10 justify-start" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+        <ListFilter /> {count ? t('filtersCount', { count }) : t('filters')}
+      </Button>
+      <DetailModal
+        open={open}
+        onOpenChange={setOpen}
+        size="md"
+        title={t('filtersTitle')}
+        description={t('filtersDescription')}
+        bodyClassName="space-y-6 pt-2"
+        footerClassName="justify-between"
+        footer={
+          <>
+            <Button type="button" variant="ghost" className="h-11" disabled={!count} onClick={() => s.set({ type: DEFAULT_TYPE, from: '', to: '', kind: [], place: '', in: '' })}>
+              {t('chips.clear')}
             </Button>
-          </PopoverTrigger>
-          <PopoverContent className="w-[min(380px,calc(100vw-24px))]">
-            <p className="t-label mb-1.5 px-1.5">{t('kinds.label')}</p>
+            <Button type="button" className="h-11" onClick={() => setOpen(false)}>
+              {total == null ? t('filtersShowAny') : t('filtersShow', { count: total, n: fmtInt(total) })}
+            </Button>
+          </>
+        }
+      >
+        <section>
+          <h3 className="t-label mb-2">{t('types.label')}</h3>
+          <TypeTabs s={s} meta={meta} />
+        </section>
+        {hasKinds && (
+          <section aria-labelledby="gz-f-kind">
+            <h3 id="gz-f-kind" className="t-label mb-2">
+              {t('kinds.label')}
+            </h3>
             <KindList s={s} counts={kindCounts} />
-          </PopoverContent>
-        </Popover>
-      )}
-      <Popover>
-        <PopoverTrigger asChild>
-          <Button variant="outline" className={triggerCls}>
-            <CalendarDays aria-hidden /> {s.search.from || s.search.to ? t('date.set') : t('date.any')}
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent className="w-[min(400px,calc(100vw-24px))]">
-          <p className="t-label mb-2">{t('date.label')}</p>
+          </section>
+        )}
+        <section aria-labelledby="gz-f-date">
+          <h3 id="gz-f-date" className="t-label mb-2">
+            {t('date.label')}
+          </h3>
           <DateFields s={s} />
-        </PopoverContent>
-      </Popover>
-      <PlaceFilter s={s} places={places} full={false} />
-      <LangFilter s={s} meta={meta} full={false} />
-      <SortSelect s={s} className="ml-auto" />
+        </section>
+        <section aria-labelledby="gz-f-place">
+          <h3 id="gz-f-place" className="t-label mb-2">
+            {t('place.label')}
+          </h3>
+          <PlaceFilter s={s} places={places} />
+        </section>
+        <section aria-labelledby="gz-f-lang">
+          <h3 id="gz-f-lang" className="t-label mb-2">
+            {t('lang.label')}
+          </h3>
+          <LangFilter s={s} meta={meta} />
+          <p className="mt-2 text-[12.5px] leading-relaxed text-ink3">{coverageNote}</p>
+        </section>
+      </DetailModal>
+      <SortSelect s={s} />
     </div>
   )
 }

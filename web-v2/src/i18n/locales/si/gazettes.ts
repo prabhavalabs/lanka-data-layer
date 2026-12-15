@@ -42,7 +42,7 @@ const gazettes: Namespace<'gazettes'> = {
   filtersShow_one: 'ගැසට් පත්‍ර {{n}}ක් පෙන්වන්න',
   filtersShow_other: 'ගැසට් පත්‍ර {{n}}ක් පෙන්වන්න',
   filtersShowAny: 'ගැසට් පත්‍ර පෙන්වන්න',
-  kinds: { label: 'වර්ගය', all: 'සියලු වර්ග', some: 'වර්ගය · {{count}}', titleOnly: 'මාතෘකාව, අංකය, දිනය සහ ප්‍රදේශය පමණි' },
+  kinds: { label: 'වර්ගය', titleOnly: 'මාතෘකාව, අංකය, දිනය සහ ප්‍රදේශය පමණි' },
   kind: {
     appointments: 'පත් කිරීම් සහ අමාත්‍ය කාර්යයන්',
     regulations: 'නියෝග, රීති සහ නියමයන්',
@@ -64,8 +64,6 @@ const gazettes: Namespace<'gazettes'> = {
   },
   date: {
     label: 'නිකුත් කළ දිනය',
-    any: 'ඕනෑම දිනයක්',
-    set: 'දිනය තෝරා ඇත',
     pastWeek: 'පසුගිය සතිය',
     pastMonth: 'පසුගිය මාසය',
     thisYear: 'මෙම වසර',

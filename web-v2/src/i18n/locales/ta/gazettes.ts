@@ -42,7 +42,7 @@ const gazettes: Namespace<'gazettes'> = {
   filtersShow_one: '{{n}} வர்த்தமானியைக் காட்டுக',
   filtersShow_other: '{{n}} வர்த்தமானிகளைக் காட்டுக',
   filtersShowAny: 'வர்த்தமானிகளைக் காட்டுக',
-  kinds: { label: 'வகை', all: 'எல்லா வகைகளும்', some: 'வகை · {{count}}', titleOnly: 'தலைப்பு, இலக்கம், திகதி, இடம் மட்டும்' },
+  kinds: { label: 'வகை', titleOnly: 'தலைப்பு, இலக்கம், திகதி, இடம் மட்டும்' },
   kind: {
     appointments: 'நியமனங்களும் அமைச்சுப் பணிகளும்',
     regulations: 'ஒழுங்குவிதிகள், விதிகள், கட்டளைகள்',
@@ -64,8 +64,6 @@ const gazettes: Namespace<'gazettes'> = {
   },
   date: {
     label: 'வெளியிடப்பட்ட திகதி',
-    any: 'எந்தத் திகதியும்',
-    set: 'திகதி தேர்ந்தெடுக்கப்பட்டது',
     pastWeek: 'கடந்த வாரம்',
     pastMonth: 'கடந்த மாதம்',
     thisYear: 'இந்த ஆண்டு',

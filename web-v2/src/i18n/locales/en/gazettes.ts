@@ -41,7 +41,7 @@ const gazettes = {
   filtersShow_one: 'Show {{n}} gazette',
   filtersShow_other: 'Show {{n}} gazettes',
   filtersShowAny: 'Show gazettes',
-  kinds: { label: 'Kind', all: 'All kinds', some: 'Kind · {{count}}', titleOnly: 'title, number, date and place only' },
+  kinds: { label: 'Kind', titleOnly: 'title, number, date and place only' },
   kind: {
     appointments: 'Appointments and ministerial functions',
     regulations: 'Regulations, rules and orders',
@@ -63,8 +63,6 @@ const gazettes = {
   },
   date: {
     label: 'Date issued',
-    any: 'Any date',
-    set: 'Date set',
     pastWeek: 'Past week',
     pastMonth: 'Past month',
     thisYear: 'This year',
