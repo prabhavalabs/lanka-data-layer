@@ -1,9 +1,5 @@
-// Government linked to places (docs/architecture-v2/13-civic-record.md §2.5): who holds the gazetted offices of a
-// province, what the gazettes say about a place, and which bodies issue them. Reads `/v2/places/{pcode}/government` and
-// `/v2/civic/portfolio-families/{family}/places`; when the engine is unreachable or does not have the routes yet, the
-// read falls back to the bundled sample in `src/mocks/places.ts` and says so through `sample`.
+// Public records come exclusively from the live service.
 import { queryOptions } from '@tanstack/react-query'
-import { mockPlaces } from '@/mocks/places'
 import { read, type EvidenceRef } from './civic'
 
 export type PlaceRef = { pcode: string; level: 1 | 2 | 3; name: string; name_si: string | null; name_ta: string | null }
@@ -96,7 +92,7 @@ export const hasPlaceGovernment = (level: number) => level >= 1 && level <= 3
 export const placeGovernmentQuery = (pcode: string, enabled = true) =>
   queryOptions({
     queryKey: ['places', 'government', pcode],
-    queryFn: () => read<PlaceGovernment>(`/v2/places/${encodeURIComponent(pcode)}/government`, {}, () => mockPlaces.government(pcode)),
+    queryFn: () => read<PlaceGovernment>(`/v2/places/${encodeURIComponent(pcode)}/government`, {}),
     staleTime: HOUR,
     enabled,
     retry: false,
@@ -105,7 +101,7 @@ export const placeGovernmentQuery = (pcode: string, enabled = true) =>
 export const familyPlacesQuery = (family: string | null | undefined) =>
   queryOptions({
     queryKey: ['places', 'family', family],
-    queryFn: () => read<FamilyPlaces>(`/v2/civic/portfolio-families/${encodeURIComponent(family ?? '')}/places`, {}, () => mockPlaces.family(family ?? '')),
+    queryFn: () => read<FamilyPlaces>(`/v2/civic/portfolio-families/${encodeURIComponent(family ?? '')}/places`, {}),
     staleTime: HOUR,
     enabled: !!family,
     retry: false,
