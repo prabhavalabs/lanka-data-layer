@@ -65,12 +65,6 @@ const catalogue: Namespace<'catalogue'> = {
     hint: 'එය තවම අප සතුව නොමැති විය හැක. පෙරහනක් ඉවත් කරන්න, නැතහොත් මාර්ග සිතියම බලන්න.',
     clear: 'පෙරහන් මකන්න',
   },
-  pager: {
-    label: 'පිටු',
-    previous: 'පෙර පිටුව',
-    next: 'ඊළඟ පිටුව',
-    range: '{{total}} න් {{from}}–{{to}}',
-  },
 }
 
 export default catalogue

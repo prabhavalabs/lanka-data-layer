@@ -65,12 +65,6 @@ const catalogue: Namespace<'catalogue'> = {
     hint: 'அது இன்னும் எங்களிடம் இல்லாமல் இருக்கலாம். ஒரு வடிகட்டியை அழியுங்கள், அல்லது வழிவரைபடத்தைப் பாருங்கள்.',
     clear: 'வடிகட்டிகளை அழி',
   },
-  pager: {
-    label: 'பக்கங்கள்',
-    previous: 'முந்தைய பக்கம்',
-    next: 'அடுத்த பக்கம்',
-    range: '{{total}} இல் {{from}}–{{to}}',
-  },
 }
 
 export default catalogue

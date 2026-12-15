@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowUpRight, ChevronLeft, ChevronRight, LayoutGrid, List, Search, SlidersHorizontal, X } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowUpRight, LayoutGrid, List, Search, SlidersHorizontal, X } from 'lucide-react'
+import { useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useSearchParams } from 'react-router'
 import { datasetsQuery, themesQuery } from '@/api/queries'
 import { isSample, type Dataset, type LicenceStatus, type ThemeId } from '@/api/types'
+import { Pager } from '@/components/common/Pager'
 import { Sparkline } from '@/components/charts/Sparkline'
 import { Eyebrow, FreshnessDot, LicenceLight, SampleMark } from '@/components/common/bits'
 import { Badge } from '@/components/ui/badge'
@@ -172,58 +173,32 @@ function GridCard({ d, themeLabel }: { d: Dataset; themeLabel: (id: string) => s
   )
 }
 
-/** Pages of the list: first, last, the current one and its neighbours, with gaps between. */
-function Pager({ page, pages, total, size, onPage }: { page: number; pages: number; total: number; size: number; onPage: (n: number) => void }) {
-  const { t } = useTranslation('catalogue')
-  const shown = [...new Set([1, page - 1, page, page + 1, pages])].filter((n) => n >= 1 && n <= pages).sort((a, b) => a - b)
-  return (
-    <nav aria-label={t('pager.label')} className="mt-6 flex flex-wrap items-center justify-between gap-3">
-      <span className="t-num text-[12.5px] text-ink3">
-        {t('pager.range', { from: fmtInt((page - 1) * size + 1), to: fmtInt(Math.min(page * size, total)), total: fmtInt(total) })}
-      </span>
-      <div className="flex items-center gap-1">
-        <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => onPage(page - 1)} aria-label={t('pager.previous')} className="h-8 w-8 p-0 max-md:h-10 max-md:w-10">
-          <ChevronLeft />
-        </Button>
-        {shown.map((n, i) => (
-          <span key={n} className="flex items-center gap-1">
-            {i > 0 && n - shown[i - 1] > 1 && <span className="px-1 text-[12.5px] text-ink3">…</span>}
-            <Button variant={n === page ? 'primary' : 'outline'} size="sm" onClick={() => onPage(n)} aria-current={n === page ? 'page' : undefined} className="t-num h-8 min-w-8 px-2 text-[12.5px] max-md:h-10 max-md:min-w-10">
-              {fmtInt(n)}
-            </Button>
-          </span>
-        ))}
-        <Button variant="outline" size="sm" disabled={page >= pages} onClick={() => onPage(page + 1)} aria-label={t('pager.next')} className="h-8 w-8 p-0 max-md:h-10 max-md:w-10">
-          <ChevronRight />
-        </Button>
-      </div>
-    </nav>
-  )
-}
-
 export default function Catalogue() {
   const { t } = useTranslation('catalogue')
   const { t: td } = useTranslation('dataset')
   const { data = [], isPending } = useQuery(datasetsQuery())
   const { data: themes = [] } = useQuery(themesQuery())
   const [params, setParams] = useSearchParams()
-  const [filters, setFilters] = useState<Filters>(() => ({ ...EMPTY, theme: params.get('theme') ? [params.get('theme')!] : [] }))
-  const [q, setQ] = useState('')
-  const [sort, setSort] = useState('updated')
-  // the view and the page ride in the address, so a link (and the back button) lands where it was
+  const filters = useMemo(() => {
+    const result = { ...EMPTY }
+    for (const key of Object.keys(EMPTY) as FacetKey[]) result[key] = [...new Set(params.getAll(key))]
+    return result
+  }, [params])
+  const q = params.get('q') ?? ''
+  const order = params.get('sort')
+  const sort = order === 'rows' || order === 'title' ? order : 'updated'
   const view: View = params.get('view') === 'grid' ? 'grid' : 'list'
   const size = view === 'grid' ? 24 : 20
   const top = useRef<HTMLDivElement>(null)
-  const setParam = (k: string, v: string | null) =>
-    setParams(
-      (p) => {
-        const n = new URLSearchParams(p)
-        if (v === null) n.delete(k)
-        else n.set(k, v)
-        return n
-      },
-      { replace: true },
-    )
+  function refine(changes: Record<string, string | string[]>) {
+    const next = new URLSearchParams(params)
+    next.delete('page')
+    for (const [key, values] of Object.entries(changes)) {
+      next.delete(key)
+      for (const value of Array.isArray(values) ? values : [values]) if (value) next.append(key, value)
+    }
+    setParams(next, { replace: true })
+  }
 
   // themes are named by id; a theme we have no words for keeps the label the API gives it
   const themeLabel = (id: string) => td(`theme.${id as ThemeId}`, { defaultValue: themes.find((x) => x.id === id)?.label ?? id })
@@ -234,8 +209,7 @@ export default function Catalogue() {
     licence: (v) => td(`licence.${v as LicenceStatus}`),
   }
   const toggle = (k: FacetKey, v: string) => {
-    setFilters((f) => ({ ...f, [k]: f[k].includes(v) ? f[k].filter((x) => x !== v) : [...f[k], v] }))
-    if (k === 'theme' && params.has('theme')) setParam('theme', null)
+    refine({ [k]: filters[k].includes(v) ? filters[k].filter(x => x !== v) : [...filters[k], v] })
   }
   const active = (Object.keys(filters) as FacetKey[]).flatMap((k) => filters[k].map((v) => [k, v] as const))
 
@@ -250,20 +224,23 @@ export default function Catalogue() {
     return out.sort(by[sort])
   }, [data, filters, q, sort])
   const pages = Math.max(1, Math.ceil(rows.length / size))
-  const page = Math.min(pages, Math.max(1, Number(params.get('page')) || 1))
+  const page = Math.min(pages, Math.max(1, Math.floor(Number(params.get('page'))) || 1))
   const pageRows = rows.slice((page - 1) * size, page * size)
-  const goTo = (n: number) => {
-    setParam('page', n > 1 ? String(n) : null)
-    top.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  function pageParams(n: number) {
+    const next = new URLSearchParams(params)
+    if (n === 1) next.delete('page')
+    else next.set('page', String(n))
+    return next
   }
-  // a narrower list starts again from its first page
-  const narrowed = `${JSON.stringify(filters)}|${q}|${sort}|${view}`
-  const last = useRef(narrowed)
-  useEffect(() => {
-    if (last.current !== narrowed && params.has('page')) setParam('page', null)
-    last.current = narrowed
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [narrowed])
+  function pageHref(n: number) {
+    const next = pageParams(n)
+    return '/data' + (next.size ? '?' + next : '')
+  }
+  function goTo(n: number) {
+    setParams(pageParams(n))
+    top.current?.focus({ preventScroll: true })
+    top.current?.scrollIntoView({ block: 'start' })
+  }
 
   const chip = (k: FacetKey, v: string) => (k === 'theme' ? labels.theme(v) : k === 'licence' ? labels.licence(v) : k === 'publisher' ? labels.publisher(v) : k === 'level' ? labels.level(v) : v)
   const facets = <Facets data={data} filters={filters} toggle={toggle} labels={labels} />
@@ -304,7 +281,7 @@ export default function Catalogue() {
               <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink3" />
               <input
                 value={q}
-                onChange={(e) => setQ(e.target.value)}
+                onChange={(e) => refine({ q: e.target.value })}
                 type="search"
                 enterKeyHint="search"
                 placeholder={t('toolbar.filterPlaceholder')}
@@ -325,7 +302,7 @@ export default function Catalogue() {
               footerClassName="justify-between"
               footer={
                 <>
-                  <Button type="button" variant="ghost" className="h-11 sm:h-9" disabled={!active.length} onClick={() => setFilters(EMPTY)}>
+                  <Button type="button" variant="ghost" className="h-11 sm:h-9" disabled={!active.length} onClick={() => refine(EMPTY)}>
                     {t('summary.clearAll')}
                   </Button>
                   <Button type="button" className="h-11 sm:h-9" onClick={() => setFiltersOpen(false)}>
@@ -336,7 +313,7 @@ export default function Catalogue() {
             >
               {facets}
             </DetailModal>
-            <ToggleGroup type="single" value={view} onValueChange={(v) => v && setParam('view', v === 'grid' ? 'grid' : null)} aria-label={t('toolbar.layout')} className="h-10 w-[84px] shrink-0">
+            <ToggleGroup type="single" value={view} onValueChange={(v) => v && refine({ view: v === 'grid' ? 'grid' : '' })} aria-label={t('toolbar.layout')} className="h-10 w-[84px] shrink-0">
               <ToggleGroupItem value="list" aria-label={t('toolbar.list')} title={t('toolbar.list')}>
                 <List />
               </ToggleGroupItem>
@@ -345,7 +322,7 @@ export default function Catalogue() {
               </ToggleGroupItem>
             </ToggleGroup>
             <div className="w-[168px] sm:w-[220px]">
-              <Select value={sort} onValueChange={setSort}>
+              <Select value={sort} onValueChange={sort => refine({ sort })}>
                 <SelectTrigger className="h-10" aria-label={t('toolbar.sort')}>
                   <SelectValue />
                 </SelectTrigger>
@@ -378,18 +355,18 @@ export default function Catalogue() {
               </button>
             ))}
             {active.length > 0 && (
-              <button type="button" onClick={() => setFilters(EMPTY)} className="ml-1 text-[12.5px] text-brand-ink hover:underline">
+              <button type="button" onClick={() => refine(EMPTY)} className="ml-1 text-[12.5px] text-brand-ink hover:underline">
                 {t('summary.clearAll')}
               </button>
             )}
           </div>
 
-          <div ref={top} className="scroll-mt-28" />
+          <div ref={top} tabIndex={-1} className="scroll-mt-28 outline-none" />
           {!isPending && rows.length === 0 ? (
             <div className="mt-4 rounded-2xl border border-line bg-bg2 px-5 py-16 text-center">
               <p className="text-[15px] font-medium">{t('empty.title')}</p>
               <p className="mt-1 text-sm text-ink2">{t('empty.hint')}</p>
-              <Button variant="outline" className="mt-5" onClick={() => (setFilters(EMPTY), setQ(''))}>
+              <Button variant="outline" className="mt-5" onClick={() => refine({ ...EMPTY, q: '' })}>
                 {t('empty.clear')}
               </Button>
             </div>
@@ -414,7 +391,7 @@ export default function Catalogue() {
               ))}
             </ul>
           )}
-          {pages > 1 && <Pager page={page} pages={pages} total={rows.length} size={size} onPage={goTo} />}
+          {pages > 1 && <Pager className="mt-6" page={page} pages={pages} hrefFor={pageHref} onPageChange={goTo} />}
         </div>
       </div>
     </div>

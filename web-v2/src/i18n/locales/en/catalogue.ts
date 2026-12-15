@@ -64,12 +64,6 @@ const catalogue = {
     hint: 'We may simply not hold it yet. Clear a filter, or check the roadmap.',
     clear: 'Clear filters',
   },
-  pager: {
-    label: 'Pages',
-    previous: 'Previous page',
-    next: 'Next page',
-    range: '{{from}}–{{to}} of {{total}}',
-  },
 }
 
 export default catalogue
