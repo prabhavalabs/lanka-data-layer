@@ -17,7 +17,7 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useKindLabel } from '@/features/gazettes/kinds'
 import { fmtDay, GazetteStamp, StateBox } from '@/features/government/shared'
-import { fmtDuration, PersonLink } from '@/features/people/shared'
+import { PersonLink } from '@/features/people/shared'
 import { L, useLocalizedText, type Trilingual } from '@/i18n/localized'
 import { fmtInt } from '@/lib/format'
 import { useTheme } from '@/lib/hooks'
@@ -26,7 +26,6 @@ import { cn } from '@/lib/utils'
 import { ChartTitle, SectionCard } from './SectionCard'
 
 const names = (p: PlaceRef): Trilingual => ({ en: p.name, si: p.name_si, ta: p.name_ta })
-const today = () => new Date().toISOString().slice(0, 10)
 
 /* ------------------------------ who holds office ------------------------------ */
 
@@ -59,7 +58,7 @@ function OfficeTile({ office }: { office: PlaceOffice }) {
             </p>
             {h.from && (
               <p className="t-num mt-0.5 text-xs text-ink2">
-                {t('government.since', { date: fmtDay(h.from) })} · {fmtDuration(h.from, today())}
+                {t('government.since', { date: fmtDay(h.from) })}
               </p>
             )}
           </div>
