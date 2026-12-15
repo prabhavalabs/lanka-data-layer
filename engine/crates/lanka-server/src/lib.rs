@@ -187,6 +187,7 @@ impl AppState {
             catalog: self.catalog_fn(),
             analysis: self.analysis.clone(),
             app: self.app.clone(),
+            public: Some(public_routes().with_state(self.clone())),
             reverse: Some(Arc::new(move |lat, lon| st.grids().reverse(lat, lon))),
         }
     }
@@ -1357,18 +1358,8 @@ async fn fallback() -> ApiError {
     )
 }
 
-pub fn router(state: AppState) -> Router {
-    let mcp_state = state.clone();
-    let app_plane = state.app.as_ref().map(lanka_app::AppPlane::router);
-    // Analysis takes POST bodies (WP-29): its own CORS, so the rest of /v2
-    // stays GET-only.
-    let analysis = analysis_api::routes().with_state(state.clone()).layer(
-        CorsLayer::new()
-            .allow_origin(tower_http::cors::Any)
-            .allow_methods([axum::http::Method::GET, axum::http::Method::POST])
-            .allow_headers([header::CONTENT_TYPE]),
-    );
-    let v2 = Router::new()
+fn public_routes() -> Router<AppState> {
+    Router::new()
         .route("/v2/health", get(health))
         .route("/v2/status", get(status_summary))
         .route("/v2/status/sources", get(status_sources))
@@ -1393,13 +1384,27 @@ pub fn router(state: AppState) -> Router {
         .route("/v2/grids/{id}", get(grids::detail))
         .route("/v2/grids/{id}/tiles/{z}/{x}/{y}", get(grids::tile))
         .route("/v2/grids/{id}/values/{z}/{x}/{y}", get(grids::values_tile))
-        .route("/v2/mcp", get(mcp_discovery))
-        .route("/v2/openapi.json", get(openapi_json))
         .merge(features_api::routes())
         .merge(units_api::routes())
         .merge(civic_api::routes())
         .merge(docs_api::routes())
         .merge(places_api::routes())
+}
+
+pub fn router(state: AppState) -> Router {
+    let mcp_state = state.clone();
+    let app_plane = state.app.as_ref().map(lanka_app::AppPlane::router);
+    // Analysis takes POST bodies (WP-29): its own CORS, so the rest of /v2
+    // stays GET-only.
+    let analysis = analysis_api::routes().with_state(state.clone()).layer(
+        CorsLayer::new()
+            .allow_origin(tower_http::cors::Any)
+            .allow_methods([axum::http::Method::GET, axum::http::Method::POST])
+            .allow_headers([header::CONTENT_TYPE]),
+    );
+    let v2 = public_routes()
+        .route("/v2/mcp", get(mcp_discovery))
+        .route("/v2/openapi.json", get(openapi_json))
         .fallback(fallback)
         .with_state(state)
         .layer(

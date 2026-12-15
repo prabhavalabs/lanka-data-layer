@@ -19,11 +19,13 @@ pub mod data;
 pub mod features;
 pub mod maplink;
 pub mod places;
+mod public;
 
 /// What a tool needs beyond the database.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Needs {
     Nothing,
+    Public,
     /// The analysis engine (`lanka_analysis` pool).
     Analysis,
     /// The app plane (`LANKA_APP_PLANE=on`).
@@ -175,6 +177,15 @@ fn all() -> Vec<ToolDef> {
             handler: handler!(features::find_features),
         },
         ToolDef {
+            name: "read_public_data",
+            title: "Read a public record or data layer",
+            description: "Search gazettes, inspect government structures, officeholders, people and source documents, or read observation provenance, service status, boundaries, features and grid data. Choose a resource template and supply its path and query parameters in params. Dates use YYYY-MM-DD. For large objects follow the returned field paths with select.",
+            schema: public::read_schema,
+            read_only: true,
+            needs: Needs::Public,
+            handler: handler!(public::read),
+        },
+        ToolDef {
             name: "list_releases",
             title: "List releases",
             description: "Data releases, newest first (data_version, time, notes). Every result's data_version is one of these.",
@@ -229,6 +240,7 @@ pub fn registered(ctx: &McpContext) -> Vec<ToolDef> {
         .into_iter()
         .filter(|t| match t.needs {
             Needs::Nothing => true,
+            Needs::Public => ctx.public.is_some(),
             Needs::Analysis => ctx.analysis.is_some(),
             Needs::AppPlane => ctx.app.is_some(),
         })

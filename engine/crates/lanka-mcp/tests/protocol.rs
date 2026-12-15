@@ -399,3 +399,38 @@ async fn results_stay_inside_the_limits() {
     assert!(size <= lanka_mcp::MAX_RESULT_BYTES, "{size} bytes");
     assert!(structured["truncated"].is_object(), "{structured}");
 }
+
+#[tokio::test]
+async fn public_reads_are_bounded_and_keep_the_rest_metadata() {
+    use axum::{Json, Router, routing::get};
+    let mut ctx = context();
+    ctx.public=Some(Router::new().route("/v2/gazettes",get(||async{
+        Json(json!({"payload":{"items":(0..550).collect::<Vec<_>>()},"meta":{"source":["publisher"]}}))
+    })));
+    let mut client = Client::new(ctx);
+    let response = client
+        .call(
+            "read_public_data",
+            json!({"resource":"gazettes","params":{"q":"2412/08 & election"},"select":"/items"}),
+        )
+        .await;
+    let page = &response["structuredContent"]["result"];
+    assert_eq!(page["meta"]["source"][0], "publisher");
+    assert_eq!(page["next_offset"], 500);
+    assert_eq!(page["href"], "/v2/gazettes?q=2412%2F08%20%26%20election");
+    let last = client
+        .call(
+            "read_public_data",
+            json!({"resource":"gazettes","select":"/items","offset":500}),
+        )
+        .await;
+    assert_eq!(last["structuredContent"]["result"]["payload"][49], 549);
+    for args in [
+        json!({"resource":"../app"}),
+        json!({"resource":"gazettes","params":{"unknown":"1"}}),
+        json!({"resource":"gazettes/{doc_id}"}),
+        json!({"resource":"gazettes","select":"/meta"}),
+    ] {
+        assert_eq!(client.call("read_public_data", args).await["isError"], true);
+    }
+}

@@ -30,6 +30,7 @@ async fn live() -> Option<(McpContext, Arc<Catalog>)> {
             catalog: Arc::new(move || Arc::clone(&shared)),
             analysis: None,
             app: None,
+            public: None,
             reverse: None,
         },
         cat,
