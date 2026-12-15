@@ -7,13 +7,10 @@ import { ArrowDown, ArrowDownUp, ArrowUp, ChartLine, Info, TriangleAlert } from 
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { budgetYearQuery, creditOf, isFinal, sectorHeadsQuery, type BudgetKind } from '@/api/finance'
-import { Swatch } from '@/components/charts/chartKit'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { fmtInt, fmtPct } from '@/lib/format'
-import { useTheme } from '@/lib/hooks'
-import { categorical } from '@/lib/palettes'
 import { cn } from '@/lib/utils'
-import { fmtRs } from './money'
+import { BudgetSummary, ComparisonBars, Legend, Reconciliation, useComparison } from './BudgetComparison'
 import { BudgetControls } from './BudgetControls'
 import { ChartSkeleton, ErrorBox, Note, Section } from './parts'
 import { bandOf, buildTable, KINDS, namesDiffer, OVER, UNDER, type Row } from './rows'
@@ -27,7 +24,6 @@ const BOOK: Record<BudgetKind, number> = { estimate: 0, revised: 1, actual: 2 }
 /** 6. How much each ministry was given, and how much of it was spent. */
 export function Ministries({ onPickHead }: { onPickHead: (head: string) => void }) {
   const { t } = useTranslation('finances')
-  const [theme] = useTheme()
   const { type, head, sector, set, year, by } = useBudgetYear()
   const reads = useQueries({ queries: (['estimate', 'revised', 'actual'] as const).map((k) => budgetYearQuery(k, year, year > 0)) })
   const [est, rev, act] = reads.map((r) => r.data)
@@ -42,17 +38,21 @@ export function Ministries({ onPickHead }: { onPickHead: (head: string) => void 
   const [filter, setFilter] = useState<string>('all')
   const [q, setQ] = useState('')
   const [sort, setSort] = useState<{ key: SortKey; dir: 'asc' | 'desc' }>({ key: 'estimate', dir: 'desc' })
+  const [full, setFull] = useState(false)
   const [all, setAll] = useState(false)
   useEffect(() => setAll(false), [year, type, filter, q, sector])
   useEffect(() => setFilter('all'), [year, type, sector])
-  const col = categorical(theme)
 
   const types = useMemo(() => ['all', ...new Set(table.rows.map((r) => r.headType))], [table.rows])
+  const view = useComparison(table.rows, by.lines, year, full)
+  const sortable = new Set<SortKey>(['head', 'name', ...view.stages])
+  if (view.rate) sortable.add('rate')
+  const selectedSort = sortable.has(sort.key) ? sort : { key: view.stages[0], dir: 'desc' as const }
   const shown = useMemo(() => {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean)
     const rows = table.rows.filter((r) => (filter === 'all' || r.headType === filter) && words.every((w) => `${r.head} ${r.name}`.toLowerCase().includes(w)))
-    const sign = sort.dir === 'asc' ? 1 : -1
-    const val = (r: Row): number | string | undefined => (sort.key === 'name' ? r.name.toLowerCase() : sort.key === 'head' ? r.head : r[sort.key])
+    const sign = selectedSort.dir === 'asc' ? 1 : -1
+    const val = (r: Row): number | string | undefined => (selectedSort.key === 'name' ? r.name.toLowerCase() : selectedSort.key === 'head' ? r.head : r[selectedSort.key])
     return rows.sort((a, b) => {
       const x = val(a)
       const y = val(b)
@@ -61,19 +61,18 @@ export function Ministries({ onPickHead }: { onPickHead: (head: string) => void 
       if (y === undefined) return -1
       return (x < y ? -1 : x > y ? 1 : 0) * sign || a.head.localeCompare(b.head)
     })
-  }, [table.rows, filter, q, sort])
-  const bars = useMemo(() => [...shown].sort((a, b) => (b.estimate ?? b.actual ?? 0) - (a.estimate ?? a.actual ?? 0)).slice(0, BAR_ROWS), [shown])
-  const scale = Math.max(1, ...bars.flatMap((r) => [r.estimate ?? 0, r.actual ?? 0]))
+  }, [table.rows, filter, q, selectedSort.dir, selectedSort.key])
+  const bars = useMemo(() => [...shown].sort((a, b) => (b.estimate ?? b.revised ?? b.actual ?? 0) - (a.estimate ?? a.revised ?? a.actual ?? 0)).slice(0, BAR_ROWS), [shown])
 
-  const hasActual = table.total.actual !== undefined || table.rows.some((r) => r.actual !== undefined)
-  const draft = est ? !isFinal([...est.lines].flatMap((l) => [l.pts.get(year)]).find(Boolean)) : false
+  const ranking = useComparison(bars, by.lines, year, full)
+  const hasActual = by.lines.actual?.pts.has(year)
+  const draft = by.lines.estimate?.pts.has(year) && !isFinal(by.lines.estimate.pts.get(year))
   const loading = by.loading || queries.some((r) => r.isPending)
-  const sortBy = (key: SortKey) => setSort((s) => (s.key === key ? { key, dir: s.dir === 'desc' ? 'asc' : 'desc' } : { key, dir: key === 'name' || key === 'head' ? 'asc' : 'desc' }))
+  const sortBy = (key: SortKey) => setSort(selectedSort.key === key ? { key, dir: selectedSort.dir === 'desc' ? 'asc' : 'desc' } : { key, dir: key === 'name' || key === 'head' ? 'asc' : 'desc' })
   const visible = all ? shown : shown.slice(0, PAGE)
-  const light = `${col[3]}55`
 
   return (
-    <Section id="ministries" title={t('ministry.title')} lead={t('ministry.lead')} controls={<BudgetControls draft={draft} />} credits={est ? [creditOf(est)] : undefined}>
+    <Section id="ministries" title={t('ministry.title')} lead={t('ministry.lead')} controls={<BudgetControls full={full} setFull={setFull} />} credits={est ? [creditOf(est)] : undefined}>
       {by.error || failed ? (
         <ErrorBox error={by.error ?? failed?.error} retry={() => (by.retry(), queries.forEach((r) => r.isError && r.refetch()))} />
       ) : loading || !year ? (
@@ -93,24 +92,8 @@ export function Ministries({ onPickHead }: { onPickHead: (head: string) => void 
             </p>
           )}
 
-          <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            {(
-              [
-                ['estimate', table.total.estimate],
-                ['revised', table.total.revised],
-                ['actual', table.total.actual],
-              ] as const
-            ).map(([k, v]) => (
-              <div key={k} className="surface flex flex-col gap-0.5 p-4">
-                <dt className="text-[12.5px] font-medium text-ink2">{t(`ministry.col.${k}`)}</dt>
-                <dd className="t-num text-[1.35rem] leading-tight font-semibold text-ink">{v === undefined ? '–' : fmtRs(v)}</dd>
-              </div>
-            ))}
-            <div className="surface flex flex-col gap-0.5 p-4">
-              <dt className="text-[12.5px] font-medium text-ink2">{t('ministry.col.rate')}</dt>
-              <dd className="t-num text-[1.35rem] leading-tight font-semibold text-ink">{table.total.rate === undefined ? '–' : fmtPct(table.total.rate, 1)}</dd>
-            </div>
-          </dl>
+          <BudgetSummary view={view} total={table.total} />
+          {!sector && <Reconciliation view={view} rows={table.rows} printed={table.total} />}
 
           {sector && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-line2 bg-bg3/60 px-3.5 py-2.5 text-[13px] text-ink">
@@ -143,43 +126,20 @@ export function Ministries({ onPickHead }: { onPickHead: (head: string) => void 
               <div className="surface p-4 sm:p-5">
                 <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
                   <h3 className="text-[15px] font-semibold text-ink">{t('ministry.barsTitle', { n: Math.min(BAR_ROWS, bars.length), year })}</h3>
-                  <ul className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-ink2">
-                    <li className="inline-flex items-center gap-1.5">
-                      <span className="inline-block size-2.5 rounded-[2px]" style={{ background: light, outline: `1px solid ${col[3]}` }} />
-                      {t('ministry.legendAllocated')}
-                    </li>
-                    <li className="inline-flex items-center gap-1.5">
-                      <Swatch color={col[3]} />
-                      {t('ministry.legendSpent')}
-                    </li>
-                  </ul>
+                  <Legend view={ranking} />
                 </div>
-                <ol className="mt-4 flex flex-col gap-3">
-                  {bars.map((r) => {
-                    const band = bandOf(r.rate)
-                    return (
-                      <li key={r.head}>
-                        <div className="flex items-baseline justify-between gap-3">
-                          <Button variant="inline" type="button" onClick={() => onPickHead(r.head)} className="min-w-0 text-left text-[13px] leading-snug text-ink hover:underline focus-visible:underline" title={t('ministry.seeOverTime')}>
-                            <span className="t-num mr-1.5 font-mono text-[11px] text-ink3">{r.head}</span>
-                            {r.name}
-                          </Button>
-                          <span className="t-num shrink-0 text-[12.5px] text-ink2">
-                            {r.estimate === undefined ? '–' : fmtRs(r.estimate)}
-                            {r.rate !== undefined && <span className={cn('ml-1.5 font-medium', band === 'under' && 'text-warn', band === 'over' && 'text-bad')}>{fmtPct(r.rate, 0)}</span>}
-                          </span>
-                        </div>
-                        <div
-                          className="relative mt-1 h-3.5 overflow-hidden rounded-[3px] bg-bg3"
-                          role="img"
-                          aria-label={t('ministry.barAria', { name: r.name, estimate: r.estimate === undefined ? '–' : fmtRs(r.estimate), actual: r.actual === undefined ? '–' : fmtRs(r.actual) })}
-                        >
-                          {r.estimate !== undefined && <div className="absolute inset-y-0 left-0 rounded-[3px]" style={{ width: `${Math.max(0.4, (r.estimate / scale) * 100)}%`, background: light, outline: `1px solid ${col[3]}`, outlineOffset: -1 }} />}
-                          {r.actual !== undefined && <div className="absolute inset-y-[3px] left-0 rounded-[2px]" style={{ width: `${Math.max(0.4, (r.actual / scale) * 100)}%`, background: col[3] }} />}
-                        </div>
-                      </li>
-                    )
-                  })}
+                <ol className="mt-2 grid gap-x-8 divide-y divide-line">
+                  {bars.map(r => (
+                    <li key={r.head}>
+                      <Button variant="inline" type="button" onClick={() => onPickHead(r.head)} title={t('ministry.seeOverTime')}
+                        className="group grid w-full min-w-0 items-center gap-x-6 rounded-md px-2 py-2 text-left hover:bg-bg3/50 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+                        <span className="flex items-baseline gap-2 text-[13px] leading-snug text-ink group-hover:underline">
+                          <span className="t-num font-mono text-[11px] text-ink3">{r.head}</span>{r.name}
+                        </span>
+                        <ComparisonBars row={r} view={ranking} />
+                      </Button>
+                    </li>
+                  ))}
                 </ol>
               </div>
 
@@ -194,24 +154,14 @@ export function Ministries({ onPickHead }: { onPickHead: (head: string) => void 
                     <TableCaption className="sr-only">{t('ministry.tableCaption', { year, type: t(`ministry.types.${type}`) })}</TableCaption>
                     <TableHeader>
                       <TableRow className="border-b border-line text-left text-[12px] text-ink2">
-                        <Th k="head" sort={sort} onSort={sortBy} className="w-16">
+                        <Th k="head" sort={selectedSort} onSort={sortBy} className="w-16">
                           {t('ministry.col.head')}
                         </Th>
-                        <Th k="name" sort={sort} onSort={sortBy}>
+                        <Th k="name" sort={selectedSort} onSort={sortBy}>
                           {t('ministry.col.name')}
                         </Th>
-                        <Th k="estimate" sort={sort} onSort={sortBy} right>
-                          {t('ministry.col.estimate')}
-                        </Th>
-                        <Th k="revised" sort={sort} onSort={sortBy} right className="hidden md:table-cell">
-                          {t('ministry.col.revised')}
-                        </Th>
-                        <Th k="actual" sort={sort} onSort={sortBy} right>
-                          {t('ministry.col.actual')}
-                        </Th>
-                        <Th k="rate" sort={sort} onSort={sortBy} className="w-[10.5rem]">
-                          {t('ministry.col.rate')}
-                        </Th>
+                        {view.stages.map(k => <Th key={k} k={k} sort={selectedSort} onSort={sortBy} right>{view.label(k)}</Th>)}
+                        {view.rate && <Th k="rate" sort={selectedSort} onSort={sortBy} className="w-[10.5rem]">{t('ministry.col.rate')}</Th>}
                         <TableHead scope="col" className="w-10 px-2 py-2">
                           <span className="sr-only">{t('ministry.seeOverTime')}</span>
                         </TableHead>
@@ -219,7 +169,7 @@ export function Ministries({ onPickHead }: { onPickHead: (head: string) => void 
                     </TableHeader>
                     <TableBody>
                       {visible.map((r) => (
-                        <MinistryRow key={r.head} r={r} year={year} selected={r.head === head} onPick={() => onPickHead(r.head)} />
+                        <MinistryRow view={view} key={r.head} r={r} year={year} selected={r.head === head} onPick={() => onPickHead(r.head)} />
                       ))}
                     </TableBody>
                   </Table>
@@ -232,7 +182,7 @@ export function Ministries({ onPickHead }: { onPickHead: (head: string) => void 
                   </div>
                 )}
               </div>
-              <ul className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[12.5px] text-ink2">
+              {view.rate && <ul className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[12.5px] text-ink2">
                 <li className="inline-flex items-center gap-1.5">
                   <ArrowDown className="size-3.5 text-warn" aria-hidden />
                   {t('ministry.legendUnder', { pct: UNDER })}
@@ -241,7 +191,7 @@ export function Ministries({ onPickHead }: { onPickHead: (head: string) => void 
                   <ArrowUp className="size-3.5 text-bad" aria-hidden />
                   {t('ministry.legendOver', { pct: OVER })}
                 </li>
-              </ul>
+              </ul>}
             </>
           )}
         </div>
@@ -263,7 +213,7 @@ function Th({ k, sort, onSort, right, className, children }: { k: SortKey; sort:
   )
 }
 
-function MinistryRow({ r, year, selected, onPick }: { r: Row; year: number; selected: boolean; onPick: () => void }) {
+function MinistryRow({ view, r, year, selected, onPick }: { view: ReturnType<typeof useComparison>; r: Row; year: number; selected: boolean; onPick: () => void }) {
   const { t } = useTranslation('finances')
   const differs = namesDiffer(r.names)
   const band = bandOf(r.rate)
@@ -293,27 +243,25 @@ function MinistryRow({ r, year, selected, onPick }: { r: Row; year: number; sele
           </Tooltip>
         )}
       </TableCell>
-      <TableCell className="t-num px-3 py-2 text-right text-ink">{r.estimate === undefined ? '–' : fmtRs(r.estimate)}</TableCell>
-      <TableCell className="t-num hidden px-3 py-2 text-right text-ink2 md:table-cell">{r.revised === undefined ? '–' : fmtRs(r.revised)}</TableCell>
-      <TableCell className="t-num px-3 py-2 text-right text-ink">{r.actual === undefined ? '–' : fmtRs(r.actual)}</TableCell>
-      <TableCell className="px-3 py-2">
+      {view.stages.map(k => <TableCell key={k} className="t-num px-3 py-2 text-right whitespace-nowrap text-ink">{view.money(r[k])}</TableCell>)}
+      {view.rate && <TableCell className="px-3 py-2">
         {r.rate === undefined ? (
           <span className="text-ink3">–</span>
         ) : (
           <div className="flex items-center gap-2">
             <div className="relative h-2 w-16 shrink-0 rounded-full bg-bg4 sm:w-20" aria-hidden>
-              <div className={cn('absolute inset-y-0 left-0 rounded-full', band === 'under' ? 'bg-warn' : band === 'over' ? 'bg-bad' : 'bg-ink3')} style={{ width: `${Math.max(2, width)}%` }} />
+              <div className={cn('absolute inset-y-0 left-0 rounded-full', band === 'under' ? 'bg-warn' : band === 'over' ? 'bg-bad' : 'bg-ink3')} style={{ width: `${Math.max(0, width)}%` }} />
               <div className="absolute -inset-y-[3px] w-px bg-ink" style={{ left: `${100 / 1.5}%` }} />
             </div>
             <span className={cn('t-num inline-flex items-center gap-1 font-medium', band === 'under' && 'text-warn', band === 'over' && 'text-bad')}>
               {band === 'under' && <ArrowDown className="size-3" aria-hidden />}
               {band === 'over' && <ArrowUp className="size-3" aria-hidden />}
-              {fmtPct(r.rate, 0)}
+              {fmtPct(r.rate, 1)}
               {band !== 'ok' && <span className="sr-only"> {t(`ministry.band.${band as 'under' | 'over'}`)}</span>}
             </span>
           </div>
         )}
-      </TableCell>
+      </TableCell>}
       <TableCell className="px-2 py-1">
         <Button variant="inline" type="button" onClick={onPick} title={t('ministry.seeOverTime')} aria-label={`${t('ministry.seeOverTime')}: ${r.name}`} className="pressable inline-flex size-8 items-center justify-center rounded-md text-ink3 hover:bg-bg3 hover:text-ink">
           <ChartLine className="size-4" aria-hidden />

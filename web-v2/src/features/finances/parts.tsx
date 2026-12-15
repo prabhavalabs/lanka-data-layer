@@ -119,11 +119,11 @@ export function ChartData({ columns, rows, caption }: { columns: string[]; rows:
 }
 
 /** A number with its label, for the rows of figures: all cards of a row stretch to the tallest. */
-export function Stat({ label, value, sub, tone, children }: { label: string; value: ReactNode; sub?: ReactNode; tone?: 'bad' | 'ok'; children?: ReactNode }) {
+export function Stat({ full, label, value, sub, tone, children }: { full?: boolean; label: string; value: ReactNode; sub?: ReactNode; tone?: 'bad' | 'ok'; children?: ReactNode }) {
   return (
     <div className="surface flex h-full flex-col gap-1 p-4 sm:p-5">
       <p className="text-[12.5px] font-medium text-ink2">{label}</p>
-      <p className={cn('t-num text-[1.65rem] leading-tight font-semibold tracking-tight text-ink', tone === 'bad' && 'text-bad')}>{value}</p>
+      <p className={cn('t-num leading-tight font-semibold tracking-tight text-ink [overflow-wrap:anywhere]', full ? 'text-[17px]' : 'text-[1.65rem]', tone === 'bad' && 'text-bad')}>{value}</p>
       {sub && <p className="text-[12.5px] leading-snug text-ink2">{sub}</p>}
       {children && <div className="mt-auto pt-2">{children}</div>}
     </div>

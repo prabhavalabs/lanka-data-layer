@@ -1,5 +1,4 @@
-import { useQueries, useQuery } from '@tanstack/react-query'
-import { useMemo } from 'react'
+import { useQueries } from '@tanstack/react-query'
 import { useCallback } from 'react'
 import { useSearchParams } from 'react-router'
 import { budgetHeadQuery, EXP_TYPES, lineOf, yearsOf, type ExpType, type Fin, type Line, type Pt } from '@/api/finance'
@@ -59,15 +58,12 @@ export function useBudgetOverTime(head: string, type: ExpType): BudgetOverTime {
 
 export { lineOf }
 
-/** The years the estimates cover, and the newest with an actual: read from the totals, so a new book needs no code. */
+/** Include early books with only an outturn or revision. */
 export function useBudgetYears() {
-  const est = useQuery(budgetHeadQuery('estimate', 'total', 'total'))
-  const act = useQuery(budgetHeadQuery('actual', 'total', 'total'))
-  const years = useMemo(() => [...new Set((est.data?.lines ?? []).flatMap((l) => [...l.pts.keys()]))].sort((a, b) => a - b), [est.data])
-  const latestActual = useMemo(() => Math.max(0, ...(act.data?.lines ?? []).flatMap((l) => [...l.pts.keys()])), [act.data])
-  return { years, latestActual, loading: est.isPending || act.isPending, error: est.error ?? act.error, retry: () => (est.isError && est.refetch(), act.isError && act.refetch()) }
+  const { years, lines, loading, error, retry } = useBudgetOverTime('total', 'total')
+  const latestActual = Math.max(0, ...(lines.actual?.pts.keys() ?? []))
+  return { years, lines, latestActual, loading, error, retry }
 }
-
 
 /** The year the page is looking at: the address's, if the books hold it, else the newest year with an actual. */
 export function useBudgetYear() {

@@ -1,6 +1,6 @@
 // The sector view's figures: sector rows of one year, one stage and one kind of spending, from the derived series.
 import { lineOf, type BudgetKind, type ExpType, type Fin } from '@/api/finance'
-import { rateOf } from './rows'
+import { rateOf, type Totals } from './rows'
 
 /** The sectors in reading order: social services, security, economy, the rest, then the buckets no function claims. */
 export const SECTORS = [
@@ -55,7 +55,7 @@ export type SectorRow = {
   share?: number
   broken: boolean
 }
-export type SectorTable = { rows: SectorRow[]; total: { estimate?: number; actual?: number; rate?: number } }
+export type SectorTable = { rows: SectorRow[]; total: Totals }
 
 type Fins = Record<BudgetKind, Fin | undefined>
 
@@ -65,6 +65,7 @@ export const sectorValue = (fin: Fin | undefined, sector: string, type: ExpType,
 export function sectorTable(fins: Fins, year: number, type: ExpType): SectorTable {
   const total = {
     estimate: sectorValue(fins.estimate, 'total', type, year),
+    revised: sectorValue(fins.revised, 'total', type, year),
     actual: sectorValue(fins.actual, 'total', type, year),
   }
   // whether each side lists the councils at all, over all kinds of spending
@@ -75,7 +76,7 @@ export function sectorTable(fins: Fins, year: number, type: ExpType): SectorTabl
     const estimate = sectorValue(fins.estimate, sector, type, year)
     const revised = sectorValue(fins.revised, sector, type, year)
     const actual = sectorValue(fins.actual, sector, type, year)
-    if (![estimate, revised, actual].some((v) => v !== undefined && v !== 0)) continue
+    if (![estimate, revised, actual].some((v) => v !== undefined)) continue
     const broken = split && GRANT_SECTORS.includes(sector)
     rows.push({
       sector,
@@ -87,6 +88,6 @@ export function sectorTable(fins: Fins, year: number, type: ExpType): SectorTabl
       share: estimate !== undefined && total.estimate ? (estimate / total.estimate) * 100 : undefined,
     })
   }
-  rows.sort((a, b) => (b.estimate ?? b.actual ?? 0) - (a.estimate ?? a.actual ?? 0))
+  rows.sort((a, b) => (b.estimate ?? b.revised ?? b.actual ?? 0) - (a.estimate ?? a.revised ?? a.actual ?? 0))
   return { rows, total: { ...total, rate: rateOf(total.actual, total.estimate) } }
 }

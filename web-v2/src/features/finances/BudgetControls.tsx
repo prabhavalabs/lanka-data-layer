@@ -1,14 +1,14 @@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useTranslation } from 'react-i18next'
 import { EXP_TYPES, type ExpType } from '@/api/finance'
+import { Precision } from './BudgetComparison'
 import { Seg } from './parts'
 import { useBudgetYear } from './useBudget'
 
 /**
  * The budget year and the kind of spending, shared by the sector and ministry sections: changing it in one changes both.
- * `draft` says the newest year in the books is still a draft.
  */
-export function BudgetControls({ draft }: { draft: boolean }) {
+export function BudgetControls({ full, setFull }: { full: boolean; setFull: (full: boolean) => void }) {
   const { t } = useTranslation('finances')
   const { type, set, year, by } = useBudgetYear()
   return (
@@ -23,7 +23,7 @@ export function BudgetControls({ draft }: { draft: boolean }) {
             {[...by.years].reverse().map((y) => (
               <SelectItem key={y} value={String(y)}>
                 {y}
-                {y > by.latestActual ? ` · ${y === by.years[by.years.length - 1] && draft ? t('ministry.draftTag') : t('ministry.noActualTag')}` : ''}
+                {y > by.latestActual ? ` · ${by.lines.estimate?.pts.get(y)?.status === 'provisional' ? t('ministry.draftTag') : t('ministry.noActualTag')}` : ''}
               </SelectItem>
             ))}
           </SelectContent>
@@ -35,6 +35,7 @@ export function BudgetControls({ draft }: { draft: boolean }) {
         label={t('ministry.type')}
         options={EXP_TYPES.map((v) => ({ value: v, label: t(`ministry.types.${v}`) }))}
       />
+      <Precision full={full} setFull={setFull} />
     </>
   )
 }
