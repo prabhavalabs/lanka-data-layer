@@ -9,6 +9,12 @@ import type { CellValue } from "./census.ts";
  * else non-null is stringified. Only cells actually present in the file get
  * an entry — absent trailing cells read back as undefined, which every
  * consumer treats the same as null.
+ *
+ * Uses the in-memory reader (`workbook.xlsx.readFile`, JSZip). Do not
+ * switch to the streaming `ExcelJS.stream.xlsx.WorkbookReader`: the root
+ * package.json overrides exceljs's unzipper to 0.12 (security fix), and
+ * the streaming reader stops early under it on files whose
+ * xl/workbook.xml is the last zip entry.
  */
 export async function readSheetMatrix(filePath: string): Promise<CellValue[][]> {
   const workbook = new ExcelJS.Workbook();
