@@ -19,12 +19,15 @@ import { Picker, Seg } from '@/features/workspace/inspector/controls'
 import { MiniTable, ViewToggle, type View } from '@/features/area/SectionCard'
 import type { PreviewLook } from '@/api/real/mappable'
 import { NATIONAL } from '@/api/real/series'
-import { ApiProblem } from '@/api/http'
+import { ApiProblem, type ProblemCode } from '@/api/http'
 import { useLang } from '@/i18n'
 import { fmtInt, fmtList, fmtPct } from '@/lib/format'
 import { useTheme } from '@/lib/hooks'
 import { categorical } from '@/lib/palettes'
 import { cn } from '@/lib/utils'
+
+/** Problems that mean the engine will not draw this request as asked: a retry gets the same answer. */
+const WONT_DRAW: ReadonlySet<ProblemCode> = new Set<ProblemCode>(['invalid_parameter', 'invalid_query', 'limit_exceeded', 'result_too_large', 'not_in_coverage'])
 
 function Field({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
   return (
@@ -153,9 +156,10 @@ export function DatasetChart({
   let tableRows: (string | number)[][] = []
   let body: ReactNode = null
   let empty: string | null = null
-  // a request the engine refused (a 4xx problem: too many columns, a combination it does not hold) fails the same way
-  // on a reload, so the reader gets its reason and the summary's ways to something that draws, not a retry button
-  const refused = s.error instanceof ApiProblem && !s.error.bare && s.error.status >= 400 && s.error.status < 500 && s.error.status !== 429
+  // a request the engine refused as one it will not draw (too many columns, a combination it does not hold) fails the
+  // same way on a reload, so the reader gets its reason and the summary's ways to something that draws, not a retry
+  // button; any other problem (an unknown or withdrawn dataset or release, a negotiation failure) keeps the error state
+  const refused = s.error instanceof ApiProblem && !s.error.bare && WONT_DRAW.has(s.error.code)
   const error = refused ? null : s.error
 
   if (refused) {
