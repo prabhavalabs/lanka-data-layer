@@ -65,8 +65,10 @@ fn err(st: &AppState, e: lanka_core::CoreError) -> ApiError {
 }
 
 /// 404 `unknown_dataset` unless `id` is a features dataset of the catalogue
-/// (the valid ids in `errors[].valid`).
+/// (the valid ids in `errors[].valid`); 410 `withdrawn` for a withdrawn one.
 pub(crate) fn features_dataset(cat: &lanka_core::Catalog, id: &str) -> Result<(), ApiError> {
+    cat.check_dataset(id)
+        .map_err(|e| ApiError::from(e).with_version(cat.data_version.clone()))?;
     if cat.datasets.get(id).is_some_and(|d| d.kind == "features") {
         return Ok(());
     }
