@@ -1,0 +1,122 @@
+source: treasury-budget-estimates
+driver: pdf_table
+version: 1.0.1
+description: >-
+  Ministry of Finance, National Budget Department, Detailed Budget Estimates, Volume I (English), table 4.4
+  "Government Expenditure by Ministry / Special Spending Unit" (Rs '000), one book per year 2017-2027: for every
+  ministry, state ministry, special spending unit and provincial council (expenditure head) the actual of year Y-2,
+  the revised estimate of Y-1 and the estimate of Y, as recurrent, capital and public debt amortization expenditure.
+  Books 2017-2024 and 2026 have a text layer; 2025 and 2027 are printed with outlined glyphs and are read by OCR (three
+  reads at different resolutions, voted cell by cell; see the template). The 2027 book is the draft of November 2026
+  and its figures are marked provisional. Class B: every version is reviewed against its evidence sheet before release.
+  The books are 4-460 MB: the document sandbox's LANKA_EXTRACTD_MAX_INPUT_MB must be at least 500.
+  Files are the Volume I English books of treasury.gov.lk/web/budget-estimates (download /api/file/<uuid>). The 2016 book
+  has no ministry summary table, and the 2022 revised book (33df4007-66d2-4b70-9aa7-e0b1e15bc0dc) is not read: the
+  revised estimate of 2022 is the one in the 2023 book.
+discover:
+  files:
+    - { key: be-2027, url: https://www.treasury.gov.lk/api/file/ec6bd8dd-44b2-4653-9a91-6485ffb5fea9, edition: "2027" }  # Draft - Detailed Budget Estimate 2027 - English, Volume I
+    - { key: be-2026, url: https://www.treasury.gov.lk/api/file/c103a7ff-9edd-4add-a1f4-b7dfbeeab818, edition: "2026" }  # Approved-Detailed Budget Estimate 2026 - English, Volume I
+    - { key: be-2025, url: https://www.treasury.gov.lk/api/file/fdf51693-6d93-4c85-b3d3-0e0e3353f7d9, edition: "2025" }  # Approved Detailed Budget Estimate 2025 - English, Volume I
+    - { key: be-2024, url: https://www.treasury.gov.lk/api/file/167d43b5-67e8-4b61-94cb-a705ba52ff87, edition: "2024" }  # Approved Detailed Budget Estimate 2024 - English, Volume I
+    - { key: be-2023, url: https://www.treasury.gov.lk/api/file/e286b9e4-59b1-406f-b324-12f2b46969f2, edition: "2023" }  # Approved Detailed Budget Estimate 2023 - English, Volume I
+    - { key: be-2022, url: https://www.treasury.gov.lk/api/file/1d617e1d-482c-4adb-b652-1c58b4007895, edition: "2022" }  # Approved Detailed Budget Estimate 2022 - English, Volume I
+    - { key: be-2021, url: https://www.treasury.gov.lk/api/file/249a21e4-3cfc-4d4d-8b4f-266faad40f4a, edition: "2021" }  # Approved Detailed Budget Estimate 2021 - English, Volume I
+    - { key: be-2020, url: https://www.treasury.gov.lk/api/file/69994c08-38db-404b-90be-a717c6102ff7, edition: "2020" }  # Approved Detailed Budget Estimate 2020 - English, Volume I
+    - { key: be-2019, url: https://www.treasury.gov.lk/api/file/a3cee722-55c6-46f7-ad0c-c5bab87f196f, edition: "2019" }  # Approved Detailed Budget Estimate 2019 - English, Volume I
+    - { key: be-2018, url: https://www.treasury.gov.lk/api/file/69febfd7-0d4e-4508-ad69-f37c7e2cb3ea, edition: "2018" }  # Approved Detailed Budget Estimate 2018 - English, Volume I
+    - { key: be-2017, url: https://www.treasury.gov.lk/api/file/1f22fc2d-1d80-4964-b8c7-c28f91b64d9c, edition: "2017" }  # Approved Detailed Budget Estimate 2017 - English, Volume I
+extract:
+  tables:
+    - { id: be_2027, file: be-2027, template: treasury-budget-estimates/expenditure-by-ministry }
+    - { id: be_2026, file: be-2026, template: treasury-budget-estimates/expenditure-by-ministry }
+    - { id: be_2025, file: be-2025, template: treasury-budget-estimates/expenditure-by-ministry }
+    - { id: be_2024, file: be-2024, template: treasury-budget-estimates/expenditure-by-ministry }
+    - { id: be_2023, file: be-2023, template: treasury-budget-estimates/expenditure-by-ministry }
+    - { id: be_2022, file: be-2022, template: treasury-budget-estimates/expenditure-by-ministry }
+    - { id: be_2021, file: be-2021, template: treasury-budget-estimates/expenditure-by-ministry }
+    - { id: be_2020, file: be-2020, template: treasury-budget-estimates/expenditure-by-ministry }
+    - { id: be_2019, file: be-2019, template: treasury-budget-estimates/expenditure-by-ministry }
+    - { id: be_2018, file: be-2018, template: treasury-budget-estimates/expenditure-by-ministry }
+    - { id: be_2017, file: be-2017, template: treasury-budget-estimates/expenditure-by-ministry }
+standardise:
+  dataset: budget-estimates-heads
+  vintage: "Detailed Budget Estimates {edition}"
+  outputs:
+    - table: be_2027
+      indicator: budget.estimate
+      geo: &geo { fixed: root }
+      period: &period { from_header: year }
+      columns: { estimate: {} }
+      status: &draft { default: provisional }
+      rows_from_label: &rows
+        head: &head { pattern: '^(?:[IVXLC]+\s+)?[0O]*(\d{1,4})(?:[\s.),°]|[A-Za-z])', dim: head, pad: 3 }
+        lines:
+          # Draft 2027, Vol I, table 4.4, p. 38 prints 013. OCR appends a 5
+          # on the recurrent line. Keep the scanned label in the locator.
+          - { labels: ["0135 Human Rights Commission of Sri Lanka"], dims: { head: "013" } }
+          - { labels: ["Recurrent Expenditure"], set: { expenditure_type: recurrent, head_type: total }, dims: { head: total } }
+          - { labels: ["Capital Expenditure"], set: { expenditure_type: capital, head_type: total }, dims: { head: total } }
+          - { labels: ["Public Debt Amortization", "Public Debt Amortisation"], set: { expenditure_type: debt_amortization, head_type: total }, dims: { head: total } }
+          - { labels: ["Total Expenditure"], set: { expenditure_type: total, head_type: total }, dims: { head: total } }
+          - { labels: ["Special Spending Unit", "Special Spending Units"], set: { head_type: ssu }, dims: { head: total } }
+          - { labels: ["Ministry", "Ministries", "Ministry / State Ministry"], set: { head_type: ministry }, dims: { head: total } }
+          - { labels: ["Non Cabinet Ministry"], set: { head_type: non_cabinet_ministry }, dims: { head: total } }
+          - { labels: ["Provincial Councils"], set: { head_type: provincial_council }, dims: { head: total } }
+          - { labels: ["Discontinued Spending Heads"], set: { head_type: discontinued }, dims: { head: total } }
+    - { table: be_2027, indicator: budget.revised_estimate, geo: *geo, period: *period, columns: { revised: {} }, rows_from_label: *rows, status: *draft }
+    - { table: be_2027, indicator: budget.actual, geo: *geo, period: *period, columns: { actual: {} }, rows_from_label: *rows, status: *draft }
+    - { table: be_2026, indicator: budget.estimate, geo: *geo, period: *period, columns: { estimate: {} }, rows_from_label: *rows }
+    - { table: be_2026, indicator: budget.revised_estimate, geo: *geo, period: *period, columns: { revised: {} }, rows_from_label: *rows }
+    - { table: be_2026, indicator: budget.actual, geo: *geo, period: *period, columns: { actual: {} }, rows_from_label: *rows }
+    - { table: be_2025, indicator: budget.estimate, geo: *geo, period: *period, columns: { estimate: {} }, rows_from_label: *rows }
+    - { table: be_2025, indicator: budget.revised_estimate, geo: *geo, period: *period, columns: { revised: {} }, rows_from_label: *rows }
+    - { table: be_2025, indicator: budget.actual, geo: *geo, period: *period, columns: { actual: {} }, rows_from_label: *rows }
+    - { table: be_2024, indicator: budget.estimate, geo: *geo, period: *period, columns: { estimate: {} }, rows_from_label: *rows }
+    - { table: be_2024, indicator: budget.revised_estimate, geo: *geo, period: *period, columns: { revised: {} }, rows_from_label: *rows }
+    - { table: be_2024, indicator: budget.actual, geo: *geo, period: *period, columns: { actual: {} }, rows_from_label: *rows }
+    - { table: be_2023, indicator: budget.estimate, geo: *geo, period: *period, columns: { estimate: {} }, rows_from_label: *rows }
+    - { table: be_2023, indicator: budget.revised_estimate, geo: *geo, period: *period, columns: { revised: {} }, rows_from_label: *rows }
+    - { table: be_2023, indicator: budget.actual, geo: *geo, period: *period, columns: { actual: {} }, rows_from_label: *rows }
+    - { table: be_2022, indicator: budget.estimate, geo: *geo, period: *period, columns: { estimate: {} }, rows_from_label: *rows }
+    - { table: be_2022, indicator: budget.revised_estimate, geo: *geo, period: *period, columns: { revised: {} }, rows_from_label: *rows }
+    - { table: be_2022, indicator: budget.actual, geo: *geo, period: *period, columns: { actual: {} }, rows_from_label: *rows }
+    - table: be_2021
+      indicator: budget.estimate
+      geo: *geo
+      period: *period
+      columns: { estimate: {} }
+      rows_from_label: &rows_disc_head
+        head: *head
+        lines:
+          - { labels: ["Recurrent Expenditure"], set: { expenditure_type: recurrent, head_type: total }, dims: { head: total } }
+          - { labels: ["Capital Expenditure"], set: { expenditure_type: capital, head_type: total }, dims: { head: total } }
+          - { labels: ["Public Debt Amortization", "Public Debt Amortisation"], set: { expenditure_type: debt_amortization, head_type: total }, dims: { head: total } }
+          - { labels: ["Total Expenditure"], set: { expenditure_type: total, head_type: total }, dims: { head: total } }
+          - { labels: ["Special Spending Unit", "Special Spending Units"], set: { head_type: ssu }, dims: { head: total } }
+          - { labels: ["Ministry", "Ministries", "Ministry / State Ministry"], set: { head_type: ministry }, dims: { head: total } }
+          - { labels: ["Non Cabinet Ministry"], set: { head_type: non_cabinet_ministry }, dims: { head: total } }
+          - { labels: ["Provincial Councils"], set: { head_type: provincial_council }, dims: { head: total } }
+          - { labels: ["Discontinued Spending Heads (From 2020)"], dims: { head: "999" } }
+    - { table: be_2021, indicator: budget.revised_estimate, geo: *geo, period: *period, columns: { revised: {} }, rows_from_label: *rows_disc_head }
+    - { table: be_2021, indicator: budget.actual, geo: *geo, period: *period, columns: { actual: {} }, rows_from_label: *rows_disc_head }
+    - { table: be_2020, indicator: budget.estimate, geo: *geo, period: *period, columns: { estimate: {} }, rows_from_label: *rows_disc_head }
+    - { table: be_2020, indicator: budget.revised_estimate, geo: *geo, period: *period, columns: { revised: {} }, rows_from_label: *rows_disc_head }
+    - { table: be_2020, indicator: budget.actual, geo: *geo, period: *period, columns: { actual: {} }, rows_from_label: *rows_disc_head }
+    - { table: be_2019, indicator: budget.estimate, geo: *geo, period: *period, columns: { estimate: {} }, rows_from_label: *rows }
+    - { table: be_2019, indicator: budget.revised_estimate, geo: *geo, period: *period, columns: { revised: {} }, rows_from_label: *rows }
+    - { table: be_2019, indicator: budget.actual, geo: *geo, period: *period, columns: { actual: {} }, rows_from_label: *rows }
+    - { table: be_2018, indicator: budget.estimate, geo: *geo, period: *period, columns: { estimate: {} }, rows_from_label: *rows }
+    - { table: be_2018, indicator: budget.revised_estimate, geo: *geo, period: *period, columns: { revised: {} }, rows_from_label: *rows }
+    - { table: be_2018, indicator: budget.actual, geo: *geo, period: *period, columns: { actual: {} }, rows_from_label: *rows }
+    - { table: be_2017, indicator: budget.estimate, geo: *geo, period: *period, columns: { estimate: {} }, rows_from_label: *rows }
+    - { table: be_2017, indicator: budget.revised_estimate, geo: *geo, period: *period, columns: { revised: {} }, rows_from_label: *rows }
+    - { table: be_2017, indicator: budget.actual, geo: *geo, period: *period, columns: { actual: {} }, rows_from_label: *rows }
+expect:
+  - { check: range, min: 0, max: 100000000000 }
+  - { check: sum_dims, dim: head, tol: 6, tol_pct: 0.00001,
+      note: "Heads sum to their block subtotal (Special Spending Units, Ministries, ...), within the rounding of the printed figures." }
+  - { check: sum_dims, dim: head_type, tol: 6, tol_pct: 0.00001,
+      note: "Blocks sum to their section total (Recurrent, Capital, Public Debt Amortization)." }
+  - { check: sum_dims, dim: expenditure_type, tol: 6, tol_pct: 0.00001,
+      note: "Recurrent + capital + public debt amortization = Total Expenditure." }

@@ -1,15 +1,14 @@
 // Data access for the map workspace: TanStack Query option factories and mutation functions.
 //
-// Layer data comes from the engine whenever it serves the source: the document's sources are resolved
-// (`POST /app/v1/maps/resolve`) and each one loads what it resolved to (./real/layers). A source the
-// engine does not serve — the synthetic property sample, the drive-time surface — and every source when
-// the engine cannot be reached, loads the bundled sample data instead, marked `origin: 'sample'`.
+// Only explicit demo sources can use sample layers. Real sources wait for resolution
+// and surface refusals or outages without substituting a demo frame.
 import { keepPreviousData, queryOptions } from '@tanstack/react-query'
 import { currentLang, i18n } from '@/i18n'
-import { ApiProblem, apiAvailable, getAll, getJson } from './http'
+import { ApiProblem, apiAvailable, getJson } from './http'
 import { adminLevels, adminTiles, engineSource, loadResolved, resolvedKey, resolveKey, resolveSources, servable, type Resolved, type ResolvedSource } from './real/layers'
+import { datasetMapItem } from './real/mappable'
 import { outputs as engineOutputs, planAnalysis, runAnalysisOnEngine, toEngine, type EngineRequest } from './real/analysis'
-import { realCatalogue, realChoropleth, REAL_INDICATORS } from './real/registry'
+import { realCatalogue } from './real/registry'
 import type { Theme } from '@/lib/hooks'
 import type { AnalysisRequest, GroupCompareRequest, MapDocument, RelateRequest, Source, TimeConfig, Variable } from '@/lib/map-spec'
 import { resolvePeriod } from '@/lib/map-spec'
@@ -49,18 +48,13 @@ export const catalogueQuery = (scheme: Theme) =>
     staleTime: HOUR,
   })
 /**
- * "View on the map" for a catalogue dataset: its map-catalogue presets, or else a choropleth for each of its
- * indicators the map knows, framed on the data's tiles. null when nothing of it can be drawn yet.
+ * "View on the map" for a dataset: its map-catalogue presets when it has some, else default layers built from
+ * what the engine says of it (features from its tiles or as GeoJSON, indicators as choropleths), framed on the
+ * data's extent. null when nothing of it can be drawn (no geometry, not released, withdrawn).
  */
 export async function datasetMapDoc(id: string, catalogue: CatalogueItem[]): Promise<MapDocument | null> {
-  const item = catalogue.find((c) => (c.dataset ?? c.id) === id)
-  const tiles = await getAll<{ id: string; bounds?: [number, number, number, number] }>('/v2/tiles').then((r) => r.items).catch(() => [])
-  const bounds = tiles.find((t) => t.id === id)?.bounds ?? null
-  if (item) return maps.datasetMap(item, bounds)
-  const metas = REAL_INDICATORS.filter((m) => m.dataset === id)
-  if (!metas.length) return null
-  const detail = await getJson<{ title?: string; description?: string }>(`/v2/datasets/${encodeURIComponent(id)}`).catch(() => null)
-  return maps.datasetMap({ title: detail?.title ?? id, summary: detail?.description ?? '', presets: metas.slice(0, 6).map((m) => realChoropleth(m.id, m.levels.includes(3) ? 3 : Math.max(...m.levels))) }, null)
+  const made = await datasetMapItem(id, catalogue)
+  return made ? maps.datasetMap(made.item, made.bounds) : null
 }
 export const datasetMapQuery = (id: string | null, scheme: Theme, catalogue: CatalogueItem[] | undefined) =>
   queryOptions({ queryKey: ['dataset-map', id, scheme], queryFn: () => datasetMapDoc(id!, catalogue!), enabled: !!id && !!catalogue, staleTime: Infinity, gcTime: 60_000 })
@@ -73,7 +67,7 @@ export const resolveQuery = (sources: Record<string, Source>, pin: MapDocument['
     staleTime: 5 * 60 * 1000,
     retry: false,
     placeholderData: keepPreviousData,
-    // null = the engine did not answer: everything is sample data until it does, so ask again shortly rather than in five minutes
+    // recheck unavailable layers sooner than the ordinary cache expiry
     refetchInterval: (q) => (q.state.data === null ? 6000 : false),
   })
 export type { Resolved, ResolvedSource }
@@ -120,7 +114,7 @@ async function engineOutput(req: EngineRequest, output: string): Promise<LayerDa
   const out = engineOutputs.get(result.id)
   const frame = output === 'bivariate' ? out?.bivariate : output === 'residuals' ? out?.residuals : null
   const level = req.support.level
-  const empty = { kind: 'features' as const, origin: 'api' as const, geometry: 'point' as const, collection: { type: 'FeatureCollection' as const, features: [] }, fields: [], class: 'estimated' as const }
+  const empty = { kind: 'features' as const, origin: 'api' as const, geometries: ['point' as const], collection: { type: 'FeatureCollection' as const, features: [] }, fields: [], class: 'estimated' as const }
   if (!frame) return empty
   const d = (result as RelateResult)['x-data']
   const num = (k: string) => (frame.columns[k] ?? []).map((v) => (typeof v === 'number' ? v : null))
@@ -144,13 +138,13 @@ async function engineOutput(req: EngineRequest, output: string): Promise<LayerDa
 }
 /** An analysis output, in the delivery shape the layer type expects (`…/analyses/{id}/outputs/{output}`). */
 async function analysisOutput(result: AnalysisResult, output: string): Promise<LayerData> {
-  const empty = { kind: 'features' as const, geometry: 'point' as const, collection: { type: 'FeatureCollection' as const, features: [] }, fields: [], class: 'estimated' as const }
+  const empty = { kind: 'features' as const, geometries: ['point' as const], collection: { type: 'FeatureCollection' as const, features: [] }, fields: [], class: 'estimated' as const }
   if (result.method.id === 'group_compare') {
     const d = (result as CompareResult)['x-data']
     const groups = (result as CompareResult).estimates?.groups ?? []
     if (!d) return empty
     return {
-      kind: 'features', geometry: 'point', collection: d.points, title: 'ring', class: 'synthetic',
+      kind: 'features', geometries: ['point'], collection: d.points, title: 'ring', class: 'synthetic',
       fields: [
         { id: 'ring', label: i18n.t('inspector:data.position'), kind: 'category', categories: groups.slice(0, -1).map((g) => g.id) },
         { id: 'price_per_perch', label: i18n.t('inspector:data.askingPrice'), kind: 'number', unit: 'LKR/perch', domain: [100_000, 12_000_000] },
@@ -166,7 +160,7 @@ async function analysisOutput(result: AnalysisResult, output: string): Promise<L
   const idx = d.table.codes.map((c) => at.get(c)!)
   if (output === 'local_lee')
     return {
-      kind: 'features', geometry: 'polygon', title: 'name', class: 'estimated',
+      kind: 'features', geometries: ['polygon'], title: 'name', class: 'estimated',
       collection: { type: 'FeatureCollection', features: idx.map((i, k) => ({ ...u.features[i], properties: { ...u.features[i].properties, L: +d.local.L[k].toFixed(3), p_fdr: +d.local.pFdr[k].toFixed(4), cluster: d.local.cluster[k] } })) },
       fields: [
         { id: 'cluster', label: i18n.t('inspector:data.cluster'), kind: 'category', categories: ['HH', 'HL', 'LH', 'LL'] },
@@ -197,10 +191,9 @@ async function analysisOutput(result: AnalysisResult, output: string): Promise<L
  * so stepping time does not refetch it (10 §2.7); a grid is one period per fetch.
  *
  * `resolved` is the source's entry in the resolved document: undefined while resolution is pending (the
- * query waits, so a layer never flashes sample data before its real data), null when the engine does not
- * serve it (sample data).
+ * query waits, so a layer never flashes sample data before its real data), null when the engine does not serve it.
  */
-export function layerDataQuery(source: Source | undefined, doc: Pick<MapDocument, 'sources' | 'analyses'>, time: TimeConfig | null, resolved: ResolvedSource | null | undefined = null) {
+export function layerDataQuery(source: Source | undefined, doc: Pick<MapDocument, 'sources' | 'analyses'>, time: TimeConfig | null, resolved: ResolvedSource | null | undefined) {
   const key: unknown[] = ['layer-data']
   let load: () => Promise<LayerData> = () => Promise.reject(new Error('No source'))
   const waiting = resolved === undefined && source?.kind !== 'analysis'
@@ -211,9 +204,9 @@ export function layerDataQuery(source: Source | undefined, doc: Pick<MapDocument
     return queryOptions({ queryKey: key, queryFn: () => loadResolved(source, r), enabled: true, staleTime: Infinity, gcTime: 10 * 60 * 1000, placeholderData: keepPreviousData, retry: (n, e) => n < 1 && !(e instanceof ApiProblem && e.status < 500) })
   }
   // the engine has this source but could not resolve it as written: the layer fails with the engine's reason, not with sample data
-  if (source && source.kind !== 'analysis' && resolved?.problem && engineSource(source)) {
-    const problem = resolved.problem
-    key.push('problem', problem)
+  if (source && source.kind !== 'analysis' && !waiting && engineSource(source)) {
+    const problem = resolved?.problem ?? i18n.t('inspector:engine.noValues')
+    key.push('problem', JSON.stringify(source), problem)
     return queryOptions({ queryKey: key, queryFn: (): Promise<LayerData> => Promise.reject(new Error(problem)), enabled: true, staleTime: Infinity, retry: false })
   }
   if (source?.kind === 'indicator') {

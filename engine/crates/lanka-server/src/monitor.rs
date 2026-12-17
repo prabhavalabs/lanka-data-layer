@@ -78,8 +78,8 @@ async fn build_status(st: &AppState) -> Value {
     }
     let mut summary = None;
     if m.db_latency_ms.is_some() {
-        health::measure_db(&st.pool, &mut m).await;
-        match status::summary(&st.pool).await {
+        health::measure_db_with_collections(&st.pool, &mut m, &st.archived_collections).await;
+        match status::summary_with_backups(&st.pool, st.backups_enabled).await {
             Ok(s) => {
                 m.sources = Some(s.sources.clone());
                 m.backups = Some(s.backups.clone());

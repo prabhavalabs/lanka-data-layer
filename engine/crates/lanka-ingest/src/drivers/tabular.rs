@@ -36,6 +36,10 @@
 //!   to `to` (default: today − `lag_days`, default 1) in `step_days`. The
 //!   candidate key is `<files[].key>_<YYYY-MM-DD>` (a per-day API: generation
 //!   by day, gauge readings by day); with `--from DIR` each reads `DIR/<key>`.
+//!   For `discover.kind: dates`, setting `dates.refetch_days` marks days on or
+//!   before `to` − `refetch_days` as settled so their archived artifact is
+//!   reused without an HTTP request (unless `--force` is set or the blob is
+//!   missing).
 //! - `ckan`: `package` (a `package_show` URL); `resources: [{key, name, format}]`
 //!   pick the newest resource whose name matches the regex. The fingerprint
 //!   is the resources' ids and `last_modified` stamps.
@@ -52,7 +56,7 @@
 //! `json` (`tables: [{id, path, entries, fields}]`). `zip_member` (a regex)
 //! reads one member of a zip archive first (`files[].zip_member` per file).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Read};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -181,24 +185,58 @@ pub struct DatesSpec {
     pub lag_days: u32,
     #[serde(default = "one_day")]
     pub step_days: u32,
+    /// Trailing days up to `to` still fetched on every run; days on or before
+    /// `to` − `refetch_days` reuse their archived artifact when available.
+    #[serde(default)]
+    pub refetch_days: Option<u32>,
 }
 
 impl DatesSpec {
+    fn end_day(&self, today: chrono::NaiveDate) -> Result<chrono::NaiveDate> {
+        match self.to {
+            Some(to) => Ok(to),
+            None => today
+                .checked_sub_days(chrono::Days::new(u64::from(self.lag_days)))
+                .with_context(|| {
+                    format!(
+                        "dates: lag_days {} is out of range for {today}",
+                        self.lag_days
+                    )
+                }),
+        }
+    }
+
     /// The days, oldest first.
     pub fn days(&self, today: chrono::NaiveDate) -> Result<Vec<chrono::NaiveDate>> {
-        let to = self
-            .to
-            .unwrap_or_else(|| today - chrono::Duration::days(i64::from(self.lag_days)));
+        let to = self.end_day(today)?;
         ensure!(self.from <= to, "dates: from {} is after {to}", self.from);
-        let step = i64::from(self.step_days.max(1));
+        let step = u64::from(self.step_days.max(1));
         let mut out = Vec::new();
         let mut d = self.from;
         while d <= to {
             out.push(d);
-            d += chrono::Duration::days(step);
+            ensure!(out.len() <= 20_000, "dates: {} days is too many", out.len());
+            d = d
+                .checked_add_days(chrono::Days::new(step))
+                .with_context(|| {
+                    format!("dates: step_days {} overflows from {d}", self.step_days)
+                })?;
         }
-        ensure!(out.len() <= 20_000, "dates: {} days is too many", out.len());
         Ok(out)
+    }
+
+    /// Last settled day (`to` − `refetch_days`); days on or before it reuse
+    /// their archived artifact when available. `None` when `refetch_days` is
+    /// unset.
+    pub fn settled(&self, today: chrono::NaiveDate) -> Result<Option<chrono::NaiveDate>> {
+        let Some(n) = self.refetch_days else {
+            return Ok(None);
+        };
+        let to = self.end_day(today)?;
+        let day = to
+            .checked_sub_days(chrono::Days::new(u64::from(n)))
+            .with_context(|| format!("dates: refetch_days {n} is out of range for {to}"))?;
+        Ok(Some(day))
     }
 }
 
@@ -452,7 +490,10 @@ impl Tabular {
     }
 
     #[allow(clippy::too_many_lines)]
-    async fn candidates(&self, ctx: &DiscoverCtx<'_>) -> Result<(Vec<Candidate>, Vec<String>)> {
+    async fn candidates(
+        &self,
+        ctx: &DiscoverCtx<'_>,
+    ) -> Result<(Vec<Candidate>, Vec<String>, BTreeSet<String>)> {
         let d = &self.spec.discover;
         let iso = &ctx.profile.spec.iso3166;
         let base = |key: &str| {
@@ -467,6 +508,7 @@ impl Tabular {
         let offline = ctx.opts.from_dir.is_some();
         let mut out = Vec::new();
         let mut stamps = Vec::new();
+        let mut settled = BTreeSet::new();
         let mk = |key: &str, url: String, mt: Option<&String>| Candidate {
             key: key.to_owned(),
             url,
@@ -643,8 +685,11 @@ impl Tabular {
             DiscoverKind::Dates => {
                 let spec = d.dates.as_ref().context("discover.dates")?;
                 ensure!(!d.files.is_empty(), "discover.files is empty");
-                for day in spec.days(chrono::Utc::now().date_naive())? {
+                let today = chrono::Utc::now().date_naive();
+                let settled_on = spec.settled(today)?;
+                for day in spec.days(today)? {
                     let iso_day = day.format("%Y-%m-%d").to_string();
+                    let is_settled = settled_on.is_some_and(|s| day <= s);
                     for f in &d.files {
                         let key = format!("{}_{iso_day}", f.key);
                         let url = render_vars(
@@ -661,6 +706,9 @@ impl Tabular {
                         let mut c = mk(&key, url, f.media_type.as_ref());
                         c.edition = Some(iso_day.clone());
                         self.local(ctx, &mut c, Some(&key))?;
+                        if is_settled {
+                            settled.insert(key);
+                        }
                         out.push(c);
                     }
                 }
@@ -807,7 +855,7 @@ impl Tabular {
             }
         }
         ensure!(!out.is_empty(), "discover found nothing");
-        Ok((out, stamps))
+        Ok((out, stamps, settled))
     }
 }
 
@@ -837,48 +885,7 @@ fn unzip(bytes: &[u8], pattern: &str) -> Result<(String, Vec<u8>)> {
     Ok((name, out))
 }
 
-/// RFC 4180 CSV (quotes, doubled quotes, newlines in quotes, CRLF).
-pub fn parse_csv(text: &str, delim: char) -> Vec<Vec<String>> {
-    let mut rows = Vec::new();
-    let mut row = Vec::new();
-    let mut field = String::new();
-    let mut quoted = false;
-    let mut chars = text.chars().peekable();
-    let mut any = false;
-    while let Some(c) = chars.next() {
-        any = true;
-        if quoted {
-            if c == '"' {
-                if chars.peek() == Some(&'"') {
-                    field.push('"');
-                    chars.next();
-                } else {
-                    quoted = false;
-                }
-            } else {
-                field.push(c);
-            }
-            continue;
-        }
-        match c {
-            '"' if field.is_empty() => quoted = true,
-            '\r' => {}
-            '\n' => {
-                row.push(std::mem::take(&mut field));
-                rows.push(std::mem::take(&mut row));
-                any = false;
-            }
-            c if c == delim => row.push(std::mem::take(&mut field)),
-            c => field.push(c),
-        }
-    }
-    if any || !field.is_empty() || !row.is_empty() {
-        row.push(field);
-        rows.push(row);
-    }
-    rows.retain(|r| !(r.len() == 1 && r[0].is_empty()));
-    rows
-}
+pub use lanka_core::csv::parse_csv;
 
 /// Streams CSV records (RFC 4180) from a reader: a record ends at a
 /// newline outside quotes. Memory is one record, not the file.
@@ -1301,7 +1308,7 @@ impl Connector for Tabular {
     }
 
     async fn discover(&self, ctx: &DiscoverCtx<'_>) -> Result<Discovery> {
-        let (candidates, stamps) = self.candidates(ctx).await?;
+        let (candidates, stamps, settled) = self.candidates(ctx).await?;
         let fingerprint = (!stamps.is_empty()).then(|| {
             let mut h = Sha256::new();
             for c in &candidates {
@@ -1325,6 +1332,7 @@ impl Connector for Tabular {
         Ok(Discovery {
             candidates,
             fingerprint,
+            settled,
         })
     }
 
@@ -1519,6 +1527,147 @@ mod tests {
         let late: DatesSpec =
             serde_json::from_value(serde_json::json!({ "from": "2026-12-01" })).expect("ok");
         assert!(late.days(d("2026-11-21")).is_err(), "from after to");
+    }
+
+    #[test]
+    fn dates_settled_boundary_follows_refetch_days() {
+        let d = |s: &str| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").expect("date");
+        let unset: DatesSpec =
+            serde_json::from_value(serde_json::json!({ "from": "2026-11-01", "to": "2026-12-06" }))
+                .expect("ok");
+        assert_eq!(unset.settled(d("2026-12-07")).expect("ok"), None);
+
+        let three: DatesSpec = serde_json::from_value(serde_json::json!({
+            "from": "2026-11-01", "to": "2026-12-06", "refetch_days": 3
+        }))
+        .expect("ok");
+        assert_eq!(
+            three.settled(d("2026-12-07")).expect("ok"),
+            Some(d("2026-12-03"))
+        );
+
+        // Without an explicit `to`, `to = today - lag_days` (default 1).
+        let lagged: DatesSpec = serde_json::from_value(serde_json::json!({
+            "from": "2026-11-01", "refetch_days": 3
+        }))
+        .expect("ok");
+        assert_eq!(
+            lagged.settled(d("2026-12-07")).expect("ok"),
+            Some(d("2026-12-03"))
+        );
+
+        let zero: DatesSpec = serde_json::from_value(serde_json::json!({
+            "from": "2026-11-01", "to": "2026-12-06", "refetch_days": 0
+        }))
+        .expect("ok");
+        assert_eq!(
+            zero.settled(d("2026-12-07")).expect("ok"),
+            Some(d("2026-12-06"))
+        );
+    }
+
+    #[test]
+    fn dates_checked_arithmetic_rejects_overflow_values() {
+        let d = |s: &str| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").expect("date");
+        let today = d("2026-12-07");
+
+        let huge_lag = DatesSpec {
+            from: d("2026-11-01"),
+            to: None,
+            lag_days: u32::MAX,
+            step_days: 1,
+            refetch_days: Some(3),
+        };
+        assert!(
+            huge_lag.days(today).is_err(),
+            "u32::MAX lag_days must error"
+        );
+        assert!(
+            huge_lag.settled(today).is_err(),
+            "u32::MAX lag_days must error in settled"
+        );
+
+        let huge_refetch = DatesSpec {
+            from: d("2026-11-01"),
+            to: Some(d("2026-12-06")),
+            lag_days: 1,
+            step_days: 1,
+            refetch_days: Some(u32::MAX),
+        };
+        assert!(
+            huge_refetch.settled(today).is_err(),
+            "u32::MAX refetch_days must error"
+        );
+
+        let huge_step = DatesSpec {
+            from: d("2026-11-01"),
+            to: Some(d("2026-12-06")),
+            lag_days: 1,
+            step_days: u32::MAX,
+            refetch_days: None,
+        };
+        assert!(
+            huge_step.days(today).is_err(),
+            "u32::MAX step_days must error"
+        );
+    }
+
+    #[test]
+    fn dates_schema_bounds_lag_days_and_refetch_days() {
+        let schema_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../registry/schema/connector.schema.json");
+        let schema: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(schema_path).expect("read schema"))
+                .expect("parse schema");
+        let validator = jsonschema::draft202012::new(&schema).expect("compile schema");
+
+        let spec = |dates: serde_json::Value| {
+            serde_json::json!({
+                "source": "daily-bound",
+                "driver": "http_json",
+                "version": "1.0.0",
+                "discover": {
+                    "kind": "dates",
+                    "dates": dates,
+                    "files": [{ "key": "v", "url": "https://example.org/{date}" }]
+                },
+                "extract": {
+                    "format": "json",
+                    "tables": [{ "id": "t", "path": "$", "fields": { "date": "date", "value": "value" } }]
+                },
+                "standardise": {
+                    "dataset": "daily-bound-ds",
+                    "tables": [{ "id": "t", "source": "^t$" }],
+                    "outputs": [{
+                        "table": "t",
+                        "method": "api",
+                        "indicator": { "value": "test.bound_val" },
+                        "geo": { "root": true },
+                        "period": { "column": "date", "freq": "D", "parse": "%Y-%m-%d" },
+                        "value": { "column": "value" }
+                    }]
+                }
+            })
+        };
+
+        assert!(
+            validator.is_valid(&spec(
+                serde_json::json!({ "from": "2026-12-01", "lag_days": 3650, "refetch_days": 3650 })
+            )),
+            "3650 must be allowed"
+        );
+        assert!(
+            !validator.is_valid(&spec(
+                serde_json::json!({ "from": "2026-12-01", "refetch_days": 100_000 })
+            )),
+            "refetch_days: 100000 must fail schema validation"
+        );
+        assert!(
+            !validator.is_valid(&spec(
+                serde_json::json!({ "from": "2026-12-01", "lag_days": 100_000 })
+            )),
+            "lag_days: 100000 must fail schema validation"
+        );
     }
 
     #[test]

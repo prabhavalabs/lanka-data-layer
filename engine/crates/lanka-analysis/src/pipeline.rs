@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use lanka_core::frame::{Coded, FramePin, FrameQuery, frame, release_versions};
 use lanka_core::{Basis, Catalog, Freq, Period};
 use lanka_enrich::method::{
@@ -52,6 +52,43 @@ pub fn bad(message: impl Into<String>, hints: Value) -> anyhow::Error {
         hints,
         problems: Vec::new(),
     })
+}
+
+/// An input of the request is a withdrawn dataset (`lanka dataset withdraw`,
+/// migration 0032), or an indicator or grid layer of one: 410 Gone, the
+/// message names it and gives the reason. Nothing is computed from it.
+#[derive(Debug)]
+pub struct Withdrawn(pub String);
+
+impl std::fmt::Display for Withdrawn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Withdrawn {}
+
+/// `Err(Withdrawn)` when `dataset` is withdrawn, read from the database (not
+/// the catalogue snapshot, which reloads a moment after the NOTIFY), so a
+/// withdrawal applies to the very next request. `what` prefixes the message
+/// (`indicator "x": `, `grid layer "y": `).
+async fn check_live(pool: &PgPool, dataset: &str, what: &str) -> Result<()> {
+    let w: Option<(Option<DateTime<Utc>>, Option<String>)> =
+        sqlx::query_as("SELECT withdrawn_at, withdrawn_reason FROM catalog.datasets WHERE id = $1")
+            .bind(dataset)
+            .fetch_optional(pool)
+            .await?;
+    if let Some((Some(at), reason)) = w {
+        let w = lanka_core::catalog::Withdrawal {
+            at,
+            reason: reason.unwrap_or_default(),
+        };
+        return Err(anyhow::Error::new(Withdrawn(format!(
+            "{what}{}",
+            w.message(dataset)
+        ))));
+    }
+    Ok(())
 }
 
 /// A request error pointing at one member of the request (`/variables/x/period`).
@@ -571,6 +608,9 @@ pub async fn resolve(env: &Env, req: &Request) -> Result<Resolved> {
             ));
         }
         if let Some(id) = &v.indicator {
+            if let Some(ds) = cat.withdrawn_indicators.get(id) {
+                check_live(&env.pool, ds, &format!("indicator \"{id}\": ")).await?;
+            }
             let ind = cat.indicators.get(id).cloned().ok_or_else(|| {
                 let close: Vec<&String> = cat
                     .indicators
@@ -583,6 +623,7 @@ pub async fn resolve(env: &Env, req: &Request) -> Result<Resolved> {
                     json!({"similar": close}),
                 )
             })?;
+            check_live(&env.pool, &ind.dataset_id, &format!("indicator \"{id}\": ")).await?;
             let version = version_of(env, &versions, &ind.dataset_id, &data_version).await?;
             let levels = levels_of(&env.pool, &version, ind.key).await?;
             let mut input = input_ref(cat, &graph, &role, &ind.dataset_id, &version.dsv);
@@ -625,8 +666,12 @@ pub async fn resolve(env: &Env, req: &Request) -> Result<Resolved> {
                 Some(p) => rows.iter().find(|r| r.0 == p),
                 None => rows.last(),
             }
-            .cloned()
-            .ok_or_else(|| {
+            .cloned();
+            // every row of a withdrawn layer is gone, not unknown
+            if let Some(r) = pick.as_ref().or(rows.last()) {
+                check_live(&env.pool, &r.1, &format!("grid layer \"{layer}\": ")).await?;
+            }
+            let pick = pick.ok_or_else(|| {
                 let member = if rows.is_empty() { "grid" } else { "period" };
                 bad_at(
                     format!("{}/{member}", var_path(&role)),
@@ -678,6 +723,7 @@ pub async fn resolve(env: &Env, req: &Request) -> Result<Resolved> {
                 input,
             });
         } else if let Some(ds) = &v.dataset {
+            check_live(&env.pool, ds, "").await?;
             let d = cat
                 .datasets
                 .get(ds)

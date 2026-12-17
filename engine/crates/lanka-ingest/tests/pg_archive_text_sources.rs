@@ -9,7 +9,7 @@
 //! recognised (and a different one is not); text prune deletes only verified,
 //! unshared blobs; the text read-through downloads the month's tarball,
 //! verifies it and every member, and refuses a tampered one; source artifacts
-//! are published only for allowlisted licences, verified, recorded, committed,
+//! are published only for allowlisted licences and active sources, verified, recorded, committed,
 //! pruned only when verified and unshared, and read back verified.
 
 mod common;
@@ -124,6 +124,7 @@ async fn archived(
 fn mirror_opts(work: &std::path::Path, root: &std::path::Path) -> MirrorOptions {
     let mut o = MirrorOptions::new(work);
     o.github_repo = REPO.to_owned();
+    o.clone_url = Some(root.join("remote.git").to_string_lossy().into_owned());
     o.concurrency = 2;
     o.work_dir = Some(root.join("work"));
     o
@@ -760,6 +761,23 @@ async fn run_sources(url: String) {
     .await;
     seed_artifact(&pool, &store, "gov-data", "https://example.org/g.csv", g1).await;
     seed_artifact(&pool, &store, "nc-data", "https://example.org/n.csv", n1).await;
+    // a source dropped from the registry: registry sync marks it retired, and
+    // its files are neither planned nor mirrored again
+    seed_source(
+        &pool,
+        "gone-data",
+        "cc-by-4.0",
+        "attribution",
+        "bulk",
+        false,
+    )
+    .await;
+    let r1: &[u8] = b"file of a retired source";
+    seed_artifact(&pool, &store, "gone-data", "https://example.org/r.csv", r1).await;
+    sqlx::query("UPDATE catalog.sources SET status = 'retired' WHERE id = 'gone-data'")
+        .execute(&pool)
+        .await
+        .expect("retire");
     // one artifact is also a gazette PDF: the gazette archive owns it
     seed_doc(&pool, "gze-9000-01", "9000", "2026-01-02").await;
     seed_file(&pool, "gze-9000-01", "en", "pending").await;
@@ -783,6 +801,7 @@ async fn run_sources(url: String) {
         (3, 2, 1),
         "{plan:?}"
     );
+    assert_eq!(plan.retired_artifacts, 1, "{plan:?}");
     assert_eq!(plan.allowed["CC BY family"].artifacts, 2);
     assert_eq!(plan.allowed["ODbL"].bytes, a3.len() as u64);
     assert!(plan.denied.contains_key("permission unclear (kept local)"));
@@ -791,6 +810,7 @@ async fn run_sources(url: String) {
     let (bare, work) = make_repo(&root);
     let mut opts = SourcesOptions::new(&work);
     opts.github_repo = SRC_REPO.to_owned();
+    opts.clone_url = Some(bare.to_string_lossy().into_owned());
     let gh = FakeGh::default();
 
     // dry run: reads GitHub, changes nothing
@@ -824,6 +844,10 @@ async fn run_sources(url: String) {
     );
     assert_eq!(gh.assets("odbl-data").len(), 1);
     assert!(gh.assets("gov-data").is_empty() && gh.assets("nc-data").is_empty());
+    assert!(
+        gh.assets("gone-data").is_empty(),
+        "a retired source is not mirrored"
+    );
     assert!(gh.asset("open-data", &names[0]).digest.is_some());
     let row: (Option<String>, Option<String>, bool, bool) = sqlx::query_as(
         "SELECT mirror_url, mirror_asset, mirror_verified_at IS NOT NULL, local FROM ops.artifacts WHERE id = $1",
@@ -884,6 +908,59 @@ async fn run_sources(url: String) {
         .expect("again");
     assert_eq!((rep.selected, rep.uploaded), (0, 0), "{rep:?}");
 
+    // naming a retired source is refused, not silently empty
+    let mut only_gone = opts.clone();
+    only_gone.sources = vec!["gone-data".to_owned()];
+    let err = srcmirror::run_with(&pool, &store, &only_gone, &gh)
+        .await
+        .expect_err("retired source");
+    assert!(format!("{err:#}").contains("retired"), "{err:#}");
+
+    // ── a source retired after its files were published keeps its credit ──
+    // Its release assets stay public, so the README and NOTICE rebuilt by the
+    // next commit (for any other source) must still attribute it.
+    sqlx::query("UPDATE catalog.sources SET status = 'retired' WHERE id = 'odbl-data'")
+        .execute(&pool)
+        .await
+        .expect("retire odbl");
+    let a4: &[u8] = b"col\n6\n7\n8\n9\n";
+    seed_artifact(
+        &pool,
+        &store,
+        "open-data",
+        "https://example.org/dl/Data File.csv?v=3",
+        a4,
+    )
+    .await;
+    let rep = srcmirror::run_with(&pool, &store, &opts, &gh)
+        .await
+        .expect("after retire");
+    assert_eq!((rep.selected, rep.uploaded), (1, 1), "{rep:?}");
+    assert_eq!(gh.assets("open-data").len(), 3);
+    assert_eq!(
+        gh.assets("odbl-data").len(),
+        1,
+        "the retired source's asset stays"
+    );
+    assert_eq!(
+        git(&bare, &["rev-list", "--count", "main"]).trim(),
+        "4",
+        "the new file was committed"
+    );
+    let notice = std::fs::read_to_string(work.join("NOTICE.md")).expect("notice");
+    assert!(
+        notice.contains("## open-data") && notice.contains("## odbl-data"),
+        "a retired source with published files keeps its attribution: {notice}"
+    );
+    let readme = std::fs::read_to_string(work.join("README.md")).expect("readme");
+    assert!(
+        readme.contains("[odbl-data](metadata/odbl-data.jsonl)"),
+        "{readme}"
+    );
+    let odbl_meta =
+        std::fs::read_to_string(work.join("metadata/odbl-data.jsonl")).expect("odbl metadata");
+    assert_eq!(odbl_meta.lines().count(), 1, "its asset is still listed");
+
     // ── prune: dry run first; only verified, unshared blobs go ──
     let dry = srcprune::run(
         &pool,
@@ -895,7 +972,7 @@ async fn run_sources(url: String) {
     )
     .await
     .expect("dry");
-    assert_eq!((dry.candidates, dry.pruned), (3, 3), "{dry:?}");
+    assert_eq!((dry.candidates, dry.pruned), (4, 4), "{dry:?}");
     assert!(
         store
             .exists(
@@ -910,7 +987,7 @@ async fn run_sources(url: String) {
     let rep = srcprune::run(&pool, &store, &srcprune::PruneOptions::default())
         .await
         .expect("prune");
-    assert_eq!((rep.pruned, rep.errors.len()), (3, 0), "{rep:?}");
+    assert_eq!((rep.pruned, rep.errors.len()), (4, 0), "{rep:?}");
     let blob1 = lanka_ingest::docs::files::blob_ref(&sha1, 0).expect("ref");
     assert!(!store.exists(Ns::Raw, &blob1.key).await.expect("exists"));
     // the unclear, non-commercial and gazette-shared blobs are untouched
@@ -1002,9 +1079,10 @@ async fn run_source_chunks(url: String) {
     // the third blob is damaged on disk
     let r = lanka_ingest::docs::files::blob_ref(&ids[2].1, 0).expect("ref");
     std::fs::write(store.path(Ns::Raw, &r.key).expect("path"), b"damaged").expect("damage");
-    let (_bare, work) = make_repo(&root);
+    let (bare, work) = make_repo(&root);
     let mut opts = SourcesOptions::new(&work);
     opts.github_repo = SRC_REPO.to_owned();
+    opts.clone_url = Some(bare.to_string_lossy().into_owned());
     opts.max_assets = 2;
     let gh = FakeGh::default();
     let rep = srcmirror::run_with(&pool, &store, &opts, &gh)
@@ -1033,6 +1111,87 @@ async fn run_source_chunks(url: String) {
     let mut o = opts.clone();
     o.sources = vec!["nonexistent".to_owned()];
     assert!(srcmirror::run_with(&pool, &store, &o, &gh).await.is_err());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn source_mirror_waits_for_database_then_stops_and_recovery_adopts() {
+    with_database("src_outage", run_source_outage).await;
+}
+
+async fn run_source_outage(url: String) {
+    let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+    db::migrate(&pool).await.expect("migrate");
+    let root = scratch("srcoutage");
+    let store = FsStore::new(root.join("store"));
+    seed_source(
+        &pool,
+        "open-data",
+        "cc-by-4.0",
+        "attribution",
+        "bulk",
+        false,
+    )
+    .await;
+    seed_artifact(
+        &pool,
+        &store,
+        "open-data",
+        "https://example.org/a.csv",
+        b"col\n1\n",
+    )
+    .await;
+    seed_artifact(
+        &pool,
+        &store,
+        "open-data",
+        "https://example.org/b.csv",
+        b"col\n2\n",
+    )
+    .await;
+
+    let (bare, work) = make_repo(&root);
+    let mut opts = SourcesOptions::new(&work);
+    opts.github_repo = SRC_REPO.to_owned();
+    opts.clone_url = Some(bare.to_string_lossy().into_owned());
+    opts.concurrency = 1;
+    opts.db_retry_waits = vec![std::time::Duration::from_millis(5); 5];
+    let gh = FakeGh::default();
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    drop(listener);
+    let dead_pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(std::time::Duration::from_millis(20))
+        .connect_lazy(&format!(
+            "postgres://lanka:unused@127.0.0.1:{port}/postgres"
+        ))
+        .expect("lazy pool");
+
+    let err = srcmirror::run_with_record_pool(&pool, &dead_pool, &store, &opts, &gh)
+        .await
+        .expect_err("closed-port record pool must stop source mirror");
+    let msg = format!("{err:#}");
+    assert!(msg.contains("database unavailable for 8 minutes:"), "{msg}");
+    assert!(
+        msg.contains("1 files uploaded but not recorded will be adopted on the next run"),
+        "{msg}"
+    );
+    assert_eq!(gh.state().uploads.len(), 1);
+
+    // recovery run adopts the uploaded artifact without re-uploading
+    let rep = srcmirror::run_with(&pool, &store, &opts, &gh)
+        .await
+        .expect("recovery run");
+    assert_eq!(
+        (rep.uploaded, rep.adopted, rep.failed),
+        (1, 1, 0),
+        "{rep:?}"
+    );
+    assert!(rep.message.contains("1 adopted"), "{}", rep.message);
+    assert_eq!(gh.state().uploads.len(), 2);
+
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -1477,4 +1636,102 @@ async fn sha32(pool: &PgPool, id: i64) -> [u8; 32] {
         .await
         .expect("sha");
     v.as_slice().try_into().expect("32 bytes")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retired_owners_artifact_that_a_live_source_uses_is_still_planned() {
+    with_database("archsrcshared", run_retired_shared_artifact).await;
+}
+
+/// `ops.artifacts` is one row per sha256, owned by the source that fetched it
+/// first. A retired owner's artifact that a live source's extract read or run
+/// fetched is still mirrored; one only retired sources use is dropped.
+async fn run_retired_shared_artifact(url: String) {
+    let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+    db::migrate(&pool).await.expect("migrate");
+    let root = scratch("srcshared");
+    let store = FsStore::new(root.join("store"));
+    for id in ["gone-a", "gone-b", "live-src"] {
+        seed_source(&pool, id, "cc-by-4.0", "attribution", "bulk", false).await;
+    }
+    let (by_extract, _) = seed_artifact(
+        &pool,
+        &store,
+        "gone-a",
+        "https://example.org/e.csv",
+        b"read by a live extract",
+    )
+    .await;
+    let (by_run, _) = seed_artifact(
+        &pool,
+        &store,
+        "gone-a",
+        "https://example.org/r.csv",
+        b"fetched by a live run",
+    )
+    .await;
+    let (by_retired, _) = seed_artifact(
+        &pool,
+        &store,
+        "gone-a",
+        "https://example.org/d.csv",
+        b"used only by retired sources",
+    )
+    .await;
+    sqlx::query("UPDATE catalog.sources SET status = 'retired' WHERE id IN ('gone-a', 'gone-b')")
+        .execute(&pool)
+        .await
+        .expect("retire");
+    // live-src's extract read `by_extract`; gone-b's extract read `by_retired`
+    for (n, (source, artifact)) in [("live-src", by_extract), ("gone-b", by_retired)]
+        .into_iter()
+        .enumerate()
+    {
+        sqlx::query(
+            "WITH x AS (INSERT INTO ops.extracts
+                          (sha256, source_id, shape, extractor, extractor_ver, rows, bytes, store_key)
+                        VALUES (decode(lpad(to_hex($3::int), 64, '0'), 'hex'), $1, 'records', 'csv',
+                                '1.0.0', 1, 1, 'k' || $3)
+                        RETURNING id)
+             INSERT INTO ops.extract_artifacts (extract_id, idx, artifact_id, key, url)
+             SELECT id, 0, $2, 'k', 'https://example.org' FROM x",
+        )
+        .bind(source)
+        .bind(artifact)
+        .bind(i32::try_from(n + 1).expect("n"))
+        .execute(&pool)
+        .await
+        .expect("extract reads artifact");
+    }
+    // live-src's run fetched `by_run`; gone-b's run fetched `by_retired`
+    for (source, artifact) in [("live-src", by_run), ("gone-b", by_retired)] {
+        sqlx::query(
+            "WITH r AS (INSERT INTO ops.ingestion_runs (source_id, trigger, status, engine_version)
+                        VALUES ($1, 'test', 'succeeded', 'test') RETURNING id)
+             INSERT INTO ops.run_artifacts (run_id, artifact_id) SELECT id, $2 FROM r",
+        )
+        .bind(source)
+        .bind(artifact)
+        .execute(&pool)
+        .await
+        .expect("run fetched artifact");
+    }
+
+    let (rows, excluded) = srcmirror::load(&pool, &[]).await.expect("load");
+    let row = |id: i64| rows.iter().find(|r| r.id == id).expect("row");
+    for id in [by_extract, by_run] {
+        let r = row(id);
+        assert!(r.retired && r.live_use && !r.dropped(), "{r:?}");
+        assert!(r.wants_upload(srcmirror::Target::Public), "{r:?}");
+    }
+    let r = row(by_retired);
+    assert!(r.retired && !r.live_use && r.dropped(), "{r:?}");
+    assert!(!r.wants_upload(srcmirror::Target::Public), "{r:?}");
+    let plan = srcmirror::plan(&rows, excluded);
+    assert_eq!(
+        (plan.allowed_artifacts, plan.retired_artifacts),
+        (2, 1),
+        "{plan:?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
 }

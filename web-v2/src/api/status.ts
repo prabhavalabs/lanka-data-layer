@@ -64,7 +64,7 @@ export type StatusPayload = {
   sources?: StatusSources
   incidents_open?: number
   disk?: { store_pct?: number | null; pg_bytes?: number | null; pg_pct?: number | null }
-  backups?: { configured?: boolean; pg_last_ok_at?: string | null; store_last_ok_at?: string | null; drill_last_ok_at?: string | null }
+  backups?: { enabled?: boolean; configured?: boolean; pg_last_ok_at?: string | null; store_last_ok_at?: string | null; drill_last_ok_at?: string | null }
   worker?: { last_tick_at?: string | null; tick_age_s?: number | null; standby?: number; queue?: { queued?: number; waiting?: number; running?: number; oldest_queued_age_s?: number | null } }
   release?: { data_version?: string | null; cut_at?: string | null; age_h?: number | null; approved_pending?: number }
   version?: { data_version?: string | null; engine_version?: string | null; git_rev?: string | null }

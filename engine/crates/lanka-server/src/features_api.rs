@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use crate::StrictQuery;
 use crate::collection;
 use crate::openapi::{
-    BadRequest, InternalError, MethodNotAllowed, NotAcceptable, NotFound, Unavailable,
+    BadRequest, Gone, InternalError, MethodNotAllowed, NotAcceptable, NotFound, Unavailable,
 };
 use axum::Router;
 use axum::extract::{Path, State};
@@ -238,6 +238,7 @@ fn features_csv(features: &[GeoFeature]) -> Result<String, ApiError> {
               (status = 304, description = "Not modified (`If-None-Match`)"),
               (status = 400, response = BadRequest), (status = 404, response = NotFound),
               (status = 405, response = MethodNotAllowed), (status = 406, response = NotAcceptable),
+              (status = 410, response = Gone),
               (status = 500, response = InternalError), (status = 503, response = Unavailable)))]
 async fn features_list(
     State(st): State<AppState>,
@@ -320,7 +321,8 @@ async fn features_list(
     responses((status = 200, description = "The feature", body = Envelope<GeoFeature>),
               (status = 304, description = "Not modified (`If-None-Match`)"),
               (status = 400, response = BadRequest), (status = 404, response = NotFound),
-              (status = 405, response = MethodNotAllowed), (status = 500, response = InternalError),
+              (status = 405, response = MethodNotAllowed), (status = 410, response = Gone),
+              (status = 500, response = InternalError),
               (status = 503, response = Unavailable)))]
 async fn feature_one(
     State(st): State<AppState>,
@@ -380,7 +382,8 @@ const NEAREST_DEFAULT: u32 = 10;
     responses((status = 200, description = "The nearest features (one page)", body = Envelope<Vec<NearestHit>>),
               (status = 304, description = "Not modified (`If-None-Match`)"),
               (status = 400, response = BadRequest), (status = 404, response = NotFound),
-              (status = 405, response = MethodNotAllowed), (status = 500, response = InternalError),
+              (status = 405, response = MethodNotAllowed), (status = 410, response = Gone),
+              (status = 500, response = InternalError),
               (status = 503, response = Unavailable)))]
 async fn nearest(
     State(st): State<AppState>,
@@ -527,8 +530,18 @@ fn open_archive(path: &FsPath) -> Result<Arc<PmTiles>, ApiError> {
     Ok(pm)
 }
 
+/// `Err(410)` when the tileset contains a withdrawn dataset: its tiles carry
+/// that dataset's features, so it is not served until rebuilt without it.
+fn check_withdrawn(st: &AppState, t: &Tileset) -> Result<(), ApiError> {
+    let cat = st.catalog();
+    for d in &t.dataset_ids {
+        cat.check_dataset(d).map_err(|e| err(st, e))?;
+    }
+    Ok(())
+}
+
 async fn find_set(st: &AppState, id: &str) -> Result<Tileset, ApiError> {
-    tileset_index(st)
+    let t = tileset_index(st)
         .await?
         .iter()
         .find(|t| t.id == id)
@@ -538,7 +551,9 @@ async fn find_set(st: &AppState, id: &str) -> Result<Tileset, ApiError> {
                 ProblemCode::NotFound,
                 format!("No tileset \"{id}\"; see /v2/tiles."),
             )
-        })
+        })?;
+    check_withdrawn(st, &t)?;
+    Ok(t)
 }
 
 /// tippecanoe's `vector_layers` with each layer's real zoom range from the
@@ -616,7 +631,7 @@ async fn tiles_index(
     let cat = st.catalog();
     let limit =
         page_limit(p.limit, 100, 500).map_err(|e| e.with_version(cat.data_version.clone()))?;
-    let sets = tileset_index(&st).await?;
+    let sets = listed_sets(&cat, &tileset_index(&st).await?);
     let out: Vec<TilesetEntry> = sets
         .iter()
         .map(|t| TilesetEntry {
@@ -649,20 +664,30 @@ async fn tiles_index(
     crate::respond_page(&headers, &uri, out, meta, pm, crate::CACHE_FLOATING)
 }
 
+/// The tilesets `/v2/tiles` lists: those with no withdrawn dataset (a
+/// tileset that carries one answers 410 until rebuilt without it).
+fn listed_sets(cat: &lanka_core::Catalog, sets: &[Tileset]) -> Vec<Tileset> {
+    sets.iter()
+        .filter(|t| t.dataset_ids.iter().all(|d| !cat.withdrawn.contains_key(d)))
+        .cloned()
+        .collect()
+}
+
 /// TileJSON
 ///
 /// The TileJSON 3.0.0 document of a tileset: absolute tile URLs on the origin the client called,
 /// zoom range, bounds, centre, attribution, `vector_layers` with each layer's real zoom range (raster
 /// DEM tilesets: `encoding`, `tileSize`), the PMTiles file and the datasets drawn (`lanka`). Not
 /// wrapped in the envelope (TileJSON is a standard document); the ETag is the tileset's content hash.
+/// 410 `withdrawn` while the tileset still draws a withdrawn dataset.
 #[utoipa::path(get, path = "/v2/tiles/{tileset}.json", tag = "features", operation_id = "tilejson",
     params(("tileset" = String, Path, description = "Tileset id (`id` in `/v2/tiles`).", example = "admin"),
            crate::NoParams),
     responses((status = 200, description = "TileJSON 3.0.0", body = Object),
               (status = 304, description = "Not modified (`If-None-Match`)"),
               (status = 400, response = BadRequest), (status = 404, response = NotFound),
-              (status = 405, response = MethodNotAllowed), (status = 500, response = InternalError),
-              (status = 503, response = Unavailable)))]
+              (status = 405, response = MethodNotAllowed), (status = 410, response = Gone),
+              (status = 500, response = InternalError), (status = 503, response = Unavailable)))]
 async fn tilejson(
     State(st): State<AppState>,
     Path(file): Path<String>,
@@ -746,7 +771,8 @@ async fn tilejson(
               (status = 204, description = "No tile at this position"),
               (status = 304, description = "Not modified (`If-None-Match`)"),
               (status = 400, response = BadRequest), (status = 404, response = NotFound),
-              (status = 405, response = MethodNotAllowed), (status = 500, response = InternalError),
+              (status = 405, response = MethodNotAllowed), (status = 410, response = Gone),
+              (status = 500, response = InternalError),
               (status = 503, response = Unavailable)))]
 async fn tile(
     State(st): State<AppState>,
@@ -876,6 +902,9 @@ async fn pmtiles_file(
     if !(sha16.len() == 16 && sha16.bytes().all(|b| b.is_ascii_hexdigit()) && safe_name) {
         return Err(not_found());
     }
+    if let Some(t) = tileset_index(&st).await?.iter().find(|t| t.id == tileset) {
+        check_withdrawn(&st, t)?;
+    }
     let path = store_root(&st).join("tiles").join(&tileset).join(&file);
     let meta = tokio::fs::metadata(&path).await.map_err(|_| not_found())?;
     let len = meta.len();
@@ -959,6 +988,13 @@ mod tests {
     /// The full router over a never-connected pool: these paths must answer
     /// without a database.
     async fn get(uri: &str) -> (StatusCode, serde_json::Value) {
+        get_with(uri, |_| {}).await
+    }
+
+    async fn get_with(
+        uri: &str,
+        edit: impl FnOnce(&mut Catalog),
+    ) -> (StatusCode, serde_json::Value) {
         let pool = sqlx::postgres::PgPoolOptions::new()
             .acquire_timeout(Duration::from_millis(300))
             .connect_lazy("postgres://nobody@127.0.0.1:1/none")
@@ -967,15 +1003,18 @@ mod tests {
         let profile = lanka_core::Profile::discover(&root)
             .and_then(lanka_core::Profile::load)
             .expect("profile");
-        let cat = Catalog {
+        let mut cat = Catalog {
             profile: Some(Arc::new(profile)),
             ..Catalog::default()
         };
+        edit(&mut cat);
         let state = AppState {
             pool,
             catalog: Arc::new(RwLock::new(Arc::new(cat))),
             started: Instant::now(),
             store_dir: None,
+            backups_enabled: true,
+            archived_collections: vec![lanka_core::health::DEFAULT_ARCHIVE_COLLECTION.to_owned()],
             app: None,
             grids: Arc::new(RwLock::new(Arc::new(crate::grids::GridSet::default()))),
             analysis: None,
@@ -1022,6 +1061,107 @@ mod tests {
             assert_eq!(status, code, "{uri}: {v}");
             assert!(v["code"].is_string(), "{uri}");
         }
+    }
+
+    fn tileset(id: &str, datasets: &[&str]) -> Tileset {
+        Tileset {
+            id: id.to_owned(),
+            sha16: "0123456789abcdef".to_owned(),
+            path: format!("tiles/{id}/0123456789abcdef.pmtiles"),
+            bytes: 1,
+            minzoom: 0,
+            maxzoom: 12,
+            bounds: None,
+            layers: serde_json::json!([]),
+            dataset_ids: datasets.iter().map(|d| (*d).to_owned()).collect(),
+            attribution: None,
+            built_at: chrono::Utc::now(),
+        }
+    }
+
+    fn withdraw(cat: &mut Catalog) {
+        cat.withdrawn.insert(
+            "wd-feat".to_owned(),
+            lanka_core::catalog::Withdrawal {
+                at: chrono::Utc::now(),
+                reason: "Source dropped".to_owned(),
+            },
+        );
+        cat.withdrawn_indicators
+            .insert("wd.stops".to_owned(), "wd-feat".to_owned());
+    }
+
+    #[test]
+    fn the_tiles_listing_leaves_out_every_tileset_with_a_withdrawn_dataset() {
+        let sets = [
+            tileset("own", &["wd-feat"]),
+            tileset("shared-first", &["wd-feat", "wd-other"]),
+            tileset("shared-last", &["wd-other", "wd-feat"]),
+            tileset("live", &["wd-other"]),
+            tileset("live-two", &["wd-other", "wd-geo"]),
+            tileset("none", &[]),
+        ];
+        let ids = |cat: &Catalog| -> Vec<String> {
+            listed_sets(cat, &sets).into_iter().map(|t| t.id).collect()
+        };
+        let mut cat = Catalog::default();
+        assert_eq!(ids(&cat).len(), 6, "nothing withdrawn: all listed");
+        withdraw(&mut cat);
+        assert_eq!(ids(&cat), vec!["live", "live-two", "none"]);
+    }
+
+    #[tokio::test]
+    async fn a_withdrawn_dataset_answers_410_and_its_tilesets_are_not_served() {
+        // The tileset index is cached for 30 s: seed it (no database here).
+        // Only ids no other test uses.
+        *INDEX.write().expect("index") = Some(Index {
+            at: Instant::now(),
+            sets: Arc::new(vec![
+                tileset("wd-feat", &["wd-feat"]),
+                tileset("wd-shared", &["wd-other", "wd-feat"]),
+                tileset("wd-other", &["wd-other"]),
+            ]),
+        });
+        for uri in [
+            "/v2/datasets/wd-feat",
+            "/v2/datasets/wd-feat/attribution",
+            "/v2/datasets/wd-feat/versions",
+            "/v2/indicators/wd.stops",
+            "/v2/indicators/wd.stops/coverage",
+            "/v2/features/wd-feat",
+            "/v2/features/wd-feat/node/1",
+            "/v2/features/wd-feat/points",
+            "/v2/nearest?lat=7&lon=80&dataset=wd-feat",
+            "/v2/indicators/wd.stops/series?geo=LK",
+            "/v2/indicators/wd.stops/map?level=1",
+            "/v2/frame?indicators=wd.stops&level=1",
+            "/v2/tiles/wd-feat.json",
+            "/v2/tiles/wd-feat/7/1/2.mvt",
+            "/v2/tiles/wd-shared.json",
+            "/dl/tiles/wd-feat/0123456789abcdef.pmtiles",
+        ] {
+            let (status, v) = get_with(uri, withdraw).await;
+            assert_eq!(status, StatusCode::GONE, "{uri}: {v}");
+            assert_eq!(v["code"], "withdrawn", "{uri}: {v}");
+            let m = v["detail"].as_str().unwrap_or_default();
+            assert!(m.contains("Source dropped"), "{uri}: {m}");
+        }
+        // The tileset index leaves out every tileset with a withdrawn dataset.
+        let (status, v) = get_with("/v2/tiles", withdraw).await;
+        assert_eq!(status, StatusCode::OK, "{v}");
+        let ids: Vec<&str> = v["data"]
+            .as_array()
+            .expect("data")
+            .iter()
+            .filter_map(|t| t["id"].as_str())
+            .collect();
+        assert_eq!(ids, vec!["wd-other"], "{v}");
+        // Restored (not in the withdrawn map): its tileset is listed again.
+        let (_, v) = get("/v2/tiles").await;
+        assert_eq!(v["data"].as_array().map(Vec::len), Some(3), "{v}");
+        // Not withdrawn, not known: still 404.
+        let (status, _) = get_with("/v2/datasets/wd-unknown", withdraw).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
@@ -1152,12 +1292,13 @@ mod db_tests {
                 assert_eq!((s, json(&b)["code"].as_str()), (status, Some(code)), "{uri}");
             }
 
-            // the tileset index is a collection (empty here)
+            // the tileset index is a collection (its process-wide cache may
+            // hold the sets another test registered)
             let (s, _, b) = get(&app, "/v2/tiles").await;
             let v = json(&b);
             assert_eq!(s, StatusCode::OK);
-            assert_eq!(v["meta"]["page"]["total"], 0);
-            assert_eq!(v["data"], serde_json::json!([]));
+            assert!(v["meta"]["page"]["total"].is_u64(), "{v}");
+            assert!(v["data"].is_array(), "{v}");
         })
         .await;
     }

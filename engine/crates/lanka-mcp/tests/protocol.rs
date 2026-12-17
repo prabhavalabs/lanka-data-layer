@@ -331,6 +331,14 @@ async fn resolve_place_validates_before_the_database() {
 #[tokio::test]
 async fn data_tools_reject_bad_arguments_with_hints() {
     let mut c = Client::new(context());
+    for args in [
+        json!({"indicator_id":"budget.actual","geo":"LK","limit":501}),
+        json!({"indicator_id":"budget.actual","geo":"LK","limit":0}),
+        json!({"indicator_id":"budget.actual","geo":"LK","include":"anything"}),
+    ] {
+        let r = c.call("query_indicator", args).await;
+        assert_eq!(r["isError"], true);
+    }
     let r = c
         .call(
             "query_indicator",
@@ -811,4 +819,39 @@ async fn provenance_and_changelog_validate_before_the_database() {
         matches!(code, "unavailable" | "internal_error" | "not_found"),
         "{r}"
     );
+}
+
+#[tokio::test]
+async fn public_reads_are_bounded_and_keep_the_rest_metadata() {
+    use axum::{Json, Router, routing::get};
+    let mut ctx = context();
+    ctx.public=Some(Router::new().route("/v2/gazettes",get(||async{
+        Json(json!({"data":{"items":(0..550).collect::<Vec<_>>()},"meta":{"sources":[],"dataset_versions":[]},"links":{"self":"/v2/gazettes","related":[]}}))
+    })));
+    let mut client = Client::new(ctx);
+    let response = client
+        .call(
+            "read_public_data",
+            json!({"resource":"gazettes","params":{"q":"2412/08 & election"},"select":"/items"}),
+        )
+        .await;
+    let page = &response["structuredContent"]["data"];
+    assert_eq!(page["links"]["self"], "/v2/gazettes");
+    assert_eq!(page["next_offset"], 500);
+    assert_eq!(page["href"], "/v2/gazettes?q=2412%2F08%20%26%20election");
+    let last = client
+        .call(
+            "read_public_data",
+            json!({"resource":"gazettes","select":"/items","offset":500}),
+        )
+        .await;
+    assert_eq!(last["structuredContent"]["data"]["value"][49], 549);
+    for args in [
+        json!({"resource":"../app"}),
+        json!({"resource":"gazettes","params":{"unknown":"1"}}),
+        json!({"resource":"gazettes/{doc_id}"}),
+        json!({"resource":"gazettes","select":"/meta"}),
+    ] {
+        assert_eq!(client.call("read_public_data", args).await["isError"], true);
+    }
 }

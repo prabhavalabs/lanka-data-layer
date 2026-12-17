@@ -1731,6 +1731,8 @@ pub struct GazetteMeta {
     pub kinds: Vec<KindMeta>,
     pub text_coverage: TextCoverage,
     pub restricted_total: i64,
+    /// Notices with no archived PDF in any language, including failed acquisitions.
+    pub without_files: i64,
     /// PDFs verified on GitHub.
     pub mirrored_files: i64,
     pub files: i64,
@@ -1745,6 +1747,7 @@ struct MetaRow {
     kinds: Json<Vec<(Option<String>, i64)>>,
     coverage: Json<Vec<(String, Coverage)>>,
     restricted_total: i64,
+    without_files: i64,
     mirrored_files: i64,
     files: i64,
 }
@@ -1772,7 +1775,7 @@ pub async fn meta(pool: &PgPool, types: &[DocType]) -> CoreResult<GazetteMeta> {
         })
         .collect();
     let r: MetaRow = sqlx::query_as(
-        "SELECT dd.total, dd.first, dd.newest, dd.updated_at, dd.restricted_total,
+        "SELECT dd.total, dd.first, dd.newest, dd.updated_at, dd.restricted_total, dd.without_files,
                 (SELECT coalesce(jsonb_agg(jsonb_build_array(k, n)), '[]'::jsonb)
                    FROM (SELECT d.kind AS k, count(*) AS n FROM docs.documents d
                           WHERE d.collection = ANY($1::text[]) AND d.withdrawn_at IS NULL GROUP BY 1) a) AS kinds,
@@ -1781,15 +1784,18 @@ pub async fn meta(pool: &PgPool, types: &[DocType]) -> CoreResult<GazetteMeta> {
                 coalesce(c.files, 0)::bigint AS files
            FROM (SELECT count(*) AS total, min(issued_on) AS first, max(issued_on) AS newest,
                         max(first_seen_at) AS updated_at,
-                        count(*) FILTER (WHERE NOT body_searchable) AS restricted_total
-                   FROM docs.documents WHERE collection = ANY($1::text[]) AND withdrawn_at IS NULL) dd
+                        count(*) FILTER (WHERE NOT body_searchable) AS restricted_total,
+                        count(*) FILTER (WHERE NOT EXISTS (
+                            SELECT 1 FROM docs.files f WHERE f.doc_id = d.doc_id AND f.status = 'ok'
+                        )) AS without_files
+                   FROM docs.documents d WHERE collection = ANY($1::text[]) AND withdrawn_at IS NULL) dd
            LEFT JOIN (
              SELECT jsonb_agg(jsonb_build_array(lang, jsonb_build_object(
                       'files', open_files, 'searchable', searchable, 'restricted_files', restricted_files))) AS coverage,
                     sum(mirrored) AS mirrored, sum(open_files + restricted_files) AS files
                FROM (SELECT f.lang,
                             count(*) FILTER (WHERE d.body_searchable) AS open_files,
-                            count(*) FILTER (WHERE f.search_excerpt IS NOT NULL) AS searchable,
+                            count(*) FILTER (WHERE d.body_searchable AND f.search_excerpt IS NOT NULL) AS searchable,
                             count(*) FILTER (WHERE NOT d.body_searchable) AS restricted_files,
                             count(*) FILTER (WHERE f.mirror_verified_at IS NOT NULL) AS mirrored
                        FROM docs.files f JOIN docs.documents d USING (doc_id)
@@ -1844,6 +1850,7 @@ pub async fn meta(pool: &PgPool, types: &[DocType]) -> CoreResult<GazetteMeta> {
             ta: cov("ta"),
         },
         restricted_total: r.restricted_total,
+        without_files: r.without_files,
         mirrored_files: r.mirrored_files,
         files: r.files,
     })

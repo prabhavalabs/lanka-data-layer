@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button'
 import { Check, Copy, ExternalLink } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -7,6 +8,7 @@ import { Card, CardContent, CardFooter, CardHeader } from '@/components/ui/card'
 import { useCopy } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 import { levelSpan } from './model'
+import { SwapLabel } from '@/components/common/bits'
 
 /** Equal-height cards in rows with no empty cell: the cards of a short last row widen to fill it. */
 export function LevelGrid({ children, className }: { children: ReactNode[]; className?: string }) {
@@ -45,15 +47,15 @@ function CopyCredit({ text }: { text: string }) {
   const [copied, copy] = useCopy()
   const { t } = useTranslation('credits')
   return (
-    <button
+    <Button variant="inline"
       type="button"
       onClick={() => copy(text)}
       aria-label={copied ? t('entry.copiedAria') : t('entry.copyAria')}
       className="pressable -my-1 inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-[11.5px] text-ink3 outline-none hover:bg-bg3 hover:text-ink focus-visible:ring-[3px] focus-visible:ring-ring/50"
     >
       {copied ? <Check className="size-3.5 text-ok" /> : <Copy className="size-3.5" />}
-      {copied ? t('entry.copied') : t('entry.copy')}
-    </button>
+      <SwapLabel on={copied} off={t('entry.copy')} onLabel={t('entry.copied')} />
+    </Button>
   )
 }
 

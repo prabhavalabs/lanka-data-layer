@@ -902,6 +902,8 @@ mod tests {
             catalog: Arc::new(RwLock::new(Arc::new(Catalog::default()))),
             started: std::time::Instant::now(),
             store_dir: None,
+            backups_enabled: true,
+            archived_collections: vec![lanka_core::health::DEFAULT_ARCHIVE_COLLECTION.to_owned()],
             app: None,
             grids: Arc::new(RwLock::new(Arc::new(crate::grids::GridSet::default()))),
             analysis: None,
@@ -1341,6 +1343,7 @@ mod tests {
             ),
             (5.into(), 3.into(), 5.into())
         );
+        assert_eq!(m["without_files"], 0);
         let kinds = m["kinds"].as_array().expect("kinds");
         assert_eq!(kinds.len(), 7);
         assert!(

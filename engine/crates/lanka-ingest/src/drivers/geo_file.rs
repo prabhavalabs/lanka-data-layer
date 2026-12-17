@@ -263,6 +263,7 @@ impl Connector for GeoFile {
         Ok(Discovery {
             candidates,
             fingerprint: None,
+            ..Discovery::default()
         })
     }
 

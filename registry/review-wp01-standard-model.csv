@@ -162,7 +162,6 @@ jrc-river-flood-hazard,haz.flood_depth,aggregation,"none","intensive quantity: w
 jrc-river-flood-hazard,haz.flood_area_share,aggregation,"none","share: ratio_of_sums needs numerator/denominator indicators",
 jrc-surface-water,water.occurrence,aggregation,"none","share: ratio_of_sums needs numerator/denominator indicators",
 lk-gtfs-feeds,tran.gtfs_trips_per_day,aggregation,"sum","rate of a count over time: check that children add up",
-lk-metro-proposed-lines,,kind,"features","inferred from geo_levels / profile boundary dataset",
 map-travel-time-surfaces,acc.map_tt_healthcare,aggregation,"none","intensive quantity: weighted_mean needs a weight indicator",
 map-travel-time-surfaces,acc.map_tt_city,aggregation,"none","intensive quantity: weighted_mean needs a weight indicator",
 meteo-climate-normals,wx.normal_rain,aggregation,"none","intensive quantity: weighted_mean needs a weight indicator",
@@ -312,7 +311,6 @@ cbsl-land-valuation-indicator,re.lvi,dims,"{id: land_use, codelist: land_value_u
 dcs-census-of-agriculture,agri.holding_area,dims,"{id: land_use, codelist: holding_land_use}",WP-01 codelists: `land_use` is not a codelist id (ambiguous or shared concept); reference the shared codelist `holding_land_use`,resolved
 dynamic-world-annual,lc.dw_class_share,dims,"{id: lc_class, codelist: dynamic_world_class}",WP-01 codelists: `lc_class` is not a codelist id (ambiguous or shared concept); reference the shared codelist `dynamic_world_class`,resolved
 giga-schools,educ.school_points,dims,"{id: level, codelist: school_level}",WP-01 codelists: `level` is not a codelist id (ambiguous or shared concept); reference the shared codelist `school_level`,resolved
-lk-metro-proposed-lines,tran.metro_stops,dims,line,WP-01 codelists: unresolved - community-proposal line ids unknown; write from the proposal data,
 slr-timetable,tran.train_services_per_day,dims,"{id: line, codelist: rail_line}",WP-01 codelists: `line` is not a codelist id (ambiguous or shared concept); reference the shared codelist `rail_line`,resolved
 harti-food-prices,price.harti_daily,dims,market,"WP-01 codelists: unresolved - entity with a location: model as a geography (geo scheme `<scheme>:<id>`, geo_level point) or generate the codelist from the source extract; not hand-curated",
 wfp-food-prices,price.wfp_market,dims,market,"WP-01 codelists: unresolved - entity with a location: model as a geography (geo scheme `<scheme>:<id>`, geo_level point) or generate the codelist from the source extract; not hand-curated",

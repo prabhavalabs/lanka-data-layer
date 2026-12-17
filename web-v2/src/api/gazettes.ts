@@ -1,11 +1,8 @@
 // Document search: `/v2/gazettes` (extraordinary and weekly gazettes, Acts and Bills; `type=` picks), `/v2/gazettes/meta`,
-// the Atom feed and the QR code of a feed link.
-// Shapes were read from the production API on 2026-12-04. When the engine is unreachable every read falls back to the
-// bundled sample in `src/mocks/gazettes.ts` and says so through `sample`, so the page can mark it.
+// the Atom feed and the QR code of a feed link. Public records come exclusively from the live service.
 import { infiniteQueryOptions, keepPreviousData, queryOptions, useQuery } from '@tanstack/react-query'
 import type { Trilingual } from '@/i18n/localized'
-import { mockGazettes } from '@/mocks/gazettes'
-import { absoluteApiUrl, apiAvailable, apiUrl, ApiProblem, getAll, getEnvelope, getJson } from './http'
+import { absoluteApiUrl, apiUrl, ApiProblem, getAll, getEnvelope, getJson } from './http'
 
 export type FileLang = 'en' | 'si' | 'ta'
 export const FILE_LANGS: readonly FileLang[] = ['en', 'si', 'ta']
@@ -89,6 +86,7 @@ export type GazetteMeta = {
   kinds: { id: string; label: string; count: number; restricted: boolean; type?: DocType }[]
   text_coverage: Record<FileLang, { files: number; searchable: number; restricted_files?: number }>
   restricted_total: number
+  without_files?: number
   mirrored_files: number
   files: number
 }
@@ -125,34 +123,24 @@ type SearchInfo = Pick<SearchPage, 'total' | 'total_is_estimate' | 'restricted_i
 
 /**
  * The first page of a search (`next` null), or the page `links.next` of the one before names. The engine's
- * cursor is opaque: only its own links are followed. The bundled sample pages by a cursor of its own.
+ * cursor is opaque: only its own links are followed.
  */
 async function readSearch(params: Raw, next: string | null, signal?: AbortSignal): Promise<GazettePage> {
-  const sampleCursor = next && !next.startsWith('/')
-  if (!sampleCursor && (await apiAvailable())) {
-    try {
-      // `data` is the page's items; `meta.search` and `meta.facets` describe every match, `links.next` the next page
-      const doc = next ? await getEnvelope<Gazette[]>(next, {}, { signal }) : await getEnvelope<Gazette[]>('/v2/gazettes', params, { signal })
-      const info = (doc.meta.search ?? {}) as Partial<SearchInfo>
-      return {
-        total: info.total ?? doc.meta.page?.total ?? doc.data.length,
-        total_is_estimate: info.total_is_estimate ?? false,
-        restricted_in_scope: info.restricted_in_scope ?? 0,
-        detected: { place: null, ...(info.detected ?? { number: null, script: 'latn' }) },
-        exact: info.exact ?? null,
-        place: info.place ?? null,
-        facets: (doc.meta.facets as SearchPage['facets'] | undefined) ?? NO_FACETS,
-        items: doc.data,
-        sample: false,
-        next: doc.links.next ?? null,
-      }
-    } catch (e) {
-      if (e instanceof ApiProblem || (e instanceof DOMException && e.name === 'AbortError')) throw e
-      // the network failed after the probe said yes: fall through to the sample
-    }
+  // `data` is the page's items; `meta.search` and `meta.facets` describe every match, `links.next` the next page
+  const doc = next ? await getEnvelope<Gazette[]>(next, {}, { signal }) : await getEnvelope<Gazette[]>('/v2/gazettes', params, { signal })
+  const info = (doc.meta.search ?? {}) as Partial<SearchInfo>
+  return {
+    total: info.total ?? doc.meta.page?.total ?? doc.data.length,
+    total_is_estimate: info.total_is_estimate ?? false,
+    restricted_in_scope: info.restricted_in_scope ?? 0,
+    detected: { place: null, ...(info.detected ?? { number: null, script: 'latn' }) },
+    exact: info.exact ?? null,
+    place: info.place ?? null,
+    facets: (doc.meta.facets as SearchPage['facets'] | undefined) ?? NO_FACETS,
+    items: doc.data,
+    sample: false,
+    next: doc.links.next ?? null,
   }
-  const r = await mockGazettes.search({ ...params, cursor: (sampleCursor && next) || undefined })
-  return { ...r, sample: true, next: r.next_cursor ?? null }
 }
 
 const MINUTE = 60 * 1000
@@ -189,47 +177,18 @@ const isNoSuchGazette = (e: ApiProblem) => /no such (gazette|document)/i.test(`$
 
 /**
  * One gazette by document id (the `?doc=` of a link, and of the feed's entries), from `/v2/gazettes/{doc_id}`:
- * every file with its SHA-256, and the excerpt of an open gazette. An engine without that route (404 on the route)
- * is read through the search instead, which has the same facts minus the hash and the excerpt; with no engine at all
- * the bundled sample answers and `sample` says so.
+ * every file with its SHA-256, and the excerpt of an open gazette.
  */
 export const gazetteDetailQuery = (docId: string) =>
   queryOptions({
     queryKey: ['gazettes', 'doc', docId],
     queryFn: async ({ signal }): Promise<{ gazette: GazetteFull | null; sample: boolean }> => {
-      if (await apiAvailable()) {
-        try {
-          return { gazette: await getJson<GazetteFull>(`/v2/gazettes/${encodeURIComponent(docId)}`, {}, { signal }), sample: false }
-        } catch (e) {
-          if (e instanceof DOMException && e.name === 'AbortError') throw e
-          if (e instanceof ApiProblem) {
-            if (e.status === 404 && isNoSuchGazette(e)) return { gazette: null, sample: false }
-            if (e.status !== 404) throw e
-          }
-          // no such route on this engine, or the network failed after the probe said yes: the search below
-        }
+      try {
+        return { gazette: await getJson<GazetteFull>(`/v2/gazettes/${encodeURIComponent(docId)}`, {}, { signal }), sample: false }
+      } catch (e) {
+        if (e instanceof ApiProblem && e.status === 404 && isNoSuchGazette(e)) return { gazette: null, sample: false }
+        throw e
       }
-      const page = await readSearch({ no: docId, type: 'all', limit: 1 }, null, signal)
-      const hit = [page.exact, ...page.items].find((g) => g?.doc_id === docId) ?? null
-      if (!hit) return { gazette: null, sample: page.sample }
-      const gazette: GazetteFull = {
-        doc_id: hit.doc_id,
-        type: hit.type,
-        number: hit.number,
-        issued_on: hit.issued_on,
-        title: hit.title,
-        untitled: hit.untitled,
-        kind: hit.kind,
-        kind_label: hit.kind_label,
-        restricted: hit.restricted,
-        restricted_reason: hit.restricted_reason,
-        withdrawn: hit.withdrawn,
-        places: hit.places,
-        languages: hit.languages,
-        cited_by: hit.cited_by,
-        files: page.sample ? await mockGazettes.filesOf(hit.doc_id, hit.files) : hit.files,
-      }
-      return { gazette, sample: page.sample }
     },
     enabled: !!docId,
     staleTime: 30 * MINUTE,
@@ -244,14 +203,7 @@ export const gazetteMetaQuery = (type: TypeFilter = DEFAULT_TYPE) =>
   queryOptions({
     queryKey: ['gazettes', 'meta', type],
     queryFn: async (): Promise<Sampled<GazetteMeta>> => {
-      if (await apiAvailable()) {
-        try {
-          return { ...(await getJson<GazetteMeta>('/v2/gazettes/meta', { type: type === DEFAULT_TYPE ? undefined : type })), sample: false }
-        } catch (e) {
-          if (e instanceof ApiProblem) throw e
-        }
-      }
-      return { ...mockGazettes.meta(), sample: true }
+      return { ...(await getJson<GazetteMeta>('/v2/gazettes/meta', { type: type === DEFAULT_TYPE ? undefined : type })), sample: false }
     },
     staleTime: 30 * MINUTE,
     retry,
@@ -264,15 +216,8 @@ export const gazettePlacesQuery = () =>
   queryOptions({
     queryKey: ['gazettes', 'places'],
     queryFn: async (): Promise<PlaceOption[]> => {
-      if (await apiAvailable()) {
-        try {
-          const read = async (level: 2 | 3) => (await getAll<Unit>('/v2/units', { level, limit: 2000 })).items.map((u): PlaceOption => ({ pcode: u.pcode, level, name: { en: u.name_en, si: u.name_si, ta: u.name_ta } }))
-          return [...(await read(2)), ...(await read(3))]
-        } catch {
-          /* the sample list below */
-        }
-      }
-      return mockGazettes.places()
+      const read = async (level: 2 | 3) => (await getAll<Unit>('/v2/units', { level, limit: 2000 })).items.map((u): PlaceOption => ({ pcode: u.pcode, level, name: { en: u.name_en, si: u.name_si, ta: u.name_ta } }))
+      return (await Promise.all([read(2), read(3)])).flat()
     },
     staleTime: 24 * 60 * MINUTE,
     retry: false,

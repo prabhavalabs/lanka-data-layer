@@ -51,6 +51,10 @@ problem_response!(
     NotAcceptable,
     "`not_acceptable`: the requested `format` / `Accept` is not offered by this endpoint."
 );
+problem_response!(
+    Gone,
+    "`withdrawn`: the dataset (or what belongs to it) was withdrawn; `detail` says when and why."
+);
 problem_response!(RateLimited, "`rate_limited`, with `Retry-After` (seconds).");
 problem_response!(
     InternalError,
@@ -86,6 +90,7 @@ problem_response!(
         super::status_incidents,
         super::status_outages,
         super::area,
+        super::indicator_coverage,
         super::series,
         super::indicator_map,
         super::frame,
@@ -112,7 +117,7 @@ problem_response!(
             lanka_core::Links,
             lanka_core::Meta,
         ),
-        responses(BadRequest, NotFound, MethodNotAllowed, NotAcceptable, RateLimited, InternalError, Unavailable),
+        responses(BadRequest, NotFound, MethodNotAllowed, NotAcceptable, Gone, RateLimited, InternalError, Unavailable),
     ),
     tags(
         (name = "ops", description = "Health and status: emitted for external monitoring (no alert delivery)"),

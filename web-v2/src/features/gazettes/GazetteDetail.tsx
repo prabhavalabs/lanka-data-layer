@@ -1,8 +1,10 @@
+import { Skeleton } from '@/components/ui/skeleton'
+import { Button } from '@/components/ui/button'
 import { ArrowUpRight, Check, Copy } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 import { FILE_LANGS, type Gazette, type GazetteFileFull, type GazetteFull, useGazette } from '@/api/gazettes'
-import { SampleMark } from '@/components/common/bits'
+import { SampleMark, SwapLabel } from '@/components/common/bits'
 import { Badge } from '@/components/ui/badge'
 import { DetailModal } from '@/components/ui/dialog'
 import { useLocalizedText } from '@/i18n/localized'
@@ -29,7 +31,7 @@ function Sha({ f }: { f: GazetteFileFull }) {
       <code title={sha} aria-label={`${t('detail.sha256')} ${sha}`} className="t-num font-mono text-[12px] text-ink">
         {t('detail.shaShown', shortSha(sha))}
       </code>
-      <button
+      <Button variant="inline"
         type="button"
         onClick={() => copy(sha)}
         aria-label={t('detail.shaCopy', { language: NATIVE[f.lang] })}
@@ -37,8 +39,8 @@ function Sha({ f }: { f: GazetteFileFull }) {
         className="pressable inline-flex min-h-8 items-center gap-1 rounded-md px-1.5 text-[12px] text-ink3 hover:bg-bg3 hover:text-ink"
       >
         {copied ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
-        {copied ? tc('copied') : tc('copy')}
-      </button>
+        <SwapLabel on={copied} off={tc('copy')} onLabel={tc('copied')} />
+      </Button>
       <span className="sr-only" aria-live="polite">
         {copied ? t('detail.shaCopied') : ''}
       </span>
@@ -110,9 +112,9 @@ function Related({ g, onOpen }: { g: GazetteFull; onOpen: (docId: string) => voi
         {links.map((r) => (
           <li key={r.doc_id}>
             <span className="text-ink3">{r.rel === 'bill' ? t('detail.relatedBill') : t('detail.relatedAct')}</span>{' '}
-            <button type="button" onClick={() => onOpen(r.doc_id!)} className="link-draw pressable text-left text-ink">
+            <Button variant="inline" type="button" onClick={() => onOpen(r.doc_id!)} className="link-draw pressable text-left text-ink">
               {r.label || r.doc_id}
-            </button>
+            </Button>
           </li>
         ))}
       </ul>
@@ -163,7 +165,7 @@ export function GazetteDetail({ docId, known, onClose, onOpen }: { docId: string
       }
       footerClassName="justify-start gap-x-5 gap-y-2 text-[13.5px]"
     >
-      {!g && q.isPending && <div className="skeleton h-40 w-full" />}
+      {!g && q.isPending && <Skeleton className="h-40 w-full" />}
       {g && (
         <>
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-5 gap-y-2.5 text-[13.5px]">

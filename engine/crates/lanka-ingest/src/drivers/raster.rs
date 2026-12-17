@@ -441,6 +441,7 @@ impl Connector for Raster {
         Ok(Discovery {
             candidates,
             fingerprint: None,
+            ..Discovery::default()
         })
     }
 

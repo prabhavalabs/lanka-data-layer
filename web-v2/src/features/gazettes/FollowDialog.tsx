@@ -1,3 +1,4 @@
+import { Input } from '@/components/ui/input'
 import { Check, Copy, ExternalLink, Rss } from 'lucide-react'
 import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -10,6 +11,7 @@ import { fmtDate } from '@/lib/format'
 import { useCopy, useMediaQuery } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 import { RESTRICTED_KINDS } from './kinds'
+import { SwapLabel } from '@/components/common/bits'
 
 /** Free feed readers, in alphabetical order, with no recommendation. The owner confirms the list. */
 const READERS: { name: string; href: string; where?: 'android' | 'apple' | 'computer' }[] = [
@@ -56,7 +58,7 @@ function Body({ params, summary, newest, phone }: Omit<Props, 'open' | 'onOpenCh
               {t('follow.step1')}
             </h3>
             <div className="mt-2.5 flex gap-2">
-              <input
+              <Input
                 id={field}
                 readOnly
                 value={link}
@@ -74,7 +76,7 @@ function Body({ params, summary, newest, phone }: Omit<Props, 'open' | 'onOpenCh
                   document.getElementById(field)?.focus()
                 }}
               >
-                {copied ? <Check /> : <Copy />} {copied ? tc('copied') : tc('copy')}
+                {copied ? <Check /> : <Copy />} <SwapLabel on={copied} off={tc('copy')} onLabel={tc('copied')} />
               </Button>
             </div>
             <p className="sr-only" aria-live="polite">

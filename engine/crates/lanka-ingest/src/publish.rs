@@ -65,7 +65,7 @@ pub struct PublishResult {
     pub dataset_id: String,
     pub dsv: String,
     pub version_id: i64,
-    /// approved (released by the next train) | in_review | unchanged;
+    /// approved (released by the next train) | in_review | unchanged | held;
     /// `published` once a train has released it
     pub outcome: &'static str,
     pub data_version: Option<String>,
@@ -748,6 +748,58 @@ pub(crate) async fn discard_open(
     Ok(())
 }
 
+/// A human-approved unpublished version that blocks a newer staging until the
+/// release train publishes it.
+pub(crate) struct HeldVersion {
+    pub(crate) version_id: i64,
+    pub(crate) seq: i32,
+    pub(crate) dsv: String,
+}
+
+/// Discards any open (`staged`, `in_review`, or auto-approved) version of
+/// `dataset_id` so a newer staging can take its place.
+///
+/// A version approved by a person (`status = 'approved'` with `reviewed_by`
+/// set) is never discarded before the release train publishes it: nothing is
+/// discarded and `Ok(Some(held))` is returned.
+pub(crate) async fn discard_or_hold_open(
+    conn: &mut PgConnection,
+    dataset_id: &str,
+    dataset_key: i32,
+    next_dsv: &str,
+) -> Result<Option<HeldVersion>> {
+    let open: Vec<(i64, i32, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, seq, dsv, status, reviewed_by FROM data.dataset_versions
+         WHERE dataset_id = $1 AND status IN ('staged', 'in_review', 'approved')",
+    )
+    .bind(dataset_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    if let Some((version_id, seq, dsv, _, _)) = open
+        .iter()
+        .find(|(_, _, _, status, reviewer)| status == "approved" && reviewer.is_some())
+    {
+        return Ok(Some(HeldVersion {
+            version_id: *version_id,
+            seq: *seq,
+            dsv: dsv.clone(),
+        }));
+    }
+    for (vid, seq, _, _, _) in open {
+        discard_open(
+            conn,
+            dataset_key,
+            vid,
+            seq,
+            "rejected",
+            None,
+            &format!("superseded by a newer staging of {next_dsv}"),
+        )
+        .await?;
+    }
+    Ok(None)
+}
+
 /// Opens the review record of a version that waits for a person.
 pub(crate) async fn open_review(
     conn: &mut PgConnection,
@@ -1058,25 +1110,22 @@ pub async fn publish_observations_with(
             return Ok(r);
         }
     };
-    // One open version per dataset: a newer staging supersedes an older one.
-    let open: Vec<(i64, i32)> = sqlx::query_as(
-        "SELECT id, seq FROM data.dataset_versions
-         WHERE dataset_id = $1 AND status IN ('staged', 'in_review', 'approved')",
-    )
-    .bind(dataset_id)
-    .fetch_all(&mut *tx)
-    .await?;
-    for (vid, seq) in open {
-        discard_open(
-            &mut tx,
-            dataset_key,
-            vid,
-            seq,
-            "rejected",
-            None,
-            &format!("superseded by a newer staging of {dsv}"),
-        )
-        .await?;
+    // One open version per dataset: a newer staging supersedes staged,
+    // in_review and auto-approved versions, but never discards a version a
+    // person approved before the release train publishes it.
+    if let Some(held) = discard_or_hold_open(&mut tx, dataset_id, dataset_key, &dsv).await? {
+        tx.rollback().await?;
+        let mut r = unchanged(
+            held.version_id,
+            held.dsv,
+            format!(
+                "version {} is approved and waits for the release train",
+                held.seq
+            ),
+        );
+        r.outcome = "held";
+        r.rows_hashed = hashed;
+        return Ok(r);
     }
 
     let seq: i32 = sqlx::query_scalar(

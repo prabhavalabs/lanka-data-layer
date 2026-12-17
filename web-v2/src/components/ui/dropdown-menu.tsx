@@ -1,3 +1,4 @@
+import { ScrollArea } from './scroll-area'
 import { ContextMenu as ContextMenuPrimitive, DropdownMenu as DropdownMenuPrimitive } from 'radix-ui'
 import { Check } from 'lucide-react'
 import type * as React from 'react'
@@ -12,10 +13,14 @@ const danger = 'data-[highlighted]:bg-bad-soft data-[highlighted]:text-bad data-
 const DropdownMenu = DropdownMenuPrimitive.Root
 const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger
 const DropdownMenuRadioGroup = DropdownMenuPrimitive.RadioGroup
-function DropdownMenuContent({ className, align = 'start', sideOffset = 6, ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
+function DropdownMenuContent({ children, className, align = 'start', sideOffset = 6, ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
   return (
     <DropdownMenuPrimitive.Portal>
-      <DropdownMenuPrimitive.Content align={align} sideOffset={sideOffset} className={cn(content, className)} {...props} />
+      <DropdownMenuPrimitive.Content align={align} sideOffset={sideOffset} className={cn(content, className)} {...props}>
+        <ScrollArea className="max-h-[min(70dvh,calc(var(--radix-dropdown-menu-content-available-height)-10px))]">
+          {children}
+        </ScrollArea>
+      </DropdownMenuPrimitive.Content>
     </DropdownMenuPrimitive.Portal>
   )
 }

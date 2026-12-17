@@ -1,3 +1,5 @@
+import { Label } from '@/components/ui/label'
+import { Button } from '@/components/ui/button'
 // Small parts every inspector section is built from. Consistent rhythm: 12.5 px labels on the left,
 // controls on the right, 32 px rows on a pointer and 44 px under a finger.
 import { ArrowLeftRight, Check, ChevronDown } from 'lucide-react'
@@ -17,10 +19,10 @@ export function Section({ title, aside, children, defaultOpen = true, flush = fa
   return (
     <section className="border-t border-glass-line first:border-t-0">
       <div className="flex h-10 items-center gap-2 pr-3 pl-4 max-md:h-11">
-        <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="group/sec -ml-1 flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md pl-1 text-left outline-none">
+        <Button variant="inline" type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="group/sec -ml-1 flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md pl-1 text-left outline-none">
           <ChevronDown className={cn('size-3 shrink-0 text-ink3 transition-transform duration-150 ease-[var(--ease-out)]', !open && '-rotate-90')} />
           <h3 className="t-label truncate tracking-[0.08em] uppercase transition-colors duration-150 [@media(hover:hover)_and_(pointer:fine)]:group-hover/sec:text-ink2">{title}</h3>
-        </button>
+        </Button>
         {aside}
       </div>
       {open && <div className={cn('space-y-3 pb-4', !flush && 'px-4')}>{children}</div>}
@@ -33,10 +35,10 @@ export function Field({ label, hint, children, stack = false, htmlFor }: { label
   if (htmlFor)
     return (
       <div className="flex min-h-8 items-center gap-3 max-md:min-h-11">
-        <label htmlFor={htmlFor} className="min-w-0 flex-1 cursor-pointer truncate text-[12.5px] text-ink2">
+        <Label htmlFor={htmlFor} className="min-w-0 flex-1 cursor-pointer truncate text-[12.5px] text-ink2">
           {label}
           {hint && <span className="ml-1.5 text-ink3">{hint}</span>}
-        </label>
+        </Label>
         <div className="flex shrink-0 items-center">{children}</div>
       </div>
     )
@@ -116,35 +118,35 @@ export function RampPicker({ value, reverse, scheme, onChange, onReverse, diverg
     <div className="flex w-full items-center gap-1.5">
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
-          <button type="button" aria-label={t('ramp.pick', { name: rampLabel(value) })} className="pressable flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg border border-line2 bg-bg2/60 pr-2 pl-1.5 outline-none max-md:h-10 [@media(hover:hover)_and_(pointer:fine)]:hover:border-ink3/60">
+          <Button variant="inline" type="button" aria-label={t('ramp.pick', { name: rampLabel(value) })} className="pressable-flat flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg border border-line2 bg-bg2/60 pr-2 pl-1.5 outline-none max-md:h-10 [@media(hover:hover)_and_(pointer:fine)]:hover:border-ink3/60">
             <span className="h-4 min-w-0 flex-1 rounded-[4px]" style={{ background: rampCss(rampStops(value, scheme, reverse)) }} />
             <span className="shrink-0 text-[12.5px] text-ink">{rampLabel(value)}</span>
             <ChevronDown className="size-3.5 shrink-0 text-ink3" />
-          </button>
+          </Button>
         </PopoverTrigger>
         <PopoverContent align="end" className="w-[248px] p-1.5">
           {ramps.map((r) => (
-            <button
+            <Button variant="inline"
               key={r}
               type="button"
               onClick={() => {
                 onChange(r)
                 setOpen(false)
               }}
-              className="pressable flex h-9 w-full items-center gap-2.5 rounded-lg px-2 outline-none max-md:h-11 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-bg4"
+              className="pressable-flat flex h-9 w-full items-center gap-2.5 rounded-lg px-2 outline-none max-md:h-11 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-bg4"
             >
               <span className="h-4 flex-1 rounded-[4px]" style={{ background: rampCss(rampStops(r, scheme, reverse)) }} />
               <span className="min-w-[74px] text-left text-[12.5px] text-ink2">{rampLabel(r)}</span>
               <Check className={cn('size-3.5 text-ink', r !== value && 'opacity-0')} />
-            </button>
+            </Button>
           ))}
         </PopoverContent>
       </Popover>
       <Tooltip>
         <TooltipTrigger asChild>
-          <button type="button" onClick={() => onReverse(!reverse)} aria-label={t('ramp.reverseAria')} aria-pressed={reverse} className={cn('pressable grid size-8 shrink-0 place-items-center rounded-lg border border-line2 text-ink3 outline-none max-md:size-10', reverse ? 'bg-bg4 text-ink' : 'bg-bg2/60 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink')}>
+          <Button variant="inline" type="button" onClick={() => onReverse(!reverse)} aria-label={t('ramp.reverseAria')} aria-pressed={reverse} className={cn('pressable grid size-8 shrink-0 place-items-center rounded-lg border border-line2 text-ink3 outline-none max-md:size-10', reverse ? 'bg-bg4 text-ink' : 'bg-bg2/60 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink')}>
             <ArrowLeftRight className="size-3.5" />
-          </button>
+          </Button>
         </TooltipTrigger>
         <TooltipContent>{t('ramp.reverse')}</TooltipContent>
       </Tooltip>
@@ -162,7 +164,7 @@ export function TonePicker({ value, scheme, onChange, label, extra = [] }: { val
       {[...TONES, ...extra].map((t) => (
         <Tooltip key={t}>
           <TooltipTrigger asChild>
-            <button
+            <Button variant="inline"
               type="button"
               role="radio"
               aria-checked={current === t}

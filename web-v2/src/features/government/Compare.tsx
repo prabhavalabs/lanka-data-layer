@@ -115,9 +115,9 @@ function Folded({ id, tone, title, count, open, onOpen, children }: { id: string
     <section id={id} className="scroll-mt-32">
       <Collapsible open={open} onOpenChange={onOpen}>
         <CollapsibleTrigger asChild>
-          <button
+          <Button variant="inline"
             type="button"
-            className="pressable group/f flex min-h-11 w-full items-center justify-between gap-3 rounded-xl border border-line bg-bg2 px-4 py-2 text-left hover:border-line2"
+            className="pressable-flat group/f flex min-h-11 w-full items-center justify-between gap-3 rounded-xl border border-line bg-bg2 px-4 py-2 text-left hover:border-line2"
           >
             <span className="flex items-center gap-2">
               <Icon className={cn('size-4', tone === 'added' ? 'text-ok' : 'text-bad')} aria-hidden />
@@ -125,7 +125,7 @@ function Folded({ id, tone, title, count, open, onOpen, children }: { id: string
               <span className="t-num text-sm font-semibold text-ink2">{fmtInt(count)}</span>
             </span>
             <ChevronDown className="size-4 text-ink3 transition-transform duration-200 group-data-[state=open]/f:rotate-180" aria-hidden />
-          </button>
+          </Button>
         </CollapsibleTrigger>
         <CollapsibleContent className="overflow-hidden data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down">
           <div className="pt-3">{children}</div>

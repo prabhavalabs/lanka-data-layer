@@ -47,9 +47,9 @@ function BothPages({ row, fromDoc, toDoc }: { row: Row; fromDoc: string; toDoc: 
       <Tooltip>
         <TooltipTrigger asChild>
           <PopoverTrigger asChild>
-            <button type="button" aria-label={t('groups.pagesAria', { name: row.name })} className="pressable inline-flex size-6 shrink-0 items-center justify-center rounded-md text-ink3 hover:bg-bg4 hover:text-brand-ink">
+            <Button variant="inline" type="button" aria-label={t('groups.pagesAria', { name: row.name })} className="pressable inline-flex size-6 shrink-0 items-center justify-center rounded-md text-ink3 hover:bg-bg4 hover:text-brand-ink">
               <FileText className="size-3.5" aria-hidden />
-            </button>
+            </Button>
           </PopoverTrigger>
         </TooltipTrigger>
         <TooltipContent>{t('groups.pagesTip')}</TooltipContent>
@@ -72,9 +72,9 @@ function Names({ rows, theme, onOpen, mode, fromDoc, toDoc }: { rows: Row[]; the
           <span className="mt-1.5 shrink-0">
             <KindDot kind={r.kind} theme={theme} />
           </span>
-          <button type="button" onClick={() => onOpen(r.entity_key)} className="min-w-0 flex-1 rounded text-left leading-snug text-ink hover:text-brand-ink">
+          <Button variant="inline" type="button" onClick={() => onOpen(r.entity_key)} className="min-w-0 flex-1 rounded text-left leading-snug text-ink hover:text-brand-ink">
             <L v={r.name} marker={false} />
-          </button>
+          </Button>
           {mode === 'moved' ? (
             <BothPages row={r} fromDoc={fromDoc} toDoc={toDoc} />
           ) : mode === 'added' ? (

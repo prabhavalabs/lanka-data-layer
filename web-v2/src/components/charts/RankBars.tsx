@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button'
 // Ranked horizontal bars for many units: sorted, the top and bottom labelled, a reference line, missing values shown as missing.
 import { scaleLinear } from 'd3-scale'
 import { ArrowUpRight, ChevronsUpDown } from 'lucide-react'
@@ -81,9 +82,9 @@ export function RankBars({
       </>
     )
     return onToggle ? (
-      <button type="button" aria-pressed={!!mark} aria-label={t('charts.rank.compare', { name: r.label })} onClick={() => onToggle(r.id)} className={cn(BAR, 'pressable min-h-8 w-full cursor-pointer rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-10', mark && 'bg-bg3/70')}>
+      <Button variant="inline" type="button" aria-pressed={!!mark} aria-label={t('charts.rank.compare', { name: r.label })} onClick={() => onToggle(r.id)} className={cn(BAR, 'pressable-flat min-h-8 w-full cursor-pointer rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-10', mark && 'bg-bg3/70')}>
         {inner}
-      </button>
+      </Button>
     ) : (
       <div className={cn(BAR, 'min-h-8 max-md:min-h-10')}>{inner}</div>
     )
@@ -116,11 +117,11 @@ export function RankBars({
           <div key={r.id}>
             {i === gapAt && (
               <div className="border-t border-dashed border-line py-1">
-                <button type="button" onClick={onExpand} className="pressable inline-flex min-h-8 items-center gap-2 rounded-md px-2 text-[12.5px] text-ink2 hover:bg-bg3 hover:text-ink max-md:min-h-10">
+                <Button variant="inline" type="button" onClick={onExpand} className="pressable inline-flex min-h-8 items-center gap-2 rounded-md px-2 text-[12.5px] text-ink2 hover:bg-bg3 hover:text-ink max-md:min-h-10">
                   <ChevronsUpDown className="size-3.5" />
                   {t('charts.rank.showMore', { count: hidden, n: fmtInt(hidden) })}
                   {missing.length > 0 && <span className="text-ink3">{t('charts.rank.andNoData', { n: fmtInt(missing.length) })}</span>}
-                </button>
+                </Button>
               </div>
             )}
             <div role="listitem" className={cn(GRID, 'border-t border-line')}>

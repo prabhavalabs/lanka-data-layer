@@ -81,7 +81,7 @@ export function Toolbar({ mode, shown, from, to, today, zoom, fitted, terms, com
               </Button>
             )}
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="max-h-[min(70vh,420px)] overflow-y-auto">
+          <DropdownMenuContent align="end">
             <DropdownMenuRadioGroup value={zoom} onValueChange={(v) => onZoomTo(v as Zoom)}>
               {ZOOMS.map((z) => (
                 <DropdownMenuRadioItem key={z} value={z}>

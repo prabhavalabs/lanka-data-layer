@@ -238,7 +238,7 @@ export function datasetMap(item: { title: string; summary: string; presets: Laye
   b.source('provinces', { kind: 'boundaries', scheme: 'admin', level: 1 })
   const shown = new Set<string>()
   const layers = item.presets.map((p, i) => {
-    const on = i === 0 || (!shown.has(p.type) && ['point', 'line', 'polygon', 'label', 'cluster'].includes(p.type) && ['point', 'line', 'polygon', 'label', 'cluster'].includes(item.presets[0].type))
+    const on = p.visible ?? (i === 0 || (!shown.has(p.type) && ['point', 'line', 'polygon', 'label', 'cluster'].includes(p.type) && ['point', 'line', 'polygon', 'label', 'cluster'].includes(item.presets[0].type)))
     if (on) shown.add(p.type)
     return b.add(p, { visible: on })
   })

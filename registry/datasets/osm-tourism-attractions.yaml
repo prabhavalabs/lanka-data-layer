@@ -40,4 +40,4 @@ fields:
 - {name: religion, type: string, label: Religion}
 - {name: height, type: number, label: Height, unit: m, measure_type: mean}
 - {name: wikidata, type: string, label: Wikidata item}
-tiles: {minzoom: 6, maxzoom: 14, attrs: [wikidata], minzoom_by_kind: {other: 9, heritage: 8, viewpoint: 9}}
+tiles: {minzoom: 6, maxzoom: 14, attrs: [wikidata]}

@@ -19,6 +19,7 @@ use lanka_ingest::civic::discover::{self, Candidate};
 use lanka_ingest::civic::entity::Aliases;
 use lanka_ingest::civic::exceptions::Exceptions;
 use lanka_ingest::civic::extract::{self, ExtractError, Extracted};
+use lanka_ingest::civic::parliament;
 use lanka_ingest::civic::persons::{self, Registry};
 use lanka_ingest::civic::place_run;
 use lanka_ingest::civic::portraits;
@@ -204,14 +205,42 @@ pub enum PersonsCmd {
 
 #[derive(Subcommand)]
 pub enum PortraitsCmd {
-    /// Fetch the photos pinned in `registry/civic/portraits.yaml` from
-    /// Wikimedia Commons, keep those whose licence is on the allow-list (PD,
-    /// CC0, CC BY, CC BY-SA, GODL-India, with an artist), store the original
-    /// and square 96 and 256 px WebP, and record the licence read today.
+    /// Fetch the photos pinned in `registry/civic/portraits.yaml`: Commons
+    /// files whose licence is on the allow-list (PD, CC0, CC BY, CC BY-SA,
+    /// GODL-India, with an artist), and official parliament.lk photos (all
+    /// rights reserved) while `official_portraits` is `shown`. Stores the
+    /// original and square 96 and 256 px WebP, and records the rights read
+    /// today. Applies the `official_portraits` switch first.
     Fetch {
         /// Only this person.
         #[arg(long)]
         only: Option<String>,
+        /// Download official photos again even when the original is held.
+        #[arg(long)]
+        refresh: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Apply `official_portraits` of `portraits.yaml` to the database, with no
+    /// download: `withdrawn` hides every official (all rights reserved)
+    /// portrait at once (initials instead), `shown` brings them back. Nothing
+    /// is deleted either way.
+    Switch,
+    /// Read the member directory of parliament.lk (robots.txt first, one page
+    /// at a time, cached for a day), match each member to a person, and write
+    /// `registry/civic/parliament-members.yaml` for review.
+    ParliamentReview {
+        /// Also pin the confident matches in `portraits.yaml` (never over a
+        /// Commons file) and add members we hold no person for to
+        /// `person-suggestions.yaml` as `pending`.
+        #[arg(long)]
+        apply: bool,
+        /// Where the directory pages are cached (default: the system temp dir).
+        #[arg(long)]
+        cache_dir: Option<std::path::PathBuf>,
+        /// Read the directory again even when the cache is fresh.
+        #[arg(long)]
+        refresh: bool,
         #[arg(long)]
         json: bool,
     },
@@ -763,12 +792,80 @@ pub async fn run(g: &Global, cmd: CivicCmd) -> Result<()> {
             );
             Ok(())
         }
-        CivicCmd::Portraits(PortraitsCmd::Fetch { only, json }) => {
+        CivicCmd::Portraits(PortraitsCmd::Switch) => {
+            let dir = find_registry(g.registry.as_deref())?;
+            let pool = pool(g, PoolRole::Ingest).await?;
+            let reg = Registry::load(&dir)?;
+            let shown = portraits::apply_switch(&pool, &reg).await?;
+            let held: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM civic.person_media WHERE rights_class = $1",
+            )
+            .bind(portraits::OFFICIAL)
+            .fetch_one(&pool)
+            .await?;
+            println!(
+                "official portraits {} ({held} stored, none deleted)",
+                if shown { "shown" } else { "withdrawn" }
+            );
+            Ok(())
+        }
+        CivicCmd::Portraits(PortraitsCmd::ParliamentReview {
+            apply,
+            cache_dir,
+            refresh,
+            json,
+        }) => {
+            let dir = find_registry(g.registry.as_deref())?;
+            let pool = pool(g, PoolRole::Ingest).await?;
+            let cache = cache_dir.unwrap_or_else(parliament::default_cache);
+            let members = parliament::fetch_directory(&cache, refresh).await?;
+            let held: Vec<(String, String, String)> = sqlx::query_as(
+                "SELECT t.person_key, o.kind, coalesce(t.title_printed, o.title)
+                   FROM civic.tenures t JOIN civic.offices o USING (office_key)
+                  WHERE t.valid_to IS NULL AND t.superseded_at IS NULL AND t.status <> 'rejected'",
+            )
+            .fetch_all(&pool)
+            .await?;
+            let held: Vec<parliament::HeldOffice> = held
+                .into_iter()
+                .map(|(person_key, kind, title)| parliament::HeldOffice {
+                    person_key,
+                    kind,
+                    title,
+                })
+                .collect();
+            let report = parliament::write_review(&dir, &members, &held, apply)?;
+            if json {
+                return print_json(&report);
+            }
+            println!(
+                "{} members: {} matched, {} to review, {} with no person record",
+                report.members, report.matched, report.review, report.no_person
+            );
+            if apply {
+                println!(
+                    "pinned {} official portrait(s), kept {} Commons file(s), added {} pending suggestion(s)",
+                    report.pinned.len(),
+                    report.kept_commons.len(),
+                    report.suggested
+                );
+            }
+            println!(
+                "wrote {}",
+                dir.join("civic").join(parliament::REVIEW_FILE).display()
+            );
+            Ok(())
+        }
+        CivicCmd::Portraits(PortraitsCmd::Fetch {
+            only,
+            refresh,
+            json,
+        }) => {
             let dir = find_registry(g.registry.as_deref())?;
             let st = store(g, &dir);
             let pool = pool(g, PoolRole::Ingest).await?;
             let reg = Registry::load(&dir)?;
-            let out = portraits::fetch(&pool, &st, &reg, only.as_deref()).await?;
+            let out = portraits::fetch(&pool, &st, &reg, only.as_deref(), refresh).await?;
             if json {
                 return print_json(&out);
             }
@@ -777,10 +874,11 @@ pub async fn run(g: &Global, cmd: CivicCmd) -> Result<()> {
             }
             let n = |r: &str| out.iter().filter(|o| o.result == r).count();
             println!(
-                "{} stored, {} rejected, {} skipped, {} failed",
+                "{} stored, {} rejected, {} skipped, {} withdrawn, {} failed",
                 n("stored"),
                 n("rejected"),
                 n("skipped"),
+                n("withdrawn"),
                 n("failed")
             );
             if n("failed") > 0 {

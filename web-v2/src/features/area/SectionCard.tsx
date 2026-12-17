@@ -1,4 +1,6 @@
-import { ArrowRight, BarChart3, Table2 } from 'lucide-react'
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, TableCaption } from '@/components/ui/table'
+import { ArrowRight, BarChart3, Map as MapIcon, Table2 } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
@@ -8,10 +10,17 @@ import { cn } from '@/lib/utils'
 
 export type View = 'chart' | 'table'
 
-export function ViewToggle({ value, onChange, label }: { value: View; onChange: (v: View) => void; label: string }) {
+/** Chart or table; with `map`, a map first (a dataset of features, say). */
+export function ViewToggle<V extends string = View>({ value, onChange, label, map = false }: { value: V; onChange: (v: V) => void; label: string; map?: boolean }) {
   const { t } = useTranslation('area')
   return (
-    <ToggleGroup type="single" value={value} onValueChange={(v) => v && onChange(v as View)} aria-label={t('card.viewAria', { label })} className="shrink-0 max-md:h-12">
+    <ToggleGroup type="single" value={value} onValueChange={(v) => v && onChange(v as V)} aria-label={t(map ? 'card.viewAriaMap' : 'card.viewAria', { label })} className="shrink-0 max-md:h-12">
+      {map && (
+        <ToggleGroupItem value="map">
+          <MapIcon />
+          {t('card.map')}
+        </ToggleGroupItem>
+      )}
       <ToggleGroupItem value="chart">
         <BarChart3 />
         {t('card.chart')}
@@ -109,30 +118,30 @@ export function Fact({ label, value, note }: { label: string; value: ReactNode; 
 /** The numbers behind a chart. First column left-aligned, the rest right-aligned tabular. */
 export function MiniTable({ head, rows, caption }: { head: string[]; rows: (string | number)[][]; caption: string }) {
   return (
-    <div className="scroll-thin max-h-[420px] overflow-auto rounded-lg border border-line">
-      <table className="w-full border-collapse text-[13px]">
-        <caption className="sr-only">{caption}</caption>
-        <thead>
-          <tr>
+    <ScrollArea axis="both" className="max-h-[420px] rounded-lg border border-line">
+      <Table className="w-full border-collapse text-[13px]">
+        <TableCaption className="sr-only">{caption}</TableCaption>
+        <TableHeader>
+          <TableRow>
             {head.map((h, i) => (
-              <th key={h} scope="col" className={cn('sticky top-0 z-10 border-b border-line2 bg-bg3 px-3 py-2 text-[11.5px] font-medium whitespace-nowrap text-ink2', i === 0 ? 'text-left' : 'text-right')}>
+              <TableHead key={h} scope="col" className={cn('sticky top-0 z-10 border-b border-line2 bg-bg3 px-3 py-2 text-[11.5px] font-medium whitespace-nowrap text-ink2', i === 0 ? 'text-left' : 'text-right')}>
                 {h}
-              </th>
+              </TableHead>
             ))}
-          </tr>
-        </thead>
-        <tbody>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {rows.map((r, ri) => (
-            <tr key={ri} className="border-b border-line last:border-0">
+            <TableRow key={ri} className="border-b border-line last:border-0">
               {r.map((c, i) => (
-                <td key={i} className={cn('px-3 py-[7px] whitespace-nowrap', i === 0 ? 'text-left text-ink' : 't-num text-right text-ink2')}>
+                <TableCell key={i} className={cn('px-3 py-[7px] whitespace-nowrap', i === 0 ? 'text-left text-ink' : 't-num text-right text-ink2')}>
                   {c}
-                </td>
+                </TableCell>
               ))}
-            </tr>
+            </TableRow>
           ))}
-        </tbody>
-      </table>
-    </div>
+        </TableBody>
+      </Table>
+    </ScrollArea>
   )
 }

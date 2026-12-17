@@ -1032,6 +1032,8 @@ pub(crate) async fn series_response(
         from: p.from,
         to: p.to,
         dims: p.dims,
+        labels: crate::include_labels(p.include.as_deref())
+            .map_err(|e| e.with_version(cat.data_version.clone()))?,
     };
     let v = Versions::resolve(&st.pool, &cat, release.as_deref())
         .await
@@ -1051,7 +1053,17 @@ pub(crate) async fn series_response(
             )
         })
         .collect();
-    let meta = meta_at(&cat, &v, [s.indicator.dataset_id.as_str()], next);
+    // a line completed from a roll-up cites the roll-up's dataset too
+    let sources = s
+        .series
+        .iter()
+        .filter_map(|line| line.source_dataset.as_deref());
+    let meta = meta_at(
+        &cat,
+        &v,
+        std::iter::once(s.indicator.dataset_id.as_str()).chain(sources),
+        next,
+    );
     let cache = if v.is_pinned() {
         CACHE_PINNED
     } else {

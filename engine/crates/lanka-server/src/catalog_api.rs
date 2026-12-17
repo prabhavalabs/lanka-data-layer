@@ -43,7 +43,7 @@ use utoipa::openapi::Deprecated;
 use utoipa::{IntoParams, OpenApi, ToSchema};
 
 use crate::openapi::{
-    BadRequest, InternalError, MethodNotAllowed, NotAcceptable, NotFound, Unavailable,
+    BadRequest, Gone, InternalError, MethodNotAllowed, NotAcceptable, NotFound, Unavailable,
 };
 use crate::{
     ApiError, ApiResult, AppState, CACHE_FLOATING, NoParams, StrictQuery, decode_cursor,
@@ -320,7 +320,8 @@ pub struct DatasetDetail {
     responses((status = 200, description = "The dataset card", body = Envelope<DatasetDetail>),
               (status = 304, description = "Not modified"),
               (status = 400, response = BadRequest), (status = 404, response = NotFound),
-              (status = 405, response = MethodNotAllowed), (status = 500, response = InternalError),
+              (status = 405, response = MethodNotAllowed), (status = 410, response = Gone),
+              (status = 500, response = InternalError),
               (status = 503, response = Unavailable)))]
 async fn dataset(
     State(st): State<AppState>,
@@ -1409,6 +1410,8 @@ mod tests {
             catalog: Arc::new(RwLock::new(Arc::new(cat))),
             started: std::time::Instant::now(),
             store_dir: None,
+            backups_enabled: true,
+            archived_collections: vec![lanka_core::health::DEFAULT_ARCHIVE_COLLECTION.to_owned()],
             app: None,
             grids: Arc::new(RwLock::new(Arc::new(crate::grids::GridSet::default()))),
             analysis: None,

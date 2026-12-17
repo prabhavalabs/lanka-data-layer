@@ -396,6 +396,7 @@ pub async fn run(g: &Global, cmd: DocsCmd) -> Result<()> {
                     limit,
                     text,
                     skip_pdf: no_pdf,
+                    ..PruneOptions::default()
                 },
             )
             .await

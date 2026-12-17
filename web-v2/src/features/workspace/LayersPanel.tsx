@@ -1,3 +1,6 @@
+import { Label } from '@/components/ui/label'
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { Input } from '@/components/ui/input'
 import { ArrowDownToLine, ArrowUpToLine, ChevronRight, CircleDot, Copy, Ellipsis, Eye, EyeOff, FolderPlus, GripVertical, Group as GroupIcon, Lock, LockOpen, Map as MapIcon, Pencil, Plus, Redo2, ScanSearch, Trash2, Undo2, Ungroup } from 'lucide-react'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -155,16 +158,16 @@ const LayerRow = memo(function LayerRow({ row, sample, failed, reach, selected, 
             </span>
           )}
           {group ? (
-            <button type="button" tabIndex={-1} onClick={() => actions.toggleCollapsed(node.id)} aria-label={node.collapsed ? t('layers.row.expandGroup') : t('layers.row.collapseGroup')} className={cn('grid size-5 shrink-0 place-items-center rounded text-ink3 max-md:size-8', HOVER)}>
+            <Button variant="inline" type="button" tabIndex={-1} onClick={() => actions.toggleCollapsed(node.id)} aria-label={node.collapsed ? t('layers.row.expandGroup') : t('layers.row.collapseGroup')} className={cn('grid size-5 shrink-0 place-items-center rounded text-ink3 max-md:size-8', HOVER)}>
               <ChevronRight className={cn('size-3.5 transition-transform duration-150 ease-[var(--ease-out)]', !node.collapsed && 'rotate-90')} />
-            </button>
+            </Button>
           ) : (
             // a layer inside a group lines up under the group's folder, past its chevron
             depth > 0 && <span className="w-1 shrink-0" />
           )}
           <LayerThumb node={node} scheme={scheme} className={cn('transition-opacity duration-150', (off || far) && 'opacity-40')} />
           {renaming ? (
-            <input
+            <Input
               ref={input}
               defaultValue={node.name}
               aria-label={t('layers.row.layerName')}
@@ -175,7 +178,7 @@ const LayerRow = memo(function LayerRow({ row, sample, failed, reach, selected, 
                 if (e.key === 'Enter') commit()
                 if (e.key === 'Escape') onRename(null)
               }}
-              className="-my-1 min-w-0 flex-1 rounded-md border border-line2 bg-bg2 px-1.5 py-1 text-[13px] text-ink outline-none focus:border-brand"
+              className="-my-1 h-auto w-auto shadow-none min-w-0 flex-1 rounded-md border border-line2 bg-bg2 px-1.5 py-1 text-[13px] text-ink outline-none focus:border-brand"
             />
           ) : (
             <span className={cn('min-w-0 flex-1 truncate text-[13px] leading-none tracking-[-0.005em] transition-colors duration-150', off || far ? 'text-ink3' : selected ? 'text-ink' : 'text-ink2', group && 'font-medium')}>{node.name}</span>
@@ -190,7 +193,7 @@ const LayerRow = memo(function LayerRow({ row, sample, failed, reach, selected, 
               {far && !failed && (
                 <Tooltip>
                   <TooltipTrigger asChild>
-                    <button
+                    <Button variant="inline"
                       type="button"
                       tabIndex={-1}
                       onClick={(e) => {
@@ -201,7 +204,7 @@ const LayerRow = memo(function LayerRow({ row, sample, failed, reach, selected, 
                       className="pressable shrink-0 rounded-[4px] border border-warn/50 px-1 font-mono text-[9px] leading-[14px] tracking-[0.04em] text-warn hover:bg-warn/10"
                     >
                       {t('layers.row.farBadge', { zoom: zoomLabel(reach) })}
-                    </button>
+                    </Button>
                   </TooltipTrigger>
                   <TooltipContent>{t('layers.row.farTip', { zoom: zoomLabel(reach) })}</TooltipContent>
                 </Tooltip>
@@ -218,29 +221,29 @@ const LayerRow = memo(function LayerRow({ row, sample, failed, reach, selected, 
                   <>
                     <Tooltip>
                       <TooltipTrigger asChild>
-                        <button type="button" tabIndex={-1} data-on={solo} onClick={() => actions.solo(node.id)} aria-label={solo ? t('layers.row.stopSolo') : t('layers.row.soloAria')} aria-pressed={solo} className={cn(iconBtn, 'ws-row-act', solo && 'text-brand-ink')}>
+                        <Button variant="inline" type="button" tabIndex={-1} data-on={solo} onClick={() => actions.solo(node.id)} aria-label={solo ? t('layers.row.stopSolo') : t('layers.row.soloAria')} aria-pressed={solo} className={cn(iconBtn, 'ws-row-act', solo && 'text-brand-ink')}>
                           <CircleDot />
-                        </button>
+                        </Button>
                       </TooltipTrigger>
                       <TooltipContent>{solo ? t('layers.row.stopSolo') : t('layers.row.solo')}</TooltipContent>
                     </Tooltip>
-                    <button type="button" tabIndex={-1} data-on={!!node.locked} onClick={() => actions.toggleLock(node.id)} aria-label={node.locked ? t('layers.row.unlock') : t('layers.row.lock')} aria-pressed={!!node.locked} className={cn(iconBtn, 'ws-row-act', (node.locked || lockedBy) && 'text-ink2')}>
+                    <Button variant="inline" type="button" tabIndex={-1} data-on={!!node.locked} onClick={() => actions.toggleLock(node.id)} aria-label={node.locked ? t('layers.row.unlock') : t('layers.row.lock')} aria-pressed={!!node.locked} className={cn(iconBtn, 'ws-row-act', (node.locked || lockedBy) && 'text-ink2')}>
                       {node.locked || lockedBy ? <Lock /> : <LockOpen />}
-                    </button>
+                    </Button>
                   </>
                 )}
                 {touch && (node.locked || lockedBy) && <Lock className="mr-1 size-3.5 text-ink3" />}
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <button type="button" tabIndex={-1} aria-label={t('layers.row.moreActions', { name: node.name })} className={cn(iconBtn, 'ws-row-act data-[state=open]:!opacity-100')}>
+                    <Button variant="inline" type="button" tabIndex={-1} aria-label={t('layers.row.moreActions', { name: node.name })} className={cn(iconBtn, 'ws-row-act data-[state=open]:!opacity-100')}>
                       <Ellipsis />
-                    </button>
+                    </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
                     <RowMenu node={node} kit={DROPDOWN} onRename={onRename} onZoom={onZoom} />
                   </DropdownMenuContent>
                 </DropdownMenu>
-                <button
+                <Button variant="inline"
                   type="button"
                   tabIndex={-1}
                   onClick={(e) => (e.altKey ? actions.solo(node.id) : actions.setVisible(node.id, !node.visible))}
@@ -249,7 +252,7 @@ const LayerRow = memo(function LayerRow({ row, sample, failed, reach, selected, 
                   className={cn(iconBtn, node.visible ? (hidden ? 'text-ink3/60' : 'text-ink2') : 'text-ink3/70')}
                 >
                   {node.visible ? <Eye /> : <EyeOff />}
-                </button>
+                </Button>
               </span>
             </>
           )}
@@ -497,16 +500,16 @@ function LayerTree({ onAdd }: { onAdd: () => void }) {
       </div>
     )
   return (
-    <div
-      ref={list}
-      role="tree"
-      aria-label={t('layers.tree.aria')}
+    <ScrollArea
+      className="md:flex-1"
+      viewportRef={list}
+      viewportClassName="relative px-1.5 py-1.5"
+      viewportProps={{
+        role: 'tree',
+        'aria-label': t('layers.tree.aria'),
+        onPointerDown, onKeyDown, onClick, onDoubleClick,
+      }}
       data-reordering={drag ? '' : undefined}
-      onPointerDown={onPointerDown}
-      onKeyDown={onKeyDown}
-      onClick={onClick}
-      onDoubleClick={onDoubleClick}
-      className="scroll-thin relative overscroll-contain px-1.5 py-1.5 md:min-h-0 md:flex-1 md:overflow-y-auto"
     >
       {rows.map((row, i) => (
         <LayerRow
@@ -536,7 +539,7 @@ function LayerTree({ onAdd }: { onAdd: () => void }) {
           <span className="truncate text-[13px] text-ink">{dragged.node.name}</span>
         </div>
       )}
-    </div>
+    </ScrollArea>
   )
 }
 
@@ -619,7 +622,7 @@ function BasemapRow() {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <button type="button" className={cn('pressable flex h-10 w-full items-center gap-2 border-t border-glass-line px-3.5 text-left outline-none max-md:h-12', HOVER)}>
+        <Button variant="inline" type="button" className={cn('pressable-flat flex h-10 w-full items-center gap-2 border-t border-glass-line px-3.5 text-left outline-none max-md:h-12', HOVER)}>
           <span className="grid size-5 shrink-0 place-items-center text-ink3">
             <MapIcon className="size-4" strokeWidth={1.6} />
           </span>
@@ -627,7 +630,7 @@ function BasemapRow() {
           <span className="t-label ml-auto truncate">
             {t('layers.basemap.summary', { style, labels: basemap.labels === 'top' ? t('layers.basemap.sumTop') : basemap.labels === 'bottom' ? t('layers.basemap.sumBottom') : t('layers.basemap.sumOff') })}
           </span>
-        </button>
+        </Button>
       </PopoverTrigger>
       <PopoverContent side="top" align="start" className="w-[296px] p-3.5">
         <div className="t-label mb-2 tracking-[0.08em] uppercase">{t('layers.basemap.style')}</div>
@@ -645,13 +648,13 @@ function BasemapRow() {
           <ToggleGroupItem value="bottom">{t('layers.basemap.bottom')}</ToggleGroupItem>
           <ToggleGroupItem value="off">{t('layers.basemap.off')}</ToggleGroupItem>
         </ToggleGroup>
-        <label htmlFor="ws-coast" className="mt-4 flex cursor-pointer items-center gap-3">
+        <Label htmlFor="ws-coast" className="mt-4 flex cursor-pointer items-center gap-3">
           <span className="min-w-0 flex-1">
             <span className="block text-[13px] text-ink">{t('layers.basemap.coast')}</span>
             <span className="mt-0.5 block text-[12px] leading-[1.4] text-ink3">{t('layers.basemap.coastNote')}</span>
           </span>
           <Switch id="ws-coast" checked={basemap['x-coast'] !== false} onCheckedChange={(v) => set({ 'x-coast': v })} />
-        </label>
+        </Label>
       </PopoverContent>
     </Popover>
   )
@@ -675,25 +678,25 @@ export function LayersPanel({ header, onAdd }: { header: ReactNode; onAdd: () =>
         <span className="ml-auto flex items-center">
           <Tooltip>
             <TooltipTrigger asChild>
-              <button type="button" onClick={actions.undo} disabled={!canUndo} aria-label={t('layers.panel.undo')} className={cn(iconBtn, 'disabled:pointer-events-none disabled:opacity-35')}>
+              <Button variant="inline" type="button" onClick={actions.undo} disabled={!canUndo} aria-label={t('layers.panel.undo')} className={cn(iconBtn, 'disabled:pointer-events-none disabled:opacity-35')}>
                 <Undo2 />
-              </button>
+              </Button>
             </TooltipTrigger>
             <TooltipContent>{t('layers.panel.undoTip')}</TooltipContent>
           </Tooltip>
           <Tooltip>
             <TooltipTrigger asChild>
-              <button type="button" onClick={actions.redo} disabled={!canRedo} aria-label={t('layers.panel.redo')} className={cn(iconBtn, 'disabled:pointer-events-none disabled:opacity-35')}>
+              <Button variant="inline" type="button" onClick={actions.redo} disabled={!canRedo} aria-label={t('layers.panel.redo')} className={cn(iconBtn, 'disabled:pointer-events-none disabled:opacity-35')}>
                 <Redo2 />
-              </button>
+              </Button>
             </TooltipTrigger>
             <TooltipContent>{t('layers.panel.redoTip')}</TooltipContent>
           </Tooltip>
           <Tooltip>
             <TooltipTrigger asChild>
-              <button type="button" onClick={actions.addGroup} aria-label={t('layers.panel.newGroup')} className={iconBtn}>
+              <Button variant="inline" type="button" onClick={actions.addGroup} aria-label={t('layers.panel.newGroup')} className={iconBtn}>
                 <FolderPlus />
-              </button>
+              </Button>
             </TooltipTrigger>
             <TooltipContent>{t('layers.panel.newGroup')}</TooltipContent>
           </Tooltip>
@@ -708,9 +711,9 @@ export function LayersPanel({ header, onAdd }: { header: ReactNode; onAdd: () =>
         <div className="ws-fade mx-3 mb-2 flex items-center gap-2 rounded-lg bg-brand-soft py-1 pr-1 pl-2.5 text-[12px] text-ink">
           <CircleDot className="size-3.5 shrink-0 text-brand-ink" />
           <span className="min-w-0 flex-1 truncate">{t('layers.panel.soloing', { name: soloName })}</span>
-          <button type="button" onClick={() => actions.solo(null)} className={cn('pressable h-6 shrink-0 rounded-md px-2 text-[12px] font-medium text-ink2 max-md:h-8', HOVER)}>
+          <Button variant="inline" type="button" onClick={() => actions.solo(null)} className={cn('pressable h-6 shrink-0 rounded-md px-2 text-[12px] font-medium text-ink2 max-md:h-8', HOVER)}>
             {t('layers.panel.showAll')}
-          </button>
+          </Button>
         </div>
       )}
       <div className="flex flex-col border-t border-glass-line md:min-h-0 md:flex-1">

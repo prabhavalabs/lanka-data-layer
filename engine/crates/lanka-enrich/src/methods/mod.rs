@@ -1,5 +1,6 @@
 //! The method library (04 §3): `rollup`, `ratio`, `features_zonal`,
-//! `unit_metrics` (WP-06) and `grid_zonal` (over WP-05's `lanka-grid`).
+//! `unit_metrics` (WP-06), `grid_zonal` (over WP-05's `lanka-grid`) and
+//! `crosswalk_sum` (sums rows into groups named by a crosswalk on printed names).
 
 use std::sync::Arc;
 
@@ -7,6 +8,7 @@ use anyhow::{Result, bail};
 
 use crate::method::{Method, VersionReq, parse_method_ref};
 
+pub mod crosswalk_sum;
 pub mod features_zonal;
 pub mod grid_zonal;
 pub mod ratio;
@@ -29,6 +31,7 @@ impl Methods {
                 Arc::new(features_zonal::FeaturesZonal),
                 Arc::new(grid_zonal::GridZonal),
                 Arc::new(unit_metrics::UnitMetrics),
+                Arc::new(crosswalk_sum::CrosswalkSum),
             ],
         }
     }

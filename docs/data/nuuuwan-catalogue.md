@@ -20,7 +20,7 @@ Survey of `github.com/nuuuwan` (Nuwan Senaratna), 2026-11-24. There are 410 repo
 | `lg_election_lk_2025` | `nuuuwan-lg-election-2025` |
 | `lk_elections` | `nuuuwan-lk-elections` |
 | `cmb_bus_network`, `cmb_rail` | `nuuuwan-cmb-transit` |
-| `lk_metro` | `nuuuwan-lk-metro` |
+| `lk_metro` | `nuuuwan-lk-metro`, dropped 2026-12 (owner decision: no nuuuwan data) |
 
 ## Not yet covered, in order of value
 

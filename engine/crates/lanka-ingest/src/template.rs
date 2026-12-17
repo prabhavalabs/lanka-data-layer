@@ -87,6 +87,63 @@ pub struct Edition {
     pub under_lines: f32,
     #[serde(default)]
     pub checks: Vec<Check>,
+    /// Degrees clockwise that turn the pages upright (0, 90, 180, 270): a
+    /// table printed sideways on a portrait page, whose text layer (or OCR)
+    /// boxes are in the page frame. Words are rotated before the table is read.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rotate: u16,
+    /// For a book printed without a text layer (glyphs outlined): the pages
+    /// to OCR. Used only when the PDF has no text layer; its cells carry
+    /// reader `ocr`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ocr: Option<OcrSpec>,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero(n: &u16) -> bool {
+    *n == 0
+}
+
+/// Where and how to OCR a table's pages (`ocr:` of a template edition).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct OcrSpec {
+    /// First and last page (1-based, inclusive) the table can be on.
+    pub pages: [u32; 2],
+    #[serde(default = "default_ocr_dpi")]
+    pub dpi: u32,
+    /// Cut the grey render at this level before OCR (1..=254): a table with
+    /// shaded columns loses their digits to the adaptive threshold otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threshold: Option<u8>,
+    /// Tesseract page segmentation mode (3, 4, 6, 11, 12) with `threshold`;
+    /// default 6, one block of text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub psm: Option<u8>,
+    /// Further reads of the same pages with other settings. Every read makes
+    /// its own table, and each cell and row label takes the value most reads
+    /// agree on ([`vote`]); OCR engines slip on different characters under
+    /// different settings, so an odd number of reads that differ in
+    /// resolution and cut-off removes the errors a single read has. Reads
+    /// that share a resolution make the same slips: vary `dpi`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<OcrPass>,
+}
+
+/// One more OCR read for the vote (`ocr.also`).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct OcrPass {
+    pub dpi: u32,
+    /// Default: the `threshold` of the first read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threshold: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub psm: Option<u8>,
+}
+
+const fn default_ocr_dpi() -> u32 {
+    300
 }
 
 const fn default_superscript() -> f32 {
@@ -182,6 +239,18 @@ pub struct RowsSpec {
     /// The first line (below the headers) containing any of these ends the table.
     #[serde(default)]
     pub stop_at: Vec<String>,
+    /// Lines whose label equals one of these (letters and digits only,
+    /// case-insensitive) are not rows: the column headers a long table
+    /// repeats at the top of every page ("Ministry / Special Spending Unit
+    /// 2025 2026 …" reads as a label and five numbers).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skip: Vec<String>,
+    /// A label that runs over a second line ("Ministry of Buddhasasana,
+    /// Religious and Cultural" / "Affairs"): a line with a label but no
+    /// numbers, less than a line height below a row on the same page, adds
+    /// its words to that row's label.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub join_wrapped: bool,
     /// Minimum number cells for a line to be a row (default 1).
     #[serde(default)]
     pub min_cells: Option<usize>,
@@ -222,6 +291,37 @@ pub struct NumberSpec {
     /// also join two numbers that fell into one cell.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub squeeze_spaces: bool,
+    /// OCR reads: a space between two digit groups stands for a thousands
+    /// separator the engine lost ("27 846,355" → 27,846,355), and a space
+    /// next to a comma or point is noise ("7,379, 496" → 7,379,496). The cell
+    /// still parses only if the result is a well-formed number.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub space_as_thousands: bool,
+    /// OCR reads: characters the engine confuses with a digit in a cell that
+    /// has digits ("1,A19,116" → "1,419,116" with `{ A: "4" }`). The cell text
+    /// as printed is kept in the extract; only the parse maps it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub confusions: BTreeMap<String, String>,
+}
+
+/// "27 846,355" → "27,846,355"; a space beside a comma or point is dropped.
+fn spaces_as_thousands(t: &str) -> String {
+    let mut out = String::with_capacity(t.len());
+    let parts: Vec<&str> = t.split_whitespace().collect();
+    for (i, part) in parts.iter().enumerate() {
+        if i > 0 {
+            let prev = parts[i - 1];
+            let glued = prev.ends_with([',', '.']) || part.starts_with([',', '.']);
+            if !glued
+                && prev.ends_with(|c: char| c.is_ascii_digit())
+                && part.starts_with(|c: char| c.is_ascii_digit())
+            {
+                out.push(',');
+            }
+        }
+        out.push_str(part);
+    }
+    out
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -255,6 +355,8 @@ impl Default for NumberSpec {
             strip: Vec::new(),
             align: Align::Right,
             squeeze_spaces: false,
+            space_as_thousands: false,
+            confusions: BTreeMap::new(),
         }
     }
 }
@@ -466,9 +568,16 @@ fn span(ws: &[&Word]) -> [f32; 4] {
     b
 }
 
+/// The words joined by single spaces. Control characters some text layers
+/// leave in a word (a stray U+0003 before a number) are dropped.
 fn join(ws: &[&Word]) -> String {
     ws.iter()
-        .map(|w| w.text.as_str())
+        .map(|w| {
+            w.text
+                .chars()
+                .filter(|c| !c.is_control())
+                .collect::<String>()
+        })
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -524,6 +633,20 @@ impl NumberSpec {
             squeezed = t.split_whitespace().collect();
             t = &squeezed;
         }
+        let spaced: String;
+        if self.space_as_thousands {
+            spaced = spaces_as_thousands(t);
+            t = &spaced;
+        }
+        let mapped: String;
+        if !self.confusions.is_empty() && t.bytes().any(|b| b.is_ascii_digit()) {
+            let mut m = t.to_owned();
+            for (from, to) in &self.confusions {
+                m = m.replace(from.as_str(), to);
+            }
+            mapped = m;
+            t = &mapped;
+        }
         for s in &self.strip {
             t = t.trim_end_matches(s.as_str()).trim();
         }
@@ -577,6 +700,8 @@ pub struct TCell {
     pub page: u32,
     pub bbox: [f32; 4],
     pub value: Value,
+    /// Lowest OCR word confidence in the cell (0..1); `None` for a text layer.
+    pub conf: Option<f32>,
 }
 
 #[derive(Debug, Clone)]
@@ -616,6 +741,12 @@ impl Template {
         ensure!(!t.editions.is_empty(), "{}: no editions", t.id);
         for e in &t.editions {
             ensure!(!e.columns.is_empty(), "{}: an edition has no columns", t.id);
+            ensure!(
+                matches!(e.rotate, 0 | 90 | 180 | 270),
+                "{}: rotate {} is not 0, 90, 180 or 270",
+                t.id,
+                e.rotate
+            );
             let mut keys: Vec<&str> = e.columns.iter().map(|c| c.key.as_str()).collect();
             keys.push(&e.label.key);
             let n = keys.len();
@@ -970,6 +1101,7 @@ fn read_at(
         .map(|b| headers.iter().map(|h| h.bbox[2]).fold(f32::MIN, f32::max) + b);
     let stops: Vec<Vec<String>> = e.rows.stop_at.iter().map(|s| tokens(s)).collect();
     let min_cells = e.rows.min_cells.unwrap_or(1);
+    let skip: Vec<String> = e.rows.skip.iter().map(|s| norm(s)).collect();
     let span_pages = e.locate.span_pages.max(1);
     let mut cand: Vec<(u32, Vec<&Word>, Vec<&Word>)> = Vec::new();
     let mut pending: Vec<&Word> = Vec::new();
@@ -1029,10 +1161,21 @@ fn read_at(
                 body.push((l.y0, l.y1, label_ws, col_ws));
             }
         }
+        // Bottom of the last row taken on this page (for `join_wrapped`).
+        let mut last_row_y1: Option<f32> = None;
         for (i, (y0, y1, label_ws, col_ws)) in body.iter().enumerate() {
             if !label_ws.is_empty() && !col_ws.is_empty() {
                 cand.push((p, label_ws.clone(), col_ws.clone()));
                 pending.clear();
+                last_row_y1 = Some(*y1);
+            } else if e.rows.join_wrapped && !label_ws.is_empty() && col_ws.is_empty() {
+                if let (Some(prev), Some(row)) = (last_row_y1, cand.last_mut())
+                    && row.0 == p
+                    && *y0 - prev <= 0.9 * line_h
+                {
+                    row.1.extend(label_ws.iter().copied());
+                    last_row_y1 = Some(*y1);
+                }
             } else if e.rows.wrapped_labels {
                 if label_ws.is_empty() && !col_ws.is_empty() {
                     let wrapped = wrapped_label(&body, i, *y0, *y1, line_h);
@@ -1099,6 +1242,10 @@ fn read_at(
         if cells.len() < min_cells {
             continue;
         }
+        let label_norm = norm(&join(&label_ws));
+        if skip.contains(&label_norm) {
+            continue;
+        }
         rows.push(TRow {
             label: join(&label_ws),
             label_page: p,
@@ -1108,6 +1255,7 @@ fn read_at(
                 .map(|(k, ws)| {
                     let text = join(&ws);
                     let value = e.number.parse(&text);
+                    let conf = ws.iter().filter_map(|w| w.conf).min_by(f32::total_cmp);
                     (
                         k,
                         TCell {
@@ -1115,6 +1263,7 @@ fn read_at(
                             page: p,
                             bbox: span(&ws),
                             value,
+                            conf,
                         },
                     )
                 })
@@ -1142,6 +1291,113 @@ fn read_at(
         headers: all_headers,
         rows,
     })
+}
+
+// ───────────────────────────── voting ──────────────────────────────────────
+
+/// Rows of two reads are the same row when they are on the same page and
+/// their labels start less than this many points apart.
+const ROW_Y_TOL: f32 = 3.0;
+
+/// Majority vote among several reads of one table (OCR at different
+/// resolutions and cut-offs). The first read is the base: each of its rows is
+/// matched to the row at the same place of every other read, and the label
+/// and every cell take the value most reads agree on (labels compared as
+/// letters and digits, numbers by value; a number beats text, then the
+/// earlier read wins a tie). OCR slips on different characters under
+/// different settings, so a vote removes the errors one read has and the
+/// others do not. The `conf` of a voted cell is the share of reads that
+/// agreed on it: a cell that was not unanimous is a cell a reviewer looks at.
+#[must_use]
+pub fn vote(tables: &[Table]) -> Table {
+    let Some(base) = tables.first() else {
+        return Table {
+            template_id: String::new(),
+            edition_idx: 0,
+            first_page: 0,
+            headers: Vec::new(),
+            rows: Vec::new(),
+        };
+    };
+    if tables.len() == 1 {
+        return base.clone();
+    }
+    let key = |c: &TCell| match &c.value {
+        Value::Number(v) => format!("n:{v}"),
+        Value::Missing => "m".to_owned(),
+        Value::Text => format!("t:{}", norm(&c.text)),
+    };
+    let n = tables.len();
+    let mut rows = Vec::with_capacity(base.rows.len());
+    for brow in &base.rows {
+        // The row of each read at this place (the base's own first).
+        let same: Vec<Option<&TRow>> = tables
+            .iter()
+            .map(|t| {
+                t.rows.iter().find(|r| {
+                    r.label_page == brow.label_page
+                        && (r.label_bbox[1] - brow.label_bbox[1]).abs() <= ROW_Y_TOL
+                })
+            })
+            .collect();
+        let mut label_votes: Vec<(String, usize, &str)> = Vec::new();
+        for r in same.iter().flatten() {
+            let k = norm(&r.label);
+            match label_votes.iter_mut().find(|v| v.0 == k) {
+                Some(v) => v.1 += 1,
+                None => label_votes.push((k, 1, r.label.as_str())),
+            }
+        }
+        let label = label_votes
+            .iter()
+            .enumerate()
+            .max_by_key(|(i, v)| (v.1, std::cmp::Reverse(*i)))
+            .map_or(brow.label.as_str(), |(_, v)| v.2);
+        let columns: std::collections::BTreeSet<&String> =
+            same.iter().flatten().flat_map(|r| r.cells.keys()).collect();
+        let mut cells = BTreeMap::new();
+        for col in columns {
+            // (vote key, votes, first cell with it); no key = no cell read.
+            let mut tally: Vec<(Option<String>, usize, Option<&TCell>)> = Vec::new();
+            for r in &same {
+                let c = r.and_then(|r| r.cells.get(col.as_str()));
+                let k = c.map(key);
+                match tally.iter_mut().find(|t| t.0 == k) {
+                    Some(t) => t.1 += 1,
+                    None => tally.push((k, 1, c)),
+                }
+            }
+            let best = tally
+                .iter()
+                .enumerate()
+                .max_by_key(|(i, t)| {
+                    (
+                        t.1,
+                        t.2.is_some_and(|c| matches!(c.value, Value::Number(_))),
+                        std::cmp::Reverse(*i),
+                    )
+                })
+                .map(|(_, t)| t);
+            if let Some((_, votes, Some(cell))) = best {
+                let mut cell = (*cell).clone();
+                #[allow(clippy::cast_precision_loss)]
+                {
+                    cell.conf = Some(*votes as f32 / n as f32);
+                }
+                cells.insert(col.clone(), cell);
+            }
+        }
+        rows.push(TRow {
+            label: label.to_owned(),
+            label_page: brow.label_page,
+            label_bbox: brow.label_bbox,
+            cells,
+        });
+    }
+    Table {
+        rows,
+        ..base.clone()
+    }
 }
 
 // ───────────────────────────── checks ──────────────────────────────────────
@@ -1655,6 +1911,158 @@ editions:
         assert_eq!(tab.rows[0].label, "All Island");
         assert_eq!(tab.rows[0].cells["v2016"].value, Value::Number(1.2));
         assert_eq!(tab.rows[1].label, "Urban");
+    }
+
+    #[test]
+    fn a_long_table_repeats_its_header_and_wraps_its_labels() {
+        let tpl = r#"
+id: test/long
+editions:
+  - locate: { page: { find_text: "Table 4.4" }, span_pages: 2 }
+    label: { all_clusters: true }
+    columns:
+      - { key: a, header: "2025" }
+      - { key: b, header: "2026" }
+    rows: { stop_at: ["Summary"], skip: ["Ministry/ Unit"], join_wrapped: JOIN }
+"#;
+        let pages = (1..=2)
+            .map(|page| lanka_extractd::PageBox {
+                page,
+                width: 400.0,
+                height: 400.0,
+            })
+            .collect();
+        let words = Words {
+            pages,
+            words: vec![
+                w(1, "Table", 10.0, 10.0),
+                w(1, "4.4", 40.0, 10.0),
+                w(1, "Ministry/", 20.0, 40.0),
+                w(1, "Unit", 70.0, 40.0),
+                w(1, "2025", 200.0, 40.0),
+                w(1, "2026", 260.0, 40.0),
+                w(1, "001", 20.0, 60.0),
+                w(1, "Health", 50.0, 60.0),
+                w(1, "1,000", 200.0, 60.0),
+                w(1, "2,000", 260.0, 60.0),
+                // The name wraps onto a second line with no numbers.
+                w(1, "002", 20.0, 80.0),
+                w(1, "Higher", 50.0, 80.0),
+                w(1, "3,000", 200.0, 80.0),
+                w(1, "4,000", 260.0, 80.0),
+                w(1, "Education", 50.0, 90.0),
+                // Page 2 repeats the column header, then one more row.
+                w(2, "Ministry/", 20.0, 20.0),
+                w(2, "Unit", 70.0, 20.0),
+                w(2, "2025", 200.0, 20.0),
+                w(2, "2026", 260.0, 20.0),
+                w(2, "003", 20.0, 40.0),
+                w(2, "Water", 50.0, 40.0),
+                w(2, "5,000", 200.0, 40.0),
+                w(2, "6,000", 260.0, 40.0),
+                w(2, "Summary", 20.0, 80.0),
+            ],
+        };
+        let off = Template::from_yaml(&tpl.replace("JOIN", "false")).expect("template");
+        let tab = off.read(&words, None).expect("read");
+        let labels: Vec<&str> = tab.rows.iter().map(|r| r.label.as_str()).collect();
+        // The repeated header is skipped, the wrapped name is cut short.
+        assert_eq!(labels, ["001 Health", "002 Higher", "003 Water"]);
+        let on = Template::from_yaml(&tpl.replace("JOIN", "true")).expect("template");
+        let tab = on.read(&words, None).expect("read");
+        let labels: Vec<&str> = tab.rows.iter().map(|r| r.label.as_str()).collect();
+        assert_eq!(labels, ["001 Health", "002 Higher Education", "003 Water"]);
+        assert_eq!(tab.rows[2].cells["b"].value, Value::Number(6000.0));
+    }
+
+    /// (label, y, [(column, printed text)]) per row.
+    type TestRow<'a> = (&'a str, f32, &'a [(&'a str, &'a str)]);
+
+    fn voted_table(rows: &[TestRow<'_>]) -> Table {
+        let n = NumberSpec::default();
+        Table {
+            template_id: "t".into(),
+            edition_idx: 0,
+            first_page: 1,
+            headers: Vec::new(),
+            rows: rows
+                .iter()
+                .map(|(label, y, cells)| TRow {
+                    label: (*label).into(),
+                    label_page: 1,
+                    label_bbox: [0.0, *y, 50.0, y + 8.0],
+                    cells: cells
+                        .iter()
+                        .map(|(k, t)| {
+                            (
+                                (*k).to_owned(),
+                                TCell {
+                                    text: (*t).into(),
+                                    page: 1,
+                                    bbox: [100.0, *y, 140.0, y + 8.0],
+                                    value: n.parse(t),
+                                    conf: Some(0.9),
+                                },
+                            )
+                        })
+                        .collect(),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn reads_of_a_table_vote_cell_by_cell() {
+        // Three reads of two rows. The first read slips on a digit of one
+        // cell and on a head number; the second on another cell; the third
+        // is clean. A cell not read by the first is voted in by the others.
+        let a = voted_table(&[
+            ("919 Opposition", 10.0, &[("x", "1,000"), ("y", "2,000")]),
+            ("111 Health", 30.0, &[("x", "119,116,434")]),
+        ]);
+        let b = voted_table(&[
+            ("019 Opposition", 11.0, &[("x", "1,000"), ("y", "2,A00")]),
+            ("111 Health", 30.5, &[("x", "1,419,116,434"), ("y", "5")]),
+        ]);
+        let c = voted_table(&[
+            ("019 Opposition", 10.5, &[("x", "1,000"), ("y", "2,000")]),
+            ("111 Health", 29.0, &[("x", "1,419,116,434"), ("y", "5")]),
+        ]);
+        let t = vote(&[a, b, c]);
+        assert_eq!(t.rows[0].label, "019 Opposition");
+        assert_eq!(t.rows[0].cells["y"].text, "2,000");
+        assert_eq!(t.rows[0].cells["x"].conf, Some(1.0), "unanimous");
+        assert_eq!(t.rows[1].cells["x"].text, "1,419,116,434");
+        assert_eq!(t.rows[1].cells["x"].conf, Some(2.0 / 3.0));
+        assert_eq!(t.rows[1].cells["y"].text, "5");
+        // A single read is returned as it is.
+        let one = vote(&[voted_table(&[("a", 1.0, &[("x", "1")])])]);
+        assert_eq!(one.rows[0].cells["x"].conf, Some(0.9));
+    }
+
+    #[test]
+    fn ocr_noise_in_numbers_is_repaired_only_to_a_well_formed_number() {
+        let ocr = NumberSpec {
+            space_as_thousands: true,
+            confusions: BTreeMap::from([("A".to_owned(), "4".to_owned())]),
+            strip: vec![".".to_owned()],
+            ..NumberSpec::default()
+        };
+        // A lost thousands separator, a space after a comma, a trailing point.
+        assert_eq!(ocr.parse("27 846,355"), Value::Number(27_846_355.0));
+        assert_eq!(ocr.parse("7,379, 496"), Value::Number(7_379_496.0));
+        assert_eq!(ocr.parse("345,980,094."), Value::Number(345_980_094.0));
+        // A bold 4 read as A.
+        assert_eq!(ocr.parse("1,A19,116,A34"), Value::Number(1_419_116_434.0));
+        assert_eq!(ocr.parse("77 A67"), Value::Number(77_467.0));
+        // Not repaired into something else: a letter in a cell with no digit,
+        // two numbers in one cell, a short group.
+        assert_eq!(ocr.parse("ABC"), Value::Text);
+        assert_eq!(ocr.parse("12,345 67,890"), Value::Text);
+        assert_eq!(ocr.parse("1 23"), Value::Text);
+        // Off unless asked for.
+        assert_eq!(NumberSpec::default().parse("27 846,355"), Value::Text);
+        assert_eq!(NumberSpec::default().parse("1,A19"), Value::Text);
     }
 
     #[test]

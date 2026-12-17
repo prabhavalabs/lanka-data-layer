@@ -1,5 +1,8 @@
+import { Label } from '@/components/ui/label'
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { SearchField } from '@/components/common/SearchField'
 import { useQuery } from '@tanstack/react-query'
-import { Archive, Building2, Fingerprint, Globe2, Landmark, Map as MapIcon, Package, ScrollText, Search, ShieldCheck, Users, X, Image as ImageIcon, type LucideIcon } from 'lucide-react'
+import { Archive, Building2, Fingerprint, Globe2, Landmark, Map as MapIcon, Package, ScrollText, ShieldCheck, Users, Image as ImageIcon, type LucideIcon } from 'lucide-react'
 import { useDeferredValue, useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import { Link, useLocation } from 'react-router'
@@ -7,7 +10,6 @@ import { Eyebrow } from '@/components/common/bits'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { CC_BY_4, HOSTING, MAPS, OFFICIAL_EXTRA, SOFTWARE_EXTRA, type StaticEntry } from '@/data/credits-static'
@@ -54,7 +56,7 @@ function SourceCard({ s }: { s: SourceView }) {
   return (
     <EntryCard
       name={s.publisher}
-      badge={s.inUse ? <StatusBadge variant="brand">{t('badge.inUse')}</StatusBadge> : <StatusBadge variant="outline">{t('badge.planned')}</StatusBadge>}
+      badge={s.inUse === null ? undefined : s.inUse ? <StatusBadge variant="brand">{t('badge.inUse')}</StatusBadge> : <StatusBadge variant="outline">{t('badge.planned')}</StatusBadge>}
       what={s.title}
       datasets={s.published}
       licence={
@@ -180,6 +182,7 @@ export default function Credits() {
   const [planned, setPlanned] = useState(false)
   const dq = useDeferredValue(q.trim())
   const published = useQuery(publishedQuery())
+  const { t: common } = useTranslation('common')
   const portraits = usePortraitRows()
   const { t } = useTranslation('credits')
   const staticText = useStaticText()
@@ -194,9 +197,9 @@ export default function Credits() {
 
   const all = useMemo(() => viewSources(published.data ?? null), [published.data])
   const bySearch = (s: SourceView) => matches(dq, s.publisher, s.title, s.licence.attribution, licenceLabel(s.licence.id), s.published.map((d) => d.title).join(' '))
-  const visible = all.filter((s) => (planned || s.inUse) && bySearch(s))
+  const visible = all.filter((s) => (planned || s.inUse !== false) && bySearch(s))
   const inUseCount = all.filter((s) => s.inUse).length
-  const plannedCount = all.length - inUseCount
+  const plannedCount = published.data ? all.length - inUseCount : 0
   const cat = (c: CategoryId) => visible.filter((s) => s.category === c)
   const staticFilter = (list: StaticEntry[]) => list.filter((e) => matches(dq, e.name, staticText(e).what, e.attribution, staticText(e).licence))
 
@@ -236,6 +239,10 @@ export default function Credits() {
         <div>
           <Eyebrow>{t('header.eyebrow')}</Eyebrow>
           <h1 className="t-h1 mt-5">{t('header.title')}</h1>
+          {published.isError && <p role="alert" className="mt-4 text-sm text-ink2">
+            {t('header.stats.sources')} · {common('error.generic')}{' '}
+            <Button variant="link" onClick={() => void published.refetch()}>{common('retry')}</Button>
+          </p>}
           <LegalLanguageNotice className="mt-6 max-w-[58ch]" />
           <p className="t-lead mt-5 max-w-[58ch]">{t('header.lead')}</p>
           <p className="mt-4 max-w-[58ch] text-[14.5px] leading-relaxed text-ink2">
@@ -247,7 +254,7 @@ export default function Credits() {
         </div>
         <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-line bg-line lg:h-full lg:grid-rows-2">
           {[
-            [t('header.stats.sources'), fmtInt(inUseCount)],
+            [t('header.stats.sources'), published.data ? fmtInt(inUseCount) : '—'],
             [t('header.stats.portraits'), portraits.loading ? '…' : fmtInt(portraits.rows.length)],
             [t('header.stats.packages'), fmtInt(PACKAGES.length)],
             [t('header.stats.updated'), fmtDate(LEGAL_UPDATED)],
@@ -262,36 +269,27 @@ export default function Credits() {
 
       <Tabs value={tab} onValueChange={(v) => setTab(v as TabId)} className="gap-0">
         <div className="z-30 lg:sticky lg:top-[58px] -mx-5 border-y border-line bg-bg px-5 py-3 sm:-mx-8 sm:px-8" role="search" aria-label={t('filter.label')}>
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <div className="-mx-1 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none] lg:mx-0 lg:overflow-visible lg:px-0 lg:pb-0">
+          <div className="flex min-w-0 flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+            <ScrollArea axis="horizontal" className="min-w-0 pb-1">
               <TabsList aria-label={t('filter.category')} className="h-auto min-w-max flex-nowrap">
                 {TABS.map(({ id, Icon }) => (
                   <TabsTrigger key={id} value={id} className="h-8 focus-visible:ring-[3px] focus-visible:ring-ring/50">
                     <Icon aria-hidden />
                     {t(`tabs.${id}`)}
-                    {id !== 'all' && <span className="t-num font-mono text-[10.5px] text-ink3">{counts[id]}</span>}
+                    {id !== 'all' && <span className="t-num w-5 text-center font-mono text-[10.5px] text-ink3">{counts[id]}</span>}
                   </TabsTrigger>
                 ))}
               </TabsList>
-            </div>
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+            </ScrollArea>
+            <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-3 xl:shrink-0">
               <div className="relative w-full min-w-0 sm:w-64">
-                <label htmlFor="credits-q" className="sr-only">
-                  {t('filter.searchLabel')}
-                </label>
-                <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink3" aria-hidden />
-                <Input id="credits-q" type="search" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setQ('')} placeholder={t('filter.searchPlaceholder')} autoComplete="off" className="pr-9 pl-9 [&::-webkit-search-cancel-button]:hidden" />
-                {q && (
-                  <button type="button" onClick={() => setQ('')} aria-label={t('filter.clear')} className="absolute top-1/2 right-1.5 grid size-7 -translate-y-1/2 place-items-center rounded-md text-ink3 outline-none hover:bg-bg3 hover:text-ink focus-visible:ring-[3px] focus-visible:ring-ring/50">
-                    <X className="size-4" />
-                  </button>
-                )}
+                <SearchField id="credits-q" value={q} onValueChange={setQ} label={t('filter.searchLabel')} placeholder={t('filter.searchPlaceholder')} clearLabel={t('filter.clear')} />
               </div>
               {plannedCount > 0 && (
-                <label className="flex cursor-pointer items-center gap-2 text-[13px] text-ink2">
+                <Label className="flex cursor-pointer items-center gap-2 text-[13px] text-ink2">
                   <Switch checked={planned} onCheckedChange={setPlanned} aria-label={t('filter.plannedAria', { count: plannedCount })} />
                   {t('filter.planned', { count: plannedCount })}
-                </label>
+                </Label>
               )}
             </div>
           </div>

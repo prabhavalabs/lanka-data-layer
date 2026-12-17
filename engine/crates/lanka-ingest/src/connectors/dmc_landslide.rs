@@ -525,6 +525,7 @@ impl Connector for DmcLandslide {
             return Ok(Discovery {
                 candidates,
                 fingerprint: None,
+                ..Discovery::default()
             });
         }
         let html = ctx
@@ -562,6 +563,7 @@ impl Connector for DmcLandslide {
         Ok(Discovery {
             candidates,
             fingerprint: Some(h.finalize().into()),
+            ..Discovery::default()
         })
     }
 

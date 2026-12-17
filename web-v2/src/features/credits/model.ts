@@ -1,6 +1,6 @@
 import { queryOptions } from '@tanstack/react-query'
 import generated from '@/data/credits.generated.json'
-import { apiAvailable, getAll } from '@/api/http'
+import { getAll } from '@/api/http'
 import { i18n } from '@/i18n'
 
 /* ---------------- what scripts/build-credits.mjs writes ---------------- */
@@ -20,19 +20,14 @@ export const PACKAGES = generated.packages as PackageRow[]
 
 /* ---------------- which datasets the live site publishes ---------------- */
 export type PublishedDataset = { id: string; title: string }
-/** The datasets the engine publishes right now, or null when it cannot be reached (the page then falls back to the registry's `active` sources). */
+/** Never infer publication from a connector's registry status. */
 export const publishedQuery = () =>
   queryOptions({
     queryKey: ['credits', 'published'],
     staleTime: 60 * 60 * 1000,
-    queryFn: async (): Promise<PublishedDataset[] | null> => {
-      if (!(await apiAvailable())) return null
-      try {
-        const { items } = await getAll<{ id: string; title: string; published?: boolean }>('/v2/datasets')
-        return items.filter((d) => d.published !== false).map((d) => ({ id: d.id, title: d.title }))
-      } catch {
-        return null
-      }
+    queryFn: async (): Promise<PublishedDataset[]> => {
+      const { items } = await getAll<{ id: string; title: string; published?: boolean }>('/v2/datasets')
+      return items.filter((d) => d.published !== false).map(({ id, title }) => ({ id, title }))
     },
   })
 
@@ -48,17 +43,17 @@ export function categoryOf(s: RegistrySource): CategoryId {
 
 export type SourceView = RegistrySource & {
   category: CategoryId
-  inUse: boolean
+  inUse: boolean | null
   /** datasets we publish from this source, with their titles */
   published: PublishedDataset[]
 }
 
-/** Sources worth crediting: those with a published dataset, or, without the API, the registry's `active` ones. Blocked sources are never listed. */
+/** Preserve attribution when publication status is unknown. */
 export function viewSources(published: PublishedDataset[] | null): SourceView[] {
   const byId = new Map((published ?? []).map((d) => [d.id, d]))
   return SOURCES.filter((s) => s.status !== 'blocked').map((s) => {
     const pub = s.datasets.flatMap((d) => byId.get(d) ?? [])
-    return { ...s, category: categoryOf(s), published: pub, inUse: published ? pub.length > 0 : s.status === 'active' }
+    return { ...s, category: categoryOf(s), published: pub, inUse: published ? pub.length > 0 : null }
   })
 }
 

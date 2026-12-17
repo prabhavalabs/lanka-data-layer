@@ -81,7 +81,7 @@ export function useResolved(doc: Pick<MapDocument, 'sources' | 'pin'>): { resolv
   const q = useQuery(resolveQuery(doc.sources, doc.pin))
   return { resolved: q.isError ? null : q.data, fresh: !q.isPlaceholderData && !q.isFetching }
 }
-/** A source's entry: undefined = not known yet (wait), null = not served (sample data). */
+/** A source's entry: undefined = not known yet (wait), null = not served. */
 export function resolvedFor(id: string, r: { resolved: Resolved | null | undefined; fresh: boolean }) {
   if (r.resolved === undefined) return undefined
   if (r.resolved === null) return null

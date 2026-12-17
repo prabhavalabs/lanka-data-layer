@@ -46,6 +46,8 @@ const FETCH_ATTEMPTS: u32 = 3;
 const PER_HOST: usize = 2;
 /// Longest `Retry-After` we honour inside a run.
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
+/// Largest HTTP 200 body we open to check for an embedded JSON error envelope.
+const ERROR_ENVELOPE_MAX_BYTES: u64 = 4096;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct RunReport {
@@ -305,7 +307,12 @@ async fn execute(
 
     // ── fetch + archive ──
     let fetcher = Fetcher::new(env, run, &http, &source_id);
-    let results = futures::future::join_all(disc.candidates.iter().map(|c| fetcher.fetch(c))).await;
+    let results = futures::future::join_all(
+        disc.candidates
+            .iter()
+            .map(|c| fetcher.fetch(c, !opts.force && disc.settled.contains(&c.key))),
+    )
+    .await;
     let mut fetched = Vec::with_capacity(results.len());
     let mut downloaded = 0;
     for r in results {
@@ -357,6 +364,9 @@ async fn execute(
     // ── grid (rasters, WP-05): canonical arrays are the L1 of a raster ──
     if let Some(r) = c.grid() {
         let mut report = crate::grid::build_and_publish(env, run, c, r, &fetched).await?;
+        if report.published.iter().any(|p| p.outcome == "held") {
+            run.set_change_keys(c.version(), None, None).await?;
+        }
         report.fetched = downloaded;
         return Ok(report);
     }
@@ -399,6 +409,11 @@ async fn execute(
 
     let artifact_ids: Vec<i64> = fetched.iter().map(|f| f.artifact_id).collect();
     let mut report = standardise_and_publish(env, run, c, &extracts, &artifact_ids).await?;
+    if report.published.iter().any(|p| p.outcome == "held") {
+        // Nothing was staged for the held dataset(s); clear change keys so the
+        // run after the release train does not short-circuit on these inputs.
+        run.set_change_keys(c.version(), None, None).await?;
+    }
     report.fetched = downloaded;
     Ok(report)
 }
@@ -891,7 +906,10 @@ async fn standardise_and_publish(
     .await?;
     let status = if published.iter().any(|p| p.outcome == "in_review") {
         RunStatus::NeedsReview
-    } else if published.iter().all(|p| p.outcome == "unchanged") {
+    } else if published
+        .iter()
+        .all(|p| matches!(p.outcome, "unchanged" | "held"))
+    {
         RunStatus::NoChange
     } else {
         RunStatus::Succeeded
@@ -1016,6 +1034,8 @@ struct Fetcher<'a> {
     source_id: &'a str,
     hosts: std::sync::Mutex<HashMap<String, Arc<HostGate>>>,
     interval: Duration,
+    max_retry_after: Duration,
+    backoff_base: Duration,
 }
 
 impl<'a> Fetcher<'a> {
@@ -1037,6 +1057,8 @@ impl<'a> Fetcher<'a> {
             source_id,
             hosts: std::sync::Mutex::new(HashMap::new()),
             interval: Duration::from_secs_f64(1.0 / rps),
+            max_retry_after: MAX_RETRY_AFTER,
+            backoff_base: Duration::from_millis(500),
         }
     }
 
@@ -1083,9 +1105,21 @@ impl<'a> Fetcher<'a> {
         )
     }
 
+    /// Whether an archived raw blob is available locally or in the verified
+    /// GitHub mirror (`ensure_fetched` reads mirrored blobs back before extract).
+    async fn blob_available(&self, sha256: &[u8; 32]) -> Result<bool> {
+        let key = Ns::Raw.cas_key(sha256);
+        Ok(self.env.store.exists(Ns::Raw, &key).await?
+            || crate::srcarchive::readthrough::is_mirrored(
+                self.env.pool,
+                &hex::encode(sha256.as_slice()),
+            )
+            .await?)
+    }
+
     /// Fetches (or reads) one candidate into the store and records the
     /// artifact. Returns whether bytes were downloaded.
-    async fn fetch(&self, c: &Candidate) -> Result<(Fetched, bool)> {
+    async fn fetch(&self, c: &Candidate, reuse: bool) -> Result<(Fetched, bool)> {
         let store = self.env.store;
         let (blob, created, etag, last_modified, media_type, status, downloaded) = match &c
             .local_path
@@ -1099,19 +1133,34 @@ impl<'a> Fetcher<'a> {
             }
             None => {
                 let prior = self.prior(&c.url).await?;
+                if reuse
+                    && let Some(p) = &prior
+                    && self.blob_available(&p.sha256).await?
+                {
+                    self.run
+                        .event(
+                            Level::Debug,
+                            Stage::Fetch,
+                            &format!("{}: settled, archived copy reused", c.key),
+                            None,
+                        )
+                        .await;
+                    return Ok((
+                        self.link(
+                            c,
+                            p.id,
+                            p.sha256,
+                            u64::try_from(p.bytes)?,
+                            p.media_type.clone(),
+                        )
+                        .await?,
+                        false,
+                    ));
+                }
                 match self.http_get(c, prior.as_ref()).await? {
                     Got::NotModified => {
                         let p = prior.context("304 without a prior artifact")?;
-                        let key = Ns::Raw.cas_key(&p.sha256);
-                        // unchanged upstream: a blob that is only on GitHub (verified) is linked
-                        // without being downloaded; `ensure_fetched` reads it back before extraction
-                        if store.exists(Ns::Raw, &key).await?
-                            || crate::srcarchive::readthrough::is_mirrored(
-                                self.env.pool,
-                                &hex::encode(p.sha256.as_slice()),
-                            )
-                            .await?
-                        {
+                        if self.blob_available(&p.sha256).await? {
                             self.run
                                 .event(
                                     Level::Debug,
@@ -1141,6 +1190,12 @@ impl<'a> Fetcher<'a> {
                 edition, archive_path, http_status)
              VALUES ($1, $2, $3, now(), $4, $5, $6, $7, $8, $9, $10)
              ON CONFLICT (sha256) DO UPDATE SET
+               fetched_at = CASE
+                 WHEN ops.artifacts.source_id = EXCLUDED.source_id
+                  AND ops.artifacts.url = EXCLUDED.url
+                 THEN EXCLUDED.fetched_at
+                 ELSE ops.artifacts.fetched_at
+               END,
                etag = coalesce(EXCLUDED.etag, ops.artifacts.etag),
                last_modified = coalesce(EXCLUDED.last_modified, ops.artifacts.last_modified),
                local = true
@@ -1233,13 +1288,33 @@ impl<'a> Fetcher<'a> {
                     req = req.header(reqwest::header::IF_MODIFIED_SINCE, lm);
                 }
             }
-            let mut wait = Duration::from_millis(500 * u64::from(attempt * attempt));
+            let mut wait = self.backoff_base * (attempt * attempt);
             match req.send().await {
                 Ok(resp) if resp.status() == reqwest::StatusCode::NOT_MODIFIED => {
                     return Ok(Got::NotModified);
                 }
                 Ok(resp) if resp.status().is_success() => match self.stream_body(c, resp).await {
-                    Ok(b) => return Ok(Got::Body(b)),
+                    Ok(b) => {
+                        match inspect_200_body(&b.tmp, b.bytes, wait, self.max_retry_after).await {
+                            Ok(EnvelopeDecision::Accept) => return Ok(Got::Body(b)),
+                            Ok(EnvelopeDecision::Reject {
+                                error,
+                                wait: next_wait,
+                                stop,
+                            }) => {
+                                let _ = tokio::fs::remove_file(&b.tmp).await;
+                                last_err = anyhow!("{error}");
+                                wait = next_wait;
+                                if stop {
+                                    break;
+                                }
+                            }
+                            Err(e) => {
+                                let _ = tokio::fs::remove_file(&b.tmp).await;
+                                last_err = e;
+                            }
+                        }
+                    }
                     Err(e) => last_err = e,
                 },
                 Ok(resp) => {
@@ -1249,7 +1324,7 @@ impl<'a> Fetcher<'a> {
                         .and_then(|v| v.to_str().ok())
                         .and_then(|v| v.trim().parse::<u64>().ok())
                     {
-                        wait = Duration::from_secs(s).min(MAX_RETRY_AFTER);
+                        wait = Duration::from_secs(s).min(self.max_retry_after);
                     }
                     let status = resp.status();
                     last_err = anyhow!("HTTP {status}");
@@ -1317,6 +1392,60 @@ impl<'a> Fetcher<'a> {
             status,
         })
     }
+}
+
+/// Outcome of inspecting an HTTP 200 body for an embedded JSON error envelope.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum EnvelopeDecision {
+    /// Normal payload (or larger than [`ERROR_ENVELOPE_MAX_BYTES`]): keep it.
+    Accept,
+    /// Upstream error inside a 200 answer: discard the body and retry unless `stop`.
+    Reject {
+        error: String,
+        wait: Duration,
+        stop: bool,
+    },
+}
+
+/// Pure decision for a small HTTP 200 body: rejects JSON error envelopes,
+/// waits `max_retry_after` on 429, keeps `default_wait` otherwise, and stops
+/// retrying on 4xx other than 429.
+fn decide_error_envelope(
+    body: &[u8],
+    default_wait: Duration,
+    max_retry_after: Duration,
+) -> EnvelopeDecision {
+    let Some((code, message)) = crate::http::error_envelope(body) else {
+        return EnvelopeDecision::Accept;
+    };
+    let wait = if code == 429 {
+        max_retry_after
+    } else {
+        default_wait
+    };
+    let stop = (400..=499).contains(&code) && code != 429;
+    EnvelopeDecision::Reject {
+        error: format!("upstream error {code} in a 200 answer: {message}"),
+        wait,
+        stop,
+    }
+}
+
+/// Reads `path` only when `bytes <= ERROR_ENVELOPE_MAX_BYTES` and runs
+/// [`decide_error_envelope`]. Bodies over 4 KiB are never opened.
+async fn inspect_200_body(
+    path: &Path,
+    bytes: u64,
+    default_wait: Duration,
+    max_retry_after: Duration,
+) -> Result<EnvelopeDecision> {
+    if bytes > ERROR_ENVELOPE_MAX_BYTES {
+        return Ok(EnvelopeDecision::Accept);
+    }
+    let buf = tokio::fs::read(path)
+        .await
+        .with_context(|| format!("reading {} to check for error envelope", path.display()))?;
+    Ok(decide_error_envelope(&buf, default_wait, max_retry_after))
 }
 
 enum Got {
@@ -1388,4 +1517,923 @@ pub fn extract_reader(out: &ExtractOut) -> Option<String> {
         .iter()
         .all(|c| c.reader == first)
         .then(|| first.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use sqlx::{Connection, Executor, PgConnection};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use super::*;
+
+    const ARCGIS_429: &[u8] = br#"{"error":{"code":429,"message":"Unable to perform query. Too many requests.","details":["API calls quota exceeded (542 request units)! maximum allowed request units (500) per Minute. Retry after 60 sec."]}}"#;
+
+    #[test]
+    fn decide_error_envelope_handles_429_4xx_5xx_and_valid_bodies() {
+        let default_wait = Duration::from_millis(500);
+
+        assert_eq!(
+            decide_error_envelope(ARCGIS_429, default_wait, MAX_RETRY_AFTER),
+            EnvelopeDecision::Reject {
+                error: "upstream error 429 in a 200 answer: Unable to perform query. Too many requests."
+                    .to_owned(),
+                wait: MAX_RETRY_AFTER,
+                stop: false,
+            }
+        );
+
+        assert_eq!(
+            decide_error_envelope(
+                br#"{"error":{"code":500,"message":"server busy"}}"#,
+                default_wait,
+                MAX_RETRY_AFTER,
+            ),
+            EnvelopeDecision::Reject {
+                error: "upstream error 500 in a 200 answer: server busy".to_owned(),
+                wait: default_wait,
+                stop: false,
+            }
+        );
+
+        for code in [400, 403, 404, 499] {
+            let body = format!(r#"{{"error":{{"code":{code},"message":"bad"}}}}"#);
+            assert_eq!(
+                decide_error_envelope(body.as_bytes(), default_wait, MAX_RETRY_AFTER),
+                EnvelopeDecision::Reject {
+                    error: format!("upstream error {code} in a 200 answer: bad"),
+                    wait: default_wait,
+                    stop: true,
+                }
+            );
+        }
+
+        let geojson = br#"{"type":"FeatureCollection","features":[]}"#;
+        assert_eq!(
+            decide_error_envelope(geojson, default_wait, MAX_RETRY_AFTER),
+            EnvelopeDecision::Accept
+        );
+    }
+
+    #[tokio::test]
+    async fn inspect_200_body_never_opens_bodies_over_4096_bytes() {
+        let default_wait = Duration::from_millis(500);
+        let dir = std::env::temp_dir().join(format!("lanka-env-check-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+
+        // A missing path proves `inspect_200_body` does not open the file:
+        // opening it would return Err.
+        let missing = dir.join("does-not-exist.json");
+        assert_eq!(
+            inspect_200_body(&missing, 5120, default_wait, MAX_RETRY_AFTER)
+                .await
+                .expect("5 KB body must be accepted without opening"),
+            EnvelopeDecision::Accept
+        );
+        assert_eq!(
+            inspect_200_body(
+                &missing,
+                ERROR_ENVELOPE_MAX_BYTES + 1,
+                default_wait,
+                MAX_RETRY_AFTER
+            )
+            .await
+            .expect("4097 B body must be accepted without opening"),
+            EnvelopeDecision::Accept
+        );
+        assert!(
+            inspect_200_body(
+                &missing,
+                ERROR_ENVELOPE_MAX_BYTES,
+                default_wait,
+                MAX_RETRY_AFTER
+            )
+            .await
+            .is_err(),
+            "4096 B body must be opened and checked"
+        );
+
+        // Also check a real 5 KB valid JSON file on disk and a small error envelope.
+        let mut big = String::from(r#"{"type":"FeatureCollection","features":[],"pad":""#);
+        big.push_str(&"x".repeat(5120 - big.len() - 2));
+        big.push_str("\"}");
+        assert_eq!(big.len(), 5120);
+        let big_path = dir.join("big.json");
+        std::fs::write(&big_path, big.as_bytes()).expect("write big");
+        assert_eq!(
+            inspect_200_body(&big_path, big.len() as u64, default_wait, MAX_RETRY_AFTER)
+                .await
+                .expect("big"),
+            EnvelopeDecision::Accept
+        );
+
+        let err_path = dir.join("err.json");
+        std::fs::write(&err_path, ARCGIS_429).expect("write err");
+        assert_eq!(
+            inspect_200_body(
+                &err_path,
+                ARCGIS_429.len() as u64,
+                default_wait,
+                MAX_RETRY_AFTER
+            )
+            .await
+            .expect("err"),
+            EnvelopeDecision::Reject {
+                error: "upstream error 429 in a 200 answer: Unable to perform query. Too many requests."
+                    .to_owned(),
+                wait: MAX_RETRY_AFTER,
+                stop: false,
+            }
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Serves a scripted sequence of HTTP 200 bodies on a local loopback port.
+    async fn serve_sequence(bodies: Vec<Vec<u8>>) -> (String, Arc<AtomicUsize>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_srv = Arc::clone(&hits);
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    return;
+                };
+                let idx = hits_srv.fetch_add(1, Ordering::SeqCst);
+                let body = bodies
+                    .get(idx)
+                    .cloned()
+                    .unwrap_or_else(|| bodies.last().cloned().unwrap_or_default());
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let _ = stream.read(&mut buf).await;
+                    let mut resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    )
+                    .into_bytes();
+                    resp.extend_from_slice(&body);
+                    let _ = stream.write_all(&resp).await;
+                });
+            }
+        });
+        (format!("http://{addr}"), hits)
+    }
+
+    fn count_files(dir: &Path) -> usize {
+        if !dir.exists() {
+            return 0;
+        }
+        let mut n = 0;
+        let mut stack = vec![dir.to_path_buf()];
+        while let Some(p) = stack.pop() {
+            for entry in std::fs::read_dir(&p).expect("read_dir") {
+                let entry = entry.expect("entry");
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else {
+                    n += 1;
+                }
+            }
+        }
+        n
+    }
+
+    async fn run_fetcher_test<F, Fut>(tag: &str, f: F)
+    where
+        F: FnOnce(PgPool, std::path::PathBuf, Registry, Profile) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = ()> + Send,
+    {
+        let Ok(admin_url) = std::env::var("LANKA_TEST_DATABASE_URL") else {
+            eprintln!("skipping: LANKA_TEST_DATABASE_URL not set");
+            return;
+        };
+        let db = format!("lanka_it_{tag}_{}", std::process::id());
+        let mut admin = PgConnection::connect(&admin_url)
+            .await
+            .expect("connect admin");
+        let drop_sql = format!("DROP DATABASE IF EXISTS {db} WITH (FORCE)");
+        admin
+            .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(drop_sql.clone())))
+            .await
+            .expect("drop");
+        admin
+            .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+                "CREATE DATABASE {db}"
+            ))))
+            .await
+            .expect("create");
+        let base = admin_url
+            .rsplit_once('/')
+            .map_or(admin_url.as_str(), |(b, _)| b);
+        let db_url = format!("{base}/{db}");
+        let store_dir = std::env::temp_dir().join(format!("lanka-{tag}-{}", std::process::id()));
+
+        let res = tokio::spawn(async move {
+            let pool = lanka_core::db::connect(&db_url, lanka_core::db::PoolRole::Ingest)
+                .await
+                .expect("connect");
+            lanka_core::db::migrate(&pool).await.expect("migrate");
+            let reg_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../registry");
+            let reg = Registry::load(&reg_root).expect("registry");
+            let profile = Profile::discover(&reg_root)
+                .and_then(Profile::load)
+                .expect("profile");
+            reg.sync(&pool, &profile).await.expect("sync");
+            let _ = std::fs::remove_dir_all(&store_dir);
+
+            f(pool.clone(), store_dir.clone(), reg, profile).await;
+
+            pool.close().await;
+            let _ = std::fs::remove_dir_all(&store_dir);
+        })
+        .await;
+
+        admin
+            .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(drop_sql)))
+            .await
+            .expect("drop test db");
+        if let Err(e) = res {
+            std::panic::resume_unwind(e.into_panic());
+        }
+    }
+
+    #[tokio::test]
+    async fn fetch_retries_error_envelope_and_archives_only_valid_body() {
+        run_fetcher_test("fetch_err_env", |pool, store_dir, reg, profile| async move {
+            let store = FsStore::new(&store_dir);
+            let env = Env {
+                pool: &pool,
+                registry: &reg,
+                profile: &profile,
+                store: &store,
+            };
+            let run = RunTracker::start(&pool, "irrigation-river-gauges", "manual")
+                .await
+                .expect("run");
+            let http = crate::http::Http::modern().expect("http");
+            let mut fetcher = Fetcher::new(&env, &run, &http, "irrigation-river-gauges");
+            fetcher.interval = Duration::ZERO;
+            fetcher.max_retry_after = Duration::from_millis(5);
+            fetcher.backoff_base = Duration::from_millis(5);
+
+            // 1. Two 429 error envelopes in HTTP 200, followed by valid GeoJSON on attempt 3.
+            let valid = br#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"station":"A"}}]}"#.to_vec();
+            let (base_url, hits) = serve_sequence(vec![
+                ARCGIS_429.to_vec(),
+                ARCGIS_429.to_vec(),
+                valid.clone(),
+            ])
+            .await;
+            let cand = Candidate {
+                key: "gauges".to_owned(),
+                url: format!("{base_url}/query"),
+                ..Default::default()
+            };
+            let (fetched, downloaded) = fetcher
+                .fetch(&cand, false)
+                .await
+                .expect("must succeed on attempt 3");
+            assert!(downloaded);
+            assert_eq!(hits.load(Ordering::SeqCst), 3);
+            assert_eq!(fetched.bytes, valid.len() as u64);
+            assert_eq!(std::fs::read(&fetched.path).expect("read blob"), valid);
+
+            let artifact_count: i64 = sqlx::query_scalar("SELECT count(*) FROM ops.artifacts")
+                .fetch_one(&pool)
+                .await
+                .expect("count");
+            assert_eq!(artifact_count, 1, "only the valid artifact must be archived");
+            assert_eq!(
+                count_files(&store_dir.join("raw")),
+                1,
+                "only one raw blob must exist in store"
+            );
+            assert_eq!(
+                count_files(&store_dir.join("tmp")),
+                0,
+                "rejected temp files must be deleted"
+            );
+
+            // 2. A 400 error envelope in HTTP 200 stops after the first attempt without retrying.
+            let err_400 = br#"{"error":{"code":400,"message":"Invalid query."}}"#.to_vec();
+            let (bad_url, bad_hits) = serve_sequence(vec![err_400, valid.clone()]).await;
+            let bad_cand = Candidate {
+                key: "gauges-bad".to_owned(),
+                url: format!("{bad_url}/query"),
+                ..Default::default()
+            };
+            let err = fetcher
+                .fetch(&bad_cand, false)
+                .await
+                .expect_err("400 error envelope must fail");
+            assert_eq!(bad_hits.load(Ordering::SeqCst), 1, "400 must not retry");
+            assert!(
+                format!("{err:#}").contains("upstream error 400 in a 200 answer: Invalid query."),
+                "unexpected error: {err:#}"
+            );
+            assert_eq!(
+                count_files(&store_dir.join("tmp")),
+                0,
+                "rejected 400 temp file must be deleted"
+            );
+
+            // 3. A 5 KB valid JSON body succeeds cleanly on attempt 1.
+            let mut big = String::from(r#"{"type":"FeatureCollection","features":[],"pad":""#);
+            big.push_str(&"x".repeat(5120 - big.len() - 2));
+            big.push_str("\"}");
+            let (big_url, big_hits) = serve_sequence(vec![big.as_bytes().to_vec()]).await;
+            let big_cand = Candidate {
+                key: "gauges-big".to_owned(),
+                url: format!("{big_url}/query"),
+                ..Default::default()
+            };
+            let (big_fetched, _) = fetcher.fetch(&big_cand, false).await.expect("5 KB fetch");
+            assert_eq!(big_hits.load(Ordering::SeqCst), 1);
+            assert_eq!(big_fetched.bytes, 5120);
+
+            run.finish(RunStatus::Succeeded, "done")
+                .await
+                .expect("finish");
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn fetch_fails_after_three_error_envelopes_with_upstream_message() {
+        run_fetcher_test("fetch_err_exhausted", |pool, store_dir, reg, profile| async move {
+            let store = FsStore::new(&store_dir);
+            let env = Env {
+                pool: &pool,
+                registry: &reg,
+                profile: &profile,
+                store: &store,
+            };
+            let run = RunTracker::start(&pool, "irrigation-river-gauges", "manual")
+                .await
+                .expect("run");
+            let http = crate::http::Http::modern().expect("http");
+            let mut fetcher = Fetcher::new(&env, &run, &http, "irrigation-river-gauges");
+            fetcher.interval = Duration::ZERO;
+            fetcher.max_retry_after = Duration::from_millis(5);
+            fetcher.backoff_base = Duration::from_millis(5);
+
+            let (base_url, hits) = serve_sequence(vec![
+                ARCGIS_429.to_vec(),
+                ARCGIS_429.to_vec(),
+                ARCGIS_429.to_vec(),
+            ])
+            .await;
+            let cand = Candidate {
+                key: "gauges".to_owned(),
+                url: format!("{base_url}/query"),
+                ..Default::default()
+            };
+            let err = fetcher
+                .fetch(&cand, false)
+                .await
+                .expect_err("three error envelopes in a row must fail the fetch");
+            assert_eq!(
+                hits.load(Ordering::SeqCst),
+                usize::try_from(FETCH_ATTEMPTS).expect("attempts")
+            );
+            assert!(
+                format!("{err:#}").contains(
+                    "upstream error 429 in a 200 answer: Unable to perform query. Too many requests."
+                ),
+                "unexpected error: {err:#}"
+            );
+
+            let artifact_count: i64 = sqlx::query_scalar("SELECT count(*) FROM ops.artifacts")
+                .fetch_one(&pool)
+                .await
+                .expect("count");
+            assert_eq!(artifact_count, 0, "error envelopes must not be archived");
+            assert_eq!(count_files(&store_dir.join("raw")), 0);
+            assert_eq!(count_files(&store_dir.join("tmp")), 0);
+
+            run.finish(RunStatus::Failed, "exhausted")
+                .await
+                .expect("finish");
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn fetch_repeated_artifact_updates_fetched_at_for_prior() {
+        run_fetcher_test("fetch_aba", |pool, store_dir, reg, profile| async move {
+            let store = FsStore::new(&store_dir);
+            let env = Env {
+                pool: &pool,
+                registry: &reg,
+                profile: &profile,
+                store: &store,
+            };
+            let run = RunTracker::start(&pool, "irrigation-river-gauges", "manual")
+                .await
+                .expect("run");
+            let http = crate::http::Http::modern().expect("http");
+            let mut fetcher = Fetcher::new(&env, &run, &http, "irrigation-river-gauges");
+            fetcher.interval = Duration::ZERO;
+            fetcher.max_retry_after = Duration::from_millis(5);
+            fetcher.backoff_base = Duration::from_millis(5);
+
+            let body_a = br#"{"version":"A","value":1}"#.to_vec();
+            let body_b = br#"{"version":"B","value":2}"#.to_vec();
+            let (base_url, hits) =
+                serve_sequence(vec![body_a.clone(), body_b.clone(), body_a.clone()]).await;
+            let cand = Candidate {
+                key: "series".to_owned(),
+                url: format!("{base_url}/series"),
+                ..Default::default()
+            };
+
+            let (f1, dl1) = fetcher.fetch(&cand, false).await.expect("fetch A1");
+            assert!(dl1);
+            assert_eq!(
+                fetcher
+                    .prior(&cand.url)
+                    .await
+                    .expect("prior")
+                    .expect("A1")
+                    .sha256,
+                f1.sha256
+            );
+
+            let (f2, dl2) = fetcher.fetch(&cand, false).await.expect("fetch B");
+            assert!(dl2);
+            assert_ne!(f2.sha256, f1.sha256);
+            assert_eq!(
+                fetcher
+                    .prior(&cand.url)
+                    .await
+                    .expect("prior")
+                    .expect("B")
+                    .sha256,
+                f2.sha256
+            );
+
+            // Seeing A again hits ON CONFLICT (sha256) and must advance fetched_at.
+            let (f3, dl3) = fetcher.fetch(&cand, false).await.expect("fetch A2");
+            assert!(dl3);
+            assert_eq!(f3.artifact_id, f1.artifact_id);
+            let p3 = fetcher.prior(&cand.url).await.expect("prior").expect("A2");
+            assert_eq!(
+                p3.sha256, f1.sha256,
+                "prior must return A after sequence A, B, A"
+            );
+            assert_eq!(p3.id, f1.artifact_id);
+
+            // Settled reuse must now return A without making another HTTP request.
+            let (f4, dl4) = fetcher.fetch(&cand, true).await.expect("reuse A");
+            assert!(!dl4);
+            assert_eq!(f4.sha256, f1.sha256);
+            assert_eq!(hits.load(Ordering::SeqCst), 3);
+
+            run.finish(RunStatus::Succeeded, "done")
+                .await
+                .expect("finish");
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn fetch_other_url_same_bytes_does_not_override_prior() {
+        run_fetcher_test(
+            "fetch_other_url",
+            |pool, store_dir, reg, profile| async move {
+                let store = FsStore::new(&store_dir);
+                let env = Env {
+                    pool: &pool,
+                    registry: &reg,
+                    profile: &profile,
+                    store: &store,
+                };
+                let run = RunTracker::start(&pool, "irrigation-river-gauges", "manual")
+                    .await
+                    .expect("run");
+                let http = crate::http::Http::modern().expect("http");
+                let mut fetcher = Fetcher::new(&env, &run, &http, "irrigation-river-gauges");
+                fetcher.interval = Duration::ZERO;
+                fetcher.max_retry_after = Duration::from_millis(5);
+                fetcher.backoff_base = Duration::from_millis(5);
+
+                let placeholder_a = br#"{"status":"placeholder","rows":[]}"#.to_vec();
+                let full_b = br#"{"status":"ready","rows":[{"value":42}]}"#.to_vec();
+                let (base_url, hits) = serve_sequence(vec![
+                    placeholder_a.clone(),
+                    full_b.clone(),
+                    placeholder_a.clone(),
+                    placeholder_a.clone(),
+                ])
+                .await;
+
+                let cand_d = Candidate {
+                    key: "day_2026-12-01".to_owned(),
+                    url: format!("{base_url}/day/2026-12-01"),
+                    ..Default::default()
+                };
+                let cand_d1 = Candidate {
+                    key: "day_2026-12-02".to_owned(),
+                    url: format!("{base_url}/day/2026-12-02"),
+                    ..Default::default()
+                };
+
+                // 1. URL D fetches placeholder A.
+                let (f_a, dl_a) = fetcher.fetch(&cand_d, false).await.expect("fetch D -> A");
+                assert!(dl_a);
+                let fetched_at_a: chrono::DateTime<chrono::Utc> =
+                    sqlx::query_scalar("SELECT fetched_at FROM ops.artifacts WHERE id = $1")
+                        .bind(f_a.artifact_id)
+                        .fetch_one(&pool)
+                        .await
+                        .expect("fetched_at A");
+
+                // 2. URL D then fetches full body B.
+                let (f_b, dl_b) = fetcher.fetch(&cand_d, false).await.expect("fetch D -> B");
+                assert!(dl_b);
+                assert_ne!(f_b.sha256, f_a.sha256);
+                assert_eq!(
+                    fetcher
+                        .prior(&cand_d.url)
+                        .await
+                        .expect("prior D")
+                        .expect("B")
+                        .sha256,
+                    f_b.sha256
+                );
+
+                // 3. Different URL D+1 fetches the same placeholder bytes A.
+                //    This conflicts on sha256 with D's row for A, so fetched_at must stay unchanged.
+                let (f_d1, dl_d1) = fetcher
+                    .fetch(&cand_d1, false)
+                    .await
+                    .expect("fetch D+1 -> A");
+                assert!(dl_d1);
+                assert_eq!(f_d1.artifact_id, f_a.artifact_id);
+                let fetched_at_a_after_d1: chrono::DateTime<chrono::Utc> =
+                    sqlx::query_scalar("SELECT fetched_at FROM ops.artifacts WHERE id = $1")
+                        .bind(f_a.artifact_id)
+                        .fetch_one(&pool)
+                        .await
+                        .expect("fetched_at A after D+1");
+                assert_eq!(
+                    fetched_at_a_after_d1, fetched_at_a,
+                    "conflict from a different URL must not advance fetched_at"
+                );
+
+                // prior(D) and settled reuse of D must still return B.
+                let prior_d = fetcher
+                    .prior(&cand_d.url)
+                    .await
+                    .expect("prior D")
+                    .expect("B");
+                assert_eq!(
+                    prior_d.sha256, f_b.sha256,
+                    "prior(D) must still return B after D+1 fetched A"
+                );
+                assert_eq!(prior_d.id, f_b.artifact_id);
+
+                let (reused_d, dl_reuse) = fetcher.fetch(&cand_d, true).await.expect("reuse D");
+                assert!(!dl_reuse);
+                assert_eq!(reused_d.sha256, f_b.sha256);
+                assert_eq!(hits.load(Ordering::SeqCst), 3);
+
+                // 4. A different source fetching URL D with bytes A also must not advance fetched_at.
+                let other_run = RunTracker::start(&pool, "cbsl-exchange-rates", "manual")
+                    .await
+                    .expect("other run");
+                let mut other_fetcher =
+                    Fetcher::new(&env, &other_run, &http, "cbsl-exchange-rates");
+                other_fetcher.interval = Duration::ZERO;
+                other_fetcher.max_retry_after = Duration::from_millis(5);
+                other_fetcher.backoff_base = Duration::from_millis(5);
+
+                let (f_other, dl_other) = other_fetcher
+                    .fetch(&cand_d, false)
+                    .await
+                    .expect("fetch other source -> A");
+                assert!(dl_other);
+                assert_eq!(f_other.artifact_id, f_a.artifact_id);
+                let fetched_at_a_after_other: chrono::DateTime<chrono::Utc> =
+                    sqlx::query_scalar("SELECT fetched_at FROM ops.artifacts WHERE id = $1")
+                        .bind(f_a.artifact_id)
+                        .fetch_one(&pool)
+                        .await
+                        .expect("fetched_at A after other source");
+                assert_eq!(
+                    fetched_at_a_after_other, fetched_at_a,
+                    "conflict from a different source must not advance fetched_at"
+                );
+                assert_eq!(
+                    fetcher
+                        .prior(&cand_d.url)
+                        .await
+                        .expect("prior D after other source")
+                        .expect("B")
+                        .sha256,
+                    f_b.sha256
+                );
+                assert_eq!(hits.load(Ordering::SeqCst), 4);
+
+                other_run
+                    .finish(RunStatus::Succeeded, "done")
+                    .await
+                    .expect("finish other");
+                run.finish(RunStatus::Succeeded, "done")
+                    .await
+                    .expect("finish");
+            },
+        )
+        .await;
+    }
+
+    /// Serves `[{"date":"<day>","value":10}]` for `GET /day/<day>` and records
+    /// every requested path.
+    async fn serve_days() -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let hits = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let hits_srv = Arc::clone(&hits);
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    return;
+                };
+                let hits_req = Arc::clone(&hits_srv);
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).await.unwrap_or(0);
+                    let line = std::str::from_utf8(&buf[..n])
+                        .unwrap_or("")
+                        .lines()
+                        .next()
+                        .unwrap_or("");
+                    let path = line.split_whitespace().nth(1).unwrap_or("").to_owned();
+                    let day = path.rsplit('/').next().unwrap_or("");
+                    let body = format!(r#"[{{"date":"{day}","value":10}}]"#);
+                    hits_req.lock().expect("hits").push(path);
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+        (format!("http://{addr}"), hits)
+    }
+
+    #[tokio::test]
+    async fn dates_refetch_days_reuses_settled_artifacts() {
+        let Ok(admin_url) = std::env::var("LANKA_TEST_DATABASE_URL") else {
+            eprintln!("skipping: LANKA_TEST_DATABASE_URL not set");
+            return;
+        };
+        let db = format!("lanka_it_dates_refetch_{}", std::process::id());
+        let mut admin = PgConnection::connect(&admin_url)
+            .await
+            .expect("connect admin");
+        let drop_sql = format!("DROP DATABASE IF EXISTS {db} WITH (FORCE)");
+        admin
+            .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(drop_sql.clone())))
+            .await
+            .expect("drop");
+        admin
+            .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+                "CREATE DATABASE {db}"
+            ))))
+            .await
+            .expect("create");
+        let base = admin_url
+            .rsplit_once('/')
+            .map_or(admin_url.as_str(), |(b, _)| b);
+        let db_url = format!("{base}/{db}");
+
+        let res = tokio::spawn(async move {
+            let pool = lanka_core::db::connect(&db_url, lanka_core::db::PoolRole::Ingest)
+                .await
+                .expect("connect");
+            lanka_core::db::migrate(&pool).await.expect("migrate");
+
+            let (base_url, hits) = serve_days().await;
+            let tmp = std::env::temp_dir().join(format!("lanka-dates-refetch-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&tmp);
+            let reg_dir = tmp.join("registry");
+            for d in ["schema", "sources", "datasets", "codelists", "connectors"] {
+                std::fs::create_dir_all(reg_dir.join(d)).expect("mkdir");
+            }
+            let repo_reg = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../registry");
+            for f in [
+                "source.schema.json",
+                "dataset.schema.json",
+                "codelist.schema.json",
+                "units.schema.json",
+                "connector.schema.json",
+            ] {
+                std::fs::copy(repo_reg.join("schema").join(f), reg_dir.join("schema").join(f))
+                    .expect("copy schema");
+            }
+            std::fs::write(
+                reg_dir.join("units.yaml"),
+                "units:\n  - { code: '{thing}', label: things, kind: count }\n",
+            )
+            .expect("units");
+            std::fs::write(
+                reg_dir.join("sources/daily-test.yaml"),
+                "id: daily-test\npublisher: Test\ntitle: Daily test\nhomepage: https://example.org\n\
+                 access: {method: api, endpoint: https://example.org, auth: none}\n\
+                 licence: {id: cc-by-4.0, status: open}\ncadence: {frequency: daily}\n\
+                 geo: {levels: [national], join: none}\nthemes: [ECON]\ndatasets: [daily-ds]\n\
+                 priority: P3\neffort: S\nstatus: active\n",
+            )
+            .expect("source");
+            std::fs::write(
+                reg_dir.join("datasets/daily-ds.yaml"),
+                "id: daily-ds\ntitle: Daily ds\ndescription: Test daily dataset.\nsource_ids: [daily-test]\n\
+                 indicators:\n  - {id: test.daily_val, label: Daily, unit: '{thing}', measure_type: count,\n\
+                 \x20     aggregation: sum, class: official, dims: [], geo_levels: [national], period_type: day}\n\
+                 time_coverage: {from: '2026-12-01'}\nmethod: Test.\nlimits: [Test.]\npublication_class: A\n",
+            )
+            .expect("dataset");
+            std::fs::write(
+                reg_dir.join("connectors/daily-test.yaml"),
+                format!(
+                    "source: daily-test\ndriver: http_json\nversion: 1.0.0\n\
+                     discover:\n  kind: dates\n  dates: {{ from: '2026-12-01', to: '2026-12-04', refetch_days: 2 }}\n\
+                     \x20 files:\n    - {{ key: v, url: '{base_url}/day/{{date}}' }}\n\
+                     extract:\n  format: json\n  tables:\n    - {{ id: t, path: $, fields: {{ date: date, value: value }} }}\n\
+                     standardise:\n  dataset: daily-ds\n  tables: [{{ id: t, source: ^t$ }}]\n  outputs:\n\
+                     \x20   - table: t\n      method: api\n      indicator: {{ value: test.daily_val }}\n\
+                     \x20     geo: {{ root: true }}\n      period: {{ column: date, freq: D, parse: '%Y-%m-%d' }}\n\
+                     \x20     value: {{ column: value }}\n"
+                ),
+            )
+            .expect("connector");
+
+            let reg = Registry::load(&reg_dir).expect("load registry");
+            let profile = Profile::discover(&repo_reg)
+                .and_then(Profile::load)
+                .expect("profile");
+            reg.sync(&pool, &profile).await.expect("sync");
+            sqlx::query(
+                "INSERT INTO geo.units (code, scheme_id, level, name_en) VALUES ('LK', 'admin', 0, 'Sri Lanka')",
+            )
+            .execute(&pool)
+            .await
+            .expect("geo root");
+
+            let store = FsStore::new(tmp.join("store"));
+            let env = Env {
+                pool: &pool,
+                registry: &reg,
+                profile: &profile,
+                store: &store,
+            };
+            let take_hits = || {
+                let mut v = std::mem::take(&mut *hits.lock().expect("hits"));
+                v.sort();
+                v
+            };
+
+            // 1. First run fetches every candidate (4 days).
+            let r1 = run_source(&env, "daily-test", &RunOptions::default())
+                .await
+                .expect("run 1");
+            assert_eq!(r1.status, RunStatus::Succeeded);
+            assert_eq!(r1.artifacts, 4);
+            assert_eq!(r1.fetched, 4);
+            assert_eq!(
+                take_hits(),
+                vec![
+                    "/day/2026-12-01",
+                    "/day/2026-12-02",
+                    "/day/2026-12-03",
+                    "/day/2026-12-04",
+                ]
+            );
+            let h1: Vec<u8> =
+                sqlx::query_scalar("SELECT input_hash FROM ops.ingestion_runs WHERE id = $1")
+                    .bind(r1.run_id)
+                    .fetch_one(&pool)
+                    .await
+                    .expect("h1");
+            let linked1: Vec<i64> = sqlx::query_scalar(
+                "SELECT artifact_id FROM ops.run_artifacts WHERE run_id = $1 ORDER BY artifact_id",
+            )
+            .bind(r1.run_id)
+            .fetch_all(&pool)
+            .await
+            .expect("linked1");
+            assert_eq!(linked1.len(), 4);
+
+            // 2. Second run requests only the last `refetch_days` (2) days and ends no_change.
+            let r2 = run_source(&env, "daily-test", &RunOptions::default())
+                .await
+                .expect("run 2");
+            assert_eq!(r2.status, RunStatus::NoChange);
+            assert_eq!(r2.short_circuit.as_deref(), Some("artifacts"));
+            assert_eq!(r2.artifacts, 4);
+            assert_eq!(r2.fetched, 2);
+            assert_eq!(take_hits(), vec!["/day/2026-12-03", "/day/2026-12-04"]);
+            let h2: Vec<u8> =
+                sqlx::query_scalar("SELECT input_hash FROM ops.ingestion_runs WHERE id = $1")
+                    .bind(r2.run_id)
+                    .fetch_one(&pool)
+                    .await
+                    .expect("h2");
+            assert_eq!(h2, h1, "input_hash must still cover every candidate");
+            let linked2: Vec<i64> = sqlx::query_scalar(
+                "SELECT artifact_id FROM ops.run_artifacts WHERE run_id = $1 ORDER BY artifact_id",
+            )
+            .bind(r2.run_id)
+            .fetch_all(&pool)
+            .await
+            .expect("linked2");
+            assert_eq!(linked2, linked1, "reused artifacts must be linked to the run");
+            let reused_msgs: Vec<String> = sqlx::query_scalar(
+                "SELECT message FROM ops.run_events WHERE run_id = $1 AND message LIKE '%settled, archived copy reused' ORDER BY message",
+            )
+            .bind(r2.run_id)
+            .fetch_all(&pool)
+            .await
+            .expect("reused events");
+            assert_eq!(
+                reused_msgs,
+                vec![
+                    "v_2026-12-01: settled, archived copy reused",
+                    "v_2026-12-02: settled, archived copy reused",
+                ]
+            );
+
+            // 3. Removing one settled artifact's blob (not mirrored) re-fetches that candidate.
+            let sha01: Vec<u8> = sqlx::query_scalar(
+                "SELECT sha256 FROM ops.artifacts WHERE source_id = 'daily-test' AND url LIKE '%/day/2026-12-01'",
+            )
+            .fetch_one(&pool)
+            .await
+            .expect("sha01");
+            let sha01: [u8; 32] = sha01.as_slice().try_into().expect("32 bytes");
+            let blob_path = store
+                .local_path(Ns::Raw, &Ns::Raw.cas_key(&sha01))
+                .expect("local path");
+            std::fs::remove_file(&blob_path).expect("remove blob");
+            assert!(!store.exists(Ns::Raw, &Ns::Raw.cas_key(&sha01)).await.expect("exists"));
+
+            let r3 = run_source(&env, "daily-test", &RunOptions::default())
+                .await
+                .expect("run 3");
+            assert_eq!(r3.status, RunStatus::NoChange);
+            assert_eq!(r3.artifacts, 4);
+            assert_eq!(r3.fetched, 3);
+            assert_eq!(
+                take_hits(),
+                vec!["/day/2026-12-01", "/day/2026-12-03", "/day/2026-12-04"]
+            );
+            assert!(store.exists(Ns::Raw, &Ns::Raw.cas_key(&sha01)).await.expect("restored"));
+
+            // 4. `--force` fetches everything.
+            let r4 = run_source(
+                &env,
+                "daily-test",
+                &RunOptions {
+                    force: true,
+                    ..RunOptions::default()
+                },
+            )
+            .await
+            .expect("run 4");
+            assert_eq!(r4.artifacts, 4);
+            assert_eq!(r4.fetched, 4);
+            assert_eq!(
+                take_hits(),
+                vec![
+                    "/day/2026-12-01",
+                    "/day/2026-12-02",
+                    "/day/2026-12-03",
+                    "/day/2026-12-04",
+                ]
+            );
+
+            pool.close().await;
+            let _ = std::fs::remove_dir_all(&tmp);
+        })
+        .await;
+
+        admin
+            .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(drop_sql)))
+            .await
+            .expect("drop test db");
+        if let Err(e) = res {
+            std::panic::resume_unwind(e.into_panic());
+        }
+    }
 }

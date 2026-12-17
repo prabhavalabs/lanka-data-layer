@@ -1,9 +1,13 @@
 // Example calls shown on the landing page and /developers. Shapes follow the API's response contract (ADR 0030) and
 // the commands and tools that exist; the values are from the census 2024 data for Colombo District, abridged with "…".
 // The REST endpoint list is not here: it is generated from the OpenAPI document (src/data/api-reference.generated.ts).
-import { API, DOWNLOADS, MCP, SITE } from './site'
+import { absoluteApiUrl } from '@/api/http'
+import { DOWNLOADS, SITE } from './site'
 
-export const REST_REQUEST = `$ curl ${API}/areas/LK11`
+/** The API and MCP addresses this page talks to (the public site's, or a local engine's in development). */
+export const REST_BASE = absoluteApiUrl('/v2')
+export const MCP_ENDPOINT = absoluteApiUrl('/mcp')
+export const REST_REQUEST = `curl "${REST_BASE}/areas/LK11"`
 
 export const REST_RESPONSE = `{
   "data": {
@@ -41,9 +45,6 @@ export const REST_RESPONSE = `{
       "href": "/v2/indicators/census24.pop_total/series?geo=LK11" }, …]
   }
 }`
-
-export const MCP_CONFIG = `$ claude mcp add --transport http lanka-data-layer ${MCP}
-# anonymous and read-only: no key, no account`
 
 export const MCP_CALL = `{
   "method": "tools/call",

@@ -96,6 +96,8 @@ pub struct McpContext {
     pub analysis: Option<Arc<lanka_analysis::Engine>>,
     /// The app plane; without it `create_map_link` is not registered.
     pub app: Option<lanka_app::AppPlane>,
+    /// In-process public read routes shared by both transports.
+    pub public: Option<Router>,
     pub reverse: Option<ReverseFn>,
     /// The mapped grid layers (`analyze_point`); without them the tool
     /// answers with units and features only, and says so.

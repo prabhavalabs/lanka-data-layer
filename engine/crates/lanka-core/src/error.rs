@@ -5,7 +5,8 @@ pub use crate::problem::{ProblemCode, ProblemItem};
 /// Errors surfaced by the query core. Transports turn them into problem
 /// documents (ADR 0030 §4) through [`CoreError::problem_parts`]:
 /// `NotFound` → `not_found` (or the `unknown_*` code its message names),
-/// `NotInCoverage` → `not_in_coverage`, `BadRequest` → `invalid_parameter`,
+/// `Gone` → `withdrawn` (410), `NotInCoverage` → `not_in_coverage`,
+/// `BadRequest` → `invalid_parameter`,
 /// `Invalid` → `invalid_parameter` with its hints in `errors[]`, `Coded` →
 /// its code, `Db` → `internal_error` (`timeout` on a statement timeout,
 /// `unavailable` when the database cannot be reached; never the message).
@@ -13,6 +14,9 @@ pub use crate::problem::{ProblemCode, ProblemItem};
 pub enum CoreError {
     #[error("not_found: {0}")]
     NotFound(Cow<'static, str>),
+    /// Existed and was withdrawn (a dataset, or what belongs to it): 410.
+    #[error("gone: {0}")]
+    Gone(Cow<'static, str>),
     #[error("not_in_coverage")]
     NotInCoverage,
     #[error("bad_request: {0}")]
@@ -57,6 +61,9 @@ impl CoreError {
     pub fn not_found(msg: impl Into<Cow<'static, str>>) -> Self {
         Self::NotFound(msg.into())
     }
+    pub fn gone(msg: impl Into<Cow<'static, str>>) -> Self {
+        Self::Gone(msg.into())
+    }
     pub fn bad_request(msg: impl Into<Cow<'static, str>>) -> Self {
         Self::BadRequest(msg.into())
     }
@@ -92,6 +99,7 @@ impl CoreError {
     pub fn problem_code(&self) -> ProblemCode {
         match self {
             Self::NotFound(m) => not_found_code(m),
+            Self::Gone(_) => ProblemCode::Withdrawn,
             Self::NotInCoverage => ProblemCode::NotInCoverage,
             Self::BadRequest(_) | Self::Invalid { .. } => ProblemCode::InvalidParameter,
             Self::Coded(c) => c.code,
@@ -106,6 +114,7 @@ impl CoreError {
         let code = self.problem_code();
         match self {
             Self::NotFound(m) => Coded::new(code, capitalise(m.trim_start_matches("not_found: "))),
+            Self::Gone(m) => Coded::new(code, capitalise(m.trim_start_matches("gone: "))),
             Self::NotInCoverage => Coded::new(
                 code,
                 "Valid request, but there is no data for it (outside the country or the indicator's levels).",
@@ -275,6 +284,10 @@ mod tests {
             ProblemCode::NotFound
         );
         assert_eq!(c(CoreError::NotInCoverage), ProblemCode::NotInCoverage);
+        assert_eq!(
+            c(CoreError::gone("dataset \"x\" was withdrawn")),
+            ProblemCode::Withdrawn
+        );
         assert_eq!(
             c(CoreError::bad_request("x")),
             ProblemCode::InvalidParameter

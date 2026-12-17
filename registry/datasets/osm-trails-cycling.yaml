@@ -43,6 +43,5 @@ fields:
 tiles:
   minzoom: 6
   maxzoom: 14
-  attrs: [network, ref, sac_scale]
+  attrs: [network, ref, sac_scale, surface, trail_visibility]
   drop_densest: true
-  minzoom_by_kind: {bicycle_route: 6, hiking_route: 6, cycleway: 10, path: 11, bridleway: 11, footway: 12}

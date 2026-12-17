@@ -544,3 +544,60 @@ The price data in this example is the **synthetic sample** `@demo/property-askin
 Calls 4–7 go through the app plane because one input (`@demo/…`) is workspace data; the same analysis on public inputs only would be `POST /v2/analyses` and world-cacheable. The direct frames for `exposure` and `prices` are not fetched: no layer draws them directly (the analysis output carries both columns).
 
 What the reader sees first: GN divisions in a 3×3 palette (dark = high exposure and high price, the off-diagonal colours = the pattern in question), the flood raster multiplied on top, outlines around divisions where the local association is significant, a scatter with OLS and robust fits, and a stats card whose first lines are the guard-rail messages.
+
+## 8. Visualisation first
+
+**Rule.** Visualisation is a primary function of the product. Every dataset that can be drawn on a map (points, lines or polygons, boundaries, a grid layer, or values joined to boundaries) is visualised: its dataset page shows a map preview in "The data at a glance", the map is the view that block opens on, and "View on the map" opens it in Explore. Charts and tables are secondary views one click away. "No map layer" is shown only when the dataset truly has nothing to draw, and the page then says why.
+
+### 8.1 How the client decides a dataset is mappable
+
+The decision is made from the engine, never from a list kept in the web client (`web-v2/src/api/real/mappable.ts`). Its inputs are the dataset's record, `GET /v2/datasets/{id}` (kind, released row count, the indicators' `geo_levels`, or 410 Gone), the tiles catalogue, `GET /v2/tiles`, which is small and read once per page, and, for indicators, where they actually have values (§8.4). The requests run in parallel and are cached. The page shows its skeleton until all of them have answered, so the block is laid out once, as a map or as a chart, and never swaps one for the other after paint.
+
+| Dataset | Drawn as | Otherwise |
+|---|---|---|
+| Hand-tuned presets in the client registry (`registry.ts`) | those presets: features, boundaries, a grid layer or a choropleth, whichever comes first | — |
+| `features` with a tileset in `/v2/tiles` | vector tiles; GeoJSON when ≤ 2,000 features | — |
+| `features` without a tileset, ≤ 2,000 released features | GeoJSON from `GET /v2/features/{id}` | — |
+| `features` without a tileset, > 2,000 features | — | "Map tiles not built yet": declare `tiles:` in the registry entry and run `lanka tiles build --tileset {id}` |
+| `boundaries` whose levels are layers (`adm1`–`adm4`) of a tileset | outlines and names from the boundary tiles, districts first | "Map tiles not built yet" |
+| `indicators` with values on an admin level (`adm1`–`adm4`) in this release | choropleth on the admin tiles, at DS divisions where there are values, else the finest level that has them | — |
+| `indicators` declared at admin levels that hold no values in this release | — | "No mapped values yet" |
+| `indicators` with national values only | — | "No map layer": no geometry |
+| No released version | — | "Not released yet" |
+| Withdrawn (410) | — | the page states the withdrawal and the engine's reason; Explore opens no map |
+
+A boundaries preview has a level switch (province, district, DS division, GN division). GN divisions are tiled from zoom 9, so at that level the preview opens on Colombo rather than the whole island.
+
+### 8.2 Default styling
+
+A dataset without hand-tuned presets is styled from its own data. Hand-tuned presets in `registry.ts` override these defaults and are added for datasets that merit them.
+
+- **Points** are circles with a paper-coloured outline, sized down as the count grows. Sets of up to 400 named points also get a label layer, from zoom 7.5 for small sets and zoom 10 otherwise.
+- **Lines** are strokes, cased when the set is small. **Polygons** are a fill at half opacity with a stroke in the same colour.
+- **Colour** comes from the features' own `color` when every feature carries one (a route's livery), else from a categorical scale on `kind` when there are 2–10 kinds, else from one tone per geometry.
+- **Mixed geometries** (stops and routes) are split into one layer per `kind`, so each loads as the geometry it is; points are drawn over lines over areas, and stops beside routes are ink dots.
+- **Choropleths** use five quantile classes on a sequential ramp chosen by unit (shares blue, people violet, money orange, otherwise teal). An indicator with dimensions is drawn at its total, else at its first combination.
+- Tooltips use `name`. The map is framed on the tileset's bounds, or on the features' extent when it is small.
+
+### 8.3 A dataset without a tileset
+
+Up to 2,000 features are served whole as GeoJSON, which is the engine's own threshold (`GEOJSON_MAX`). A larger dataset is not approximated by a sample. It needs a `tiles:` block in its registry entry and a tile build (`lanka tiles build --tileset {id}`). Until then its page says "Map tiles not built yet".
+
+### 8.4 Where an indicator has values
+
+An indicator's `geo_levels` say where it is meant to have values; a release can hold fewer, or none. The engine has no coverage endpoint, so the client probes each declared level with the frame it would read anyway, `GET /v2/frame?indicators={id}&level={n}&periods=latest` (`web-v2/src/api/real/coverage.ts`). A 404 "has no data at level" means that level is empty; any other failure (a frame over the column limit, say) means "could not be told", and the level stays offered. Levels 0–3 are probed in parallel. GN divisions (level 4, 14,000 units) are probed for one district that has values: a hit proves the level has values, a miss proves nothing.
+
+- **Opening level.** The chart opens on the finest readable level with values in at least 80% of its units, in the order district, province, DS division, national, GN division; else the first level with any values. It never opens on a level with none.
+- **Opening indicator.** The first of the dataset's indicators (up to eight are probed) with values somewhere.
+- **Level buttons.** A level with no values is disabled, and its tooltip says so.
+- **Maps.** A choropleth is drawn only at levels with values, and an indicator with none is left out of the map.
+
+### 8.5 When a chart has nothing to draw
+
+The chart never ends on a bare "nothing to draw". In its place, the block shows a summary, at the chart's reserved height (`web-v2/src/features/dataset-chart/DataSummary.tsx`). Every number in it comes from the engine:
+
+- **Why.** One sentence on why the selection has nothing to draw.
+- **Key facts.** The feature, unit or row count of the current version; the extent of its tileset; the release date and vintage; the levels that have values; the latest period held.
+- **Features by kind.** For a dataset of up to 2,000 features, counts per `kind` from `GET /v2/features/{id}/points?format=json&fields=kind`, drawn as bars. For a larger one, the kinds seen in a sample of 500, without counts, since the engine serves no per-kind totals.
+- **Ways forward.** One-click switches to a level that has values, to another indicator that has values, or to the map.
+

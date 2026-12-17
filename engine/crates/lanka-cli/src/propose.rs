@@ -540,6 +540,8 @@ pub async fn template_propose(g: &Global, a: TemplateProposeArgs) -> Result<()> 
                     max: None,
                 },
             }],
+            rotate: 0,
+            ocr: None,
         }],
     };
     let yaml = serde_yaml_ng::to_string(&tpl)?;

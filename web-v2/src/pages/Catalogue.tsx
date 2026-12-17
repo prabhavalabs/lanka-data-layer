@@ -1,12 +1,17 @@
+import { Label } from '@/components/ui/label'
+import { Skeleton } from '@/components/ui/skeleton'
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { SearchField } from '@/components/common/SearchField'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowUpRight, ChevronLeft, ChevronRight, LayoutGrid, List, Search, SlidersHorizontal, X } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowUpRight, LayoutGrid, List, SlidersHorizontal, X } from 'lucide-react'
+import { useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useSearchParams } from 'react-router'
 import { datasetsQuery, themesQuery } from '@/api/queries'
-import { isSample, type Dataset, type LicenceStatus, type ThemeId } from '@/api/types'
-import { Sparkline } from '@/components/charts/Sparkline'
-import { Eyebrow, FreshnessDot, LicenceLight, SampleMark } from '@/components/common/bits'
+import { type Dataset, type LicenceStatus, type ThemeId } from '@/api/types'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { Pager } from '@/components/common/Pager'
+import { Eyebrow, FreshnessDot, LicenceLight } from '@/components/common/bits'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -63,11 +68,11 @@ function Facets({ data, filters, toggle, labels }: { data: Dataset[]; filters: F
               const id = `f-${g.key}-${o}`
               return (
                 <li key={o}>
-                  <label htmlFor={id} className={cn('flex min-h-8 cursor-pointer items-center gap-2.5 rounded-md px-1.5 text-[13.5px] text-ink2 hover:bg-bg3 hover:text-ink', count === 0 && 'opacity-45')}>
+                  <Label htmlFor={id} className={cn('flex min-h-8 cursor-pointer items-center gap-2.5 rounded-md px-1.5 text-[13.5px] text-ink2 hover:bg-bg3 hover:text-ink', count === 0 && 'opacity-45')}>
                     <Checkbox id={id} checked={filters[g.key].includes(o)} onCheckedChange={() => toggle(g.key, o)} />
                     <span className="flex-1 truncate">{g.label(o)}</span>
                     <span className="t-num font-mono text-[11px] text-ink3">{count}</span>
-                  </label>
+                  </Label>
                 </li>
               )
             })}
@@ -80,26 +85,35 @@ function Facets({ data, filters, toggle, labels }: { data: Dataset[]; filters: F
 
 type View = 'list' | 'grid'
 
+function DatasetLink({ d, className, children }: { d: Dataset; className: string; children: React.ReactNode }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Link to={`/data/${d.id}`} className={className}>{children}</Link>
+      </TooltipTrigger>
+      <TooltipContent lang="en" className="max-w-[min(90vw,26rem)] text-pretty">{d.title}</TooltipContent>
+    </Tooltip>
+  )
+}
+
 function ListRow({ d, themeLabel }: { d: Dataset; themeLabel: (id: string) => string }) {
   const { t } = useTranslation('catalogue')
   return (
     <li className="border-b border-line last:border-0">
-      <Link to={`/data/${d.id}`} className="group grid grid-cols-1 gap-x-6 gap-y-3 p-5 transition-colors duration-150 hover:bg-bg3/50 md:grid-cols-[1fr_210px]">
+      <DatasetLink d={d} className="group grid grid-cols-1 gap-x-6 gap-y-3 p-5 transition-colors duration-150 hover:bg-bg3/50 md:grid-cols-[minmax(0,1fr)_210px]">
         <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 lang="en" className="text-[16px] font-semibold tracking-[-0.015em] text-ink">
+          <div className="flex items-start gap-2">
+            <h2 lang="en" className="line-clamp-2 min-h-[2lh] min-w-0 text-base md:block md:min-h-0 md:truncate font-semibold tracking-[-0.015em] text-ink">
               {d.title}
             </h2>
-            <ArrowUpRight className="size-4 text-ink3 transition-transform duration-200 ease-[var(--ease-out)] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-ink" />
+            <ArrowUpRight className="mt-1 size-4 shrink-0 text-ink3 transition-transform duration-200 ease-[var(--ease-out)] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-ink" />
           </div>
-          <p lang="en" className="mt-1.5 max-w-[68ch] text-[14px] leading-relaxed text-ink2">
+          <p lang="en" className="mt-1.5 line-clamp-2 min-h-[2lh] text-[14px] leading-relaxed text-ink2">
             {d.summary}
           </p>
-          <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-[12.5px] text-ink3">
+          <div className="mt-3 flex min-w-0 flex-col items-start gap-x-3 gap-y-1 sm:flex-row sm:items-center text-[12.5px] text-ink3">
             <LicenceLight status={d.licence.status} label={d.licence.label} />
-            <span lang="en">{d.publisher}</span>
-            <span className="text-line2">·</span>
-            <span>{d.vintage}</span>
+            <span lang="en" className="min-w-0 max-w-full truncate">{[d.publisher, d.vintage].filter(Boolean).join(' · ')}</span>
           </div>
           <div className="mt-3 flex flex-wrap gap-1.5">
             <Badge variant="outline">{themeLabel(d.theme)}</Badge>
@@ -121,11 +135,10 @@ function ListRow({ d, themeLabel }: { d: Dataset; themeLabel: (id: string) => st
           </div>
           <div className="col-span-2 flex items-center justify-between">
             <FreshnessDot state={d.freshness} />
-            <Sparkline data={d.spark} width={76} height={20} dot={false} color="var(--ink3)" />
           </div>
           <div className="col-span-2 truncate font-mono text-[11px] text-ink3">{d.formats.join(' · ')}</div>
         </dl>
-      </Link>
+      </DatasetLink>
     </li>
   )
 }
@@ -136,7 +149,7 @@ function GridCard({ d, themeLabel }: { d: Dataset; themeLabel: (id: string) => s
   const levels = d.levels.slice(0, 3)
   return (
     <li className="min-w-0">
-      <Link to={`/data/${d.id}`} className="group flex h-full flex-col rounded-2xl border border-line bg-bg2 p-4 transition-[border-color,background-color] duration-150 hover:border-line2 hover:bg-bg3/40">
+      <DatasetLink d={d} className="group flex h-full flex-col rounded-2xl border border-line bg-bg2 p-4 transition-[border-color,background-color] duration-150 hover:border-line2 hover:bg-bg3/40">
         <div className="flex flex-wrap items-center gap-1.5">
           <Badge variant="outline">{themeLabel(d.theme)}</Badge>
           {levels.map((l) => (
@@ -147,12 +160,12 @@ function GridCard({ d, themeLabel }: { d: Dataset; themeLabel: (id: string) => s
           {d.levels.length > levels.length && <Badge variant="mono">+{d.levels.length - levels.length}</Badge>}
         </div>
         <h2 className="mt-3 flex items-start gap-1.5 text-[15px] leading-snug font-semibold tracking-[-0.015em] text-ink">
-          <span lang="en" className="line-clamp-2 min-w-0 flex-1">
+          <span lang="en" className="line-clamp-2 min-h-[2lh] min-w-0 flex-1">
             {d.title}
           </span>
           <ArrowUpRight className="mt-0.5 size-4 shrink-0 text-ink3 transition-transform duration-200 ease-[var(--ease-out)] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-ink" />
         </h2>
-        <p lang="en" className="mt-1.5 line-clamp-3 text-[13px] leading-relaxed text-ink2">
+        <p lang="en" className="mt-1.5 line-clamp-3 min-h-[3lh] text-[13px] leading-relaxed text-ink2">
           {d.summary}
         </p>
         <div className="mt-auto pt-4">
@@ -167,63 +180,42 @@ function GridCard({ d, themeLabel }: { d: Dataset; themeLabel: (id: string) => s
             <span className="t-num shrink-0 font-medium text-ink">{t('card.rows', { count: d.rows, n: fmtCompact(d.rows) })}</span>
           </div>
         </div>
-      </Link>
+      </DatasetLink>
     </li>
   )
 }
 
-/** Pages of the list: first, last, the current one and its neighbours, with gaps between. */
-function Pager({ page, pages, total, size, onPage }: { page: number; pages: number; total: number; size: number; onPage: (n: number) => void }) {
-  const { t } = useTranslation('catalogue')
-  const shown = [...new Set([1, page - 1, page, page + 1, pages])].filter((n) => n >= 1 && n <= pages).sort((a, b) => a - b)
-  return (
-    <nav aria-label={t('pager.label')} className="mt-6 flex flex-wrap items-center justify-between gap-3">
-      <span className="t-num text-[12.5px] text-ink3">
-        {t('pager.range', { from: fmtInt((page - 1) * size + 1), to: fmtInt(Math.min(page * size, total)), total: fmtInt(total) })}
-      </span>
-      <div className="flex items-center gap-1">
-        <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => onPage(page - 1)} aria-label={t('pager.previous')} className="h-8 w-8 p-0 max-md:h-10 max-md:w-10">
-          <ChevronLeft />
-        </Button>
-        {shown.map((n, i) => (
-          <span key={n} className="flex items-center gap-1">
-            {i > 0 && n - shown[i - 1] > 1 && <span className="px-1 text-[12.5px] text-ink3">…</span>}
-            <Button variant={n === page ? 'primary' : 'outline'} size="sm" onClick={() => onPage(n)} aria-current={n === page ? 'page' : undefined} className="t-num h-8 min-w-8 px-2 text-[12.5px] max-md:h-10 max-md:min-w-10">
-              {fmtInt(n)}
-            </Button>
-          </span>
-        ))}
-        <Button variant="outline" size="sm" disabled={page >= pages} onClick={() => onPage(page + 1)} aria-label={t('pager.next')} className="h-8 w-8 p-0 max-md:h-10 max-md:w-10">
-          <ChevronRight />
-        </Button>
-      </div>
-    </nav>
-  )
-}
-
 export default function Catalogue() {
+  const { t: common } = useTranslation('common')
   const { t } = useTranslation('catalogue')
   const { t: td } = useTranslation('dataset')
-  const { data = [], isPending } = useQuery(datasetsQuery())
+  const { data = [], isPending, error, refetch } = useQuery(datasetsQuery())
   const { data: themes = [] } = useQuery(themesQuery())
   const [params, setParams] = useSearchParams()
-  const [filters, setFilters] = useState<Filters>(() => ({ ...EMPTY, theme: params.get('theme') ? [params.get('theme')!] : [] }))
-  const [q, setQ] = useState('')
-  const [sort, setSort] = useState('updated')
-  // the view and the page ride in the address, so a link (and the back button) lands where it was
+  const filters = useMemo(() => {
+    const result = { ...EMPTY }
+    for (const key of Object.keys(EMPTY) as FacetKey[]) {
+      if (!params.has(key)) continue
+      const available = new Set(data.flatMap(d => facetValues(d)[key]))
+      result[key] = [...new Set(params.getAll(key))].filter(value => available.has(value))
+    }
+    return result
+  }, [params, data])
+  const q = params.get('q') ?? ''
+  const order = params.get('sort')
+  const sort = order === 'rows' || order === 'title' ? order : 'updated'
   const view: View = params.get('view') === 'grid' ? 'grid' : 'list'
   const size = view === 'grid' ? 24 : 20
   const top = useRef<HTMLDivElement>(null)
-  const setParam = (k: string, v: string | null) =>
-    setParams(
-      (p) => {
-        const n = new URLSearchParams(p)
-        if (v === null) n.delete(k)
-        else n.set(k, v)
-        return n
-      },
-      { replace: true },
-    )
+  function refine(changes: Record<string, string | string[]>) {
+    const next = new URLSearchParams(params)
+    next.delete('page')
+    for (const [key, values] of Object.entries(changes)) {
+      next.delete(key)
+      for (const value of Array.isArray(values) ? values : [values]) if (value) next.append(key, value)
+    }
+    setParams(next, { replace: true })
+  }
 
   // themes are named by id; a theme we have no words for keeps the label the API gives it
   const themeLabel = (id: string) => td(`theme.${id as ThemeId}`, { defaultValue: themes.find((x) => x.id === id)?.label ?? id })
@@ -234,8 +226,7 @@ export default function Catalogue() {
     licence: (v) => td(`licence.${v as LicenceStatus}`),
   }
   const toggle = (k: FacetKey, v: string) => {
-    setFilters((f) => ({ ...f, [k]: f[k].includes(v) ? f[k].filter((x) => x !== v) : [...f[k], v] }))
-    if (k === 'theme' && params.has('theme')) setParam('theme', null)
+    refine({ [k]: filters[k].includes(v) ? filters[k].filter(x => x !== v) : [...filters[k], v] })
   }
   const active = (Object.keys(filters) as FacetKey[]).flatMap((k) => filters[k].map((v) => [k, v] as const))
 
@@ -250,26 +241,39 @@ export default function Catalogue() {
     return out.sort(by[sort])
   }, [data, filters, q, sort])
   const pages = Math.max(1, Math.ceil(rows.length / size))
-  const page = Math.min(pages, Math.max(1, Number(params.get('page')) || 1))
+  const page = Math.min(pages, Math.max(1, Math.floor(Number(params.get('page'))) || 1))
   const pageRows = rows.slice((page - 1) * size, page * size)
-  const goTo = (n: number) => {
-    setParam('page', n > 1 ? String(n) : null)
-    top.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  function pageParams(n: number) {
+    const next = new URLSearchParams(params)
+    if (n === 1) next.delete('page')
+    else next.set('page', String(n))
+    return next
   }
-  // a narrower list starts again from its first page
-  const narrowed = `${JSON.stringify(filters)}|${q}|${sort}|${view}`
-  const last = useRef(narrowed)
-  useEffect(() => {
-    if (last.current !== narrowed && params.has('page')) setParam('page', null)
-    last.current = narrowed
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [narrowed])
+  function pageHref(n: number) {
+    const next = pageParams(n)
+    return '/data' + (next.size ? '?' + next : '')
+  }
+  function goTo(n: number) {
+    setParams(pageParams(n))
+    top.current?.focus({ preventScroll: true })
+    top.current?.scrollIntoView({ block: 'start' })
+  }
 
   const chip = (k: FacetKey, v: string) => (k === 'theme' ? labels.theme(v) : k === 'licence' ? labels.licence(v) : k === 'publisher' ? labels.publisher(v) : k === 'level' ? labels.level(v) : v)
-  const facets = <Facets data={data} filters={filters} toggle={toggle} labels={labels} />
+  const facets = isPending ? (
+    <div aria-busy className="space-y-3">
+      {Array.from({ length: 16 }, (_, i) => <Skeleton key={i} className="h-5 w-3/4" />)}
+    </div>
+  ) : <Facets data={data} filters={filters} toggle={toggle} labels={labels} />
   // the filters modal is for widths where the side column is hidden; it closes if the window grows past that
   const [filtersOpen, setFiltersOpen] = useState(false)
   const desktop = useIsDesktop()
+  if (error) return (
+    <div role="alert" className="mx-auto max-w-lg px-5 py-32 text-center">
+      <h1 className="t-h3">{common('error.generic')}</h1>
+      <Button variant="outline" className="mt-4" onClick={() => void refetch()}>{common('retry')}</Button>
+    </div>
+  )
 
   return (
     <div className="mx-auto max-w-[1240px] px-5 pt-28 pb-24 sm:px-8 sm:pt-32">
@@ -277,7 +281,7 @@ export default function Catalogue() {
         <div>
           <Eyebrow>{t('hero.eyebrow')}</Eyebrow>
           <h1 className="t-h1 mt-5">{t('hero.title')}</h1>
-          <p className="t-lead mt-5 max-w-[52ch]">{t('hero.lead', { count: data.length || 20, n: fmtInt(data.length || 20) })}</p>
+          <p className="t-lead mt-5 max-w-[52ch]">{t('hero.lead', { count: data.length, n: isPending ? '…' : fmtInt(data.length) })}</p>
         </div>
         <dl className="grid grid-cols-3 gap-px overflow-hidden rounded-xl border border-line bg-line text-sm">
           {[
@@ -285,34 +289,23 @@ export default function Catalogue() {
             [t('hero.indicators'), fmtInt(data.reduce((s, d) => s + d.indicators, 0))],
             [t('hero.freshSources'), t('hero.freshOf', { fresh: fmtInt(data.filter((d) => d.freshness === 'fresh').length), total: fmtInt(data.length) })],
           ].map(([k, v]) => (
-            <div key={k} className="bg-bg2 px-4 py-3.5">
+            <div key={k} className="min-w-0 bg-bg2 px-2 py-3.5 sm:px-4">
               <dt className="text-[12px] text-ink3">{k}</dt>
-              <dd className="t-num mt-1 text-[19px] font-semibold tracking-[-0.02em]">{isPending ? <span className="skeleton inline-block h-5 w-14" /> : v}</dd>
+              <dd className="t-num mt-1 text-base sm:text-[19px] font-semibold tracking-[-0.02em]">{isPending ? <Skeleton as="span" className="inline-block h-5 w-14 align-middle" /> : v}</dd>
             </div>
           ))}
         </dl>
       </header>
 
-      <div className="mt-8 grid grid-cols-1 gap-10 lg:grid-cols-[232px_1fr]">
+      <div className="mt-8 grid grid-cols-1 gap-10 lg:grid-cols-[232px_minmax(0,1fr)]">
         <aside className="hidden lg:block">
-          <div className="scroll-thin sticky top-24 max-h-[calc(100dvh-7.5rem)] overflow-x-hidden overflow-y-auto pr-2">{facets}</div>
+          <div className="sticky top-24"><ScrollArea className="max-h-[calc(100dvh-7.5rem)] pr-2">{desktop && facets}</ScrollArea></div>
         </aside>
 
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
-            <label className="relative min-w-0 flex-1 basis-56">
-              <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink3" />
-              <input
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-                type="search"
-                enterKeyHint="search"
-                placeholder={t('toolbar.filterPlaceholder')}
-                aria-label={t('toolbar.filterLabel')}
-                className="h-10 w-full rounded-lg border border-line2 bg-bg2 pr-3 pl-9 text-[14px] text-ink outline-none placeholder:text-ink3 focus-visible:border-ink3"
-              />
-            </label>
-            <Button variant="outline" className="h-10 lg:hidden" aria-haspopup="dialog" onClick={() => setFiltersOpen(true)}>
+            <SearchField className="flex-1 basis-full sm:basis-56" value={q} onValueChange={q => refine({ q })} label={t('toolbar.filterLabel')} placeholder={t('toolbar.filterPlaceholder')} />
+            <Button variant="outline" className="h-10 max-sm:min-h-10 max-sm:px-2 lg:hidden" aria-haspopup="dialog" onClick={() => setFiltersOpen(true)}>
               <SlidersHorizontal /> {active.length ? t('toolbar.filtersCount', { count: active.length }) : t('toolbar.filters')}
             </Button>
             <DetailModal
@@ -325,7 +318,7 @@ export default function Catalogue() {
               footerClassName="justify-between"
               footer={
                 <>
-                  <Button type="button" variant="ghost" className="h-11 sm:h-9" disabled={!active.length} onClick={() => setFilters(EMPTY)}>
+                  <Button type="button" variant="ghost" className="h-11 sm:h-9" disabled={!active.length} onClick={() => refine(EMPTY)}>
                     {t('summary.clearAll')}
                   </Button>
                   <Button type="button" className="h-11 sm:h-9" onClick={() => setFiltersOpen(false)}>
@@ -336,7 +329,7 @@ export default function Catalogue() {
             >
               {facets}
             </DetailModal>
-            <ToggleGroup type="single" value={view} onValueChange={(v) => v && setParam('view', v === 'grid' ? 'grid' : null)} aria-label={t('toolbar.layout')} className="h-10 w-[84px] shrink-0">
+            <ToggleGroup type="single" value={view} onValueChange={(v) => v && refine({ view: v === 'grid' ? 'grid' : '' })} aria-label={t('toolbar.layout')} className="h-10 w-[76px] shrink-0">
               <ToggleGroupItem value="list" aria-label={t('toolbar.list')} title={t('toolbar.list')}>
                 <List />
               </ToggleGroupItem>
@@ -344,8 +337,8 @@ export default function Catalogue() {
                 <LayoutGrid />
               </ToggleGroupItem>
             </ToggleGroup>
-            <div className="w-[168px] sm:w-[220px]">
-              <Select value={sort} onValueChange={setSort}>
+            <div className="min-w-32 flex-1 sm:w-[220px] sm:flex-none">
+              <Select value={sort} onValueChange={sort => refine({ sort })}>
                 <SelectTrigger className="h-10" aria-label={t('toolbar.sort')}>
                   <SelectValue />
                 </SelectTrigger>
@@ -366,40 +359,35 @@ export default function Catalogue() {
                   ? t(rows.length < data.length ? 'summary.pagedOfAll' : 'summary.paged', { from: fmtInt((page - 1) * size + 1), to: fmtInt(Math.min(page * size, rows.length)), total: fmtInt(rows.length), all: fmtInt(data.length) })
                   : t('summary.count', { shown: fmtInt(rows.length), all: fmtInt(data.length) })}
             </span>
-            {data.some((d) => isSample(d.sample, 'spark')) && (
-              <span className="order-last ml-auto inline-flex items-center gap-1.5 text-[12px] text-ink3">
-                {t('summary.sparklines')} <SampleMark title={t('summary.sparklinesNote')} />
-              </span>
-            )}
             {active.map(([k, v]) => (
-              <button key={k + v} type="button" onClick={() => toggle(k, v)} className="pressable inline-flex h-6 items-center gap-1 rounded-full border border-line2 bg-bg3 pr-1.5 pl-2.5 text-[12px] text-ink hover:border-ink3" aria-label={t('summary.removeFilter', { name: chip(k, v) })}>
+              <Button variant="inline" key={k + v} type="button" onClick={() => toggle(k, v)} className="pressable inline-flex h-6 items-center gap-1 rounded-full border border-line2 bg-bg3 pr-1.5 pl-2.5 text-[12px] text-ink hover:border-ink3" aria-label={t('summary.removeFilter', { name: chip(k, v) })}>
                 {chip(k, v)}
                 <X className="size-3 text-ink3" />
-              </button>
+              </Button>
             ))}
             {active.length > 0 && (
-              <button type="button" onClick={() => setFilters(EMPTY)} className="ml-1 text-[12.5px] text-brand-ink hover:underline">
+              <Button variant="link" size="sm" type="button" onClick={() => refine(EMPTY)}>
                 {t('summary.clearAll')}
-              </button>
+              </Button>
             )}
           </div>
 
-          <div ref={top} className="scroll-mt-28" />
+          <div ref={top} tabIndex={-1} className="scroll-mt-28 outline-none" />
           {!isPending && rows.length === 0 ? (
             <div className="mt-4 rounded-2xl border border-line bg-bg2 px-5 py-16 text-center">
               <p className="text-[15px] font-medium">{t('empty.title')}</p>
               <p className="mt-1 text-sm text-ink2">{t('empty.hint')}</p>
-              <Button variant="outline" className="mt-5" onClick={() => (setFilters(EMPTY), setQ(''))}>
+              <Button variant="outline" className="mt-5" onClick={() => refine({ ...EMPTY, q: '' })}>
                 {t('empty.clear')}
               </Button>
             </div>
           ) : view === 'list' ? (
-            <ul className="mt-4 overflow-hidden rounded-2xl border border-line bg-bg2">
+            <ul key={page} className="results-page mt-4 overflow-hidden rounded-2xl border border-line bg-bg2">
               {isPending &&
                 Array.from({ length: 6 }, (_, i) => (
-                  <li key={i} className="border-b border-line p-5 last:border-0">
-                    <div className="skeleton h-5 w-64" />
-                    <div className="skeleton mt-3 h-4 w-[70%]" />
+                  <li key={i} className="min-h-80 border-b border-line p-5 last:border-0 md:min-h-48">
+                    <Skeleton className="h-5 w-3/4" />
+                    <Skeleton className="mt-3 h-4 w-[70%]" />
                   </li>
                 ))}
               {pageRows.map((d) => (
@@ -407,14 +395,14 @@ export default function Catalogue() {
               ))}
             </ul>
           ) : (
-            <ul className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-              {isPending && Array.from({ length: 6 }, (_, i) => <li key={i} className="skeleton h-[228px] rounded-2xl" />)}
+            <ul key={`grid-${page}`} className="results-page mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              {isPending && Array.from({ length: 6 }, (_, i) => <Skeleton as="li" key={i} className="h-[228px] rounded-2xl" />)}
               {pageRows.map((d) => (
                 <GridCard key={d.id} d={d} themeLabel={themeLabel} />
               ))}
             </ul>
           )}
-          {pages > 1 && <Pager page={page} pages={pages} total={rows.length} size={size} onPage={goTo} />}
+          {pages > 1 && <Pager className="mt-6" page={page} pages={pages} hrefFor={pageHref} onPageChange={goTo} />}
         </div>
       </div>
     </div>

@@ -1,3 +1,5 @@
+import { Skeleton } from '@/components/ui/skeleton'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowDownRight, ArrowRight, ArrowUpRight, Equal, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type AnimationEvent, type ReactNode } from 'react'
@@ -54,14 +56,16 @@ function RankStrip({ model, pcode, theme }: { model: MapModel; pcode: string; th
   )
 }
 
-function Body({ pcode, model, areas, theme, year, onYear }: { pcode: string; model: MapModel | null; areas: Map<string, Area> | undefined; theme: Theme; year: number; onYear: (y: number) => void }) {
+type Selection = { label: string; period: string; unit: string; value: number | null }
+function Body({ pcode, live, model, areas, theme, year, onYear }: { pcode: string; live?: Selection; model: MapModel | null; areas: Map<string, Area> | undefined; theme: Theme; year: number; onYear: (y: number) => void }) {
   const { t } = useTranslation('explore')
+  const { t: common } = useTranslation('common')
   const lang = useLang()
   const profile = useQuery(areaProfileQuery(pcode))
   const indicator = model?.indicator
   const series = useQuery(indicatorSeriesQuery(indicator?.id ?? '', indicator ? [pcode, 'LK'] : []))
-  const area = areas?.get(pcode) ?? profile.data?.area
-  const parent = area?.parent ? areas?.get(area.parent) : undefined
+  const area = profile.data?.area ?? areas?.get(pcode)
+  const parent = profile.data?.breadcrumb.find(a => a.pcode === area?.parent) ?? (area?.parent ? areas?.get(area.parent) : undefined)
   const self = model?.byPcode.get(pcode)
   const unit = indicator?.unit ?? ''
   const national = model?.data.national ?? 0
@@ -69,6 +73,7 @@ function Body({ pcode, model, areas, theme, year, onYear }: { pcode: string; mod
   const level = Math.abs(delta) < 0.05
   const areaPoints = series.data?.find((s) => s.pcode === pcode)?.points
   const nationalPoints = series.data?.find((s) => s.pcode === 'LK')?.points
+  if (profile.isError) return <p role="alert" className="p-5">{pcode} · {common('error.generic')}</p>
   const others = profile.data?.headline.filter((h) => h.id !== indicator?.id).slice(0, 4)
 
   return (
@@ -81,7 +86,7 @@ function Body({ pcode, model, areas, theme, year, onYear }: { pcode: string; mod
               {parent && parent.pcode !== 'LK' && <span className="text-ink3/80">&nbsp;·&nbsp;{t('drawer.provinceOf', { name: nameIn(parent, lang) })}</span>}
             </>
           ) : (
-            <span className="skeleton h-3 w-32" />
+            <Skeleton as="span" className="h-3 w-32" />
           )}
         </div>
         {area ? (
@@ -107,13 +112,21 @@ function Body({ pcode, model, areas, theme, year, onYear }: { pcode: string; mod
           </>
         ) : (
           <>
-            <div className="skeleton mt-1 h-8 w-44" />
-            <div className="skeleton mt-3 h-4 w-52" />
-            <div className="skeleton mt-3 h-7 w-20" />
+            <Skeleton className="mt-1 h-8 w-44" />
+            <Skeleton className="mt-3 h-4 w-52" />
+            <Skeleton className="mt-3 h-7 w-20" />
           </>
         )}
       </header>
 
+      {live && <section className="border-t border-glass-line px-5 py-4">
+        <h3 className="text-sm font-medium">{live.label} · {live.period}</h3>
+        <div className="t-num mt-2 text-2xl font-semibold">
+          {live.value == null ? '–' : live.value.toLocaleString(undefined, { maximumSignificantDigits: 12 })}
+          <span className="ml-1 text-xs font-normal text-ink2">{live.unit}</span>
+        </div>
+      </section>}
+      {model && <>
       <section className="border-t border-glass-line px-5 py-4">
         <div className="t-label flex items-center justify-between tracking-[0.08em] uppercase">
           <span className="truncate">{indicator?.label ?? t('drawer.indicator')}</span>
@@ -157,9 +170,9 @@ function Body({ pcode, model, areas, theme, year, onYear }: { pcode: string; mod
           </>
         ) : (
           <>
-            <div className="skeleton mt-2 h-10 w-36" />
-            <div className="skeleton mt-3 h-3.5 w-48" />
-            <div className="skeleton mt-5 h-5 w-full" />
+            <Skeleton className="mt-2 h-10 w-36" />
+            <Skeleton className="mt-3 h-3.5 w-48" />
+            <Skeleton className="mt-5 h-5 w-full" />
           </>
         )}
       </section>
@@ -177,10 +190,11 @@ function Body({ pcode, model, areas, theme, year, onYear }: { pcode: string; mod
         {areaPoints && indicator && model ? (
           <TimeSeries points={areaPoints} reference={nationalPoints} year={year} unit={unit} color={model.colors[theme === 'dark' ? 4 : 5]} label={t('drawer.seriesLabel', { indicator: indicator.label, area: area ? nameIn(area, lang) : pcode })} onYear={onYear} />
         ) : (
-          <div className="skeleton h-[132px] w-full" />
+          <Skeleton className="h-[132px] w-full" />
         )}
       </section>
 
+      </>}
       <section className="border-t border-glass-line px-5 py-4">
         <div className="t-label mb-3 flex items-center justify-between">
           <span className="tracking-[0.08em] uppercase">{t('drawer.atAGlance')}</span>
@@ -205,8 +219,8 @@ function Body({ pcode, model, areas, theme, year, onYear }: { pcode: string; mod
               ))
             : Array.from({ length: 4 }, (_, i) => (
                 <div key={i}>
-                  <div className="skeleton h-3 w-20" />
-                  <div className="skeleton mt-2 h-5 w-24" />
+                  <Skeleton className="h-3 w-20" />
+                  <Skeleton className="mt-2 h-5 w-24" />
                 </div>
               ))}
         </dl>
@@ -221,6 +235,7 @@ function Body({ pcode, model, areas, theme, year, onYear }: { pcode: string; mod
  */
 export function AreaDrawer({
   pcode,
+  live,
   model,
   areas,
   theme,
@@ -230,6 +245,7 @@ export function AreaDrawer({
   onClose,
 }: {
   pcode: string | null
+  live?: Selection
   model: MapModel | null
   areas: Map<string, Area> | undefined
   theme: Theme
@@ -273,7 +289,7 @@ export function AreaDrawer({
       <X />
     </Button>
   )
-  const body = <Body key={shown} pcode={shown} model={model} areas={areas} theme={theme} year={year} onYear={onYear} />
+  const body = <Body key={shown} pcode={shown} live={live} model={model} areas={areas} theme={theme} year={year} onYear={onYear} />
   const footer = (
     <div className="border-t border-glass-line px-5 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
       <Button asChild size="lg" className="w-full">
@@ -293,7 +309,7 @@ export function AreaDrawer({
   return (
     <aside data-state={state} onAnimationEnd={onAnimationEnd} aria-label={t('drawer.label')} className="explore-drawer glass absolute top-[68px] right-4 bottom-4 z-40 flex w-[380px] flex-col overflow-hidden rounded-2xl">
       {close}
-      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">{body}</div>
+      <ScrollArea className="min-h-0 flex-1">{body}</ScrollArea>
       {footer}
     </aside>
   )
@@ -329,9 +345,9 @@ function AreaSheet({ state, onAnimationEnd, onDismiss, close, footer, children }
         <span className="h-1 w-9 rounded-full bg-line2 transition-[background-color,width] duration-200 ease-[var(--ease-out)] [[data-dragging]_&]:w-11 [[data-dragging]_&]:bg-ink3" />
       </div>
       {close}
-      <div ref={scroller} className="scroll-thin min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain">
+      <ScrollArea viewportRef={scroller} className="min-h-0 flex-1" viewportClassName="touch-pan-y">
         {children}
-      </div>
+      </ScrollArea>
       {footer}
     </aside>
   )

@@ -9,9 +9,10 @@
 #
 #   --target serve   (the default, last stage) distroless cc: `lanka serve`,
 #                    `lanka db migrate`
-#   --target worker  slim Debian + git + gh: `lanka worker`, whose daily
-#                    `maintenance` job (harvest, text, mirror, prune) runs
-#                    `git` and `gh` against the GitHub archive (ADR 0028)
+#   --target worker  slim Debian + git + gh + PostgreSQL 18 client: `lanka
+#                    worker`, whose daily `maintenance` job (harvest, text,
+#                    mirror, prune, state snapshot) runs `git`, `gh` and
+#                    `pg_dump` against the GitHub archive (ADR 0028)
 #
 #   docker build -f infra/v2/Dockerfile --target worker -t lanka-worker:dev engine
 #
@@ -30,6 +31,13 @@ ARG WORKER_BASE_IMAGE=debian:trixie-slim
 ARG GH_VERSION=2.103.3
 ARG GH_SHA256_AMD64=4c806978ffce1cec70853302a56d70ac6da4f19bae7adca4e1a8ab00633dd91d
 ARG GH_SHA256_ARM64=ee32df2323c8847f5fac6cb6b4b69ca75828e9329a8f22f677021f7b3306ce63
+# PostgreSQL client for the worker's database state snapshot (`pg_dump` and
+# `pg_restore` of the server's major version, 18) from the PostgreSQL apt
+# repository (PGDG). Its signing key (fingerprint
+# B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8) is pinned by hash here:
+#   curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sha256sum
+ARG PG_CLIENT_MAJOR=18
+ARG PGDG_KEY_SHA256=0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76
 
 # ── dependency caching (cargo-chef) ──────────────────────────────────────────
 # CI builds these images on GitHub-hosted runners and caches them with the
@@ -81,11 +89,25 @@ ARG TARGETARCH
 ARG GH_VERSION
 ARG GH_SHA256_AMD64
 ARG GH_SHA256_ARM64
+ARG PG_CLIENT_MAJOR
+ARG PGDG_KEY_SHA256
 ARG GIT_REV=unknown
 # libssl3 backs the OpenSSL path for fetch.legacy_tls_hosts, as in the
 # distroless image; ca-certificates for HTTPS; the archive clone and push use https only.
+# postgresql-client-18 (PGDG) gives pg_dump/pg_restore for the state snapshot;
+# the build fails unless `pg_dump --version` is that major version.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl git libssl3 tzdata \
+ && install -d -m 0755 /usr/share/postgresql-common/pgdg \
+ && curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+ && echo "${PGDG_KEY_SHA256}  /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc" | sha256sum -c - \
+ && . /etc/os-release \
+ && echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
+      > /etc/apt/sources.list.d/pgdg.list \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends postgresql-client-${PG_CLIENT_MAJOR} \
+ && pg_dump --version | grep " ${PG_CLIENT_MAJOR}\." \
+ && pg_restore --version | grep " ${PG_CLIENT_MAJOR}\." \
  && case "${TARGETARCH:-amd64}" in \
       amd64) GH_SHA256=${GH_SHA256_AMD64} ;; \
       arm64) GH_SHA256=${GH_SHA256_ARM64} ;; \
@@ -99,7 +121,7 @@ RUN apt-get update \
  && apt-get purge -y --auto-remove curl \
  && useradd --uid 10001 --user-group --no-create-home --home-dir /tmp/home --shell /usr/sbin/nologin lanka
 LABEL org.opencontainers.image.title="lanka-worker" \
-      org.opencontainers.image.description="Lanka Data Layer v2 engine: worker with git and gh for the documents archive" \
+      org.opencontainers.image.description="Lanka Data Layer v2 engine: worker with git, gh and the PostgreSQL client for the documents archive" \
       org.opencontainers.image.source="https://github.com/prabhavalabs/lanka-data-layer" \
       org.opencontainers.image.revision="${GIT_REV}"
 COPY --from=build /out/lanka /usr/local/bin/lanka

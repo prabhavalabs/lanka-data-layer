@@ -40,7 +40,9 @@ function derive(p: StatusPayload): Row[] {
   }
   if (p.backups) {
     const b = p.backups
-    rows.push({ id: 'backups', state: b.configured === false ? 'unknown' : 'ok', code: b.configured === false ? 'backups_not_configured' : 'backups_ok', params: { pg_last_ok_at: b.pg_last_ok_at, store_last_ok_at: b.store_last_ok_at } })
+    const state = b.enabled === false || b.configured === false ? 'unknown' : 'ok'
+    const code = b.enabled === false ? 'backups_off' : b.configured === false ? 'backups_not_configured' : 'backups_ok'
+    rows.push({ id: 'backups', state, code, params: { pg_last_ok_at: b.pg_last_ok_at, store_last_ok_at: b.store_last_ok_at } })
   }
   return rows
 }

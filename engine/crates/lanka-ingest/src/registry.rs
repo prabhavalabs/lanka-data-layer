@@ -203,9 +203,22 @@ pub struct DatasetSpec {
     /// Name search (`q=`) is served: a trigram index on `name_en`.
     #[serde(default)]
     pub searchable: bool,
+    /// Review-gate overrides (03 §6).
+    #[serde(default)]
+    pub review: Option<ReviewSpec>,
     /// Declarative expectations (03 §5.2, `expect.rs`).
     #[serde(default)]
     pub expect: Vec<serde_json::Value>,
+}
+
+/// `review:` overrides on a dataset.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewSpec {
+    /// Declared feature fields whose changes are expected on every run and do
+    /// not count toward the class-A changed-share gate.
+    #[serde(default)]
+    pub live_attrs: Vec<String>,
 }
 
 /// A declared feature field.
@@ -887,6 +900,22 @@ impl Registry {
                         "tileset {:?} layer {:?} is declared by both {prev:?} and {:?}",
                         key.0, key.1, ds.id
                     ));
+                }
+            }
+            if let Some(r) = &ds.review {
+                if !is_features && !r.live_attrs.is_empty() {
+                    errors.push(format!(
+                        "dataset {:?}: review.live_attrs needs kind: features",
+                        ds.id
+                    ));
+                }
+                for a in &r.live_attrs {
+                    if !names.contains(a.as_str()) {
+                        errors.push(format!(
+                            "dataset {:?}: review.live_attrs {a:?} is not a declared field",
+                            ds.id
+                        ));
+                    }
                 }
             }
         }
@@ -1639,6 +1668,49 @@ publication_class: A
     }
 
     #[test]
+    fn validates_review_live_attrs() {
+        let dir = fixture_root("live-attrs");
+        std::fs::write(dir.join("sources/test-src.yaml"), SOURCE).expect("write");
+        let feat_ds = r"
+id: test-ds
+title: Test feature dataset
+description: A feature dataset used by unit tests only.
+source_ids: [test-src]
+indicators: []
+time_coverage: {}
+method: Made up.
+limits: [Not real.]
+publication_class: A
+kind: features
+fields:
+  - { name: alert_level_m, type: number }
+  - { name: water_level_m, type: number }
+review:
+  live_attrs: [water_level_m]
+";
+        std::fs::write(dir.join("datasets/test-ds.yaml"), feat_ds).expect("write");
+        let reg = Registry::load(&dir).expect("valid live_attrs");
+        let ds = reg.dataset("test-ds").expect("dataset");
+        assert_eq!(
+            ds.review.as_ref().map(|r| r.live_attrs.as_slice()),
+            Some(&["water_level_m".to_owned()][..])
+        );
+
+        let bad_field = feat_ds.replace("[water_level_m]", "[not_a_field]");
+        std::fs::write(dir.join("datasets/test-ds.yaml"), bad_field).expect("write");
+        let msg = format!("{:#}", Registry::load(&dir).expect_err("must fail"));
+        assert!(
+            msg.contains("not_a_field") && msg.contains("not a declared field"),
+            "{msg}"
+        );
+
+        let on_indicators = format!("{DATASET}review:\n  live_attrs: [water_level_m]\n");
+        std::fs::write(dir.join("datasets/test-ds.yaml"), on_indicators).expect("write");
+        let msg = format!("{:#}", Registry::load(&dir).expect_err("must fail"));
+        assert!(msg.contains("needs kind: features"), "{msg}");
+    }
+
+    #[test]
     fn repository_registry_is_valid() {
         let reg = Registry::load(repo_root().join("registry"))
             .expect("repository registry must validate");
@@ -1664,5 +1736,37 @@ publication_class: A
         let root = repo_root().join("registry");
         let profile = Profile::load(Profile::discover(&root).expect("profile")).expect("loads");
         Registry::validate_profile(&root, &profile).expect("profile matches its schema");
+    }
+
+    /// The recipe fails on a printed name the crosswalk lacks; this catches, without a database, a sector that
+    /// is not a code and a budget head that no row classifies.
+    #[test]
+    fn budget_sector_crosswalk_covers_the_heads_with_known_sectors() {
+        let root = repo_root().join("registry");
+        let reg = Registry::load(&root).expect("registry");
+        let text = std::fs::read_to_string(root.join("crosswalks/budget-head-sector.csv"))
+            .expect("crosswalk");
+        let rows = lanka_core::csv::parse_csv(&text, ',');
+        let codes = |id: &str| {
+            reg.codelists[id]
+                .spec
+                .codes
+                .iter()
+                .filter(|c| !c.total)
+                .map(|c| c.code.as_str())
+                .collect::<BTreeSet<_>>()
+        };
+        let sectors = codes("budget_sector");
+        let mut heads = BTreeSet::new();
+        for r in rows.iter().skip(1) {
+            assert!(sectors.contains(r[3].as_str()), "unknown sector {}", r[3]);
+            assert!(!r[4].is_empty(), "head {}: no reason", r[0]);
+            heads.insert(r[0].as_str());
+        }
+        let unclassified: Vec<_> = codes("budget_head").difference(&heads).copied().collect();
+        assert!(
+            unclassified.is_empty(),
+            "no sector for heads {unclassified:?}"
+        );
     }
 }

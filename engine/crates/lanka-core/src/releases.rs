@@ -399,6 +399,7 @@ pub async fn dataset_versions(
     before_seq: Option<i32>,
     limit: i64,
 ) -> CoreResult<(Vec<DatasetVersion>, Option<i32>, i64)> {
+    cat.check_dataset(id)?;
     let d = cat
         .datasets
         .get(id)

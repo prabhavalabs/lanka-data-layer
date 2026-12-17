@@ -1,3 +1,5 @@
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { Button } from '@/components/ui/button'
 import { ChevronUp, Plus } from 'lucide-react'
 import { useCallback, useEffect, useRef, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -58,7 +60,7 @@ export function WorkspaceSheet({ reducedMotion, onRest, onAdd, snap, children }:
           <span className="h-1 w-9 rounded-full bg-line2 transition-[background-color,width] duration-200 ease-[var(--ease-out)] [[data-dragging]_&]:w-11 [[data-dragging]_&]:bg-ink3" />
         </div>
         <div className="flex h-[56px] items-center gap-2">
-          <button type="button" onClick={() => snapTo(open ? 0 : 1)} aria-expanded={open} aria-label={open ? t('sheet.collapse') : t('sheet.expand')} className="pressable flex h-11 min-w-0 flex-1 items-center gap-2 rounded-lg pl-1 text-left">
+          <Button variant="inline" type="button" onClick={() => snapTo(open ? 0 : 1)} aria-expanded={open} aria-label={open ? t('sheet.collapse') : t('sheet.expand')} className="pressable flex h-11 min-w-0 flex-1 items-center gap-2 rounded-lg pl-1 text-left">
             <ChevronUp className={cn('size-4 shrink-0 text-ink3 transition-transform duration-200 ease-[var(--ease-out)]', open && 'rotate-180')} />
             <span className="min-w-0">
               <span className="block truncate text-[14.5px] leading-tight font-semibold tracking-[-0.015em] text-ink">{title}</span>
@@ -67,16 +69,16 @@ export function WorkspaceSheet({ reducedMotion, onRest, onAdd, snap, children }:
                 {dirty ? t('sheet.edited') : t('sheet.summary')}
               </span>
             </span>
-          </button>
-          <button type="button" onClick={onAdd} aria-label={t('sheet.addLayer')} className="pressable grid size-11 shrink-0 place-items-center rounded-full border border-line2 bg-bg2/60 text-ink">
+          </Button>
+          <Button variant="inline" type="button" onClick={onAdd} aria-label={t('sheet.addLayer')} className="pressable grid size-11 shrink-0 place-items-center rounded-full border border-line2 bg-bg2/60 text-ink">
             <Plus className="size-4" />
-          </button>
+          </Button>
         </div>
       </div>
       <div ref={inset} className="pointer-events-none absolute h-[env(safe-area-inset-bottom)] w-px" aria-hidden />
-      <div ref={body} className={cn('scroll-thin flex min-h-0 flex-1 flex-col overscroll-contain border-t border-glass-line pb-[env(safe-area-inset-bottom)]', top ? 'touch-pan-y overflow-y-auto' : 'touch-none overflow-hidden')} inert={!open}>
+      <ScrollArea viewportRef={body} className="flex-1 border-t border-glass-line" viewportClassName={top ? 'touch-pan-y' : 'touch-none !overflow-hidden'} inert={!open}><div className="pb-[env(safe-area-inset-bottom)]">
         {children}
-      </div>
+      </div></ScrollArea>
     </section>
   )
 }

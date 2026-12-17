@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button'
 import { Info } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
@@ -11,9 +12,9 @@ export function WhyButton({ className }: { className?: string }) {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <button type="button" className={cn('pressable rounded-sm font-medium text-brand-ink underline underline-offset-2 hover:text-ink', className)}>
+        <Button variant="inline" type="button" className={cn('pressable rounded-sm font-medium text-brand-ink underline underline-offset-2 hover:text-ink', className)}>
           {t('privacy.why')}
-        </button>
+        </Button>
       </PopoverTrigger>
       <PopoverContent className="w-[min(380px,calc(100vw-24px))] space-y-2.5 text-[13.5px] leading-relaxed text-ink2">
         <p className="text-[14px] font-semibold text-ink">{t('privacy.title')}</p>

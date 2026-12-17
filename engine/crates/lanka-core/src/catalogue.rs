@@ -527,6 +527,12 @@ pub fn indicators<'a>(cat: &'a Catalog, f: &IndicatorFilter) -> Vec<&'a Indicato
         .indicators
         .values()
         .filter(|i| f.dataset.as_deref().is_none_or(|d| i.dataset_id == d))
+        // an indicator its dataset no longer lists is not offered
+        .filter(|i| {
+            cat.datasets
+                .get(&i.dataset_id)
+                .is_none_or(|d| d.indicator_ids.contains(&i.id))
+        })
         .filter(|i| indicator_ok(i, level.as_deref(), class.as_deref()))
         .filter(|i| {
             let ds = cat.datasets.get(&i.dataset_id);
@@ -680,6 +686,7 @@ pub struct IndicatorDetail {
 
 /// The definition of an indicator from the snapshot (no coverage).
 pub fn indicator_detail(cat: &Catalog, id: &str) -> CoreResult<IndicatorDetail> {
+    cat.check_indicator(id)?;
     let i = cat
         .indicators
         .get(id)
@@ -735,6 +742,7 @@ pub async fn indicator_coverage(
     cat: &Catalog,
     id: &str,
 ) -> CoreResult<Vec<LevelCoverage>> {
+    cat.check_indicator(id)?;
     let i = cat
         .indicators
         .get(id)
@@ -903,6 +911,7 @@ pub fn dataset_page(site: &str, id: &str) -> String {
 }
 
 fn dataset_or_404<'a>(cat: &'a Catalog, id: &str) -> CoreResult<&'a DatasetInfo> {
+    cat.check_dataset(id)?;
     cat.datasets
         .get(id)
         .ok_or_else(|| CoreError::not_found(format!("no dataset \"{id}\"")))

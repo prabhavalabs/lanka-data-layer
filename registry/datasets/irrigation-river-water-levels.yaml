@@ -45,3 +45,8 @@ fields:
 - {name: water_level_m, type: number, label: Latest water level (m)}
 - {name: rainfall_mm, type: number, label: Latest rainfall (mm)}
 - {name: observed_at_ms, type: integer, label: "Time of the latest reading (Unix epoch milliseconds, UTC)"}
+review:
+  live_attrs:
+  - water_level_m
+  - rainfall_mm
+  - observed_at_ms

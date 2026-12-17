@@ -223,6 +223,26 @@ impl Tls {
     }
 }
 
+/// Recognises an upstream error document returned inside an HTTP 200 answer
+/// (for example ArcGIS REST `{"error":{"code":429,"message":"...","details":[...]}}`).
+///
+/// Returns `Some((code, message))` only when `body` is a JSON object whose sole
+/// top-level member is `"error"`, and that value is an object with an integer
+/// `code` and a string `message` (extra members inside `error` are allowed).
+#[must_use]
+pub fn error_envelope(body: &[u8]) -> Option<(i64, String)> {
+    let serde_json::Value::Object(root) = serde_json::from_slice(body).ok()? else {
+        return None;
+    };
+    if root.len() != 1 {
+        return None;
+    }
+    let err = root.get("error")?.as_object()?;
+    let code = err.get("code")?.as_i64()?;
+    let message = err.get("message")?.as_str()?.to_owned();
+    Some((code, message))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -320,5 +340,45 @@ mod tests {
             legacy.tls_for("https://www.statistics.gov.lk/"),
             Tls::Legacy
         );
+    }
+
+    #[test]
+    fn error_envelope_recognises_arcgis_and_rejects_non_envelopes() {
+        let arcgis_429 = br#"{"error":{"code":429,"message":"Unable to perform query. Too many requests.","details":["API calls quota exceeded (542 request units)! maximum allowed request units (500) per Minute. Retry after 60 sec."]}}"#;
+        assert_eq!(
+            error_envelope(arcgis_429),
+            Some((
+                429,
+                "Unable to perform query. Too many requests.".to_owned()
+            ))
+        );
+        assert_eq!(
+            error_envelope(br#"{"error":{"code":500,"message":"internal"}}"#),
+            Some((500, "internal".to_owned()))
+        );
+
+        let geojson = br#"{"type":"FeatureCollection","features":[{"type":"Feature","geometry":null,"properties":{"id":1}}]}"#;
+        assert_eq!(error_envelope(geojson), None);
+        assert_eq!(
+            error_envelope(br#"{"error":{"code":1,"message":"m"},"features":[]}"#),
+            None
+        );
+        assert_eq!(error_envelope(br#"{"error":"text"}"#), None);
+        assert_eq!(
+            error_envelope(br#"{"error":{"code":"x","message":"y"}}"#),
+            None
+        );
+        assert_eq!(
+            error_envelope(br#"{"error":{"code":429.5,"message":"y"}}"#),
+            None
+        );
+        assert_eq!(
+            error_envelope(br#"{"error":{"code":429,"message":123}}"#),
+            None
+        );
+        assert_eq!(error_envelope(br#"{"error":{"code":429}}"#), None);
+        assert_eq!(error_envelope(b""), None);
+        assert_eq!(error_envelope(b"[]"), None);
+        assert_eq!(error_envelope(b"{not json"), None);
     }
 }

@@ -5,7 +5,8 @@ import { useTranslation } from 'react-i18next'
 import { ApiProblem } from '@/api/http'
 import { PAGE_SIZE, type GazetteMeta, type GazettePage } from '@/api/gazettes'
 import { RequestId } from '@/components/common/RequestId'
-import { SampleMark } from '@/components/common/bits'
+import { SampleMark, SwapLabel } from '@/components/common/bits'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Button } from '@/components/ui/button'
 import { fmtDate, fmtInt } from '@/lib/format'
 import { ARCHIVE_URL } from '@/lib/legal'
@@ -95,13 +96,13 @@ export function Results({ s, query, meta, isNew, seen, chips, onOpen, onFollow }
   if (query.isPending) {
     return (
       <div aria-busy="true" aria-label={tc('loading')}>
-        <div className="skeleton h-5 w-48" />
+        <Skeleton className="h-5 w-48" />
         <ul className="mt-5">
           {Array.from({ length: 6 }, (_, i) => (
             <li key={i} className="border-t border-line py-5">
-              <div className="skeleton h-4 w-24" />
-              <div className="skeleton mt-3 h-5 w-[min(560px,90%)]" />
-              <div className="skeleton mt-3 h-4 w-[min(680px,100%)]" />
+              <Skeleton className="h-4 w-24" />
+              <Skeleton className="mt-3 h-5 w-[min(560px,90%)]" />
+              <Skeleton className="mt-3 h-4 w-[min(680px,100%)]" />
             </li>
           ))}
         </ul>
@@ -118,13 +119,13 @@ export function Results({ s, query, meta, isNew, seen, chips, onOpen, onFollow }
   // how many of the results are on screen: 40 of 312
   const shown = items.length + (first.exact ? 1 : 0)
   const range = shown > 0 ? t('results.range', { shown: fmtInt(shown), total: fmtInt(Math.max(first.total, shown)) }) : ''
-  const several = !!query.hasNextPage || (query.data?.pages.length ?? 0) > 1
+  const several = !query.isPlaceholderData && (!!query.hasNextPage || (query.data?.pages.length ?? 0) > 1)
   const rest = Math.max(0, first.total - shown)
 
   return (
     <section aria-labelledby="gz-count" className={busy ? 'opacity-60 transition-opacity' : 'transition-opacity'} aria-busy={busy}>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-t border-line pt-5">
-        <div className="min-w-0">
+        <div className="min-h-[3.125rem] min-w-0 [overflow-wrap:anywhere]">
           <h2
             id="gz-count"
             ref={heading$}
@@ -134,7 +135,7 @@ export function Results({ s, query, meta, isNew, seen, chips, onOpen, onFollow }
             aria-describedby={several ? 'gz-range' : undefined}
             className="scroll-mt-[calc(var(--nav-h)+96px)] text-[17px] font-semibold tracking-tight text-ink outline-none sm:scroll-mt-[calc(var(--nav-h)+24px)]"
           >
-            {heading}
+            {query.isPlaceholderData ? tc('loading') : heading}
             {first.sample && <SampleMark className="ml-2" title={t('sample.note')} />}
           </h2>
           {several && (
@@ -142,10 +143,11 @@ export function Results({ s, query, meta, isNew, seen, chips, onOpen, onFollow }
               {range}
             </p>
           )}
-          {newCount > 0 && seen && <p className="mt-1 text-[13px] text-brand-ink">{t('results.newSince', { count: newCount, n: fmtInt(newCount), date: fmtDate(seen, 'medium') })}</p>}
+          {!query.isPlaceholderData && newCount > 0 && seen && <p className="mt-1 text-[13px] text-brand-ink">{t('results.newSince', { count: newCount, n: fmtInt(newCount), date: fmtDate(seen, 'medium') })}</p>}
         </div>
-        <Button variant="outline" onClick={onFollow} className="h-11 w-full sm:h-9 sm:w-auto">
-          <Rss aria-hidden /> {s.searching ? t('follow.button') : t('follow.buttonAll')}
+        <Button variant="outline" onClick={onFollow} className="h-auto min-h-11 w-full whitespace-normal sm:min-h-9 sm:w-auto">
+          <Rss aria-hidden />
+          <SwapLabel on={s.searching} off={t('follow.buttonAll')} onLabel={t('follow.button')} />
         </Button>
       </div>
 
@@ -178,9 +180,9 @@ export function Results({ s, query, meta, isNew, seen, chips, onOpen, onFollow }
                   {t('empty.remove')}{' '}
                   <span className="inline-flex flex-wrap gap-1.5 align-middle">
                     {chips.map((c) => (
-                      <button key={c.id} type="button" onClick={c.onRemove} className="pressable inline-flex min-h-8 items-center rounded-full border border-line2 bg-bg3 px-2.5 text-[12.5px] text-ink hover:border-ink3" aria-label={t('chips.remove', { name: c.label })}>
+                      <Button variant="inline" key={c.id} type="button" onClick={c.onRemove} className="pressable inline-flex min-h-8 items-center rounded-full border border-line2 bg-bg3 px-2.5 text-[12.5px] text-ink hover:border-ink3" aria-label={t('chips.remove', { name: c.label })}>
                         {c.label} ✕
-                      </button>
+                      </Button>
                     ))}
                   </span>
                 </li>
@@ -189,16 +191,16 @@ export function Results({ s, query, meta, isNew, seen, chips, onOpen, onFollow }
               {s.search.type !== 'all' && (
                 <li>
                   {t('empty.notHere')}{' '}
-                  <button type="button" onClick={() => s.set({ type: 'all', kind: [] }, { push: true })} className="link-draw pressable text-ink">
+                  <Button variant="inline" type="button" onClick={() => s.set({ type: 'all', kind: [] }, { push: true })} className="link-draw pressable text-ink">
                     {t('empty.allTypes')}
-                  </button>
+                  </Button>
                 </li>
               )}
             </ul>
           )}
         </div>
       ) : (
-        <ol className="mt-4">
+        <ol className="results-page mt-4">
           {first.exact && <ResultRow g={first.exact} words={words} isNew={isNew(first.exact.issued_on)} onOpen={onOpen} showType={s.search.type === 'all'} lead={t('results.exact', { number: first.exact.number ?? '' })} className="border-t-0 pt-3" />}
           {items.map((g) => (
             <ResultRow key={g.doc_id} g={g} words={words} showType={s.search.type === 'all'} isNew={isNew(g.issued_on)} onOpen={onOpen} />

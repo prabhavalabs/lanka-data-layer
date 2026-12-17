@@ -191,7 +191,23 @@ export class MapEngine {
       const hit = this.hitAt(e.point.x, e.point.y, e.lngLat.lng, e.lngLat.lat)
       events.onClick(hit ? { layerId: hit.layerId, code: hit.code, properties: hit.properties } : null)
     })
-    const ro = new ResizeObserver(() => map.resize())
+    // a framed document (a dataset's extent) is framed again once the map has its real size: fitted before the
+    // container is laid out, the box lands at the wrong zoom; whatever the reader does first cancels this
+    let opening: MapDocument['view'] | null = opts.view.bounds ? opts.view : null
+    const reframe = () => {
+      if (!opening || !container.clientWidth || !container.clientHeight) return
+      const v = opening
+      opening = null
+      this.applyView(v, 0)
+    }
+    map.on('movestart', (e) => {
+      if ((e as { originalEvent?: unknown }).originalEvent) opening = null
+    })
+    map.once('load', reframe)
+    const ro = new ResizeObserver(() => {
+      map.resize()
+      if (map.loaded()) reframe()
+    })
     ro.observe(container)
     this.dispose = () => {
       this.disposed = true

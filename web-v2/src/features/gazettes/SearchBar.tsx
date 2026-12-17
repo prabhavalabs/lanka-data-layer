@@ -1,8 +1,7 @@
-import { Search, X } from 'lucide-react'
+import { SearchField } from '@/components/common/SearchField'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
-import { Kbd } from '@/components/common/bits'
 
 /** `value` is what the URL holds (words, or a gazette number); the text is only sent on submit. `/` focuses the box. */
 export function SearchBar({ value, onSubmit, onClear }: { value: string; onSubmit: (text: string) => void; onClear: () => void }) {
@@ -32,44 +31,19 @@ export function SearchBar({ value, onSubmit, onClear }: { value: string; onSubmi
       }}
       className="flex gap-2.5"
     >
-      <label className="relative min-w-0 flex-1">
-        <span className="sr-only">{t('search.label')}</span>
-        <Search className="pointer-events-none absolute top-1/2 left-4 size-[18px] -translate-y-1/2 text-ink3" aria-hidden />
-        <input
-          ref={input}
-          type="search"
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          placeholder={t('search.placeholder')}
-          enterKeyHint="search"
-          autoCapitalize="off"
-          autoComplete="off"
-          spellCheck={false}
-          maxLength={400}
-          className="h-12 w-full rounded-xl border border-line2 bg-bg2 pr-20 pl-11 text-base text-ink outline-none placeholder:text-ink3 focus-visible:border-ink3 [&::-webkit-search-cancel-button]:hidden"
-        />
-        <span className="absolute top-1/2 right-2 flex -translate-y-1/2 items-center gap-1">
-          {draft ? (
-            <button
-              type="button"
-              onClick={() => {
-                setDraft('')
-                onClear()
-                input.current?.focus()
-              }}
-              className="pressable grid size-9 place-items-center rounded-md text-ink3 hover:bg-bg3 hover:text-ink"
-              aria-label={t('search.clear')}
-            >
-              <X className="size-4" aria-hidden />
-            </button>
-          ) : (
-            <span aria-hidden className="hidden sm:inline-flex">
-              <Kbd>/</Kbd>
-            </span>
-          )}
-        </span>
-      </label>
-      <Button type="submit" size="lg" className="hidden h-12 px-6 sm:inline-flex">
+      <SearchField
+        className="flex-1"
+        inputRef={input}
+        value={draft}
+        onValueChange={setDraft}
+        onClear={onClear}
+        label={t('search.label')}
+        placeholder={t('search.placeholder')}
+        clearLabel={t('search.clear')}
+        maxLength={400}
+        shortcut="/"
+      />
+      <Button type="submit" className="h-10 max-sm:min-h-10">
         {tc('search')}
       </Button>
     </form>

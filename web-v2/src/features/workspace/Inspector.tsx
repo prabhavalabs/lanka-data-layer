@@ -1,9 +1,14 @@
+import { Skeleton } from '@/components/ui/skeleton'
+import { Input } from '@/components/ui/input'
 // The layer inspector: what a layer shows (source, period), how it draws (per type), what it leaves
 // out (filter) and how it explains itself (labels, legend). Every control writes the document.
 import { ChartScatter, Plus, TriangleAlert, Ungroup, X } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
+import { kindsOf } from '@/api/real/layers'
+import { namesQuery } from '@/api/real/featureNames'
+import { datasetMetaQuery } from '@/api/real/series'
 import { adminLevelsQuery, featureMeta, gridMeta, INDICATOR_META, indicatorMeta, LEVELS, type FieldMeta, type LayerData } from '@/api/workspace'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -11,14 +16,14 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
 import { i18n } from '@/i18n'
-import { fmtInt, fmtNum } from '@/lib/format'
+import { fmtInt, fmtNum, fmtPct } from '@/lib/format'
 import type { Theme } from '@/lib/hooks'
 import { allLayers, clausesOf, DASH, dashKind, filterOf, isGroup, LAYER_TYPE_LABEL, resolvePeriod, type Clause, type FieldBinding, type Group, type Layer, type PeriodRef, type Source, type Stroke, type Style } from '@/lib/map-spec'
 import { BIVARIATE, bivariateColors } from '@/lib/palettes'
 import { extent } from '@/lib/stats'
 import { cn } from '@/lib/utils'
 import { useRafCallback, useWorkspace } from './context'
-import { bivariateBreaks, columnAt, columnsOf, DEFAULT_FILL, filterFields, isBinding, isBivariate, layerScheme, resolveScale } from './engine/compile'
+import { bivariateBreaks, columnAt, columnsOf, DEFAULT_FILL, filterFields, isBinding, isBivariate, kindsIn, layerScheme, resolveScale } from './engine/compile'
 import { gridSample } from './engine/raster'
 import { fmt, unitSuffix } from './format'
 import { Field, NumberSlider, Picker, RampPicker, Section, Seg, TonePicker, useLive } from './inspector/controls'
@@ -120,6 +125,36 @@ function ReachNotice({ layer, data, what }: { layer: Layer; data: LayerData | un
   )
 }
 
+/**
+ * How many of the features have a name in the source, by kind, when some do not: an unnamed path is the data's,
+ * not the map's, and its tooltip calls it by its kind. Counted by the engine; said only for a dataset small
+ * enough to read whole for it.
+ */
+function NameShare({ dataset, kinds: only }: { dataset: string; /** the kinds the layer draws, when it does not draw them all */ kinds: string[] | null }) {
+  const { t } = useTranslation('inspector')
+  // the dataset's own count decides, not the layer's: a kind of a large dataset is counted from all of it
+  const rows = useQuery(datasetMetaQuery(dataset)).data?.current?.row_count ?? 0
+  const { data } = useQuery(namesQuery(dataset, rows, rows > 0))
+  const kinds = (data ?? []).filter((r) => !only?.length || only.includes(r.kind))
+  if (!kinds.length || kinds.every((r) => r.named === r.n)) return null
+  const shown = kinds.slice(0, 5)
+  return (
+    <div className="flex flex-col gap-1">
+      <p className="text-[12px] leading-[1.45] text-ink3">{t('source.names')}</p>
+      <ul className="flex flex-col gap-0.5 text-[12px] leading-[1.4]">
+        {shown.map((r) => (
+          <li key={r.kind} className="flex items-baseline gap-2">
+            <span className="min-w-0 flex-1 truncate text-ink2">{r.kind.replace(/_/g, ' ')}</span>
+            <span className="t-num shrink-0 text-ink3">{t('source.namedOf', { named: fmtInt(r.named), n: fmtInt(r.n) })}</span>
+            <span className="t-num w-12 shrink-0 text-right text-ink">{fmtPct((100 * r.named) / r.n, r.named && r.named < r.n / 10 ? 1 : 0)}</span>
+          </li>
+        ))}
+      </ul>
+      {kinds.length > shown.length && <p className="text-[11.5px] text-ink3">{t('source.namesMore', { count: kinds.length - shown.length })}</p>}
+    </div>
+  )
+}
+
 function SourceSection({ layer, source, data, onRelate }: { layer: Layer; source: Source; data: LayerData | undefined; onRelate: () => void }) {
   const { t } = useTranslation('inspector')
   const sample = data?.origin === 'sample'
@@ -193,6 +228,7 @@ function SourceSection({ layer, source, data, onRelate }: { layer: Layer; source
           {n > 0 && <span className="t-label t-num shrink-0">{fmtInt(n)}</span>}
         </Field>
         {data?.kind === 'features' && data.tiles && <p className="text-[12px] leading-[1.5] text-ink3">{t('source.tooMany')}</p>}
+        {data?.kind === 'features' && data.origin === 'api' && <NameShare dataset={source.dataset} kinds={source.featureKind ? kindsOf(source.featureKind) : kindsIn(layer.filter)} />}
         <ReachNotice layer={layer} data={data} what={meta?.label ?? t('reach.theseFeatures')} />
       </Section>
     )
@@ -392,9 +428,9 @@ function FilterSection({ layer, data }: { layer: Layer; data: LayerData | undefi
         unused.length > 0 && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button type="button" aria-label={t('filter.add')} className="pressable grid size-7 place-items-center rounded-md text-ink3 outline-none max-md:size-10 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-bg4 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink">
+              <Button variant="inline" type="button" aria-label={t('filter.add')} className="pressable grid size-7 place-items-center rounded-md text-ink3 outline-none max-md:size-10 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-bg4 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink">
                 <Plus className="size-3.5" />
-              </button>
+              </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               {unused.map((f) => (
@@ -411,9 +447,9 @@ function FilterSection({ layer, data }: { layer: Layer; data: LayerData | undefi
       {clauses.map((c, i) => {
         const f = fields.find((x) => x.id === c.field)
         const remove = (
-          <button type="button" onClick={() => write(clauses.filter((_, k) => k !== i))} aria-label={t('filter.remove', { field: f?.label ?? c.field })} className="pressable ml-auto grid size-6 shrink-0 place-items-center rounded-md text-ink3 outline-none max-md:size-9 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-bg4 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink">
+          <Button variant="inline" type="button" onClick={() => write(clauses.filter((_, k) => k !== i))} aria-label={t('filter.remove', { field: f?.label ?? c.field })} className="pressable ml-auto grid size-6 shrink-0 place-items-center rounded-md text-ink3 outline-none max-md:size-9 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-bg4 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink">
             <X className="size-3" />
-          </button>
+          </Button>
         )
         if (c.kind === 'in') {
           const all = f?.categories ?? c.values
@@ -427,7 +463,7 @@ function FilterSection({ layer, data }: { layer: Layer; data: LayerData | undefi
                 {all.map((v) => {
                   const on = c.values.includes(v)
                   return (
-                    <button
+                    <Button variant="inline"
                       key={v}
                       type="button"
                       aria-pressed={on}
@@ -435,7 +471,7 @@ function FilterSection({ layer, data }: { layer: Layer; data: LayerData | undefi
                       className={cn('pressable h-7 rounded-full border px-2.5 text-[12px] capitalize outline-none max-md:h-9', on ? 'border-ink/70 bg-ink/10 text-ink' : 'border-line2 text-ink3 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink2')}
                     >
                       {v}
-                    </button>
+                    </Button>
                   )
                 })}
               </div>
@@ -482,7 +518,7 @@ function ChoroplethSections({ layer, source, data, scheme }: P) {
   return (
     <>
       <Section title={t('section.colour')} aside={<span className="t-label">{unitSuffix(unit)}</span>}>
-        {values.length ? <ScaleEditor scale={binding.scale} values={values} unit={unit} scheme={scheme} onChange={(scale, key) => patch((s) => ({ ...s, fill: { ...binding, scale } }), key)} /> : <div className="skeleton h-[68px]" />}
+        {values.length ? <ScaleEditor scale={binding.scale} values={values} unit={unit} scheme={scheme} onChange={(scale, key) => patch((s) => ({ ...s, fill: { ...binding, scale } }), key)} /> : <Skeleton className="h-[68px]" />}
         {frame && columnsOf(frame, binding.field, source).length > 1 && (
           <Field label={t('choropleth.breaks')} htmlFor={`across-${layer.id}`} hint={t('choropleth.breaksHint')}>
             <Switch id={`across-${layer.id}`} checked={(binding.scale.across ?? 'all_periods') === 'all_periods'} onCheckedChange={(v) => patch((s) => ({ ...s, fill: { ...binding, scale: { ...binding.scale, across: v ? 'all_periods' : 'period' } } }))} />
@@ -535,14 +571,14 @@ function BivariateSections({ layer, source, data, scheme }: P) {
             const cs = bivariateColors(p.name, scheme)
             const on = fill.palette === p.name
             return (
-              <button key={p.name} type="button" role="radio" aria-checked={on} onClick={() => patch((s) => ({ ...s, fill: { bivariate: { ...fill, palette: p.name } } }))} className={cn('pressable flex flex-col items-center gap-2 rounded-xl border p-2.5 outline-none', on ? 'border-ink/60 bg-ink/[0.06]' : 'border-line2 [@media(hover:hover)_and_(pointer:fine)]:hover:border-ink3/60')}>
+              <Button variant="inline" key={p.name} type="button" role="radio" aria-checked={on} onClick={() => patch((s) => ({ ...s, fill: { bivariate: { ...fill, palette: p.name } } }))} className={cn('pressable flex flex-col items-center gap-2 rounded-xl border p-2.5 outline-none', on ? 'border-ink/60 bg-ink/[0.06]' : 'border-line2 [@media(hover:hover)_and_(pointer:fine)]:hover:border-ink3/60')}>
                 <span className="grid size-12 grid-cols-3 grid-rows-3 overflow-hidden rounded-[5px]">
                   {[6, 7, 8, 3, 4, 5, 0, 1, 2].map((i) => (
                     <span key={i} style={{ background: cs[i] }} />
                   ))}
                 </span>
                 <span className={cn('text-[11.5px] leading-tight', on ? 'text-ink' : 'text-ink2')}>{p.label}</span>
-              </button>
+              </Button>
             )
           })}
         </div>
@@ -580,7 +616,7 @@ function RasterSections({ layer, data, scheme }: P) {
         ) : grid && inRange.length ? (
           <ScaleEditor scale={binding.scale} values={inRange} unit={grid.unit} scheme={scheme} smooth onChange={(scale, key) => patch((s) => ({ ...s, fill: { ...binding, scale } }), key)} />
         ) : (
-          <div className="skeleton h-[68px]" />
+          <Skeleton className="h-[68px]" />
         )}
       </Section>
       {!categorical && <Section title={t('section.range')} aside={grid && <span className="t-label t-num">{fmt(shown[0], grid.unit)} – {fmt(shown[1], grid.unit)}</span>}>
@@ -631,6 +667,8 @@ function PointSections({ layer, data, scheme }: P) {
   const patch = setStyle(layer)
   const clustered = layer.type === 'cluster'
   const [radius, setRadius] = useLive(layer.style.radius ?? 44)
+  // clusters are counted from the points whole: a dataset served as vector tiles cannot be clustered
+  const tiled = data?.kind === 'features' && !!data.tiles
   return (
     <>
       {!clustered && (
@@ -643,21 +681,23 @@ function PointSections({ layer, data, scheme }: P) {
           </Section>
         </>
       )}
-      <Section title={t('section.clustering')}>
-        <Field label={t('point.cluster')} htmlFor={`cluster-${layer.id}`} hint={t('point.clusterHint')}>
-          <Switch id={`cluster-${layer.id}`} checked={clustered} onCheckedChange={(v) => actions.setType(layer.id, v ? 'cluster' : 'point', v ? { ...layer.style, radius: 44, aggregate: 'count', fill: typeof layer.style.fill === 'string' ? layer.style.fill : 'ldl.tone.teal' } : undefined)} />
-        </Field>
-        {clustered && (
-          <>
-            <Field label={t('point.reach')}>
-              <NumberSlider value={radius} min={20} max={90} step={2} label={t('point.clusterRadius')} format={(v) => `${v}px`} onChange={setRadius} onCommit={(v) => patch((s) => ({ ...s, radius: v }))} />
-            </Field>
-            <Field label={t('channel.colour')} stack>
-              <TonePicker value={typeof layer.style.fill === 'string' ? layer.style.fill : undefined} scheme={scheme} onChange={(fill) => patch((s) => ({ ...s, fill }))} label={t('point.clusterColour')} />
-            </Field>
-          </>
-        )}
-      </Section>
+      {(clustered || !tiled) && (
+        <Section title={t('section.clustering')}>
+          <Field label={t('point.cluster')} htmlFor={`cluster-${layer.id}`} hint={t('point.clusterHint')}>
+            <Switch id={`cluster-${layer.id}`} checked={clustered} onCheckedChange={(v) => actions.setType(layer.id, v ? 'cluster' : 'point', v ? { ...layer.style, radius: 44, aggregate: 'count', fill: typeof layer.style.fill === 'string' ? layer.style.fill : 'ldl.tone.teal' } : undefined)} />
+          </Field>
+          {clustered && (
+            <>
+              <Field label={t('point.reach')}>
+                <NumberSlider value={radius} min={20} max={90} step={2} label={t('point.clusterRadius')} format={(v) => `${v}px`} onChange={setRadius} onCommit={(v) => patch((s) => ({ ...s, radius: v }))} />
+              </Field>
+              <Field label={t('channel.colour')} stack>
+                <TonePicker value={typeof layer.style.fill === 'string' ? layer.style.fill : undefined} scheme={scheme} onChange={(fill) => patch((s) => ({ ...s, fill }))} label={t('point.clusterColour')} />
+              </Field>
+            </>
+          )}
+        </Section>
+      )}
       {!clustered && <OutlineSection layer={layer} data={data} scheme={scheme} />}
     </>
   )
@@ -807,7 +847,7 @@ function LegendSection({ layer }: { layer: Layer }) {
         <Switch id={`legend-${layer.id}`} checked={layer.legend.show} onCheckedChange={(show) => actions.setLegend(layer.id, { ...layer.legend, show })} />
       </Field>
       <Field label={t('legend.title')} stack>
-        <input
+        <Input
           value={layer.legend.title ?? ''}
           placeholder={layer.name}
           aria-label={t('legend.titleAria')}
@@ -827,7 +867,7 @@ function Header({ node, scheme, children }: { node: Layer | Group; scheme: Theme
     <div className="flex items-start gap-3 px-4 pt-3.5 pb-3.5">
       <LayerThumb node={node} scheme={scheme} className="mt-0.5 size-8 rounded-lg" />
       <div className="min-w-0 flex-1">
-        <input
+        <Input
           key={node.id}
           defaultValue={node.name}
           aria-label={t('header.layerName')}
@@ -835,7 +875,7 @@ function Header({ node, scheme, children }: { node: Layer | Group; scheme: Theme
           disabled={node.locked}
           onBlur={(e) => (e.target.value.trim() ? actions.rename(node.id, e.target.value) : (e.target.value = node.name))}
           onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
-          className="-mx-1.5 -my-0.5 w-[calc(100%+12px)] truncate rounded-md border border-transparent bg-transparent px-1.5 py-0.5 text-[14.5px] font-semibold tracking-[-0.015em] text-ink outline-none focus:border-line2 focus:bg-bg2/70 [@media(hover:hover)_and_(pointer:fine)]:hover:border-line2"
+          className="-mx-1.5 h-auto shadow-none -my-0.5 w-[calc(100%+12px)] truncate rounded-md border border-transparent bg-transparent px-1.5 py-0.5 text-[14.5px] font-semibold tracking-[-0.015em] text-ink outline-none focus:border-line2 focus:bg-bg2/70 [@media(hover:hover)_and_(pointer:fine)]:hover:border-line2"
         />
         <div className="t-label mt-1.5 truncate">{children}</div>
       </div>
@@ -924,11 +964,40 @@ export function Inspector({ onRelate }: { onRelate: () => void }) {
       {source && node.type === 'heatmap' && <HeatSections {...p} />}
       {source && node.type === 'polygon' && <PolygonSections {...p} />}
       {node.type === 'line' && <OutlineSection layer={node} data={d} scheme={scheme} bindable dash title={t('section.line')} />}
+      <OpacitySection layer={node} />
       <FilterSection layer={node} data={d} />
       {(node.type === 'line' || node.type === 'polygon' || node.type === 'point') && <SplitSection layer={node} data={d} />}
       {(node.type === 'choropleth' || node.type === 'bivariate' || node.type === 'point' || node.type === 'line' || node.type === 'polygon' || node.type === 'label') && <LabelSection layer={node} data={d} />}
       {node.type !== 'label' && node.type !== 'hillshade' && <LegendSection layer={node} />}
     </div>
+  )
+}
+
+/** The layer's opacity: the same value as the slider under the layer list, so the two move together. */
+function OpacitySection({ layer }: { layer: Layer }) {
+  const { t } = useTranslation('inspector')
+  const { engine } = useWorkspace()
+  const [live, setLive, end] = useLive(Math.round(layer.opacity * 100))
+  const preview = useRafCallback((v: number) => engine.current?.previewOpacity(layer.id, v))
+  return (
+    <Section title={t('section.opacity')}>
+      <div className="flex min-h-8 items-center gap-3 max-md:min-h-11">
+        <NumberSlider
+          value={live}
+          min={0}
+          max={100}
+          label={t('layers.selection.opacityAria')}
+          format={(v) => `${v}%`}
+          onChange={(v) => (setLive(v), preview(v / 100))}
+          onCommit={(v) => {
+            preview.cancel()
+            actions.setOpacity(layer.id, v / 100)
+            engine.current?.previewOpacity(layer.id, null)
+            end()
+          }}
+        />
+      </div>
+    </Section>
   )
 }
 

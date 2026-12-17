@@ -38,7 +38,7 @@ use utoipa::{IntoParams, ToSchema};
 
 use crate::frame_codec::ARROW_STREAM;
 use crate::openapi::{
-    BadRequest, InternalError, MethodNotAllowed, NotAcceptable, NotFound, Unavailable,
+    BadRequest, Gone, InternalError, MethodNotAllowed, NotAcceptable, NotFound, Unavailable,
 };
 use crate::{ApiError, ApiResult, AppState};
 
@@ -267,6 +267,7 @@ async fn declared(st: &AppState, dataset: &str) -> Result<Vec<FieldDecl>, ApiErr
               (status = 400, response = BadRequest), (status = 404, response = NotFound),
               (status = 405, response = MethodNotAllowed), (status = 406, response = NotAcceptable),
               (status = 413, description = "`result_too_large`: more rows than the format allows", body = lanka_core::Problem, content_type = "application/problem+json"),
+              (status = 410, response = Gone),
               (status = 500, response = InternalError), (status = 503, response = Unavailable)))]
 #[allow(clippy::too_many_lines)]
 pub async fn points(

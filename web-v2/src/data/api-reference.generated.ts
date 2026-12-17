@@ -1791,6 +1791,34 @@ export const API_REFERENCE: ApiReference = {
       ]
     },
     {
+      "id": "indicator_coverage",
+      "method": "GET",
+      "path": "/v2/indicators/{id}/coverage",
+      "tag": "indicators",
+      "summary": "Indicator coverage",
+      "collection": true,
+      "params": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Indicator id"
+        },
+        {
+          "name": "cursor",
+          "in": "query",
+          "required": false,
+          "description": "Opaque cursor from `links.next` of the previous page; only valid with the same filters (else 400 `invalid_cursor`)"
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "required": false,
+          "description": "Page size, 1–5 (there are at most five admin levels)"
+        }
+      ]
+    },
+    {
       "id": "indicator_map",
       "method": "GET",
       "path": "/v2/indicators/{id}/map",
@@ -1878,7 +1906,13 @@ export const API_REFERENCE: ApiReference = {
           "name": "dims",
           "in": "query",
           "required": false,
-          "description": "Dimension codes `key:code,…` (the canonical `key=code;…` is accepted too): the exact combination; default: every combination"
+          "description": "Dimension codes `key:code,…` (the canonical `key=code;…` is accepted too): the exact combination, or only some of its pairs (`head:111`), which returns every combination holding them (an unknown code returns no series); default: every combination"
+        },
+        {
+          "name": "include",
+          "in": "query",
+          "required": false,
+          "description": "`printed_label`: also return, on each point, the row label as the source table printed it (`\"111 Ministry of Health\"`), where the source locator carries one"
         },
         {
           "name": "format",
@@ -2426,7 +2460,13 @@ export const API_REFERENCE: ApiReference = {
           "name": "dims",
           "in": "query",
           "required": false,
-          "description": "Dimension codes `key:code,…` (the canonical `key=code;…` is accepted too): the exact combination; default: every combination"
+          "description": "Dimension codes `key:code,…` (the canonical `key=code;…` is accepted too): the exact combination, or only some of its pairs (`head:111`), which returns every combination holding them (an unknown code returns no series); default: every combination"
+        },
+        {
+          "name": "include",
+          "in": "query",
+          "required": false,
+          "description": "`printed_label`: also return, on each point, the row label as the source table printed it (`\"111 Ministry of Health\"`), where the source locator carries one"
         },
         {
           "name": "format",
@@ -2579,7 +2619,7 @@ export const API_REFERENCE: ApiReference = {
           "name": "state",
           "in": "query",
           "required": false,
-          "description": "Only datasets in this state: published | approved | in_review | unpublished"
+          "description": "Only datasets in this state: published | approved | in_review | unpublished | withdrawn"
         }
       ]
     },

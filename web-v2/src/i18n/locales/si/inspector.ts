@@ -128,6 +128,7 @@ const inspector: Namespace<'inspector'> = {
     legend: 'ලකුණු',
     group: 'කණ්ඩායම',
     relief: 'උච්චාවචනය',
+    opacity: 'පාරාන්ධතාව',
   },
   class: {
     official: { label: 'ප්‍රකාශිත', note: 'මූලාශ්‍රය ප්‍රකාශ කළ ලෙසම ඇති අගයන්' },
@@ -172,6 +173,11 @@ const inspector: Namespace<'inspector'> = {
     tooMany: 'එක් ඉල්ලීමකට අංග ඉතා වැඩියි: දෛශික ටයිල් වලින් ඇඳේ, එබැවින් මෙහි හිස්ටොග්‍රෑමයක් නැත.',
     analysis: 'මෙම සිතියමේ විශ්ලේෂණයක ප්‍රතිදානයකි (<1>{{ref}}</1>). විශ්ලේෂණය වෙනස් වන විට නැවත ගණනය වේ.',
     openInRelate: 'සම්බන්ධතා විශ්ලේෂණයේ විවෘත කරන්න',
+    // machine-translated, unreviewed (names, namedOf, namesMore)
+    names: 'මූලාශ්‍ර දත්තවල නම් ඇති ඒවා, වර්ගය අනුව:',
+    namedOf: '{{n}}න් {{named}}',
+    namesMore_one: 'තවත් වර්ග {{count}}ක්',
+    namesMore_other: 'තවත් වර්ග {{count}}ක්',
   },
   channel: {
     none: 'නැත',
@@ -539,6 +545,7 @@ const inspector: Namespace<'inspector'> = {
     bivariateNeeds: 'ද්විචල්‍ය ස්තරයකට එකම පදනමක විචල්‍ය දෙකක් අවශ්‍යයි.',
     listings: 'ලැයිස්තුගත කිරීම්',
     modelledTip: 'ආදර්ශනයෙන්: ලැයිස්තුගත කිරීම් තුනකට වඩා අඩුයි',
+    unnamed: 'මූලාශ්‍ර දත්තවල නමක් නැත', // machine-translated, unreviewed
     priceModelled: 'මිල ආදර්ශනයෙන්: ලැයිස්තුගත කිරීම් තුනකට වඩා අඩුයි',
     floodExposure: 'ගංවතුර නිරාවරණය',
     clusterCount: 'පොකුරේ ගණන',

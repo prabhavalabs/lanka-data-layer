@@ -11,7 +11,7 @@ function SelectTrigger({ className, children, ...props }: React.ComponentProps<t
   return (
     <SelectPrimitive.Trigger
       className={cn(
-        'pressable flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-line2 bg-bg2/60 px-3 text-left text-[13px] text-ink outline-none data-[placeholder]:text-ink3 [&>span]:truncate hover:border-ink3/60',
+        'pressable-flat flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-line2 bg-bg2/60 px-3 text-left text-[13px] text-ink outline-none data-[placeholder]:text-ink3 [&>span]:truncate hover:border-ink3/60',
         className,
       )}
       {...props}

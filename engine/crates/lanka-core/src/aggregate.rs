@@ -207,6 +207,7 @@ pub async fn aggregate(
         )
         .with_item(ProblemItem::new("fn", "required").valid(AggFn::NAMES))
     })?;
+    cat.check_indicator(&q.indicator)?;
     let ind = cat.indicators.get(&q.indicator).ok_or_else(|| {
         CoreError::coded(
             ProblemCode::UnknownIndicator,

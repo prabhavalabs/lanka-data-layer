@@ -439,6 +439,8 @@ pub(crate) mod fixture {
             catalog: Arc::new(RwLock::new(Arc::new(cat))),
             started: std::time::Instant::now(),
             store_dir: None,
+            backups_enabled: true,
+            archived_collections: vec![lanka_core::health::DEFAULT_ARCHIVE_COLLECTION.to_owned()],
             app: None,
             grids: Arc::new(RwLock::new(Arc::new(grids))),
             analysis: None,

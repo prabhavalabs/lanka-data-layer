@@ -6,8 +6,8 @@
 //   GET /v2/datasets/{id}                     indicators with dims, levels, unit; sources; current dsv
 //   GET /v2/frame?indicators&level&dims&periods
 //   GET /v2/indicators/{id}/series?geo&dims&from&to
-import { keepPreviousData, queryOptions } from '@tanstack/react-query'
-import { ApiProblem, getEnvelope, getJson } from '@/api/http'
+import { queryOptions } from '@tanstack/react-query'
+import { ApiProblem, getEnvelope, type Doc } from '@/api/http'
 import { units, type Unit } from './names'
 
 const HOUR = 60 * 60 * 1000
@@ -33,6 +33,7 @@ export type DatasetMeta = {
   id: string
   kind: 'indicators' | 'features' | 'boundaries'
   title: string
+  description?: string
   current: { dsv: string; vintage: string | null; published_at: string | null; row_count: number | null } | null
   sources: ChartSource[]
   licences: { id: string; status: string }[]
@@ -40,13 +41,31 @@ export type DatasetMeta = {
   dataVersion: string | null
 }
 
+const records = new Map<string, Promise<Doc<unknown>>>()
+/**
+ * `GET /v2/datasets/{id}`, once per page: the dataset page, its chart, its map preview and Explore all read the
+ * same record. A refusal (404 unknown, 410 withdrawn) is kept, since asking again cannot change it; a failure is not.
+ */
+export function datasetRecord<T>(id: string): Promise<Doc<T>> {
+  let p = records.get(id)
+  if (!p) {
+    p = getEnvelope<unknown>(`/v2/datasets/${encodeURIComponent(id)}`)
+    records.set(id, p)
+    p.catch((e) => !(e instanceof ApiProblem && (e.status === 404 || e.status === 410)) && records.delete(id))
+  }
+  return p as Promise<Doc<T>>
+}
+export async function datasetMeta(id: string): Promise<DatasetMeta> {
+  const { data: payload, meta } = await datasetRecord<Omit<DatasetMeta, 'dataVersion'>>(id)
+  return { ...payload, indicators: payload.indicators ?? [], sources: payload.sources ?? [], licences: payload.licences ?? [], dataVersion: meta?.data_version ?? null }
+}
+/** The engine's reason, when the dataset was withdrawn (410 Gone); null for anything else. */
+export const withdrawnReason = (e: unknown): string | null => (e instanceof ApiProblem && e.code === 'withdrawn' ? e.detail.replace(/^gone:\s*/i, '') : null)
+
 export const datasetMetaQuery = (id: string) =>
   queryOptions({
     queryKey: ['chart', 'dataset', id],
-    queryFn: async (): Promise<DatasetMeta> => {
-      const { data: payload, meta } = await getEnvelope<Omit<DatasetMeta, 'dataVersion'>>(`/v2/datasets/${id}`)
-      return { ...payload, indicators: payload.indicators ?? [], sources: payload.sources ?? [], licences: payload.licences ?? [], dataVersion: meta?.data_version ?? null }
-    },
+    queryFn: () => datasetMeta(id),
     staleTime: HOUR,
     retry: false,
   })
@@ -90,31 +109,19 @@ export const dimsParam = (d: Record<string, string> | string | null | undefined)
   return keys.length ? keys.map((k) => `${k}:${o[k]}`).join(',') : undefined
 }
 
-/**
- * The dimension values an indicator takes. The engine has no endpoint for this: a frame request for a value
- * that cannot match answers `DIMS_NO_MATCH` with the valid values and every combination that exists, which
- * is what is read here. See the gaps in the track report.
- */
-export const dimCombosQuery = (ind: RawIndicator, levels: number[]) =>
-  queryOptions({
-    queryKey: ['chart', 'dims', ind.id],
-    queryFn: async (): Promise<DimCombos> => {
-      for (const level of levels) {
-        try {
-          await getJson('/v2/frame', { indicators: ind.id, level, dims: `${ind.dims[0]}:__probe__` })
-        } catch (e) {
-          const combos = e instanceof ApiProblem ? e.member<string[]>('combinations') : undefined
-          // an object of valid codes per dimension arrives as `valid_values` (a list would be `valid`)
-          const values = e instanceof ApiProblem ? (e.member<Record<string, string[]>>('valid_values') ?? e.member<Record<string, string[]>>('valid_dims')) : undefined
-          if (values && combos?.length) return { values, combos: combos.map(parseDims) }
-        }
-      }
-      return { values: {}, combos: [] }
-    },
-    staleTime: HOUR,
-    retry: false,
-    enabled: ind.dims.length > 0,
-  })
+export function dimensionChoices(periods: Record<string, string[]>): DimCombos {
+  const combos = Object.keys(periods).map(parseDims)
+  const sets = new Map<string, Set<string>>()
+  for (const combo of combos) {
+    for (const [k,v] of Object.entries(combo)) {
+      if (!sets.has(k)) sets.set(k, new Set())
+      sets.get(k)!.add(v)
+    }
+  }
+  return { values: Object.fromEntries([...sets].map(([k, values]) => [k, [...values]])), combos }
+}
+
+
 
 /* ------------------------------ series ------------------------------ */
 export type SeriesPoint = { period: string; value: number | null; basis: string; status: string }
@@ -129,7 +136,6 @@ export const seriesQuery = (indicator: string, geos: string[], dims: string, ena
     },
     staleTime: HOUR,
     enabled: enabled && geos.length > 0,
-    placeholderData: keepPreviousData,
     retry: false,
   })
 
@@ -146,6 +152,5 @@ export const frameQuery = (indicator: string, level: number, dims: string, perio
     },
     staleTime: HOUR,
     enabled: enabled && !!period,
-    placeholderData: keepPreviousData,
     retry: false,
   })

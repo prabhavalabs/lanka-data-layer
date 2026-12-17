@@ -15,14 +15,16 @@
 # and run `lanka ingest run nso-gensum --from DIR`. Requests for a date before the
 # load-curve history answer another day, so the period is read from each row's own stamp,
 # never from the request, and duplicates fail the run (duplicate observation key).
+# With `refetch_days: 3`, settled days reuse their archived copy and are not requested again,
+# which also keeps each run clear of the load-curve endpoint's six-month window.
 # Licence permission_unclear: published with attribution and the takedown contact (08 §2).
 source: nso-gensum
 driver: http_json
-version: 1.0.0
+version: 1.1.0
 description: NSO daily energy by station group, 15-minute generation by source and daily peak demand (JSON API).
 discover:
   kind: dates
-  dates: { from: "2026-09-11", lag_days: 1 }
+  dates: { from: "2026-09-11", lag_days: 1, refetch_days: 3 }
   files:
     - { key: energy, url: "https://edlcare.edl.lk/api/gensum/energy-data?date={date}" }
     - { key: load, url: "https://edlcare.edl.lk/api/gensum/load-curve?date={date}" }

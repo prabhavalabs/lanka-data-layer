@@ -446,7 +446,9 @@ pub async fn describe_indicator(
     let ds = cat.datasets.get(&i.dataset_id);
     let completed_by: Vec<&String> = detail.completed_by.iter().collect();
     let siblings: Vec<&str> = detail.same_dataset.iter().map(String::as_str).collect();
-    let published = ds.and_then(|d| d.current.as_ref());
+    let published = ds
+        .filter(|d| d.indicator_ids.contains(&i.id))
+        .and_then(|d| d.current.as_ref());
     let mut text = format!("INDICATOR {} — {}\n", i.id, i.label);
     text.push_str(&format!(
         "unit: {}{}; measure {}; aggregation {}; class {}{}\n",

@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { PresidentAvatar } from './PresidentAvatar'
-import { fmtDay, GazetteStamp, type MergedTerm } from './shared'
+import { fmtDay, GazetteStamp, licenceLabel, type MergedTerm } from './shared'
 import { recordStart, termCompare, termStats } from './overtime/stats'
 
 export type PresidentCardProps = {
@@ -102,7 +102,7 @@ function Body({ term, instruments, onShowTerm, onCompareTerm, close }: Omit<Pres
                 {portrait.licence}
               </a>
             ) : (
-              <span>{portrait.licence}</span>
+              <span>{licenceLabel(portrait)}</span>
             )}
             <span aria-hidden>·</span>
             <span>{t('president.cropped')}</span>

@@ -1,20 +1,27 @@
-import { useQuery } from '@tanstack/react-query'
-import { ArrowUpRight, Check, ChevronRight, CircleHelp, Copy, Download, TriangleAlert } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { Skeleton } from '@/components/ui/skeleton'
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
+import { useQueries, useQuery } from '@tanstack/react-query'
+import { ArrowUpRight, Check, ChevronRight, CircleHelp, Copy, TriangleAlert } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link, useParams } from 'react-router'
+import { Link, useParams, useSearchParams } from 'react-router'
+import { ApiProblem } from '@/api/http'
 import { datasetQuery, themesQuery } from '@/api/queries'
-import { datasetMetaQuery, levelsOf } from '@/api/real/series'
-import { realCatalogue, REAL_INDICATORS } from '@/api/real/registry'
+import { indicatorCoverageQuery } from '@/api/real/coverage'
+import { choroplethCandidates, drawable, planOf, previewLook, registryHas, tilesQuery, type MapPlan } from '@/api/real/mappable'
+import { datasetMetaQuery, levelsOf, withdrawnReason } from '@/api/real/series'
 import { isSample, type DatasetDetail, type ThemeId } from '@/api/types'
-import { FreshnessDot, LicenceLight, SampleMark } from '@/components/common/bits'
+import { FreshnessDot, LicenceLight, SampleMark, SwapLabel } from '@/components/common/bits'
 import { CodeBlock } from '@/components/common/CodeBlock'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tabs, TabsContent, TabsList, TabsPanels, TabsTrigger } from '@/components/ui/tabs'
 import { DatasetChart } from '@/features/dataset-chart/DatasetChart'
-import { fmtDay } from '@/features/dataset-chart/format'
-import { fmtInt, fmtNum } from '@/lib/format'
+import { fmtDay, levelShort } from '@/features/dataset-chart/format'
+import { MapPreview } from '@/features/dataset-map/MapPreview'
+import { Seg } from '@/features/workspace/inspector/controls'
+import { fmtInt } from '@/lib/format'
 import { useCopy } from '@/lib/hooks'
 import { API, DOWNLOADS } from '@/lib/site'
 import { cn } from '@/lib/utils'
@@ -47,10 +54,10 @@ function Cite({ text }: { text: string }) {
     <div className="surface p-4">
       <div className="flex items-center justify-between">
         <span className="t-label">{t('page.citeAs')}</span>
-        <button type="button" onClick={() => copy(text)} className="pressable inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[12px] text-ink2 hover:bg-bg3 hover:text-ink">
+        <Button variant="inline" type="button" onClick={() => copy(text)} className="pressable inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[12px] text-ink2 hover:bg-bg3 hover:text-ink">
           {copied ? <Check className="size-3.5 text-ok" /> : <Copy className="size-3.5" />}
-          {copied ? t('actions.copied') : t('actions.copy')}
-        </button>
+          <SwapLabel on={copied} off={t('actions.copy')} onLabel={t('actions.copied')} />
+        </Button>
       </div>
       <p lang="en" className="mt-2 text-[13px] leading-relaxed text-ink2">
         {text}
@@ -59,36 +66,134 @@ function Cite({ text }: { text: string }) {
   )
 }
 
-/** The chart block: only for datasets the engine holds statistics for (not places, boundaries or the bundled samples). */
-function ChartBlock({ id, mapHref, sample }: { id: string; mapHref?: string; sample: boolean }) {
+/**
+ * How the dataset reaches the map, from the engine: its record (kind, released rows, indicator levels, or 410
+ * withdrawn) and the tiles catalogue. Both are cached and read in parallel; undefined until they answer.
+ */
+function useMapPlan(id: string): MapPlan | undefined {
+  const meta = useQuery(datasetMetaQuery(id))
+  const tiles = useQuery(tilesQuery())
+  // indicators: where they actually have values, so a map is never offered for levels the release left empty
+  const candidates = registryHas(id) ? [] : choroplethCandidates(meta.data)
+  const covs = useQueries({ queries: candidates.map((i) => indicatorCoverageQuery(i)) })
+  const settled = covs.every((q) => !q.isPending)
+  const byId = settled ? Object.fromEntries(candidates.map((i, k) => [i.id, covs[k].data])) : undefined
+  return planOf(id, meta.data, meta.error, tiles.data ?? (tiles.isError ? [] : undefined), true, byId)
+}
+
+/**
+ * "The data at a glance": a map of the dataset whenever it has anything to draw, and that map is the view the
+ * block opens on; the chart and the table of its indicators are one click away. The plan is known before the
+ * page paints (the page waits for the record and the tiles catalogue), so the block never swaps chart for map.
+ */
+function ChartBlock({ id, title, plan, mapHref, sample }: { id: string; title: string; plan: MapPlan | undefined; mapHref?: string; sample: boolean }) {
   const { t } = useTranslation('dataset')
   const { data, isError } = useQuery(datasetMetaQuery(id))
-  if (isError || (data && !data.indicators.some((i) => levelsOf(i).length > 0))) return null
+  const [params] = useSearchParams()
+  const indicator = params.get('indicator') ?? undefined
+  const look = previewLook(plan)
+  if (plan?.mode === 'none' && plan.reason === 'withdrawn') return null
+  if (!look && (isError || (data && !data.indicators.some((i) => levelsOf(i).length > 0)))) return null
+  const levels = plan?.mode === 'boundaries' ? plan.levels : look === 'boundaries' ? [1, 2, 3, 4] : null
   return (
     <Block id="chart" title={t('page.chartTitle')} kicker={t('page.chartKicker')}>
-      <DatasetChart datasetId={id} mapHref={mapHref} sample={sample} />
+      <DatasetChart key={id + indicator} indicator={indicator} datasetId={id} mapHref={mapHref} sample={sample} look={look ?? undefined} preview={look ? levels ? <BoundaryPreview id={id} title={title} levels={levels} /> : <MapPreview id={id} title={title} /> : undefined} />
     </Block>
   )
 }
 
-const MAPPABLE = new Set([...realCatalogue('light').map((c) => c.dataset ?? c.id), ...REAL_INDICATORS.map((m) => m.dataset)])
+/** Boundaries, one level at a time: districts first, with a switch to provinces, DS and GN divisions. */
+function BoundaryPreview({ id, title, levels }: { id: string; title: string; levels: number[] }) {
+  const { t } = useTranslation('dataset')
+  const shown = levels.filter((l) => l > 0)
+  const [level, setLevel] = useState(shown.includes(2) ? 2 : (shown[0] ?? 1))
+  return (
+    <div className="space-y-3">
+      <Seg value={String(level)} onChange={(v) => setLevel(Number(v))} label={t('chart.field.adminLevel')} className="sm:w-auto sm:min-w-[360px]" options={shown.map((l) => ({ value: String(l), label: levelShort(l) }))} />
+      <MapPreview id={id} title={title} boundaryLevel={level} />
+      {/* always one line, so switching level moves nothing below */}
+      <p className="text-[12px] text-ink3">{t(level === 4 ? 'chart.preview.gnNote' : 'chart.preview.levelNote')}</p>
+    </div>
+  )
+}
+
+/** Why a dataset has no map, said on its "View on the map" button. */
+function NoMapButton({ plan }: { plan: Extract<MapPlan, { mode: 'none' }> }) {
+  const { t } = useTranslation('dataset')
+  return (
+    <Button size="lg" variant="outline" disabled title={plan.reason === 'withdrawn' && plan.detail ? plan.detail : t(`page.noMapWhy.${plan.reason}.title`)}>
+      {t(`page.noMapWhy.${plan.reason}.label`)}
+    </Button>
+  )
+}
+
+/** A dataset the engine withdrew (410 Gone): said plainly, with the engine's reason, and nothing drawn. */
+function Withdrawn({ id, reason }: { id: string; reason: string }) {
+  const { t } = useTranslation('dataset')
+  return (
+    <article className="mx-auto max-w-[1240px] px-5 pt-28 pb-24 sm:px-8 sm:pt-32">
+      <nav aria-label={t('page.breadcrumb')} className="flex flex-wrap items-center gap-1.5 font-mono text-[12px] text-ink3">
+        <Link to="/data" className="hover:text-ink">
+          {t('page.data')}
+        </Link>
+        <ChevronRight className="size-3" />
+        <span className="text-ink2">{id}</span>
+      </nav>
+      <div className="surface mt-8 p-6 sm:p-8">
+        <span className="t-label inline-flex items-center gap-2 text-warn">
+          <TriangleAlert className="size-4" /> {t('page.withdrawn.kicker')}
+        </span>
+        <h1 className="t-h2 mt-3">{t('page.withdrawn.title')}</h1>
+        <p lang="en" className="mt-4 max-w-[72ch] text-[14.5px] leading-relaxed text-ink2">
+          {reason}
+        </p>
+        <p className="mt-3 max-w-[72ch] text-[14px] leading-relaxed text-ink3">{t('page.withdrawn.body')}</p>
+        <Button className="mt-6" variant="outline" asChild>
+          <Link to="/data">{t('page.withdrawn.back')}</Link>
+        </Button>
+      </div>
+    </article>
+  )
+}
 
 export default function DatasetPage() {
+  const { t: common } = useTranslation('common')
   const { t } = useTranslation('dataset')
   const { id = '' } = useParams()
-  const { data: d, isPending } = useQuery(datasetQuery(id))
-  // drawable when the map catalogue has it, or the map knows one of its indicators
-  const mappable = MAPPABLE.has(id)
+  const { data: d, isPending, error, refetch } = useQuery(datasetQuery(id))
+  const plan = useMapPlan(id)
+  // the record and the tiles catalogue decide map or chart; the page waits for both so nothing swaps after paint
+  const metaSettled = !useQuery(datasetMetaQuery(id)).isPending
+  const tilesSettled = !useQuery(tilesQuery()).isPending
+  const mapHref = drawable(plan) ? `/explore?dataset=${encodeURIComponent(id)}` : undefined
   const { data: themes = [] } = useQuery(themesQuery())
 
-  if (isPending || !d)
+  const gone = withdrawnReason(error)
+  if (gone) return <Withdrawn id={id} reason={gone} />
+  if (error instanceof ApiProblem && error.status === 404) return (
+    <div role="alert" className="mx-auto max-w-lg px-5 py-32 text-center">
+      <h1 className="t-h3">{common('error.notFound')}</h1>
+      <p className="mt-2 font-mono text-sm break-all text-ink2">{id}</p>
+      <Button variant="outline" className="mt-4" asChild>
+        <Link to="/data">{t('page.withdrawn.back')}</Link>
+      </Button>
+    </div>
+  )
+  if (error) return (
+    <div role="alert" className="mx-auto max-w-lg px-5 py-32 text-center">
+      <h1 className="t-h3">{common('error.generic')}</h1>
+      <Button variant="outline" className="mt-4" onClick={() => void refetch()}>{common('retry')}</Button>
+    </div>
+  )
+  if (isPending || !d || !metaSettled || !tilesSettled || (!plan && !error))
     return (
       <div className="mx-auto max-w-[1240px] px-5 pt-32 pb-24 sm:px-8">
-        <div className="skeleton h-4 w-40" />
-        <div className="skeleton mt-6 h-11 w-[min(560px,90%)]" />
-        <div className="skeleton mt-4 h-5 w-[min(680px,95%)]" />
-        <div className="skeleton mt-10 h-24 w-full" />
-        <div className="skeleton mt-8 h-80 w-full" />
+        <Skeleton className="h-4 w-40" />
+        <Skeleton className="mt-6 h-11 w-[min(560px,90%)]" />
+        <Skeleton className="mt-4 h-5 w-[min(680px,95%)]" />
+        <Skeleton className="mt-10 h-24 w-full" />
+        <Skeleton className="mt-8 h-80 w-full" />
+        <Skeleton className="mt-8 h-48 w-full" />
       </div>
     )
 
@@ -101,7 +206,6 @@ export default function DatasetPage() {
     [t('page.stats.vintage'), d.vintage],
     [t('page.stats.refresh'), d.cadence],
     [t('page.stats.updated'), fmtDay(d.updated) || '—'],
-    [t('page.stats.size'), <span key="size" className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">{`${fmtNum(d.sizeMb, 1, 1)} MB`}{isSample(d.sample, 'sizeMb') && <SampleMark />}</span>],
   ]
 
   return (
@@ -137,19 +241,22 @@ export default function DatasetPage() {
         <div className="flex flex-wrap gap-2.5">
           <Button size="lg" asChild>
             <a href="#downloads">
-              <Download /> {t('page.download')}
+              <ArrowUpRight /> {t('page.download')}
             </a>
           </Button>
-          {mappable ? (
+          {mapHref ? (
             <Button size="lg" variant="outline" asChild>
               {/* a new tab, so the page stays where it was; the map opens with this dataset's layers in it */}
-              <a href={`/explore?dataset=${encodeURIComponent(d.id)}`} target="_blank" rel="noopener">
+              <a href={mapHref} target="_blank" rel="noopener">
                 {t('page.viewMap')} <ArrowUpRight />
               </a>
             </Button>
+          ) : plan?.mode === 'none' ? (
+            <NoMapButton plan={plan} />
           ) : (
-            <Button size="lg" variant="outline" disabled title={t('page.noMapTitle')}>
-              {t('page.noMap')}
+            // still deciding: the button holds its place and its words, and does nothing yet
+            <Button size="lg" variant="outline" disabled aria-busy>
+              {t('page.viewMap')} <ArrowUpRight />
             </Button>
           )}
         </div>
@@ -166,7 +273,7 @@ export default function DatasetPage() {
 
       <div className="mt-12 grid grid-cols-1 gap-12 lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-14">
         <div className="min-w-0 space-y-12">
-          <ChartBlock id={d.id} mapHref={mappable ? `/explore?dataset=${encodeURIComponent(d.id)}` : undefined} sample={isSample(d.sample, '*')} />
+          <ChartBlock key={d.id} id={d.id} title={d.title} plan={plan} mapHref={mapHref} sample={isSample(d.sample, '*')} />
 
           <section id="preview" className="scroll-mt-28">
             <Tabs defaultValue="preview">
@@ -181,41 +288,49 @@ export default function DatasetPage() {
                 </span>
               </div>
               <TabsContent value="preview">
-                <div className="scroll-thin overflow-x-auto rounded-xl border border-line bg-bg2">
-                  <table className="w-full min-w-[720px] border-collapse text-[12.5px]">
-                    <thead>
-                      <tr className="border-b border-line">
+                {d.preview.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-line2 px-5 py-8 text-center text-[13.5px] text-ink2">{t('page.noPreviewRows')}</p>
+                ) : (
+                <ScrollArea axis="horizontal" className="rounded-xl border border-line bg-bg2">
+                  <Table className="w-full min-w-[720px] border-collapse text-[12.5px]">
+                    <TableHeader>
+                      <TableRow className="border-b border-line">
                         {(d.previewColumns ?? d.columns.map((c) => c.name)).map((name) => (
-                          <th key={name} className="px-3.5 py-2.5 text-left font-mono text-[11px] font-normal whitespace-nowrap text-ink3">
+                          <TableHead key={name} className="px-3.5 py-2.5 text-left font-mono text-[11px] font-normal whitespace-nowrap text-ink3">
                             {name}
-                          </th>
+                          </TableHead>
                         ))}
-                      </tr>
-                    </thead>
-                    <tbody>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
                       {d.preview.map((r, i) => (
-                        <tr key={i} className="border-b border-line last:border-0 hover:bg-bg3/50">
+                        <TableRow key={i} className="border-b border-line last:border-0 hover:bg-bg3/50">
                           {r.map((cell, j) => (
-                            <td key={j} className={cn('t-num px-3.5 py-2 whitespace-nowrap', typeof cell === 'number' ? 'text-right text-ink' : 'font-mono text-[12px] text-ink2')}>
-                              {typeof cell === 'number' ? fmtNum(cell, 3) : cell}
-                            </td>
+                            <TableCell key={j} className={cn('t-num px-3.5 py-2 whitespace-nowrap', typeof cell === 'number' ? 'text-right text-ink' : 'font-mono text-[12px] text-ink2')}>
+                              {typeof cell === 'number' ? cell.toLocaleString(undefined, { maximumSignificantDigits: 15 }) : cell}
+                            </TableCell>
                           ))}
-                        </tr>
+                        </TableRow>
                       ))}
-                    </tbody>
-                  </table>
-                </div>
+                    </TableBody>
+                  </Table>
+                </ScrollArea>
+                )}
               </TabsContent>
               <TabsContent value="schema">
+                {d.columns.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-line2 px-5 py-8 text-center text-[13.5px] text-ink2">{t('page.noColumns')}</p>
+                ) : (
                 <div className="overflow-hidden rounded-xl border border-line bg-bg2">
                   {d.columns.map((c) => (
-                    <div key={c.name} className="grid grid-cols-[150px_70px_1fr] gap-3 border-b border-line px-4 py-2.5 text-[13px] last:border-0">
+                    <div key={c.name} className="grid grid-cols-1 sm:grid-cols-[150px_70px_minmax(0,1fr)] gap-3 border-b border-line px-4 py-2.5 text-[13px] last:border-0">
                       <code className="text-[12.5px] text-ink">{c.name}</code>
                       <span className="font-mono text-[11.5px] text-ink3">{c.type}</span>
                       <span className="text-ink2">{c.note || '—'}</span>
                     </div>
                   ))}
                 </div>
+                )}
               </TabsContent>
             </Tabs>
           </section>
@@ -235,7 +350,7 @@ export default function DatasetPage() {
           </Block>
 
           <Block id="method" title={t('page.method')}>
-            <ol className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-2">
+            <ol className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-2 sm:grid-fill-2">
               {d.method.map((m, i) => (
                 <li key={m} lang="en" className="grid grid-cols-[26px_1fr] gap-2 bg-bg2 p-4 text-[14px] leading-relaxed text-ink2">
                   <span className="t-num font-mono text-[11.5px] text-ink3">0{i + 1}</span>
@@ -303,16 +418,18 @@ export default function DatasetPage() {
           <Block id="versions" title={t('page.versions')} kicker={t('page.versionsKicker')}>
             <div className="overflow-hidden rounded-xl border border-line bg-bg2">
               {d.versions.map((v, i) => (
-                <div key={v.dsv} className="grid grid-cols-1 items-center gap-x-4 gap-y-1 border-b border-line px-4 py-3 last:border-0 sm:grid-cols-[176px_92px_1fr_auto]">
-                  <code className="flex items-center gap-2 text-[12.5px] text-ink">
-                    {v.dsv}
+                <div key={v.dsv} className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 border-b border-line px-4 py-3 last:border-0">
+                  <code className="flex min-w-0 items-center gap-2 text-[12.5px] text-ink">
+                    <span className="truncate">{v.dsv}</span>
                     {i === 0 && <Badge variant="brand">{t('page.currentBadge')}</Badge>}
                   </code>
                   <span className="t-num text-[12.5px] text-ink3">{fmtDay(v.date)}</span>
-                  <span lang="en" className="text-[13.5px] text-ink2">
-                    {v.note}
-                  </span>
-                  <span className="t-num font-mono text-[11.5px] text-ink2">{t('page.versionRows', { count: v.rows, n: fmtInt(v.rows) })}</span>
+                  {v.note && (
+                    <span lang="en" className="text-[13.5px] text-ink2">
+                      {v.note}
+                    </span>
+                  )}
+                  {v.rows != null && <span className="t-num font-mono text-[11.5px] text-ink2">{t('page.versionRows', { count: v.rows, n: fmtInt(v.rows) })}</span>}
                 </div>
               ))}
             </div>
@@ -322,11 +439,10 @@ export default function DatasetPage() {
 
         <aside className="space-y-6 lg:sticky lg:top-24 lg:self-start">
           <div id="downloads" className="surface scroll-mt-28 overflow-hidden">
-            <div className="flex items-center justify-between border-b border-line px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-line px-4 py-3">
               <h2 className="text-[14px] font-semibold">{t('page.downloads')}</h2>
               <span className="t-label inline-flex items-center gap-2">
-                {isSample(d.sample, 'downloads') && <SampleMark title={t('page.downloadsSampleTitle')} />}
-                {t('page.release', { version: d.dataVersion ?? '20261118.1' })}
+                {t('page.release', { version: d.dataVersion ?? '—' })}
               </span>
             </div>
             {d.downloads.length === 0 && (
@@ -341,56 +457,45 @@ export default function DatasetPage() {
             )}
             <ul>
               {d.downloads.map((f) => (
-                <li key={f.format} className="border-b border-line last:border-0">
+                <li key={f.href} className="border-b border-line last:border-0">
                   <a href={f.href} title={f.sha256 ? `SHA-256 ${f.sha256}` : undefined} className="group flex items-center gap-3 px-4 py-2.5 transition-colors duration-150 hover:bg-bg3/60">
                     <span className="w-[86px] shrink-0 text-[13px] font-medium text-ink">{f.format}</span>
-                    <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-ink3">{f.label}</span>
-                    <span className="t-num text-[12px] text-ink2">{f.size}</span>
-                    <Download className="size-3.5 text-ink3 transition-transform duration-200 ease-[var(--ease-out)] group-hover:translate-y-0.5 group-hover:text-ink" />
+                    <span className="min-w-0 flex-1 wrap-anywhere font-mono text-[11.5px] text-ink3">{f.label}</span>
+                    <ArrowUpRight className="size-3.5 text-ink3 transition-transform duration-200 ease-[var(--ease-out)] group-hover:translate-y-0.5 group-hover:text-ink" />
                   </a>
                 </li>
               ))}
             </ul>
-            <p className="border-t border-line px-4 py-2.5 text-[11.5px] leading-relaxed text-ink3">{t('page.checksummed')}</p>
+            {d.downloads.some((f) => f.sha256) && <p className="border-t border-line px-4 py-2.5 text-[11.5px] leading-relaxed text-ink3">{t('page.checksummed')}</p>}
           </div>
 
           <Tabs defaultValue="api">
-            <TabsList className="w-full [&>button]:flex-1">
+            <TabsList className="w-full [&>button]:flex-1 [&>button]:px-1.5">
               <TabsTrigger value="api">API</TabsTrigger>
               <TabsTrigger value="mcp">MCP</TabsTrigger>
               <TabsTrigger value="cli">CLI</TabsTrigger>
               {parquet && <TabsTrigger value="sql">DuckDB</TabsTrigger>}
             </TabsList>
-            <TabsContent value="api">
-              <CodeBlock code={s.api} />
-            </TabsContent>
-            <TabsContent value="mcp">
-              <CodeBlock code={s.mcp} lang="json" />
-            </TabsContent>
-            <TabsContent value="cli">
-              <CodeBlock code={s.cli} />
-            </TabsContent>
-            {parquet && (
-              <TabsContent value="sql">
-                <CodeBlock code={s.sql} lang="sql" />
+            <TabsPanels>
+              <TabsContent value="api" forceMount>
+                <CodeBlock code={s.api} className="h-full" />
               </TabsContent>
-            )}
+              <TabsContent value="mcp" forceMount>
+                <CodeBlock code={s.mcp} lang="json" className="h-full" />
+              </TabsContent>
+              <TabsContent value="cli" forceMount>
+                <CodeBlock code={s.cli} className="h-full" />
+              </TabsContent>
+              {parquet && (
+                <TabsContent value="sql" forceMount>
+                  <CodeBlock code={s.sql} lang="sql" className="h-full" />
+                </TabsContent>
+              )}
+            </TabsPanels>
           </Tabs>
 
           <Cite text={d.citation} />
 
-          <div>
-            <div className="t-label mb-2.5">{t('page.usedIn')}</div>
-            <ul className="space-y-1.5">
-              {d.usedIn.map((u) => (
-                <li key={u.href}>
-                  <Link to={u.href} className="link-draw inline-flex items-center gap-1 text-[13.5px] text-ink2 hover:text-ink">
-                    {u.label}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </div>
         </aside>
       </div>
     </article>

@@ -332,11 +332,15 @@ async fn cut(
         .await
         .with_context(|| format!("releasing {dataset_id} {dsv}"))?;
         let area_latest_rows = if kind == "indicators" {
-            sqlx::query_scalar("SELECT serve.refresh_area_latest($1, $2)")
-                .bind(dataset_key)
-                .bind(seq)
-                .fetch_one(&mut *tx)
-                .await?
+            // a withdrawn dataset keeps no serving projection (crate::withdraw)
+            sqlx::query_scalar(
+                "SELECT coalesce((SELECT serve.refresh_area_latest($1, $2) FROM catalog.datasets
+                                   WHERE key = $1 AND withdrawn_at IS NULL), 0)::int8",
+            )
+            .bind(dataset_key)
+            .bind(seq)
+            .fetch_one(&mut *tx)
+            .await?
         } else {
             0
         };
@@ -456,7 +460,7 @@ async fn release_one(
 }
 
 /// Rebuilds `serve.area_latest` for every dataset of the current release
-/// (`lanka serve rebuild`): the projections are disposable.
+/// that is not withdrawn (`lanka serve rebuild`): the projections are disposable.
 pub async fn rebuild_serve(pool: &PgPool) -> Result<i64> {
     let mut tx = pool.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtext('lanka-release'))")
@@ -466,7 +470,9 @@ pub async fn rebuild_serve(pool: &PgPool) -> Result<i64> {
         .execute(&mut *tx)
         .await?;
     let n: Option<i64> = sqlx::query_scalar(
-        "SELECT sum(serve.refresh_area_latest(dataset_key, seq))::int8 FROM data.current_versions",
+        "SELECT sum(serve.refresh_area_latest(c.dataset_key, c.seq))::int8
+           FROM data.current_versions c JOIN catalog.datasets d ON d.id = c.dataset_id
+          WHERE d.withdrawn_at IS NULL",
     )
     .fetch_one(&mut *tx)
     .await?;

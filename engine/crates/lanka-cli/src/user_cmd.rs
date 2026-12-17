@@ -123,6 +123,7 @@ impl Backend {
 pub fn core_problem(e: CoreError) -> Problem {
     match e {
         CoreError::NotFound(m) => Problem::new("not_found", m),
+        CoreError::Gone(m) => Problem::new("withdrawn", m),
         CoreError::NotInCoverage => Problem::new(
             "not_in_coverage",
             "there is no data for this request (outside the country or the coverage)",
@@ -440,12 +441,14 @@ pub async fn series(g: &Global, a: SeriesArgs) -> Result<()> {
                     from: a.from.clone(),
                     to: a.to.clone(),
                     dims: a.dims.clone(),
+                    ..SeriesQuery::default()
                 },
             )
             .await
             .map_err(core_problem)?;
             let ds = s.indicator.dataset_id.clone();
-            dbs.doc(&s, dbs.meta([ds.as_str()]))?
+            let sources = s.series.iter().filter_map(|l| l.source_dataset.as_deref());
+            dbs.doc(&s, dbs.meta(std::iter::once(ds.as_str()).chain(sources)))?
         }
     };
     emit(&doc, a.json, |d| render::series(&d.data))
@@ -734,7 +737,22 @@ mod cli_tests {
             panic!("search")
         };
         assert_eq!(a.text.join(" "), "school census");
-        assert!(matches!(parse(&["dataset", "wdi-lka"]), Cmd::Dataset(_)));
+        assert!(matches!(
+            parse(&["dataset", "wdi-lka"]),
+            Cmd::Dataset {
+                id: Some(_),
+                action: None,
+                ..
+            }
+        ));
+        assert!(matches!(
+            parse(&["dataset", "withdraw", "x", "--reason", "why", "--by", "me"]),
+            Cmd::Dataset {
+                id: None,
+                action: Some(_),
+                ..
+            }
+        ));
         let Cmd::Prov(a) = parse(&["prov", "obs_42"]) else {
             panic!("prov")
         };

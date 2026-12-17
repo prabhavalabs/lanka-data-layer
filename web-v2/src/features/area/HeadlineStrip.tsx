@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button'
 import { FileSearch } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -8,7 +9,7 @@ import { SampleMark } from '@/components/common/bits'
 import { ProvenanceDrawer } from '@/components/common/ProvenanceDrawer'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useLocalizedText } from '@/i18n/localized'
-import { fmtInt, fmtSigned } from '@/lib/format'
+import { fmt1, fmtInt, fmtSigned } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { headlineLabel, unitLabel } from './labels'
 
@@ -29,7 +30,7 @@ export function HeadlineStrip({ profile }: { profile: AreaProfile }) {
   const [obs, setObs] = useState<{ id: string; title: string } | null>(null)
   return (
     <>
-      <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-[14px] border border-line bg-line shadow-[var(--shadow-sm)] lg:grid-cols-4">
+      <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-[14px] border border-line bg-line shadow-[var(--shadow-sm)] max-lg:grid-fill-2 lg:grid-cols-4 lg:grid-fill-4">
         {profile.headline.map((h) => {
           const label = headlineLabel(t, h.id, h.label)
           return (
@@ -38,20 +39,20 @@ export function HeadlineStrip({ profile }: { profile: AreaProfile }) {
               <span className="t-label">{label}</span>
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <button
+                  <Button variant="inline"
                     type="button"
                     onClick={() => setObs({ id: h.observationId, title: `${label} · ${text(profile.area.name)}` })}
                     aria-label={t('headline.sourceAria', { label: label.toLowerCase() })}
                     className="pressable -m-1.5 grid size-8 place-items-center rounded-md text-ink3 hover:bg-bg3 hover:text-ink"
                   >
                     <FileSearch className="size-[15px]" />
-                  </button>
+                  </Button>
                 </TooltipTrigger>
                 <TooltipContent>{t('headline.sourceTip')}</TooltipContent>
               </Tooltip>
             </dt>
             <dd className="mt-3 flex flex-wrap items-baseline gap-x-2">
-              <span className="t-num text-[clamp(1.45rem,0.9rem+1.9vw,2.15rem)] leading-none font-semibold tracking-[-0.035em] text-ink">{fmtInt(h.value)}</span>
+              <span className="t-num text-[clamp(1.45rem,0.9rem+1.9vw,2.15rem)] leading-none font-semibold tracking-[-0.035em] text-ink">{Number.isInteger(h.value) ? fmtInt(h.value) : fmt1(h.value)}</span>
               <span className="text-[12.5px] text-ink2">{unitLabel(t, h.unit)}</span>
             </dd>
             <dd className="mt-auto flex flex-wrap items-end justify-between gap-x-3 gap-y-2 pt-4">
@@ -76,7 +77,7 @@ export function HeadlineStrip({ profile }: { profile: AreaProfile }) {
                   )}
                 </span>
               </span>
-              {h.id === 'pop.total' && (
+              {h.id === 'pop.total' && !!profile.popSeries.length && (
                 <span className="flex flex-col items-end gap-1 max-sm:hidden">
                   <Sparkline data={profile.popSeries.map((p) => p.value)} width={76} height={26} />
                   {isSample(profile.sample, 'popSeries') && <SampleMark />}

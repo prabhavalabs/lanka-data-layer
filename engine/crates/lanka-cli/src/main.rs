@@ -13,8 +13,9 @@
 //! lanka extract propose <source> --artifact <sha> --table <hint> (class C, operator-run)
 //! lanka extract publish x<extract>   (approved class C → dataset version; B/C stay in review)
 //! lanka release cut [--note TEXT] | list
+//! lanka dataset withdraw <id> --reason TEXT [--by NAME] [--dry-run] | restore <id> [--reason TEXT] [--by NAME] [--dry-run]
 //! lanka worker [--lane batch|interactive] [--slots 4] [--once]
-//! lanka jobs list | show <id> | enqueue ingest|restandardise|release … | cancel <id>
+//! lanka jobs list | show <id> | enqueue ingest|restandardise|release|recipe|archive … | cancel <id>
 //! lanka ops tick | record-backup --kind pg|store|drill (--ok|--failed)
 //! lanka serve [--bind 127.0.0.1:8601] | serve rebuild
 //! lanka mcp [--pack DIR]      (MCP over stdio; DATABASE_URL like serve)
@@ -58,6 +59,7 @@ use tracing_subscriber::EnvFilter;
 mod api_client;
 mod archive_cmd;
 mod civic_cmd;
+mod dataset_cmd;
 mod doc_cmd;
 mod docs_cmd;
 mod export_cmd;
@@ -90,6 +92,8 @@ struct Global {
     #[arg(
         long,
         env = "DATABASE_URL",
+        hide_env_values = true,
+        hide_default_value = true,
         global = true,
         default_value = "postgres://lanka:lanka-local-dev@127.0.0.1:55432/lanka"
     )]
@@ -165,8 +169,21 @@ enum Cmd {
     Series(user_cmd::SeriesArgs),
     /// Search the dataset catalogue.
     Search(user_cmd::SearchArgs),
-    /// A dataset card: description, limits, sources, licences, indicators.
-    Dataset(user_cmd::DatasetArgs),
+    /// A dataset card (`lanka dataset <id>`: description, limits, sources,
+    /// licences, indicators), or withdraw a published dataset (410 Gone,
+    /// nothing deleted) or restore it (`lanka dataset withdraw|restore`).
+    #[command(args_conflicts_with_subcommands = true)]
+    Dataset {
+        /// Dataset id (`dcs-census-2024-population`).
+        id: Option<String>,
+        /// Print the JSON document.
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        remote: user_cmd::Remote,
+        #[command(subcommand)]
+        action: Option<dataset_cmd::DatasetCmd>,
+    },
     /// Where one value came from: document, locator, verbatim value, hash.
     #[command(alias = "provenance")]
     Prov(user_cmd::ProvArgs),
@@ -243,12 +260,14 @@ enum DbCmd {
     /// Run as the database admin role, never as lanka_api / lanka_ingest.
     Migrate {
         /// Also set the application roles' passwords from LANKA_API_PASSWORD,
-        /// LANKA_INGEST_PASSWORD, LANKA_RECIPE_PASSWORD, LANKA_APP_PASSWORD, LANKA_ANALYSIS_PASSWORD (when set).
+        /// LANKA_INGEST_PASSWORD, LANKA_RECIPE_PASSWORD, LANKA_APP_PASSWORD, LANKA_ANALYSIS_PASSWORD,
+        /// LANKA_SNAPSHOT_PASSWORD (when set).
         #[arg(long)]
         set_role_passwords: bool,
     },
     /// Set the application roles' passwords from LANKA_API_PASSWORD,
-    /// LANKA_INGEST_PASSWORD, LANKA_RECIPE_PASSWORD, LANKA_APP_PASSWORD and LANKA_ANALYSIS_PASSWORD.
+    /// LANKA_INGEST_PASSWORD, LANKA_RECIPE_PASSWORD, LANKA_APP_PASSWORD, LANKA_ANALYSIS_PASSWORD
+    /// and LANKA_SNAPSHOT_PASSWORD (the read-only snapshot role, migration 0030), each when set.
     SetPasswords,
 }
 
@@ -353,6 +372,8 @@ enum EnqueueCmd {
         #[arg(long)]
         force: bool,
     },
+    /// Run the documents archive job now (harvest, mirror, prune).
+    Archive,
 }
 
 #[derive(Subcommand)]
@@ -1040,6 +1061,10 @@ async fn run(cli: Cli) -> Result<()> {
                                 serde_json::json!({ "train_trigger": "manual", "note": note });
                             j
                         }
+                        EnqueueCmd::Archive => {
+                            let day = chrono::Utc::now().format("%Y%m%d").to_string();
+                            NewJob::docs_archive(&day, "manual")
+                        }
                     };
                     let (id, created) = jobs::enqueue(&pool, &job).await?;
                     println!(
@@ -1089,7 +1114,20 @@ async fn run(cli: Cli) -> Result<()> {
         Cmd::Lookup(a) => user_cmd::lookup(g, a).await?,
         Cmd::Series(a) => user_cmd::series(g, a).await?,
         Cmd::Search(a) => user_cmd::search(g, a).await?,
-        Cmd::Dataset(a) => user_cmd::dataset(g, a).await?,
+        Cmd::Dataset {
+            action: Some(cmd), ..
+        } => dataset_cmd::run(g, cmd).await?,
+        Cmd::Dataset {
+            id: Some(id),
+            json,
+            remote,
+            action: None,
+        } => user_cmd::dataset(g, user_cmd::DatasetArgs { id, json, remote }).await?,
+        Cmd::Dataset {
+            id: None,
+            action: None,
+            ..
+        } => anyhow::bail!("lanka dataset: give a dataset id, or `withdraw` / `restore`"),
         Cmd::Prov(a) => user_cmd::prov(g, a).await?,
         Cmd::GeocodeCsv(a) => geocode_cmd::run(g, a).await?,
         Cmd::Probe { url } => probe(&url).await?,
@@ -1382,6 +1420,7 @@ async fn set_role_passwords(pool: &PgPool) -> Result<()> {
         ("lanka_recipe", "LANKA_RECIPE_PASSWORD"),
         ("lanka_app", "LANKA_APP_PASSWORD"),
         ("lanka_analysis", "LANKA_ANALYSIS_PASSWORD"),
+        ("lanka_snapshot", "LANKA_SNAPSHOT_PASSWORD"),
     ] {
         let Some(pw) = std::env::var(var).ok().filter(|v| !v.is_empty()) else {
             continue;
@@ -1447,4 +1486,38 @@ async fn shutdown_signal() {
     let term = std::future::pending::<()>();
     tokio::select! { () = ctrl_c => {}, () = term => {} }
     tracing::info!("shutdown requested");
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    use super::Cli;
+
+    fn assert_secret_env_values_hidden(cmd: &clap::Command, path: &str) {
+        const SECRET_PARTS: [&str; 5] = ["URL", "PASSWORD", "TOKEN", "SECRET", "KEY"];
+        for arg in cmd.get_arguments() {
+            let Some(env) = arg.get_env().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let upper = env.to_ascii_uppercase();
+            if SECRET_PARTS.iter().any(|part| upper.contains(part)) {
+                assert!(
+                    arg.is_hide_env_values_set(),
+                    "arg --{} in `{path}` reads {env} without hide_env_values = true",
+                    arg.get_id()
+                );
+            }
+        }
+        for sub in cmd.get_subcommands() {
+            let sub_path = format!("{path} {}", sub.get_name());
+            assert_secret_env_values_hidden(sub, &sub_path);
+        }
+    }
+
+    #[test]
+    fn secret_env_args_hide_values_across_all_subcommands() {
+        let cmd = Cli::command();
+        assert_secret_env_values_hidden(&cmd, "lanka");
+    }
 }

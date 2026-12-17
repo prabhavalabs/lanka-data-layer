@@ -10,6 +10,7 @@ type ScrollAreaProps = React.ComponentProps<typeof ScrollAreaPrimitive.Root> & {
   viewportProps?: Omit<React.ComponentProps<typeof ScrollAreaPrimitive.Viewport>, 'ref' | 'className' | 'children'>
   /** false: still scrolls natively, but draws no scrollbar (used by PanArea) */
   bars?: boolean
+  axis?: 'vertical' | 'horizontal' | 'both'
 }
 
 function ScrollArea({
@@ -19,24 +20,29 @@ function ScrollArea({
   viewportClassName,
   viewportProps,
   bars = true,
+  axis = bars ? 'vertical' : 'horizontal',
   ...props
 }: ScrollAreaProps) {
   return (
     <ScrollAreaPrimitive.Root
       data-slot="scroll-area"
-      className={cn("relative", className)}
+      data-axis={axis}
+      className={cn("relative grid min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-hidden", className)}
       {...props}
     >
       <ScrollAreaPrimitive.Viewport
         data-slot="scroll-area-viewport"
         ref={viewportRef}
-        className={cn('size-full rounded-[inherit] transition-[color,box-shadow] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1', viewportClassName)}
+        className={cn('min-h-0 min-w-0 max-h-[inherit] w-full rounded-[inherit] transition-[color,box-shadow] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1', viewportClassName)}
         {...viewportProps}
       >
         {children}
       </ScrollAreaPrimitive.Viewport>
       {bars ? (
-        <ScrollBar />
+        <>
+          {axis !== 'horizontal' && <ScrollBar />}
+          {axis !== 'vertical' && <ScrollBar orientation="horizontal" />}
+        </>
       ) : (
         // Radix sets the viewport to `overflow-x: hidden` until a horizontal scrollbar is mounted, so mount one that draws nothing:
         // the scroller stays native (wheel, trackpad, touch, scrollLeft) and nothing is visible.
@@ -68,7 +74,7 @@ function ScrollBar({
     >
       <ScrollAreaPrimitive.ScrollAreaThumb
         data-slot="scroll-area-thumb"
-        className="relative flex-1 rounded-full bg-border"
+        className="relative flex-1 rounded-full bg-ink3/50 hover:bg-ink3"
       />
     </ScrollAreaPrimitive.ScrollAreaScrollbar>
   )

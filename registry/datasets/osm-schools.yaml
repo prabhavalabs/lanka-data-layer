@@ -44,4 +44,4 @@ fields:
 - {name: religion, type: string, label: Religion}
 - {name: school_type, type: string, label: School type (as tagged)}
 - {name: wikidata, type: string, label: Wikidata item}
-tiles: {minzoom: 7, maxzoom: 14, attrs: [operator_type], minzoom_by_kind: {school: 10}}
+tiles: {minzoom: 6, maxzoom: 14, attrs: [operator_type]}

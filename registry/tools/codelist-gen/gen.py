@@ -105,7 +105,6 @@ P = {
     ("indicator", "who-gho-lka"): "WHO GHO indicator codes: " + WHY_GEN,
     ("series", "cbsl-annual-review-tables"): "CBSL appendix series: " + WHY_GEN,
     ("series", "un-sdg-lka"): "SDG series codes: " + WHY_GEN,
-    ("line", "lk-metro-proposed-lines"): "community-proposal line ids unknown; write from the proposal data",
     ("scenario", "derived-transit-access"): "scenario lines defined by the derived method; write when the method fixes them",
     ("service", "dcs-pocketbook-social-services"): "local-authority service list not confirmed from the Pocket Book; write after reading the table",
 }

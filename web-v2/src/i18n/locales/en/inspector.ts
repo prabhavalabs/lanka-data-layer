@@ -127,6 +127,7 @@ const inspector = {
     legend: 'Legend',
     group: 'Group',
     relief: 'Relief',
+    opacity: 'Opacity',
   },
   class: {
     official: { label: 'Published', note: 'Values as published by the source' },
@@ -171,6 +172,10 @@ const inspector = {
     tooMany: 'Too many features for one request: drawn from vector tiles, so it has no histogram here.',
     analysis: 'An output of the analysis in this map (<1>{{ref}}</1>). It recomputes when the analysis changes.',
     openInRelate: 'Open in Relate',
+    names: 'Named in the source data, by kind:',
+    namedOf: '{{named}} of {{n}}',
+    namesMore_one: 'and {{count}} more kind',
+    namesMore_other: 'and {{count}} more kinds',
   },
   channel: {
     none: 'None',
@@ -538,6 +543,7 @@ const inspector = {
     bivariateNeeds: 'A bivariate layer needs two variables on one support.',
     listings: 'Listings',
     modelledTip: 'Modelled: fewer than three listings',
+    unnamed: 'No name in the source data',
     priceModelled: 'Price modelled: fewer than three listings',
     floodExposure: 'Flood exposure',
     clusterCount: 'Count in the cluster',

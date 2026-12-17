@@ -127,8 +127,7 @@ cl("rail_line", "Railway line (Sri Lanka Railways)",
        ("puttalam", "Puttalam Line"), ("kelani_valley", "Kelani Valley Line"), ("northern", "Northern Line (Polgahawela - Kankesanthurai)"),
        ("mannar", "Mannar Line (Medawachchiya - Talaimannar)"), ("trincomalee", "Trincomalee Line"),
        ("batticaloa", "Batticaloa Line"), ("mihintale", "Mihintale Line")]],
-   source=["Sri Lanka Railways, network map and timetable line names."],
-   notes=["Proposed metro lines (lk-metro-proposed-lines) are not SLR lines and need their own list once the proposal's line ids are known."])
+   source=["Sri Lanka Railways, network map and timetable line names."])
 cl("expressway", "Expressway route (RDA E-class)",
    [T("All expressways")] + [c(k, v) for k, v in [
        ("E01", "E01 Southern Expressway"), ("E02", "E02 Outer Circular Highway"), ("E03", "E03 Colombo - Katunayake Expressway"),
@@ -390,9 +389,19 @@ cl("expenditure_type", "Government expenditure type (economic classification)",
     c("salaries_wages", "Salaries and wages", p="recurrent"), c("other_goods_services", "Other goods and services", p="recurrent"),
     c("interest", "Interest payments", p="recurrent"), c("transfers_subsidies", "Subsidies and transfers", p="recurrent"),
     c("public_investment", "Public investment / acquisition of capital assets", p="capital"),
-    c("capital_transfers", "Capital transfers", p="capital"), c("net_lending", "Net lending", p="capital")],
+    c("capital_transfers", "Capital transfers", p="capital"), c("capital_other", "Other capital expenditure", p="capital"),
+    c("net_lending", "Lending minus repayments (net lending)", p="capital"),
+    c("arrears_recurrent", "Adjustment for arrears on recurrent expenditure (Ministry of Finance)", p="recurrent"),
+    c("arrears_capital", "Adjustment for arrears on capital expenditure (Ministry of Finance)", p="capital"),
+    c("debt_amortization", "Public debt amortization (principal repayments)")],
    source=["Central Bank of Sri Lanka, Annual Report - economic classification of government expenditure; DCS local government finance (recurrent / capital)."],
-   notes=["Shared by cbsl-fiscal-operations and dcs-local-government-finance (which reports only recurrent / capital)."])
+   notes=["Shared by cbsl-fiscal-operations and dcs-local-government-finance (which reports only recurrent / capital) and budget-estimates-heads (recurrent, capital, public debt amortization; total = their sum, as the Budget Estimates print it).",
+          "CBSL statistical table 3.4 splits recurrent into salaries and wages, other goods and services, interest, current transfers and subsidies and an arrears adjustment, and capital into real assets, capital transfers and other; capital here includes net lending, as in table 3.1."])
+cl("expenditure_function", "Government expenditure by function (CBSL functional classification)",
+   [T("Total expenditure"), c("general_public_services", "General public services"), c("social_services", "Social services"),
+    c("economic_services", "Economic services"), c("other", "Other")],
+   source=["Central Bank of Sri Lanka, statistical table 3.3 (functional classification of expenditure), from Ministry of Finance, Planning and Economic Development data."],
+   notes=["CBSL's four-way grouping: it does not separate defence, education or health. The table does not define the contents of each group. CBSL has stopped publishing this table (last year 2023)."])
 cl("lg_revenue_type", "Local authority revenue type",
    [T("Total revenue"), c("rates_taxes", "Rates and taxes"), c("rents", "Rents"), c("licences", "Licences"), c("fees_charges", "Fees and charges for services"),
     c("warrants_fines", "Warrant costs and fines"), c("grants", "Grants (central / provincial)"), c("other", "Other revenue")],

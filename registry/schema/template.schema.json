@@ -72,6 +72,8 @@
             "properties": {
               "start_after": { "type": "string" },
               "stop_at": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+              "skip": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Rows whose label equals one of these (letters and digits only, case-insensitive) are not rows: the column headers a long table repeats on every page." },
+              "join_wrapped": { "type": "boolean", "description": "A line with a label but no numbers, less than a line height below a row on the same page, adds its words to that row's label (a label that runs over two lines)." },
               "min_cells": { "type": "integer", "minimum": 1 },
               "label_above": { "type": "boolean" },
               "wrapped_labels": { "type": "boolean", "description": "A line with numbers but no label takes the label words of the adjacent label-only lines above and below (labels wrapped around their numbers); takes precedence over label_above." }
@@ -87,7 +89,36 @@
               "zero": { "type": "array", "items": { "type": "string", "minLength": 1 } },
               "strip": { "type": "array", "items": { "type": "string", "minLength": 1 } },
               "align": { "enum": ["right", "center"] },
-              "squeeze_spaces": { "type": "boolean" }
+              "squeeze_spaces": { "type": "boolean" },
+              "space_as_thousands": { "type": "boolean", "description": "OCR: a space between two digit groups is a lost thousands separator; a space beside a comma or point is noise." },
+              "confusions": { "type": "object", "additionalProperties": { "type": "string" }, "description": "OCR: characters read in place of a digit, in a cell that has digits ({ A: \"4\" }); only the parse maps them, the extract keeps the printed text." }
+            }
+          },
+          "rotate": { "enum": [0, 90, 180, 270], "description": "Degrees clockwise that turn the pages upright (a table printed sideways on a portrait page); words are rotated before the table is read." },
+          "ocr": {
+            "type": "object",
+            "required": ["pages"],
+            "additionalProperties": false,
+            "description": "A book printed without a text layer: the pages the table can be on, read by OCR. Used only when the PDF has no text layer.",
+            "properties": {
+              "pages": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "integer", "minimum": 1 } },
+              "dpi": { "type": "integer", "minimum": 72, "maximum": 400 },
+              "threshold": { "type": "integer", "minimum": 1, "maximum": 254, "description": "Cut the grey render at this level (black or white) before OCR: shaded columns lose their digits to the adaptive threshold otherwise. The sandbox then also turns the page upright (rotate)." },
+              "psm": { "enum": [3, 4, 6, 11, 12], "description": "Tesseract page segmentation mode with threshold (default 6)." },
+              "also": {
+                "type": "array",
+                "description": "Further OCR reads of the same pages; each cell and row label takes the value most reads agree on (the share that agreed is its confidence). Reads at the same resolution make the same slips: vary dpi.",
+                "items": {
+                  "type": "object",
+                  "required": ["dpi"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "dpi": { "type": "integer", "minimum": 72, "maximum": 400 },
+                    "threshold": { "type": "integer", "minimum": 1, "maximum": 254 },
+                    "psm": { "enum": [3, 4, 6, 11, 12] }
+                  }
+                }
+              }
             }
           },
           "superscript_ratio": { "type": "number", "minimum": 0, "maximum": 1 },

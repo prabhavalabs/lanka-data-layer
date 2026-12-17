@@ -16,7 +16,7 @@ Design: [docs/architecture-v2/](../docs/architecture-v2/README.md) (the standard
 | `lanka-mcp` | the MCP server (WP-14/WP-34): read-only tools over the shared query core on the official Rust SDK (`rmcp` 3.4.0), Streamable HTTP at `/mcp` (mounted by `lanka-server`) and stdio (`lanka mcp`) |
 | `lanka-cli` | the `lanka` binary |
 
-Toolchain: Rust 1.94+ (edition 2024; sqlx 0.9 needs 1.94). Crate versions are pinned exactly in `Cargo.toml`.
+Toolchain: Rust 1.94 (pinned in `rust-toolchain.toml`; edition 2024; sqlx 0.9 needs 1.94). Building `lanka-stats-wasm` also requires the `wasm32-unknown-unknown` target (`rustup target add wasm32-unknown-unknown --toolchain 1.94`). Crate versions are pinned exactly in `Cargo.toml`.
 
 ## Run it locally
 
@@ -346,6 +346,11 @@ lanka worker [--lane batch] [--slots 4] [--once]      # --once: one tick, drain 
 lanka jobs list | show <id> | cancel <id>
 lanka jobs enqueue ingest <source> [--from DIR] [--force] | restandardise <source> | release [--note]
 lanka release cut [--note TEXT] | list
+lanka dataset withdraw <id> --reason TEXT [--by NAME] [--dry-run] [--no-files]  # stop serving at once: unlisted, 410 Gone (grid layers
+                                                                    #   and new analyses too); its own /dl files move to store/withheld/<id>/
+                                                                    #   (re-run on every store nginx serves); nothing deleted. A store
+                                                                    #   without any of its tileset builds is refused unless --no-files
+lanka dataset restore <id> [--reason TEXT] [--by NAME] [--dry-run] [--no-files]  # serve it again from the current release
 lanka ops tick                                        # one scheduler tick by hand
 lanka ops record-backup --kind pg|store|drill --ok    # backup scripts end with this (WP-25)
 lanka serve rebuild                                   # regenerate serve.area_latest
@@ -495,6 +500,8 @@ measurable yet: no indicator is loaded at ADM4 (census is ADM2/ADM3, WDI nationa
   ADR 0020 and 10 §4 should be revised by the doc owner.
 
 ## Tests and checks
+
+The Rust toolchain is pinned in [`../rust-toolchain.toml`](../rust-toolchain.toml) to the version production builds with, and `rustup` installs it on first use.
 
 ```bash
 cd engine

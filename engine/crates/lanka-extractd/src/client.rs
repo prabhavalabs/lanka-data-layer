@@ -129,14 +129,63 @@ impl Sandbox {
 
     /// OCR words of one page (scanned documents).
     pub async fn ocr(&self, pdf: &[u8], page: u32, dpi: u32, langs: &[&str]) -> Result<Words> {
+        self.ocr_with(
+            pdf,
+            page,
+            &OcrOptions {
+                dpi,
+                langs,
+                ..OcrOptions::default()
+            },
+        )
+        .await
+    }
+
+    /// OCR words of one page read with `opts`; the boxes come back upright
+    /// (page width and height swapped for a 90 or 270 degree turn).
+    pub async fn ocr_with(&self, pdf: &[u8], page: u32, opts: &OcrOptions<'_>) -> Result<Words> {
         let op = Op::Ocr {
             page,
-            dpi,
-            langs: langs.iter().map(|s| (*s).to_owned()).collect(),
+            dpi: opts.dpi,
+            langs: opts.langs.iter().map(|s| (*s).to_owned()).collect(),
+            rotate: opts.rotate,
+            threshold: opts.threshold,
+            psm: opts.psm,
         };
         let out = self.run(&op, pdf).await?;
         let text = String::from_utf8(out).context("hOCR is not UTF-8")?;
-        parse_hocr(&text, page, dpi)
+        let words = parse_hocr(&text, page, opts.dpi)?;
+        // With a threshold the sandbox turned the page itself.
+        Ok(if opts.threshold.is_some() {
+            words
+        } else {
+            words.rotated(opts.rotate)
+        })
+    }
+}
+
+/// How to OCR a page (see [`Op::Ocr`]).
+#[derive(Debug, Clone, Copy)]
+pub struct OcrOptions<'a> {
+    pub dpi: u32,
+    pub langs: &'a [&'a str],
+    /// Degrees clockwise that turn the printed page upright (0, 90, 180, 270).
+    pub rotate: u16,
+    /// Cut the grey render to black and white at this level before OCR.
+    pub threshold: Option<u8>,
+    /// Tesseract page segmentation mode with `threshold` (default 6).
+    pub psm: Option<u8>,
+}
+
+impl Default for OcrOptions<'_> {
+    fn default() -> Self {
+        Self {
+            dpi: 300,
+            langs: &["eng"],
+            rotate: 0,
+            threshold: None,
+            psm: None,
+        }
     }
 }
 

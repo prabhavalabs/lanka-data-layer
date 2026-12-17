@@ -562,6 +562,51 @@ async fn run_cycle(url: String) {
     assert_eq!(s.series.len(), 2);
     assert_eq!(s.series[0].points.len(), 5);
     assert_eq!(s.series[1].points[0].value, Some(155.0));
+    assert!(s.series[0].points.iter().all(|p| p.printed_label.is_none()));
+
+    // `labels` returns the row label the source printed, where the locator has one
+    sqlx::query(
+        "UPDATE data.obs_provenance SET locator = locator || '{\"row\": \"111 Test Ministry\"}'::jsonb
+         WHERE dataset_key = (SELECT key FROM catalog.datasets WHERE id = 'it-a')",
+    )
+    .execute(&pool)
+    .await
+    .expect("label the provenance rows");
+    let labelled = query::series(
+        &pool,
+        &cat,
+        "it.count",
+        &SeriesQuery {
+            geos: vec!["ZZ11".into()],
+            dims: Some("sex=male".into()),
+            labels: true,
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("series with labels");
+    assert!(!labelled.series[0].points.is_empty());
+    assert!(
+        labelled.series[0]
+            .points
+            .iter()
+            .all(|p| p.printed_label.as_deref() == Some("111 Test Ministry"))
+    );
+
+    // a pair of a combination selects the combinations holding it; an unknown value selects none
+    let some = |dims: &str| SeriesQuery {
+        geos: vec!["ZZ11".into()],
+        dims: Some(dims.into()),
+        ..Default::default()
+    };
+    let by_sex = query::series(&pool, &cat, "it.count", &some("sex=male"))
+        .await
+        .expect("series by one pair");
+    assert_eq!(by_sex.series.len(), 1);
+    let nobody = query::series(&pool, &cat, "it.count", &some("sex=nobody"))
+        .await
+        .expect("series by an unknown value");
+    assert!(nobody.series.is_empty());
 
     let m = query::map(
         &pool,
@@ -745,6 +790,18 @@ async fn run_cycle(url: String) {
     .await
     .expect("series during review");
     assert_eq!(s1.series[0].points[0].value, Some(150.0));
+
+    let pending: i64 = sqlx::query_scalar(
+        "SELECT obs_id FROM data.observations WHERE dataset_key = $1 AND vfrom = 2 LIMIT 1",
+    )
+    .bind(cat.datasets["it-a"].key)
+    .fetch_one(&pool)
+    .await
+    .expect("staged observation");
+    assert!(matches!(
+        query::provenance(&pool, &cat, pending).await,
+        Err(lanka_core::CoreError::NotFound(_))
+    ));
 
     let ok = approve(&pool, &r2.dsv, "tester", Some("checked"))
         .await
@@ -2306,4 +2363,452 @@ async fn run_frames(url: String) {
         .await
         .expect("finish");
     pool.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn backups_switch_controls_status_and_incidents() {
+    with_database("backups_off", run_backups_switch).await;
+}
+
+async fn run_backups_switch(url: String) {
+    use chrono::Utc;
+    use lanka_core::health::{self, Measurements, State};
+    use lanka_core::status;
+    use lanka_ingest::scheduler::{self, TickConfig};
+
+    let pool = lanka_core::db::connect(&url, lanka_core::db::PoolRole::Worker)
+        .await
+        .expect("pool");
+    lanka_core::db::migrate(&pool).await.expect("migrate");
+
+    // Seed a fresh worker heartbeat first.
+    sqlx::query(
+        "INSERT INTO ops.workers (id, lane, role, engine_version, slots, last_tick_at)
+         VALUES ('test-worker:1:0', 'batch', 'leader', '0.1.0', 2, now())",
+    )
+    .execute(&pool)
+    .await
+    .expect("worker");
+
+    let build_report = |s: &status::StatusSummary| {
+        let m = Measurements {
+            uptime_s: 60,
+            db_latency_ms: Some(1.0),
+            queries_ok: true,
+            store_configured: false,
+            worker_tick_age_s: Some(5.0),
+            sources: Some(s.sources.clone()),
+            backups: Some(s.backups.clone()),
+            ..Measurements::default()
+        };
+        health::evaluate(&m, Utc::now(), "test")
+    };
+
+    // Never configured (enabled by default, no rows in ops.backups):
+    // reports backups_not_configured.
+    let s_unconfigured = status::summary(&pool).await.expect("summary unconfigured");
+    assert!(s_unconfigured.backups.enabled);
+    assert!(!s_unconfigured.backups.configured);
+    let r_unconfigured = build_report(&s_unconfigured);
+    let bk_unconfigured = r_unconfigured
+        .components
+        .iter()
+        .find(|c| c.id == "backups")
+        .expect("backups component");
+    assert_eq!(bk_unconfigured.state, State::Unknown);
+    assert_eq!(bk_unconfigured.code, "backups_not_configured");
+
+    // Seed stale backup rows (like copied Mac rows).
+    for kind in ["pg", "store", "drill"] {
+        sqlx::query(
+            "INSERT INTO ops.backups (kind, at, ok)
+             VALUES ($1, now() - interval '10 days', true)",
+        )
+        .bind(kind)
+        .execute(&pool)
+        .await
+        .expect("backup row");
+    }
+
+    // Default behaviour (backups enabled): stale rows degrade status and open incidents.
+    let s_on = status::summary(&pool).await.expect("summary default");
+    assert!(s_on.backups.enabled);
+    assert!(s_on.backups.configured);
+    assert!(s_on.backups.pg_last_ok_at.is_some());
+    assert!(s_on.backups.store_last_ok_at.is_some());
+    assert_eq!(s_on.overall, "degraded");
+    assert!(
+        s_on.reasons.iter().any(|r| r.contains("backup older than")),
+        "{:?}",
+        s_on.reasons
+    );
+    let r_on = build_report(&s_on);
+    let bk_on = r_on
+        .components
+        .iter()
+        .find(|c| c.id == "backups")
+        .expect("backups component");
+    assert_eq!(bk_on.state, State::Degraded);
+    assert_eq!(bk_on.code, "backups_old");
+    assert_eq!(r_on.public_overall, State::Degraded);
+
+    let cfg_on = TickConfig::default();
+    let (opened, _) = scheduler::sync_incidents(&pool, &cfg_on)
+        .await
+        .expect("sync_incidents on");
+    assert_eq!(opened, 2);
+
+    // Switch off (LANKA_BACKUPS_ENABLED=0/false): stale rows are ignored,
+    // status is not degraded, and existing backup_stale incidents close.
+    let s_off = status::summary_with_backups(&pool, false)
+        .await
+        .expect("summary off");
+    assert!(!s_off.backups.enabled);
+    assert!(!s_off.backups.configured);
+    assert!(s_off.backups.pg_last_ok_at.is_none());
+    assert!(s_off.backups.store_last_ok_at.is_none());
+    assert!(s_off.backups.drill_last_ok_at.is_none());
+    assert_eq!(s_off.overall, "ok", "{:?}", s_off.reasons);
+    let r_off = build_report(&s_off);
+    let bk_off = r_off
+        .components
+        .iter()
+        .find(|c| c.id == "backups")
+        .expect("backups component");
+    assert_eq!(bk_off.state, State::Unknown);
+    assert_eq!(bk_off.code, "backups_off");
+    assert_eq!(r_off.overall, State::Ok);
+    assert_eq!(r_off.public_overall, State::Ok);
+
+    let cfg_off = TickConfig {
+        backups_enabled: false,
+        ..TickConfig::default()
+    };
+    let (opened_off, closed_off) = scheduler::sync_incidents(&pool, &cfg_off)
+        .await
+        .expect("sync_incidents off");
+    assert_eq!(opened_off, 0);
+    assert_eq!(closed_off, 2);
+
+    pool.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn approved_observation_version_is_held_until_train() {
+    with_database("held_obs", run_held_obs).await;
+}
+
+async fn run_held_obs(url: String) {
+    let pool = lanka_core::db::connect(&url, lanka_core::db::PoolRole::Ingest)
+        .await
+        .expect("pool");
+    lanka_core::db::migrate(&pool).await.expect("migrate");
+    let (dir, profile) = fixture_registry();
+    let store = FsStore::new(tmp("held-obs-store"));
+    let reg = Registry::load(&dir).expect("registry");
+    reg.sync(&pool, &profile).await.expect("sync");
+    let run = RunTracker::start(&pool, "it-src", "test")
+        .await
+        .expect("run");
+    let (aid, _) = fetched(&pool, &store, run.run_id, b"held-obs").await;
+
+    let set = BoundarySet {
+        id: "it-set".into(),
+        title: "Fixture".into(),
+        vintage: None,
+        notes: None,
+    };
+    let units = vec![
+        unit("ZZ", 0, None, square(0.0, 0.0, 2.0)),
+        unit("ZZ1", 1, Some("ZZ"), square(0.0, 0.0, 2.0)),
+        unit("ZZ11", 2, Some("ZZ1"), square(0.0, 0.0, 1.0)),
+    ];
+    publish_admin_units(
+        &pool,
+        &profile,
+        run.run_id,
+        "it-geo",
+        &set,
+        &units,
+        &[aid],
+        &[],
+    )
+    .await
+    .expect("units");
+
+    let mk = |v: f64| vec![obs("ZZ11", "2024", "total", v)];
+
+    // v1 auto-approved; v1b before the train supersedes the auto-approved v1.
+    let v1 = stage_only(
+        &pool,
+        &reg,
+        &profile,
+        run.run_id,
+        "it-a",
+        None,
+        &mk(10.0),
+        aid,
+    )
+    .await
+    .expect("v1");
+    assert_eq!(v1.outcome, "approved");
+    let v1b = stage_only(
+        &pool,
+        &reg,
+        &profile,
+        run.run_id,
+        "it-a",
+        None,
+        &mk(11.0),
+        aid,
+    )
+    .await
+    .expect("v1b");
+    assert_eq!(v1b.outcome, "approved");
+    let v1_status: String =
+        sqlx::query_scalar("SELECT status FROM data.dataset_versions WHERE id = $1")
+            .bind(v1.version_id)
+            .fetch_one(&pool)
+            .await
+            .expect("v1 status");
+    assert_eq!(v1_status, "rejected");
+    let t = run_train(&pool, "test", None, None).await.expect("train 1");
+    assert_eq!(t.outcome, "released");
+
+    // v2 changes 100 % of rows (> 1 % gate) → in_review, then human-approved.
+    let v2 = stage_only(
+        &pool,
+        &reg,
+        &profile,
+        run.run_id,
+        "it-a",
+        None,
+        &mk(20.0),
+        aid,
+    )
+    .await
+    .expect("v2");
+    assert_eq!(v2.outcome, "in_review");
+    let ap = publish::approve(&pool, &v2.dsv, "reviewer", Some("looks right"))
+        .await
+        .expect("approve");
+    assert_eq!(ap.outcome, "approved");
+    let v2_seq: i32 = sqlx::query_scalar("SELECT seq FROM data.dataset_versions WHERE id = $1")
+        .bind(v2.version_id)
+        .fetch_one(&pool)
+        .await
+        .expect("seq");
+
+    // v3 before the train: held; v2 keeps its approved status.
+    let v3 = stage_only(
+        &pool,
+        &reg,
+        &profile,
+        run.run_id,
+        "it-a",
+        None,
+        &mk(30.0),
+        aid,
+    )
+    .await
+    .expect("v3");
+    assert_eq!(v3.outcome, "held", "{}", v3.note);
+    assert_eq!(v3.version_id, v2.version_id);
+    assert_eq!(v3.dsv, v2.dsv);
+    assert_eq!(v3.rows_written, 0);
+    assert_eq!(
+        v3.note,
+        format!("version {v2_seq} is approved and waits for the release train")
+    );
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM data.dataset_versions WHERE id = $1")
+            .bind(v2.version_id)
+            .fetch_one(&pool)
+            .await
+            .expect("status");
+    assert_eq!(status, "approved");
+
+    // Once the train releases v2, v3 stages normally.
+    let t = run_train(&pool, "test", None, None).await.expect("train 2");
+    assert_eq!(t.outcome, "released");
+    let v3_after = stage_only(
+        &pool,
+        &reg,
+        &profile,
+        run.run_id,
+        "it-a",
+        None,
+        &mk(30.0),
+        aid,
+    )
+    .await
+    .expect("v3 after train");
+    assert_eq!(v3_after.outcome, "in_review");
+
+    run.finish(RunStatus::Succeeded, "ok")
+        .await
+        .expect("finish");
+    pool.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_withdrawn_indicators_dataset_leaves_the_serving_projection() {
+    with_database("withdrawind", run_withdrawn_indicators).await;
+}
+
+/// `serve.area_latest` (the disposable projection behind area profiles) for
+/// an indicators dataset: withdraw removes its rows, neither the train nor
+/// `lanka serve rebuild` writes them back while it is withdrawn, and restore
+/// recomputes them from the current release.
+#[allow(clippy::too_many_lines)]
+async fn run_withdrawn_indicators(url: String) {
+    use lanka_ingest::train::rebuild_serve;
+    use lanka_ingest::withdraw;
+
+    let pool = lanka_core::db::connect(&url, lanka_core::db::PoolRole::Worker)
+        .await
+        .expect("pool");
+    lanka_core::db::migrate(&pool).await.expect("migrate");
+    let (dir, profile) = fixture_registry();
+    let reg = Registry::load(&dir).expect("fixture registry");
+    reg.sync(&pool, &profile).await.expect("sync");
+    let root = tmp("withdraw-ind-store");
+    let store = FsStore::new(&root);
+    let run = RunTracker::start(&pool, "it-src", "test")
+        .await
+        .expect("run");
+    let f = fetched(&pool, &store, run.run_id, b"withdraw fixture").await;
+    let units = vec![
+        unit("ZZ", 0, None, square(80.0, 7.0, 1.0)),
+        unit("ZZ1", 1, Some("ZZ"), square(80.0, 7.0, 0.5)),
+        unit("ZZ11", 2, Some("ZZ1"), square(80.0, 7.0, 0.25)),
+    ];
+    let set = BoundarySet {
+        id: "it-set".into(),
+        title: "Fixture".into(),
+        vintage: None,
+        notes: None,
+    };
+    geo_load::publish_admin_units(
+        &pool,
+        &profile,
+        run.run_id,
+        "it-geo",
+        &set,
+        &units,
+        &[f.0],
+        &[],
+    )
+    .await
+    .expect("units");
+    let rows = |bump: f64| -> Vec<ObsRow> {
+        (2020..2025)
+            .flat_map(|y| {
+                [
+                    obs("ZZ", &y.to_string(), "female", f64::from(y) + bump),
+                    obs("ZZ11", &y.to_string(), "male", f64::from(y) / 10.0 + bump),
+                ]
+            })
+            .collect()
+    };
+    let r1 = stage_only(
+        &pool,
+        &reg,
+        &profile,
+        run.run_id,
+        "it-a",
+        Some("v1"),
+        &rows(0.0),
+        f.0,
+    )
+    .await
+    .expect("stage");
+    assert_eq!(r1.outcome, "approved");
+    run_train(&pool, "test", None, None).await.expect("train");
+    let area = |pool: PgPool| async move {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM serve.area_latest a JOIN catalog.datasets d ON d.key = a.dataset_key
+              WHERE d.id = 'it-a'",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("area_latest")
+    };
+    let value_2024 = |pool: PgPool| async move {
+        sqlx::query_scalar::<_, Option<f64>>(
+            "SELECT max(a.value) FROM serve.area_latest a JOIN catalog.datasets d ON d.key = a.dataset_key
+              WHERE d.id = 'it-a'",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("area value")
+    };
+    assert_eq!(area(pool.clone()).await, 2);
+
+    // ── withdraw: its serving rows go ──
+    let w = withdraw::withdraw(&pool, &root, "it-a", "Licence revoked", "tester", false)
+        .await
+        .expect("withdraw");
+    assert_eq!(w.area_latest_rows, 2);
+    assert_eq!(area(pool.clone()).await, 0);
+
+    // ── `lanka serve rebuild` leaves it out ──
+    rebuild_serve(&pool).await.expect("rebuild");
+    assert_eq!(
+        area(pool.clone()).await,
+        0,
+        "serve rebuild skips a withdrawn dataset"
+    );
+
+    // ── a train releasing a new version of it leaves it out too ──
+    let r2 = stage_only(
+        &pool,
+        &reg,
+        &profile,
+        run.run_id,
+        "it-a",
+        Some("v2"),
+        &rows(1.0),
+        f.0,
+    )
+    .await
+    .expect("stage v2");
+    if r2.outcome != "approved" {
+        let dsv = r2.dsv.clone();
+        publish::approve(&pool, &dsv, "tester", None)
+            .await
+            .expect("approve v2");
+    }
+    let t = run_train(&pool, "test", None, None)
+        .await
+        .expect("train v2");
+    assert_eq!(t.outcome, "released", "{t:?}");
+    assert_eq!(
+        area(pool.clone()).await,
+        0,
+        "the train skips a withdrawn dataset"
+    );
+
+    // ── restore recomputes the projection from the current release (v2) ──
+    let r = withdraw::restore(
+        &pool,
+        &root,
+        "it-a",
+        Some("Licence granted"),
+        "tester",
+        false,
+    )
+    .await
+    .expect("restore");
+    assert_eq!(r.area_latest_rows, 2);
+    assert_eq!(area(pool.clone()).await, 2);
+    assert_eq!(value_2024(pool.clone()).await, Some(2025.0), "from v2");
+
+    // and a later serve rebuild keeps it
+    rebuild_serve(&pool).await.expect("rebuild after restore");
+    assert_eq!(area(pool.clone()).await, 2);
+    run.finish(RunStatus::Succeeded, "ok")
+        .await
+        .expect("finish");
+    let _ = std::fs::remove_dir_all(&root);
 }

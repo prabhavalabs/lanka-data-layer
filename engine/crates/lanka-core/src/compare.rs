@@ -99,6 +99,13 @@ pub struct CompareRow {
     /// Units of the level with a value in that period.
     #[schema(example = 25)]
     pub of: Option<usize>,
+    /// The roll-up whose rows complete the indicator at this area's level;
+    /// absent when the indicator's own rows are served.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub completed_from: Option<String>,
+    /// Dataset of the value when `completed_from` is set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_dataset: Option<String>,
 }
 
 /// The comparison matrix in long form.
@@ -209,6 +216,7 @@ pub async fn compare(pool: &PgPool, cat: &Catalog, q: &CompareQuery) -> CoreResu
                 from: q.period.clone(),
                 to: q.period.clone(),
                 dims: dims.clone(),
+                ..SeriesQuery::default()
             },
         )
         .await?;
@@ -217,6 +225,11 @@ pub async fn compare(pool: &PgPool, cat: &Catalog, q: &CompareQuery) -> CoreResu
             continue;
         }
         out.datasets.push(ind.dataset_id.clone());
+        for d in s.series.iter().filter_map(|l| l.source_dataset.as_ref()) {
+            if !out.datasets.contains(d) {
+                out.datasets.push(d.clone());
+            }
+        }
         out.indicators.push(CompareIndicator {
             id: ind.id.clone(),
             label: ind.label.clone(),
@@ -297,6 +310,8 @@ pub async fn compare(pool: &PgPool, cat: &Catalog, q: &CompareQuery) -> CoreResu
                     obs_id: p.obs_id,
                     rank: rank.map(|r| r.0),
                     of: rank.map(|r| r.1),
+                    completed_from: line.completed_from.clone(),
+                    source_dataset: line.source_dataset.clone(),
                 });
             }
         }

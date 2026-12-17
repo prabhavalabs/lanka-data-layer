@@ -1,3 +1,4 @@
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 // What one amending gazette changed, change by change, in plain words: grouped by ministry, each with the page it is
 // printed on and whether it was applied. Amendments that are not applied yet say why.
 import { Skeleton } from '@/components/ui/skeleton'
@@ -129,12 +130,14 @@ export function AmendmentDrawer({ docId, onClose, onCompare }: { docId: string |
                             {docId && <GazetteStamp docId={docId} page={c.page} />}
                           </span>
                         </div>
-                        <details className="group/t mt-1">
-                          <summary className="pressable inline-flex cursor-pointer list-none items-center gap-1 rounded text-[11.5px] text-ink3 hover:text-ink2 [&::-webkit-details-marker]:hidden">
+                        <Collapsible className="group/t mt-1">
+                          <CollapsibleTrigger className="pressable inline-flex cursor-pointer items-center gap-1 rounded text-[11.5px] text-ink3 hover:text-ink2">
                             <ArrowLeftRight className="size-3" aria-hidden /> {t('amendment.clause', { clause: c.clause })}
-                          </summary>
+                          </CollapsibleTrigger>
+                          <CollapsibleContent asChild>
                           <p lang={c.text ? 'en' : undefined} className="mt-1 text-[12px] leading-relaxed text-ink2">{c.text || t('amendment.noSentence')}</p>
-                        </details>
+                          </CollapsibleContent>
+                        </Collapsible>
                       </li>
                     )
                   })}

@@ -475,6 +475,7 @@ async fn plan(pool: &PgPool, cat: &Catalog, q: &DataQuery, v: &Versions) -> Core
             .with_item(ProblemItem::new("indicators", "give indicators or dataset")));
         }
         (Some(ds), true) => {
+            cat.check_dataset(ds)?;
             let d = cat.datasets.get(ds).ok_or_else(|| {
                 CoreError::coded(
                     ProblemCode::UnknownDataset,
@@ -517,6 +518,7 @@ async fn plan(pool: &PgPool, cat: &Catalog, q: &DataQuery, v: &Versions) -> Core
     };
     let mut inds: Vec<&IndicatorInfo> = Vec::with_capacity(ids.len());
     for id in &ids {
+        cat.check_indicator(id)?;
         let i = cat.indicators.get(id).ok_or_else(|| {
             CoreError::coded(
                 ProblemCode::UnknownIndicator,

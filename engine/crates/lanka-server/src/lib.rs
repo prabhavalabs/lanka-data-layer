@@ -61,6 +61,11 @@ pub struct AppState {
     started: std::time::Instant,
     /// Blob store root (read-only for the server); checked by /v2/health.
     store_dir: Option<std::path::PathBuf>,
+    /// Whether this deployment runs backups (`LANKA_BACKUPS_ENABLED`, default true).
+    backups_enabled: bool,
+    /// Document collections mirrored by the daily archive job (`LANKA_ARCHIVE_COLLECTION`
+    /// plus `LANKA_ARCHIVE_EXTRA`), used to scope staging counts in `/v2/status`.
+    archived_collections: Vec<String>,
     /// The app plane (`/app/v1`), when `LANKA_APP_PLANE=on`. `/v2` handlers
     /// only ask whether it is mounted (oEmbed) and never use its pool.
     app: Option<lanka_app::AppPlane>,
@@ -100,15 +105,41 @@ impl AppState {
             .filter(|v| !v.is_empty())
             .map(std::path::PathBuf::from);
         let grids = load_grids(&pool, &cat, store_dir.as_deref()).await;
+        let backups_enabled = status::backups_enabled_from_env();
+        let archived_collections = lanka_core::health::archived_collections_from_env();
         Ok(Self {
             pool,
             catalog: Arc::new(RwLock::new(Arc::new(cat))),
             started: std::time::Instant::now(),
             store_dir,
+            backups_enabled,
+            archived_collections,
             grids: Arc::new(RwLock::new(Arc::new(grids))),
             app: None,
             analysis: None,
         })
+    }
+
+    /// Overrides whether this server reports backups as enabled (`LANKA_BACKUPS_ENABLED`).
+    #[must_use]
+    pub fn with_backups_enabled(mut self, enabled: bool) -> Self {
+        self.backups_enabled = enabled;
+        self
+    }
+
+    /// Overrides the mirrored document collections counted in `/v2/status` staging.
+    #[must_use]
+    pub fn with_archived_collections(mut self, collections: Vec<String>) -> Self {
+        self.archived_collections = collections;
+        self
+    }
+
+    /// Sets the blob store the grid layers are mapped from (otherwise
+    /// `LANKA_STORE_DIR`); takes effect on the next [`AppState::reload`].
+    #[must_use]
+    pub fn with_store_dir(mut self, dir: Option<std::path::PathBuf>) -> Self {
+        self.store_dir = dir;
+        self
     }
 
     /// Mounts the analysis engine (`/v2/analyses`).
@@ -169,6 +200,14 @@ impl AppState {
             catalog: self.catalog_fn(),
             analysis: self.analysis.clone(),
             app: self.app.clone(),
+            // in process, under the same contract layer as HTTP: problem
+            // documents, request ids and the `{data, meta, links}` envelope
+            public: Some(lanka_core::http::contract_layer(
+                public_routes()
+                    .fallback(lanka_core::http::not_found_fallback)
+                    .with_state(self.clone()),
+                contract(self),
+            )),
             reverse: Some(Arc::new(move |lat, lon| st.grids().reverse(lat, lon))),
             grids: Some(Arc::new(move |lat, lon, km| {
                 grids::mcp_probe(&gs.grids(), lat, lon, km)
@@ -440,7 +479,7 @@ fn with_boundaries<'a>(cat: &'a Catalog, ids: impl IntoIterator<Item = &'a str>)
 // ───────────────────────────── handlers ────────────────────────────────────
 
 use crate::openapi::{
-    BadRequest, InternalError, MethodNotAllowed, NotAcceptable, NotFound, Unavailable,
+    BadRequest, Gone, InternalError, MethodNotAllowed, NotAcceptable, NotFound, Unavailable,
 };
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -611,7 +650,7 @@ async fn status_sources(
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct DatasetsStatusParams {
-    /// Only datasets in this state: published | approved | in_review | unpublished.
+    /// Only datasets in this state: published | approved | in_review | unpublished | withdrawn.
     #[param(example = "published")]
     pub state: Option<String>,
 }
@@ -879,9 +918,14 @@ pub struct SeriesParams {
     #[param(example = "2024")]
     pub to: Option<String>,
     /// Dimension codes `key:code,…` (the canonical `key=code;…` is accepted too): the exact
-    /// combination; default: every combination.
+    /// combination, or only some of its pairs (`head:111`), which returns every combination
+    /// holding them (an unknown code returns no series); default: every combination.
     #[param(example = "sex:female")]
     pub dims: Option<String>,
+    /// `printed_label`: also return, on each point, the row label as the source table printed it
+    /// (`"111 Ministry of Health"`), where the source locator carries one.
+    #[param(example = "printed_label")]
+    pub include: Option<String>,
     /// `json` (default) | `csv` (RFC 4180, the long-form columns of `/v2/data`); or `Accept`.
     #[param(default = "json", example = "csv")]
     pub format: Option<String>,
@@ -891,13 +935,82 @@ pub struct SeriesParams {
     pub as_of: Option<String>,
 }
 
+/// The `include` list of a series request: only `printed_label` is known.
+pub(crate) fn include_labels(include: Option<&str>) -> Result<bool, ApiError> {
+    let mut labels = false;
+    for part in include
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        match part {
+            "printed_label" => labels = true,
+            other => {
+                return Err(ApiError::invalid_param(
+                    "include",
+                    format!("include \"{other}\": valid values: printed_label"),
+                ));
+            }
+        }
+    }
+    Ok(labels)
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct CoverageParams {
+    /// Opaque cursor from `links.next` of the previous page.
+    #[param(example = "AAAAAAAAAAAiNDIi")]
+    pub cursor: Option<String>,
+    /// Page size, 1–5 (there are at most five admin levels).
+    #[param(default = 5, minimum = 1, maximum = 5, example = 5)]
+    pub limit: Option<i64>,
+}
+
+/// Indicator coverage
+///
+/// For each admin level the indicator is published at (directly or completed from a roll-up):
+/// the number of units with a value in the latest period, that period, the dataset the values
+/// come from, and the periods each dimension combination holds (`combinations[].dims` is an
+/// object). A collection of at most five levels, national first (one page in practice); a level
+/// without data is absent.
+#[utoipa::path(get, path = "/v2/indicators/{id}/coverage", tag = "indicators", operation_id = "indicator_coverage",
+    params(("id" = String, Path, description = "Indicator id", example = "census24.pop_total"), CoverageParams),
+    responses((status = 200, description = "Coverage by level", body = Envelope<Vec<query::LevelSupport>>),
+              (status = 304, description = "Not modified"),
+              (status = 400, response = BadRequest), (status = 404, response = NotFound),
+              (status = 405, response = MethodNotAllowed), (status = 410, response = Gone),
+              (status = 500, response = InternalError), (status = 503, response = Unavailable)))]
+async fn indicator_coverage(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    StrictQuery(p): StrictQuery<CoverageParams>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> ApiResult {
+    let cat = st.catalog();
+    let limit = page_limit(p.limit, 5, 5).map_err(|e| e.with_version(cat.data_version.clone()))?;
+    let rows = query::indicator_coverage(&st.pool, &cat, &id)
+        .await
+        .map_err(|e| ApiError::from(e).with_version(cat.data_version.clone()))?;
+    let (rows, pm) = collection::slice(&uri, rows, p.cursor.as_deref(), limit)?;
+    let ids = rows
+        .iter()
+        .map(|r| r.dataset_id.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    let meta = cat.meta_for(ids, vec![]);
+    respond_page(&headers, &uri, rows, meta, pm, CACHE_FLOATING)
+}
+
 /// Indicator time series
 ///
 /// Time series of one indicator for up to 25 areas, with the observation id of every point;
-/// values rounded. `format=csv` returns the long-form rows of `/v2/data` (RFC 4180, provenance
-/// in `Link: rel="describedby"`). The response carries `Link: </v2/r/<data_version>/…>;
-/// rel="permalink"`; `as_of=YYYY-MM-DD` redirects (302) to the URL pinned to the last release on
-/// or before that date (404 `unknown_release` when none).
+/// values rounded. A line completed from a published roll-up names it in `completed_from` and
+/// its dataset in `source_dataset`. `format=csv` returns the long-form rows of `/v2/data` (RFC
+/// 4180, provenance in `Link: rel="describedby"`). The response carries `Link:
+/// </v2/r/<data_version>/…>; rel="permalink"`; `as_of=YYYY-MM-DD` redirects (302) to the URL
+/// pinned to the last release on or before that date (404 `unknown_release` when none).
 #[utoipa::path(get, path = "/v2/indicators/{id}/series", tag = "indicators", operation_id = "series",
     params(("id" = String, Path, description = "Indicator id", example = "wdi.sp_pop_totl"), SeriesParams),
     responses((status = 200, description = "The series (JSON envelope; CSV with `format=csv`)",
@@ -906,6 +1019,7 @@ pub struct SeriesParams {
               (status = 304, description = "Not modified"),
               (status = 400, response = BadRequest), (status = 404, response = NotFound),
               (status = 405, response = MethodNotAllowed), (status = 406, response = NotAcceptable),
+              (status = 410, response = Gone),
               (status = 500, response = InternalError), (status = 503, response = Unavailable)))]
 async fn series(
     State(st): State<AppState>,
@@ -968,6 +1082,7 @@ fn parse_level(v: Option<&str>, default: Option<i16>) -> Result<i16, ApiError> {
               (status = 304, description = "Not modified"),
               (status = 400, response = BadRequest), (status = 404, response = NotFound),
               (status = 405, response = MethodNotAllowed), (status = 406, response = NotAcceptable),
+              (status = 410, response = Gone),
               (status = 500, response = InternalError), (status = 503, response = Unavailable)))]
 async fn indicator_map(
     State(st): State<AppState>,
@@ -1174,6 +1289,7 @@ async fn frame_response(
               (status = 304, description = "Not modified (ETag tied to the release and dataset versions)"),
               (status = 400, response = BadRequest), (status = 404, response = NotFound),
               (status = 405, response = MethodNotAllowed), (status = 406, response = NotAcceptable),
+              (status = 410, response = Gone),
               (status = 500, response = InternalError), (status = 503, response = Unavailable)))]
 async fn frame(
     State(st): State<AppState>,
@@ -1197,6 +1313,7 @@ async fn frame(
               (status = 304, description = "Not modified"),
               (status = 400, response = BadRequest), (status = 404, response = NotFound),
               (status = 405, response = MethodNotAllowed), (status = 406, response = NotAcceptable),
+              (status = 410, response = Gone),
               (status = 500, response = InternalError), (status = 503, response = Unavailable)))]
 async fn frame_release(
     State(st): State<AppState>,
@@ -1508,6 +1625,43 @@ fn contract(state: &AppState) -> lanka_core::http::Contract {
     })
 }
 
+/// The public GET routes of `/v2` (without the MCP discovery and the
+/// OpenAPI document): the router serves them, and the MCP tool
+/// `read_public_data` calls them in process.
+fn public_routes() -> Router<AppState> {
+    Router::new()
+        .route("/v2/health", get(health))
+        .route("/v2/status", get(status_summary))
+        .route("/v2/status/sources", get(status_sources))
+        .route("/v2/status/datasets", get(status_datasets))
+        .route("/v2/status/runs", get(status_runs))
+        .route("/v2/status/events", get(status_events))
+        .route("/v2/status/incidents", get(status_incidents))
+        .route("/v2/status/outages", get(status_outages))
+        .route("/v2/areas/{pcode}", get(area))
+        .route("/v2/indicators/{id}/coverage", get(indicator_coverage))
+        .route("/v2/indicators/{id}/series", get(series))
+        .route("/v2/indicators/{id}/map", get(indicator_map))
+        .route("/v2/frame", get(frame))
+        .route("/v2/r/{data_version}/frame", get(frame_release))
+        .route("/v2/observations/{id}/provenance", get(provenance))
+        .route("/v2/reverse", get(reverse))
+        .route("/v2/oembed", get(oembed))
+        .route("/v2/point", get(grids::point))
+        .route("/v2/radius", get(grids::radius_handler))
+        .route("/v2/grids", get(grids::list))
+        .route("/v2/grids/{id}", get(grids::detail))
+        .route("/v2/grids/{id}/tiles/{z}/{x}/{y}", get(grids::tile))
+        .route("/v2/grids/{id}/values/{z}/{x}/{y}", get(grids::values_tile))
+        .merge(catalog_api::routes())
+        .merge(features_api::routes())
+        .merge(units_api::routes())
+        .merge(civic_api::routes())
+        .merge(docs_api::routes())
+        .merge(places_api::routes())
+        .merge(data_api::routes())
+}
+
 pub fn router(state: AppState) -> Router {
     let mcp_state = state.clone();
     let contract = contract(&state);
@@ -1537,38 +1691,9 @@ pub fn router(state: AppState) -> Router {
             ])
             .expose_headers(lanka_core::http::EXPOSE_HEADERS),
     );
-    let v2 = Router::new()
-        .route("/v2/health", get(health))
-        .route("/v2/status", get(status_summary))
-        .route("/v2/status/sources", get(status_sources))
-        .route("/v2/status/datasets", get(status_datasets))
-        .route("/v2/status/runs", get(status_runs))
-        .route("/v2/status/events", get(status_events))
-        .route("/v2/status/incidents", get(status_incidents))
-        .route("/v2/status/outages", get(status_outages))
-        .route("/v2/areas/{pcode}", get(area))
-        .route("/v2/indicators/{id}/series", get(series))
-        .route("/v2/indicators/{id}/map", get(indicator_map))
-        .route("/v2/frame", get(frame))
-        .route("/v2/r/{data_version}/frame", get(frame_release))
-        .route("/v2/observations/{id}/provenance", get(provenance))
-        .route("/v2/reverse", get(reverse))
-        .route("/v2/oembed", get(oembed))
-        .route("/v2/point", get(grids::point))
-        .route("/v2/radius", get(grids::radius_handler))
-        .route("/v2/grids", get(grids::list))
-        .route("/v2/grids/{id}", get(grids::detail))
-        .route("/v2/grids/{id}/tiles/{z}/{x}/{y}", get(grids::tile))
-        .route("/v2/grids/{id}/values/{z}/{x}/{y}", get(grids::values_tile))
+    let v2 = public_routes()
         .route("/v2/mcp", get(mcp_discovery))
         .route("/v2/openapi.json", get(openapi_json))
-        .merge(catalog_api::routes())
-        .merge(features_api::routes())
-        .merge(units_api::routes())
-        .merge(civic_api::routes())
-        .merge(docs_api::routes())
-        .merge(places_api::routes())
-        .merge(data_api::routes())
         .fallback(lanka_core::http::not_found_fallback)
         .with_state(state)
         .layer(
@@ -1708,6 +1833,8 @@ mod tests {
             catalog: Arc::new(RwLock::new(Arc::new(cat))),
             started: std::time::Instant::now(),
             store_dir: None,
+            backups_enabled: true,
+            archived_collections: vec![lanka_core::health::DEFAULT_ARCHIVE_COLLECTION.to_owned()],
             app: None,
             grids: Arc::new(RwLock::new(Arc::new(grids::GridSet::default()))),
             analysis: None,

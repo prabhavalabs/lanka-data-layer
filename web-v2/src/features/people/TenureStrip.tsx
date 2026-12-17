@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button'
 // Appointments as bars on a time axis, one lane per kind of office. Used by the person page and by "Ministers over time".
 // Bars are neutral grey: acting is hatched, contested has a dashed warm outline, needs review is dashed and empty. Never a party colour.
 // The strip is an extra: the same facts are always in a list beside it, so nothing depends on seeing it.
@@ -176,7 +177,7 @@ export function TenureStrip({ lanes, from, to, label, selected = null, onSelect,
                       </span>
                     )
                   const button = (
-                    <button
+                    <Button variant="inline"
                       type="button"
                       data-bar={b.id}
                       title={b.tip}
@@ -192,7 +193,7 @@ export function TenureStrip({ lanes, from, to, label, selected = null, onSelect,
                       )}
                     >
                       {inner}
-                    </button>
+                    </Button>
                   )
                   if (!popover) return <span key={b.id}>{button}</span>
                   return (

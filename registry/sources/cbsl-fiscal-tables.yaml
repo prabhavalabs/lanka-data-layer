@@ -27,8 +27,10 @@ effort: S
 status: active
 verified_at: '2026-11-22'
 notes: >-
-  Tables 3.01 (summary of fiscal operations), 3.02 (economic classification of revenue) and 3.05
-  (central government debt), 1990 onwards. File names are date-stamped (table3.01_20260720.xlsx);
+  Tables 3.01 (summary of fiscal operations), 3.02 (economic classification of revenue), 3.03
+  (functional classification of expenditure, four groups, last year 2023, no longer published by CBSL),
+  3.04 (economic classification of expenditure) and 3.05 (central government debt), 1990 onwards.
+  File names are date-stamped (table3.01_20260720.xlsx);
   the connector picks the newest link on the fiscal-sector index page. Split from
   cbsl-statistical-tables because the two index pages are separate listings. The CBSL site gives no
   explicit reuse licence: published with attribution and the takedown contact.

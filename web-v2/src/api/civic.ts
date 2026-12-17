@@ -1,12 +1,8 @@
-// The civic record: ministries, the institutions in each minister's charge, and how both change with each presidential
-// gazette (docs/architecture-v2/13-civic-record.md §2.1). Reads the live `/v2/civic` and `/v2/documents` endpoints;
-// when the engine is unreachable or does not have them yet, each read falls back to the bundled sample in
-// `src/mocks/civic.ts`, and the result says so through `sample` so the page can mark it.
+// Public records come exclusively from the live service.
 import { keepPreviousData, queryOptions } from '@tanstack/react-query'
 import { i18n, type Lang } from '@/i18n'
 import type { Trilingual } from '@/i18n/localized'
-import { mockCivic } from '@/mocks/civic'
-import { apiAvailable, apiUrl, ApiProblem, getAll, getJson } from './http'
+import { apiUrl, ApiProblem, getAll, getJson } from './http'
 import type { PersonPlaceOffice } from './places'
 
 export type EntityKind = 'department' | 'statutory_body' | 'corporation' | 'company' | 'fund' | 'university' | 'force' | 'other'
@@ -142,6 +138,15 @@ export type Portrait = {
   /** unreliable (a Commons licence-tag blurb): credit with `artist` and `licence` instead */
   credit: string | null
   taken_on: string | null
+  /**
+   * `free_licence`: a Wikimedia Commons file under a free licence. `official_all_rights_reserved`: the official photo the
+   * Parliament of Sri Lanka publishes on parliament.lk, with no reuse licence (`licence` is `All-rights-reserved`, `licence_url`
+   * null, `source_url` the member's page), used by the project owner's decision. Absent on older payloads: treat as free.
+   */
+  rights_class?: 'free_licence' | 'official_all_rights_reserved'
+  publisher?: string
+  rights_statement?: string | null
+  rights_basis?: string | null
 }
 export type EvidenceRef = { doc_id: string; number: string; page: number | null; quote: string | null }
 export type PresidentBasis = 'elected' | 'elected_by_parliament' | 'succession' | 'acting'
@@ -308,29 +313,20 @@ export type Lineage = { columns: LineageColumn[]; links: LineageLink[]; interim?
 export type Civic<T> = { data: T; sample: boolean }
 
 /**
- * Engine first; sample when the engine is unreachable, answers 404 (the route is not there yet) or fails on its side.
- * `all`: the read is a whole list, so every page of the collection is followed (`links.next`), not just the first.
+ * A read from the live service. `all`: the read is a whole list, so every page of the collection is followed
+ * (`links.next`), not just the first.
  */
-export async function read<T>(path: string, params: Record<string, string | number | undefined>, fallback: () => T | Promise<T>, opts: { all?: boolean } = {}): Promise<Civic<T>> {
-  if (await apiAvailable()) {
-    try {
-      return { data: opts.all ? ((await getAll<unknown>(path, params)).items as T) : await getJson<T>(path, params), sample: false }
-    } catch (e) {
-      // a missing route (404 without the engine's problem body) or a broken engine: sample. A real answer, 'not in coverage' included, is the reader's to see.
-      const down = !(e instanceof ApiProblem) || (e.status === 404 && e.bare) || e.status >= 500
-      if (!down) throw e
-    }
-  }
-  return { data: await fallback(), sample: true }
+export async function read<T>(path: string, params: Record<string, string | number | undefined>, opts: { all?: boolean } = {}): Promise<Civic<T>> {
+  return { data: opts.all ? ((await getAll<unknown>(path, params)).items as T) : await getJson<T>(path, params), sample: false }
 }
 
 const HOUR = 60 * 60 * 1000
 
 export const instrumentsQuery = () =>
-  queryOptions({ queryKey: ['civic', 'instruments'], queryFn: () => read<Instrument[]>('/v2/civic/instruments', {}, () => mockCivic.instruments(), { all: true }), staleTime: HOUR })
+  queryOptions({ queryKey: ['civic', 'instruments'], queryFn: () => read<Instrument[]>('/v2/civic/instruments', {}, { all: true }), staleTime: HOUR })
 
 export const structureQuery = (at: string) =>
-  queryOptions({ queryKey: ['civic', 'structure', at], queryFn: () => read<Structure>('/v2/civic/structure', { at }, () => mockCivic.structure(at)), staleTime: HOUR, placeholderData: keepPreviousData, retry: (n, e) => !(e instanceof ApiProblem && e.status < 500) && n < 1 })
+  queryOptions({ queryKey: ['civic', 'structure', at], queryFn: () => read<Structure>('/v2/civic/structure', { at }), staleTime: HOUR, placeholderData: keepPreviousData, retry: (n, e) => !(e instanceof ApiProblem && e.status < 500) && n < 1 })
 
 /** The name to show for a ministry: the engine's `short_title`, else the printed title without its prefix. */
 export const plain = (t: string) => t.replace(/^Minister (of|for) /, '')
@@ -355,53 +351,52 @@ function cleanDiff(c: Civic<Diff>): Civic<Diff> {
 export const earliestOf = (e: unknown): string | null => (e instanceof ApiProblem && e.status === 404 ? (e.member<string>('earliest') ?? null) : null)
 
 export const diffQuery = (from: string, to: string) =>
-  queryOptions({ queryKey: ['civic', 'diff', from, to], queryFn: async () => cleanDiff(await read<Diff>('/v2/civic/diff', { from, to }, () => mockCivic.diff(from, to))), staleTime: HOUR, enabled: !!from && !!to, placeholderData: keepPreviousData, retry: false })
+  queryOptions({ queryKey: ['civic', 'diff', from, to], queryFn: async () => cleanDiff(await read<Diff>('/v2/civic/diff', { from, to })), staleTime: HOUR, enabled: !!from && !!to, placeholderData: keepPreviousData, retry: false })
 
 export const entitySearchQuery = (q: string) =>
-  queryOptions({ queryKey: ['civic', 'entities', q], queryFn: () => read<EntityHit[]>('/v2/civic/entities', { q, limit: 8 }, () => mockCivic.entities(q)), staleTime: HOUR, enabled: q.trim().length >= 2 })
+  queryOptions({ queryKey: ['civic', 'entities', q], queryFn: () => read<EntityHit[]>('/v2/civic/entities', { q, limit: 8 }), staleTime: HOUR, enabled: q.trim().length >= 2 })
 
 export const entityQuery = (key: string | null) =>
-  queryOptions({ queryKey: ['civic', 'entity', key], queryFn: () => read<EntityDetail>(`/v2/civic/entities/${encodeURIComponent(key ?? '')}`, {}, () => mockCivic.entity(key ?? '')), staleTime: HOUR, enabled: !!key, retry: false })
+  queryOptions({ queryKey: ['civic', 'entity', key], queryFn: () => read<EntityDetail>(`/v2/civic/entities/${encodeURIComponent(key ?? '')}`, {}), staleTime: HOUR, enabled: !!key, retry: false })
 
 export const amendmentChangesQuery = (docId: string | null) =>
   queryOptions({
     queryKey: ['civic', 'changes', docId],
-    queryFn: () => read<AmendmentChanges>(`/v2/civic/instruments/${encodeURIComponent(docId ?? '')}/changes`, {}, () => mockCivic.changes(docId ?? '')),
+    queryFn: () => read<AmendmentChanges>(`/v2/civic/instruments/${encodeURIComponent(docId ?? '')}/changes`, {}),
     staleTime: HOUR,
     enabled: !!docId,
     retry: false,
   })
 
 export const presidentsQuery = () =>
-  queryOptions({ queryKey: ['civic', 'presidents'], queryFn: () => read<PresidentTerm[]>('/v2/civic/presidents', {}, () => mockCivic.presidents(), { all: true }), staleTime: HOUR })
+  queryOptions({ queryKey: ['civic', 'presidents'], queryFn: () => read<PresidentTerm[]>('/v2/civic/presidents', {}, { all: true }), staleTime: HOUR })
 
-export const erasQuery = () => queryOptions({ queryKey: ['civic', 'eras'], queryFn: () => read<Era[]>('/v2/civic/eras', {}, () => mockCivic.eras(), { all: true }), staleTime: HOUR })
+export const erasQuery = () => queryOptions({ queryKey: ['civic', 'eras'], queryFn: () => read<Era[]>('/v2/civic/eras', {}, { all: true }), staleTime: HOUR })
 
 export const personQuery = (key: string | null) =>
   queryOptions({
     queryKey: ['civic', 'person', key],
-    queryFn: () => read<Person>(`/v2/civic/persons/${encodeURIComponent(key ?? '')}`, {}, () => mockCivic.person(key ?? '')),
+    queryFn: () => read<Person>(`/v2/civic/persons/${encodeURIComponent(key ?? '')}`, {}),
     staleTime: HOUR,
     enabled: !!key,
     retry: false,
   })
 
 export const officesQuery = (at: string) =>
-  queryOptions({ queryKey: ['civic', 'offices', at], queryFn: () => read<Offices>('/v2/civic/offices', { at }, () => mockCivic.offices(at)), staleTime: HOUR, placeholderData: keepPreviousData, retry: false })
+  queryOptions({ queryKey: ['civic', 'offices', at], queryFn: () => read<Offices>('/v2/civic/offices', { at }), staleTime: HOUR, placeholderData: keepPreviousData, retry: false })
 
-export const familiesQuery = () => queryOptions({ queryKey: ['civic', 'families'], queryFn: () => read<Family[]>('/v2/civic/portfolio-families', {}, () => mockCivic.families(), { all: true }), staleTime: HOUR })
+export const familiesQuery = () => queryOptions({ queryKey: ['civic', 'families'], queryFn: () => read<Family[]>('/v2/civic/portfolio-families', {}, { all: true }), staleTime: HOUR })
 
 export const familyTenuresQuery = (family: string | null) =>
   queryOptions({
     queryKey: ['civic', 'family-tenures', family],
-    queryFn: () => read<FamilyTenures>('/v2/civic/tenures', { family: family ?? '' }, () => mockCivic.familyTenures(family ?? '')),
+    queryFn: () => read<FamilyTenures>('/v2/civic/tenures', { family: family ?? '' }),
     staleTime: HOUR,
     enabled: !!family,
     retry: false,
   })
 
-/** The route can be missing (404) on an older engine: that reads as sample data, never as a guess from diffs. */
-export const lineageQuery = () => queryOptions({ queryKey: ['civic', 'lineage'], queryFn: () => read<Lineage>('/v2/civic/lineage', {}, () => mockCivic.lineage()), staleTime: HOUR })
+export const lineageQuery = () => queryOptions({ queryKey: ['civic', 'lineage'], queryFn: () => read<Lineage>('/v2/civic/lineage', {}), staleTime: HOUR })
 
 /** A portrait's image URL at 96 or 256 px, with the API origin; null when the person has no portrait. */
 export const portraitSrc = (p: Pick<PresidentTerm, 'portrait'> | Portrait | null | undefined, size: 96 | 256 = 96): string | null => {
@@ -413,7 +408,7 @@ export const portraitSrc = (p: Pick<PresidentTerm, 'portrait'> | Portrait | null
 export const gazettePdf = (docId: string, page?: number | null, lang = 'en') => `${apiUrl(`/v2/documents/${encodeURIComponent(docId)}/${lang}.pdf`)}${page ? `#page=${page}` : ''}`
 
 export const documentQuery = (docId: string) =>
-  queryOptions({ queryKey: ['civic', 'document', docId], queryFn: () => read<GazetteDocument>(`/v2/documents/${encodeURIComponent(docId)}`, {}, () => mockCivic.document(docId)), staleTime: HOUR })
+  queryOptions({ queryKey: ['civic', 'document', docId], queryFn: () => read<GazetteDocument>(`/v2/documents/${encodeURIComponent(docId)}`, {}), staleTime: HOUR })
 
 /** "2412/08" from "gze-2412-08". */
 export const gazetteNumber = (docId: string) => docId.replace(/^gze-/, '').replace('-', '/')

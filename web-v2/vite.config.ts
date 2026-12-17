@@ -5,12 +5,29 @@ import { defineConfig } from 'vite'
 
 const API_TARGET = process.env.LANKA_API_TARGET ?? 'http://127.0.0.1:8601'
 
+const proxy = {
+  ...Object.fromEntries(['/v2/', '/app/', '/dl/', '/mcp'].map(p => [p, { target: API_TARGET, changeOrigin: false }])),
+  '/v1/': { target: process.env.LANKA_V1_TARGET ?? 'http://127.0.0.1:8600' },
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    // Dev serves package assets through symlinks. Preloading a second URL would fetch the same font twice.
+    {
+      name: 'preload-body-font',
+      apply: 'build',
+      transformIndexHtml: {
+        order: 'pre',
+        handler: html => html.replace('</head>', '<link rel="preload" as="font" type="font/woff2" crossorigin href="./node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2" /></head>'),
+      },
+    },
+  ],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   // the engine's API paths go to the local Rust server, so the app also works when served on another host
-  server: { port: 5183, strictPort: true, host: '127.0.0.1', proxy: Object.fromEntries(['/v2/', '/app/', '/dl/', '/mcp'].map((p) => [p, { target: API_TARGET, changeOrigin: false }])) },
-  preview: { proxy: Object.fromEntries(['/v2/', '/app/', '/dl/', '/mcp'].map((p) => [p, { target: API_TARGET, changeOrigin: false }])) },
+  server: { port: 5183, strictPort: true, host: '127.0.0.1', proxy },
+  preview: { proxy },
   build: {
     target: 'es2022',
     chunkSizeWarningLimit: 1100,

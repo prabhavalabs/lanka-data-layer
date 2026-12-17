@@ -1,0 +1,15 @@
+# Government expenditure by function (CBSL functional classification)
+# Source/authority: Central Bank of Sri Lanka, statistical table 3.3 (functional classification of expenditure), from Ministry of Finance, Planning and Economic Development data.
+# Note: CBSL's four-way grouping: it does not separate defence, education or health. The table does not define the contents of each group. CBSL has stopped publishing this table (last year 2023).
+# Status: complete for the classification as cited.
+# Labels: English only; si/ta pending native-speaker review (not machine-translated).
+# Order: codes are listed in display order.
+# Used by: cbsl-fiscal-operations
+id: expenditure_function
+title: Government expenditure by function (CBSL functional classification)
+codes:
+  - { code: total, label: Total expenditure, total: true, sdmx: _T }
+  - { code: general_public_services, label: General public services, parent: total }
+  - { code: social_services, label: Social services, parent: total }
+  - { code: economic_services, label: Economic services, parent: total }
+  - { code: other, label: Other, parent: total }

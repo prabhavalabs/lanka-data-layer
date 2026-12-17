@@ -1,9 +1,10 @@
-import { ExternalLink, Search } from 'lucide-react'
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
+import { SearchField } from '@/components/common/SearchField'
+import { ExternalLink } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Eyebrow } from '@/components/common/bits'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { GLOSSARY, type Alt, type Lg, type Mark, type Term } from '@/data/glossary'
 import { useLang } from '@/i18n'
 import { translationUrl } from '@/i18n/translate'
@@ -94,11 +95,7 @@ export default function Glossary() {
       </section>
 
       <div className="mt-10 flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-        <label className="relative block w-full sm:max-w-sm">
-          <span className="sr-only">{t('glossary.search')}</span>
-          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink3" aria-hidden />
-          <Input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('glossary.searchPlaceholder')} className="h-10 pl-9" />
-        </label>
+        <SearchField className="w-full sm:max-w-sm" value={q} onValueChange={setQ} label={t('glossary.search')} placeholder={t('glossary.searchPlaceholder')} />
         <p role="status" className="t-num text-sm text-ink2">
           {t('glossary.results', { count: rows.length, n: fmtInt(rows.length) })}
         </p>
@@ -113,40 +110,40 @@ export default function Glossary() {
         </div>
       ) : (
         <div className="surface mt-5 overflow-hidden">
-          <table className="w-full border-collapse text-left max-md:block">
-            <thead className="max-md:hidden">
-              <tr className="border-b border-line text-[12.5px] text-ink3">
-                <th scope="col" className="w-[24%] px-5 py-3 font-medium">
+          <Table className="w-full border-collapse text-left max-md:block">
+            <TableHeader className="max-md:hidden">
+              <TableRow className="border-b border-line text-[12.5px] text-ink3">
+                <TableHead scope="col" className="w-[24%] px-5 py-3 font-medium">
                   {t('glossary.cols.term')}
-                </th>
-                <th scope="col" className="w-[24%] px-3 py-3 font-medium">
+                </TableHead>
+                <TableHead scope="col" className="w-[24%] px-3 py-3 font-medium">
                   {t('glossary.cols.si')}
-                </th>
-                <th scope="col" className="w-[24%] px-3 py-3 font-medium">
+                </TableHead>
+                <TableHead scope="col" className="w-[24%] px-3 py-3 font-medium">
                   {t('glossary.cols.ta')}
-                </th>
-                <th scope="col" className="px-5 py-3 font-medium">
+                </TableHead>
+                <TableHead scope="col" className="px-5 py-3 font-medium">
                   {t('glossary.cols.means')}
-                </th>
-              </tr>
-            </thead>
-            <tbody className="max-md:block">
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody className="max-md:block">
               {rows.map((term) => (
-                <tr
+                <TableRow
                   key={term.id}
                   id={`term-${term.id}`}
                   className="scroll-mt-28 border-t border-line align-top first:border-t-0 target:bg-bg3 max-md:block max-md:space-y-3 max-md:px-4 max-md:py-4 md:[&>td]:py-4"
                 >
-                  <th scope="row" lang="en" className="px-5 text-left text-[15px] font-medium text-ink max-md:block max-md:px-0 max-md:text-base">
+                  <TableHead scope="row" lang="en" className="px-5 text-left text-[15px] font-medium text-ink max-md:block max-md:px-0 max-md:text-base">
                     {term.en}
-                  </th>
-                  <td className="px-3 max-md:block max-md:px-0">
+                  </TableHead>
+                  <TableCell className="px-3 max-md:block max-md:px-0">
                     <Word lang="si" word={term.si} mark={term.siMark} alt={term.siAlt} />
-                  </td>
-                  <td className="px-3 max-md:block max-md:px-0">
+                  </TableCell>
+                  <TableCell className="px-3 max-md:block max-md:px-0">
                     <Word lang="ta" word={term.ta} mark={term.taMark} alt={term.taAlt} />
-                  </td>
-                  <td className="px-5 max-md:block max-md:px-0">
+                  </TableCell>
+                  <TableCell className="px-5 max-md:block max-md:px-0">
                     <p lang={meansLang} className="text-sm leading-relaxed text-ink2">
                       {term.means[meansLang]}
                     </p>
@@ -161,11 +158,11 @@ export default function Glossary() {
                       {t('glossary.suggest')}
                       <ExternalLink className="size-3" aria-hidden />
                     </a>
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         </div>
       )}
       <p className="mt-4 text-[13px] text-ink3">{tc('language.publicForm')}</p>

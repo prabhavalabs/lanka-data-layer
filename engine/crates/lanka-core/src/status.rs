@@ -101,9 +101,51 @@ pub struct Backups {
     pub pg_last_ok_at: Option<DateTime<Utc>>,
     pub store_last_ok_at: Option<DateTime<Utc>>,
     pub drill_last_ok_at: Option<DateTime<Utc>>,
-    /// False until the first `lanka ops record-backup` (WP-25); staleness
-    /// only counts once backups exist.
+    /// False until the first `lanka ops record-backup` (WP-25) or when backups
+    /// are switched off (`LANKA_BACKUPS_ENABLED=0`); staleness only counts when true.
     pub configured: bool,
+    /// False when backups are switched off by setting (`LANKA_BACKUPS_ENABLED=0` / `false`).
+    pub enabled: bool,
+}
+
+impl Backups {
+    /// Represents a deployment where backups have not been configured yet.
+    #[must_use]
+    pub const fn not_configured() -> Self {
+        Self {
+            pg_last_ok_at: None,
+            store_last_ok_at: None,
+            drill_last_ok_at: None,
+            configured: false,
+            enabled: true,
+        }
+    }
+
+    /// Represents a deployment where backups are switched off by setting (`LANKA_BACKUPS_ENABLED=0`).
+    #[must_use]
+    pub const fn switched_off() -> Self {
+        Self {
+            pg_last_ok_at: None,
+            store_last_ok_at: None,
+            drill_last_ok_at: None,
+            configured: false,
+            enabled: false,
+        }
+    }
+}
+
+/// Whether backups are enabled for a given `LANKA_BACKUPS_ENABLED` value.
+/// Only `0` or `false` (trimmed, ASCII case-insensitive) switches backups off;
+/// unset or anything else keeps backups enabled.
+#[must_use]
+pub fn backups_enabled_value(v: Option<&str>) -> bool {
+    v.is_none_or(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false"))
+}
+
+/// Whether backups are enabled in this deployment (`LANKA_BACKUPS_ENABLED`).
+#[must_use]
+pub fn backups_enabled_from_env() -> bool {
+    backups_enabled_value(std::env::var("LANKA_BACKUPS_ENABLED").ok().as_deref())
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -177,6 +219,17 @@ FROM q, b";
 
 /// `/v2/status`: the one-screen summary with the computed `overall` state.
 pub async fn summary(pool: &PgPool) -> CoreResult<StatusSummary> {
+    summary_with_backups(pool, true).await
+}
+
+/// Like [`summary`], with an explicit deployment switch for backups
+/// (`LANKA_BACKUPS_ENABLED`). When `backups_enabled` is false, stale rows in
+/// `ops.backups` are ignored and `backups` is reported with `enabled: false`
+/// and `configured: false`.
+pub async fn summary_with_backups(
+    pool: &PgPool,
+    backups_enabled: bool,
+) -> CoreResult<StatusSummary> {
     let (row, counts, train) = tokio::join!(
         sqlx::query_as::<_, SummaryRow>(SUMMARY_SQL).fetch_one(pool),
         sqlx::query_as::<_, (String, bool, i64)>(
@@ -241,7 +294,7 @@ pub async fn summary(pool: &PgPool) -> CoreResult<StatusSummary> {
     if let Some(p) = store_pct.filter(|p| *p > DISK_DEGRADED_PCT) {
         degraded.push(format!("store disk {p:.0} % full"));
     }
-    if row.backups_any {
+    if backups_enabled && row.backups_any {
         for (kind, at) in [("pg", row.pg_last_ok_at), ("store", row.store_last_ok_at)] {
             if at.is_none_or(|t| age_s(t) > BACKUP_STALE_H * 3600.0) {
                 degraded.push(format!("{kind} backup older than {BACKUP_STALE_H} h"));
@@ -286,11 +339,16 @@ pub async fn summary(pool: &PgPool) -> CoreResult<StatusSummary> {
             pg_bytes: row.pg_bytes,
             pg_pct: None,
         },
-        backups: Backups {
-            pg_last_ok_at: row.pg_last_ok_at,
-            store_last_ok_at: row.store_last_ok_at,
-            drill_last_ok_at: row.drill_last_ok_at,
-            configured: row.backups_any,
+        backups: if backups_enabled {
+            Backups {
+                pg_last_ok_at: row.pg_last_ok_at,
+                store_last_ok_at: row.store_last_ok_at,
+                drill_last_ok_at: row.drill_last_ok_at,
+                configured: row.backups_any,
+                enabled: true,
+            }
+        } else {
+            Backups::switched_off()
         },
     })
 }
@@ -426,7 +484,9 @@ pub async fn sources(
 pub struct DatasetStatus {
     pub dataset_id: String,
     pub kind: String,
-    /// published | approved | in_review | unpublished
+    /// published | approved | in_review | unpublished | withdrawn. A withdrawn
+    /// dataset (`lanka dataset withdraw`, served as 410 Gone) is listed here
+    /// with `withdrawn` whatever its versions are: this is the operator's view.
     pub state: String,
     pub dsv: Option<String>,
     pub published_at: Option<DateTime<Utc>>,
@@ -439,7 +499,13 @@ pub struct DatasetStatus {
     pub stale_inputs: bool,
 }
 
-pub const DATASET_STATES: &[&str] = &["published", "approved", "in_review", "unpublished"];
+pub const DATASET_STATES: &[&str] = &[
+    "published",
+    "approved",
+    "in_review",
+    "unpublished",
+    "withdrawn",
+];
 
 /// `/v2/status/datasets?state=`.
 pub async fn datasets(pool: &PgPool, state: Option<&str>) -> CoreResult<Vec<DatasetStatus>> {
@@ -455,19 +521,18 @@ pub async fn datasets(pool: &PgPool, state: Option<&str>) -> CoreResult<Vec<Data
         "WITH d AS (
            SELECT ds.id AS dataset_id, ds.kind, cv.dsv, cv.published_at, cv.vintage,
                   o.dsv AS pending_dsv, o.status AS pending_status,
-                  EXISTS (SELECT 1 FROM ops.reviews r WHERE r.version_id = o.id AND r.state = 'open') AS review_open
+                  EXISTS (SELECT 1 FROM ops.reviews r WHERE r.version_id = o.id AND r.state = 'open') AS review_open,
+                  CASE WHEN ds.withdrawn_at IS NOT NULL THEN 'withdrawn'
+                       WHEN o.status = 'in_review' THEN 'in_review'
+                       WHEN o.status = 'approved' THEN 'approved'
+                       WHEN cv.dsv IS NOT NULL THEN 'published' ELSE 'unpublished' END AS state
            FROM catalog.datasets ds
            LEFT JOIN data.current_versions cv ON cv.dataset_id = ds.id
            LEFT JOIN data.dataset_versions o ON o.dataset_id = ds.id AND o.status IN ('staged', 'in_review', 'approved'))
-         SELECT dataset_id, kind,
-                CASE WHEN pending_status = 'in_review' THEN 'in_review'
-                     WHEN pending_status = 'approved' THEN 'approved'
-                     WHEN dsv IS NOT NULL THEN 'published' ELSE 'unpublished' END AS state,
+         SELECT dataset_id, kind, state,
                 dsv, published_at, vintage, pending_dsv, pending_status, review_open, false AS stale_inputs
          FROM d
-         WHERE $1::text IS NULL OR (CASE WHEN pending_status = 'in_review' THEN 'in_review'
-                     WHEN pending_status = 'approved' THEN 'approved'
-                     WHEN dsv IS NOT NULL THEN 'published' ELSE 'unpublished' END) = $1
+         WHERE $1::text IS NULL OR state = $1
          ORDER BY (dsv IS NULL AND pending_dsv IS NULL), dataset_id",
     )
     .bind(state)
@@ -691,4 +756,24 @@ pub async fn deep_health(
     .bind(admin_scheme)
     .fetch_one(pool)
     .await?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backups_enabled_switch_accepts_only_zero_or_false_as_off() {
+        assert!(backups_enabled_value(None));
+        assert!(backups_enabled_value(Some("")));
+        assert!(backups_enabled_value(Some("1")));
+        assert!(backups_enabled_value(Some("true")));
+        assert!(backups_enabled_value(Some("yes")));
+        assert!(backups_enabled_value(Some("anything")));
+        assert!(!backups_enabled_value(Some("0")));
+        assert!(!backups_enabled_value(Some(" 0 ")));
+        assert!(!backups_enabled_value(Some("false")));
+        assert!(!backups_enabled_value(Some("FALSE")));
+        assert!(!backups_enabled_value(Some(" False ")));
+    }
 }

@@ -621,7 +621,10 @@ pub async fn build_and_publish(
     .await?;
     let status = if published.iter().any(|p| p.outcome == "in_review") {
         RunStatus::NeedsReview
-    } else if published.iter().all(|p| p.outcome == "unchanged") {
+    } else if published
+        .iter()
+        .all(|p| matches!(p.outcome, "unchanged" | "held"))
+    {
         RunStatus::NoChange
     } else {
         RunStatus::Succeeded

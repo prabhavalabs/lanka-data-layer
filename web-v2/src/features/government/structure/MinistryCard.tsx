@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button'
 // One ministry as a card: number and stamp, title, the minister, count and kind bar, five institutions, and a footer that opens the sheet.
 // The card is a subgrid of six tracks (head, title, holder, meter, list, footer), so a whole row of cards lines up. Without subgrid it is a flex column with the same reserved heights.
 import { ArrowRight } from 'lucide-react'
@@ -101,7 +102,7 @@ export function MinistryCard({ p, full, q, theme, onEntity, onMinistry, coverage
         {rows.map((i) => (
           <li key={i.item_no} className="break-inside-avoid">
             {i.entity_key ? (
-              <button
+              <Button variant="inline"
                 type="button"
                 onClick={() => onEntity(i.entity_key!)}
                 title={t('card.seeHistory', { name: i.text })}
@@ -112,7 +113,7 @@ export function MinistryCard({ p, full, q, theme, onEntity, onMinistry, coverage
                 <span className="min-w-0 flex-1 truncate">
                   <Mark text={i.text} q={q} />
                 </span>
-              </button>
+              </Button>
             ) : (
               <span className="flex h-9 w-full items-center gap-2 px-2 text-sm text-ink sm:h-7">
                 <KindDot kind={i.kind} theme={theme} />
@@ -125,15 +126,15 @@ export function MinistryCard({ p, full, q, theme, onEntity, onMinistry, coverage
         ))}
         {!rows.length && <li className="flex h-7 items-center px-2 text-sm text-ink3">{t('noInstitutions')}</li>}
       </ul>
-      <button
+      <Button variant="inline"
         type="button"
         data-ministry={p.portfolio_key}
         onClick={() => onMinistry(p.portfolio_key)}
-        className="pressable flex min-h-[3.75rem] w-full items-center justify-between gap-3 border-t border-line px-5 py-3 text-left text-sm text-ink2 transition-colors duration-[140ms] hover:text-ink focus-visible:text-ink"
+        className="pressable-flat flex min-h-[3.75rem] w-full items-center justify-between gap-3 border-t border-line px-5 py-3 text-left text-sm text-ink2 transition-colors duration-[140ms] hover:text-ink focus-visible:text-ink"
       >
         <span>{footer}</span>
         <ArrowRight className="size-4 shrink-0 transition-transform duration-[140ms] [@media(hover:hover)]:group-hover/card:translate-x-0.5" aria-hidden />
-      </button>
+      </Button>
     </Card>
   )
 }

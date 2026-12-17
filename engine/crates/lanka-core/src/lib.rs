@@ -6,6 +6,7 @@
 //! basis/status/flags, dimensions and dataset-version hashing.
 
 pub mod aggregate;
+pub mod archive_licence;
 pub mod basis;
 pub mod catalog;
 pub mod catalogue;
@@ -16,6 +17,7 @@ pub mod civic_offices;
 pub mod civic_places;
 pub mod civic_timeline;
 pub mod compare;
+pub mod csv;
 pub mod cursor;
 pub mod db;
 pub mod dims;

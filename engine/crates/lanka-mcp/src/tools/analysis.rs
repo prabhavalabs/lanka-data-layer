@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use lanka_analysis::{Engine, EngineError};
-use lanka_core::Catalog;
+use lanka_core::{Catalog, ProblemCode};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -306,6 +306,7 @@ fn engine_error(e: EngineError) -> ToolError {
             "this analysis is over the synchronous budget: narrow `within` or use a coarser `level`",
         )
         .hints(json!({ "expected_ms": expected_ms, "budget_ms": lanka_analysis::engine::SYNC_BUDGET_MS })),
+        EngineError::Gone(m) => ToolError::coded(ProblemCode::Withdrawn, m),
         EngineError::Internal(err) => {
             tracing::error!(error = %format!("{err:#}"), "mcp: analysis failed");
             ToolError::new("internal", "internal error")
@@ -569,4 +570,19 @@ fn render(
             ));
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod withdrawn_tests {
+    use super::*;
+
+    #[test]
+    fn a_stored_analysis_of_a_withdrawn_dataset_is_gone() {
+        let e = engine_error(EngineError::Gone(
+            "analysis an_x used dataset \"d\", which was withdrawn on 2026-12-08: why".into(),
+        ));
+        assert_eq!(e.code, ProblemCode::Withdrawn);
+        assert_eq!(e.code.status(), 410);
+        assert!(e.message.contains("withdrawn"), "{}", e.message);
+    }
 }

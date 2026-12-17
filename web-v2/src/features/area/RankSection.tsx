@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button'
 import { ArrowRight } from 'lucide-react'
 import { Trans, useTranslation } from 'react-i18next'
 import { Link, useNavigate } from 'react-router'
@@ -31,9 +32,11 @@ function RankCell({ item, profile }: { item: RankItem; profile: AreaProfile }) {
     <div className="flex min-w-0 flex-col bg-bg2 p-4 sm:p-5">
       <div className="flex items-start justify-between gap-3">
         <h3 className="text-[13px] font-medium text-ink">{label}</h3>
-        <Link to={`/explore?indicator=${item.indicator}&area=${area.pcode}`} aria-label={t('rank.openAria', { label })} className="pressable -m-1.5 grid size-7 shrink-0 place-items-center rounded-md text-ink3 hover:bg-bg3 hover:text-ink">
-          <ArrowRight className="size-3.5" />
-        </Link>
+        <Button asChild variant="inline">
+          <Link to={`/explore?indicator=${item.indicator}&area=${area.pcode}`} aria-label={t('rank.openAria', { label })} className="pressable -m-1.5 grid size-7 shrink-0 place-items-center rounded-md text-ink3 hover:bg-bg3 hover:text-ink">
+            <ArrowRight className="size-3.5" />
+          </Link>
+        </Button>
       </div>
       <p className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-1">
         <span className="t-num text-[22px] leading-none font-semibold tracking-[-0.03em] text-ink">{fmt(item.value)}</span>
@@ -77,7 +80,7 @@ export function RankSection({ profile }: { profile: AreaProfile }) {
             ]}
           />
         </div>
-        <div className="mt-5 grid grid-cols-1 gap-px overflow-hidden rounded-[14px] border border-line bg-line shadow-[var(--shadow-sm)] sm:grid-cols-2 lg:grid-cols-3">
+        <div className="mt-5 grid grid-cols-1 gap-px overflow-hidden rounded-[14px] border border-line bg-line shadow-[var(--shadow-sm)] sm:grid-cols-2 sm:max-lg:grid-fill-2 lg:grid-cols-3 lg:grid-fill-3">
           {profile.ranks.map((r) => (
             <RankCell key={r.indicator} item={r} profile={profile} />
           ))}

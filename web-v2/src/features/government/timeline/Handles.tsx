@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button'
 // The reading line (one date) and the A and B handles (compare). Drag moves them, release commits; the keys step them.
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
 import { cn } from '@/lib/utils'
@@ -116,7 +117,7 @@ export function Handle({ iso, scale, geo, letter, ariaLabel, side, viewport, con
       >
         {label}
       </span>
-      <button
+      <Button variant="inline"
         type="button"
         role="slider"
         aria-label={ariaLabel}
@@ -137,7 +138,7 @@ export function Handle({ iso, scale, geo, letter, ariaLabel, side, viewport, con
         <span className="flex size-5 items-center justify-center rounded-full bg-brand text-[10px] font-bold text-on-brand ring-2 ring-bg2 group-focus-visible:outline-2 group-focus-visible:outline-offset-2 group-focus-visible:outline-brand">
           {letter ?? <span aria-hidden className="h-2 w-1 border-x-[1.2px] border-on-brand" />}
         </span>
-      </button>
+      </Button>
     </div>
   )
 }

@@ -38,6 +38,12 @@ pub enum Ns {
     Text,
     Grid,
     Tile,
+    /// Export distributions, `datasets/<dataset>/…`, published under
+    /// `/dl/datasets/`. Nothing writes here yet. A future writer must skip a
+    /// withdrawn dataset (`catalog.datasets.withdrawn_at IS NOT NULL`,
+    /// `lanka dataset withdraw`) and publish under the `lanka-release` lock as
+    /// `lanka_export::tiles::publish_lock` does: withdraw moves this subtree
+    /// aside, and nginx serves whatever is here without asking the engine.
     Dataset,
     Release,
     Evidence,
@@ -143,6 +149,10 @@ pub trait BlobStore: Send + Sync {
     async fn delete(&self, ns: Ns, key: &str) -> Result<()>;
     /// A real path when the backend is local (grids need it for mmap).
     fn local_path(&self, ns: Ns, key: &str) -> Option<PathBuf>;
+    /// The local store root directory when the backend is on disk.
+    fn local_root(&self) -> Option<&Path> {
+        None
+    }
     /// A fresh scratch file path on the store's filesystem (for streamed
     /// downloads that are then moved in with [`BlobStore::put_cas_file`]).
     fn tmp_file(&self, hint: &str) -> Result<PathBuf>;
@@ -397,6 +407,10 @@ impl BlobStore for FsStore {
 
     fn local_path(&self, ns: Ns, key: &str) -> Option<PathBuf> {
         self.path(ns, key).ok()
+    }
+
+    fn local_root(&self) -> Option<&Path> {
+        Some(&self.root)
     }
 
     fn tmp_file(&self, hint: &str) -> Result<PathBuf> {

@@ -58,6 +58,15 @@ use super::percent_encode;
 /// The public repository the archive is mirrored to.
 pub const DEFAULT_REPO: &str = "lanka-data-layer/archive-gazettes";
 
+/// Default waits between database retries on connection-class errors (total ~8 minutes).
+pub const DEFAULT_DB_RETRY_WAITS: &[Duration] = &[
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+    Duration::from_secs(60),
+    Duration::from_secs(120),
+    Duration::from_secs(300),
+];
+
 /// GitHub allows under 2 GiB per asset.
 const ASSET_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
 
@@ -98,6 +107,8 @@ pub struct MirrorOptions {
     pub max_assets: usize,
     /// Where the temporary text and manifest files are built.
     pub work_dir: Option<PathBuf>,
+    /// Waits between database retries when the database is unavailable.
+    pub db_retry_waits: Vec<Duration>,
 }
 
 impl MirrorOptions {
@@ -118,6 +129,7 @@ impl MirrorOptions {
             retire_legacy: true,
             max_assets: MAX_ASSETS_PER_RELEASE,
             work_dir: None,
+            db_retry_waits: DEFAULT_DB_RETRY_WAITS.to_vec(),
         }
     }
 }
@@ -596,6 +608,15 @@ pub async fn load_docs(
     from: NaiveDate,
     to: NaiveDate,
 ) -> Result<Vec<DocRec>> {
+    Ok(load_docs_sqlx(pool, col, from, to).await?)
+}
+
+async fn load_docs_sqlx(
+    pool: &PgPool,
+    col: &Collection,
+    from: NaiveDate,
+    to: NaiveDate,
+) -> std::result::Result<Vec<DocRec>, sqlx::Error> {
     let docs: Vec<DocRow> = sqlx::query_as(
         "SELECT doc_id, number, sub_number, issued_on, title, keywords, upstream_id,
                 upstream_updated_at, first_seen_at, last_seen_at, withdrawn_at
@@ -838,8 +859,10 @@ pub(crate) fn git(dir: &Path, token: Option<&str>, args: &[&str]) -> Result<Stri
     Ok(String::from_utf8_lossy(&o.stdout).into_owned())
 }
 
-/// The repository clone: present, up to date and without staged changes.
-fn prepare_repo(opts: &MirrorOptions) -> Result<()> {
+/// The repository clone: a cache of `github_repo`, reset to origin before each
+/// run. Returns any paths changed on the local side (discarded local commits
+/// and uncommitted changes under `months/`).
+fn prepare_repo(opts: &MirrorOptions) -> Result<Vec<String>> {
     prepare_clone(
         &opts.repo_dir,
         &opts.github_repo,
@@ -848,19 +871,317 @@ fn prepare_repo(opts: &MirrorOptions) -> Result<()> {
     )
 }
 
-/// [`prepare_repo`] for any repository: clone `github_repo` into `dir` when
-/// missing, then fast-forward it; refuses staged changes.
-pub(crate) fn prepare_clone(
+fn valid_github_repo(repo: &str) -> bool {
+    let Some((owner, name)) = repo.split_once('/') else {
+        return false;
+    };
+    !owner.is_empty()
+        && !name.is_empty()
+        && !name.contains('/')
+        && owner != "."
+        && owner != ".."
+        && name != "."
+        && name != ".."
+        && owner
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// Returns `true` iff `origin_url` names exactly `github.com/{github_repo}` in
+/// either HTTPS (`https://github.com/O/R(.git)`) or SSH
+/// (`git@github.com:O/R(.git)`) form, and nothing else.
+#[must_use]
+pub fn origin_matches_github_repo(origin_url: &str, github_repo: &str) -> bool {
+    if !valid_github_repo(github_repo) {
+        return false;
+    }
+    let url = origin_url.trim();
+    let tail = url
+        .strip_prefix("https://github.com/")
+        .or_else(|| url.strip_prefix("git@github.com:"));
+    let Some(tail) = tail else {
+        return false;
+    };
+    tail == github_repo || tail.strip_suffix(".git") == Some(github_repo)
+}
+
+fn remote_url_matches_expected(actual: &str, expected: &str) -> bool {
+    let actual = actual.trim();
+    let expected = expected.trim();
+    if actual == expected {
+        return true;
+    }
+    if let (Ok(a), Ok(e)) = (
+        std::fs::canonicalize(actual),
+        std::fs::canonicalize(expected),
+    ) {
+        return a == e;
+    }
+    false
+}
+
+/// `text` with the userinfo (`user:pass@`, `x-access-token:TOKEN@`) of every
+/// `scheme://` URL in it removed, so a credential in a remote URL or a git
+/// `url.<base>.insteadOf` key never reaches an error message or a log.
+pub(crate) fn redact_userinfo(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find("://") {
+        let (head, tail) = rest.split_at(i + 3);
+        out.push_str(head);
+        let authority_end = tail
+            .find(|c: char| matches!(c, '/' | '?' | '#' | '"' | '\'' | '`') || c.is_whitespace())
+            .unwrap_or(tail.len());
+        let authority = &tail[..authority_end];
+        let host = authority
+            .rfind('@')
+            .map_or(authority, |at| &authority[at + 1..]);
+        out.push_str(host);
+        rest = &tail[authority_end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Verifies that the local git clone at `dir` has its `origin` fetch and push
+/// URLs pinned to `github.com/{github_repo}` (or to `clone_url` when an
+/// explicit local bare-repo remote is supplied by tests). Refuses before any
+/// fetch, reset, commit, or push if `origin` points anywhere else.
+pub(crate) fn verify_clone_origin(
+    dir: &Path,
+    github_repo: &str,
+    clone_url: Option<&str>,
+) -> Result<()> {
+    let fetch_url = git(dir, None, &["remote", "get-url", "origin"])
+        .with_context(|| format!("{}: reading git remote `origin` URL", dir.display()))?;
+    let fetch_url = fetch_url.trim();
+    let push_urls_raw = git(
+        dir,
+        None,
+        &["remote", "get-url", "--all", "--push", "origin"],
+    )
+    .with_context(|| format!("{}: reading git remote `origin` push URL", dir.display()))?;
+    let push_urls: Vec<&str> = push_urls_raw
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    ensure!(
+        !push_urls.is_empty(),
+        "refusing clone at {}: git remote `origin` has no push URL",
+        dir.display()
+    );
+
+    if let Some(expected) = clone_url {
+        let expected = expected.trim();
+        if expected.contains("://") || expected.starts_with("git@") {
+            ensure!(
+                origin_matches_github_repo(expected, github_repo),
+                "refusing clone at {}: clone_url {:?} does not name github.com/{github_repo}",
+                dir.display(),
+                redact_userinfo(expected)
+            );
+        }
+        ensure!(
+            remote_url_matches_expected(fetch_url, expected),
+            "refusing clone at {}: origin URL {:?} does not match expected remote {:?} for {github_repo}",
+            dir.display(),
+            redact_userinfo(fetch_url),
+            redact_userinfo(expected)
+        );
+        for push_url in push_urls {
+            ensure!(
+                remote_url_matches_expected(push_url, expected),
+                "refusing clone at {}: origin push URL {:?} does not match expected remote {:?} for {github_repo}",
+                dir.display(),
+                redact_userinfo(push_url),
+                redact_userinfo(expected)
+            );
+        }
+    } else {
+        ensure!(
+            origin_matches_github_repo(fetch_url, github_repo),
+            "refusing clone at {}: origin URL {:?} does not name github.com/{github_repo}",
+            dir.display(),
+            redact_userinfo(fetch_url)
+        );
+        for push_url in push_urls {
+            ensure!(
+                origin_matches_github_repo(push_url, github_repo),
+                "refusing clone at {}: origin push URL {:?} does not name github.com/{github_repo}",
+                dir.display(),
+                redact_userinfo(push_url)
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The URL a clone of `github_repo` must push to: `clone_url` when one is
+/// given (tests use a local bare repository), otherwise
+/// `https://github.com/{github_repo}.git`.
+fn pinned_remote_url(github_repo: &str, clone_url: Option<&str>) -> Result<String> {
+    match clone_url.map(str::trim) {
+        Some(u) => {
+            if u.contains("://") || u.starts_with("git@") {
+                ensure!(
+                    origin_matches_github_repo(u, github_repo),
+                    "clone_url {u:?} does not name github.com/{github_repo}"
+                );
+            }
+            Ok(u.to_owned())
+        }
+        None => {
+            ensure!(
+                valid_github_repo(github_repo),
+                "invalid GitHub repository {github_repo:?}"
+            );
+            Ok(format!("https://github.com/{github_repo}.git"))
+        }
+    }
+}
+
+/// Refuses when a `url.<base>.insteadOf` or `url.<base>.pushInsteadOf` rule in
+/// any git config scope would rewrite `url` to a different repository.
+fn ensure_no_foreign_url_rewrite(
+    dir: &Path,
+    url: &str,
+    github_repo: &str,
+    clone_url: Option<&str>,
+) -> Result<()> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args([
+            "config",
+            "--null",
+            "--get-regexp",
+            r"^url\..*\.(push)?insteadof$",
+        ])
+        .output()
+        .context("running git config")?;
+    // exit status 1 means no matching keys
+    if !config_found(&out)? {
+        return Ok(());
+    }
+    for entry in out.stdout.split(|b| *b == 0) {
+        let entry = String::from_utf8_lossy(entry);
+        let Some((key, prefix)) = entry.split_once('\n') else {
+            continue;
+        };
+        let Some(base) = key.strip_prefix("url.").and_then(|k| {
+            k.strip_suffix(".pushinsteadof")
+                .or_else(|| k.strip_suffix(".insteadof"))
+        }) else {
+            continue;
+        };
+        if prefix.is_empty() || !url.starts_with(prefix) {
+            continue;
+        }
+        let rewritten = format!("{base}{}", &url[prefix.len()..]);
+        let same = rewritten == url
+            || origin_matches_github_repo(&rewritten, github_repo)
+            || clone_url.is_some_and(|c| remote_url_matches_expected(&rewritten, c));
+        ensure!(
+            same,
+            "refusing to push from {}: git config {} rewrites {:?} to {:?}, not {github_repo}",
+            dir.display(),
+            redact_userinfo(key),
+            redact_userinfo(url),
+            redact_userinfo(&rewritten)
+        );
+    }
+    Ok(())
+}
+
+fn config_found(o: &std::process::Output) -> Result<bool> {
+    match o.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => bail!(
+            "git config failed: {}",
+            String::from_utf8_lossy(&o.stderr).trim()
+        ),
+    }
+}
+
+/// Pushes the current branch of the clone at `dir` to `github_repo` and only
+/// there. The destination is the explicit URL of that repository (or
+/// `clone_url`), never whatever `origin`, `remote.pushDefault` or
+/// `branch.<name>.pushRemote` happen to name, and the clone's `origin` is
+/// checked again first so a clone directory that belongs to another
+/// repository is refused before anything leaves the machine.
+pub(crate) fn push_pinned(
     dir: &Path,
     github_repo: &str,
     clone_url: Option<&str>,
     token: Option<&str>,
 ) -> Result<()> {
+    verify_clone_origin(dir, github_repo, clone_url)?;
+    let url = pinned_remote_url(github_repo, clone_url)
+        .with_context(|| format!("refusing to push from {}", dir.display()))?;
+    ensure_no_foreign_url_rewrite(dir, &url, github_repo, clone_url)?;
+    let branch = git(dir, None, &["symbolic-ref", "--quiet", "--short", "HEAD"])
+        .with_context(|| format!("refusing to push from {}: HEAD is detached", dir.display()))?;
+    let branch = branch.trim();
+    ensure!(
+        !branch.is_empty() && !branch.starts_with('-'),
+        "refusing to push from {}: no current branch",
+        dir.display()
+    );
+    git(
+        dir,
+        token,
+        &["push", "--", &url, &format!("HEAD:refs/heads/{branch}")],
+    )?;
+    // keep the remote-tracking ref in step, as a plain `git push` would
+    git(
+        dir,
+        None,
+        &[
+            "update-ref",
+            &format!("refs/remotes/origin/{branch}"),
+            "HEAD",
+        ],
+    )?;
+    Ok(())
+}
+
+/// [`prepare_repo`] for any repository: the local clone is a cache that is
+/// cloned when missing and reset (`git reset --hard`) to origin before every
+/// run. Returns the paths changed on the local side (discarded local commits
+/// and uncommitted changes under `months/`).
+pub(crate) fn prepare_clone(
+    dir: &Path,
+    github_repo: &str,
+    clone_url: Option<&str>,
+    token: Option<&str>,
+) -> Result<Vec<String>> {
     if !dir.join(".git").exists() {
-        let url = clone_url.map_or_else(
-            || format!("https://github.com/{github_repo}.git"),
-            str::to_owned,
-        );
+        let url = match clone_url {
+            Some(u) => {
+                let u = u.trim();
+                if u.contains("://") || u.starts_with("git@") {
+                    ensure!(
+                        origin_matches_github_repo(u, github_repo),
+                        "refusing to clone into {}: clone_url {u:?} does not name github.com/{github_repo}",
+                        dir.display()
+                    );
+                }
+                u.to_owned()
+            }
+            None => {
+                ensure!(
+                    valid_github_repo(github_repo),
+                    "refusing to clone into {}: invalid GitHub repository {github_repo:?}",
+                    dir.display()
+                );
+                format!("https://github.com/{github_repo}.git")
+            }
+        };
         if let Some(p) = dir.parent() {
             std::fs::create_dir_all(p)?;
         }
@@ -886,16 +1207,80 @@ pub(crate) fn prepare_clone(
             String::from_utf8_lossy(&o.stderr).trim()
         );
     }
-    let t = token;
+    let canonical_dir = std::fs::canonicalize(dir).with_context(|| {
+        format!(
+            "refusing to reset: {} is not the top of a git work tree",
+            dir.display()
+        )
+    })?;
+    let toplevel = git(dir, None, &["rev-parse", "--show-toplevel"])
+        .ok()
+        .and_then(|s| std::fs::canonicalize(s.trim()).ok());
     ensure!(
-        git(dir, None, &["diff", "--cached", "--name-only"])?
-            .trim()
-            .is_empty(),
-        "the index of {} has staged changes; commit or reset them first",
+        toplevel.as_deref() == Some(canonical_dir.as_path()),
+        "refusing to reset: {} is not the top of a git work tree",
         dir.display()
     );
-    git(dir, t, &["pull", "--ff-only"])?;
-    Ok(())
+    verify_clone_origin(dir, github_repo, clone_url)?;
+    git(dir, token, &["fetch", "--prune", "origin"])?;
+    let upstream = git(dir, None, &["rev-parse", "@{u}"])?;
+    let upstream = upstream.trim();
+    let ahead: usize = git(
+        dir,
+        None,
+        &["rev-list", "--count", &format!("{upstream}..HEAD")],
+    )?
+    .trim()
+    .parse()
+    .context("parsing ahead commit count")?;
+    let mut discarded = if ahead > 0 {
+        let behind: usize = git(
+            dir,
+            None,
+            &["rev-list", "--count", &format!("HEAD..{upstream}")],
+        )?
+        .trim()
+        .parse()
+        .context("parsing behind commit count")?;
+        let paths: Vec<String> = git(
+            dir,
+            None,
+            &["diff", "--name-only", &format!("{upstream}...HEAD")],
+        )?
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_owned)
+        .collect();
+        tracing::warn!(
+            path = %dir.display(),
+            upstream,
+            ahead,
+            behind,
+            "archive clone is ahead of origin; resetting to upstream"
+        );
+        paths
+    } else {
+        Vec::new()
+    };
+    let dirty_months = git(
+        dir,
+        None,
+        &["status", "--porcelain", "-uall", "--", "months/"],
+    )?;
+    for line in dirty_months.lines() {
+        let Some(entry) = line.get(3..) else {
+            continue;
+        };
+        for path in entry.split(" -> ") {
+            let path = path.trim();
+            if !path.is_empty() && !discarded.iter().any(|p| p == path) {
+                discarded.push(path.to_owned());
+            }
+        }
+    }
+    git(dir, None, &["reset", "--hard", upstream])?;
+    Ok(discarded)
 }
 
 // ── the run ────────────────────────────────────────────────────────────────
@@ -1013,6 +1398,8 @@ pub(crate) struct Ctx<'a> {
     pub(crate) gh: &'a dyn Gh,
     pub(crate) repo: &'a str,
     pub(crate) dry_run: bool,
+    pub(crate) db_retry_waits: &'a [Duration],
+    unrecorded: AtomicUsize,
     releases: Mutex<HashMap<String, Arc<Mutex<RelState>>>>,
     /// Dry run: tags known not to exist yet.
     absent: Mutex<std::collections::HashSet<String>>,
@@ -1032,9 +1419,28 @@ impl<'a> Ctx<'a> {
             gh,
             repo,
             dry_run,
+            db_retry_waits: DEFAULT_DB_RETRY_WAITS,
+            unrecorded: AtomicUsize::new(0),
             releases: Mutex::new(HashMap::new()),
             absent: Mutex::new(std::collections::HashSet::new()),
         }
+    }
+
+    pub(crate) fn with_db_retry_waits(mut self, waits: &'a [Duration]) -> Self {
+        self.db_retry_waits = waits;
+        self
+    }
+
+    pub(crate) fn note_uploaded(&self) {
+        self.unrecorded.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn note_recorded(&self) {
+        self.unrecorded.fetch_sub(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn unrecorded(&self) -> usize {
+        self.unrecorded.load(Ordering::Relaxed)
     }
 }
 
@@ -1081,7 +1487,107 @@ impl Ctx<'_> {
 }
 
 pub(crate) fn gh_err(e: GhError) -> anyhow::Error {
-    anyhow!("{e}")
+    anyhow::Error::new(e)
+}
+
+/// Whether `e` indicates GitHub refused the token's credentials or write
+/// permissions (not a rate limit).
+pub(crate) fn refused(e: &anyhow::Error) -> bool {
+    e.chain().any(|cause| {
+        if matches!(
+            cause.downcast_ref::<GhError>(),
+            Some(GhError::Http {
+                status: 401 | 403,
+                ..
+            })
+        ) {
+            return true;
+        }
+        let msg = cause.to_string();
+        let git_push = msg.contains("git push failed");
+        let git_read = msg.contains("git fetch failed")
+            || (msg.contains("git clone ") && msg.contains("failed"));
+        // Only git's own wording of an HTTP auth failure counts: a bare "403"
+        // or "401" can be part of a commit hash, a path or a file name.
+        let auth = msg.contains("error: 403")
+            || msg.contains("error: 401")
+            || msg.contains("The requested URL returned error: 403")
+            || msg.contains("The requested URL returned error: 401")
+            || msg.contains("Authentication failed")
+            || msg.contains("could not read Username");
+        (git_push && (auth || msg.contains("Permission to"))) || (git_read && auth)
+    })
+}
+
+pub(crate) fn refused_err(repo: &str, e: &anyhow::Error) -> anyhow::Error {
+    anyhow!(
+        "GitHub refused the archive token for {repo} ({e:#}): LANKA_ARCHIVE_GITHUB_TOKEN needs Contents read and write on this repository"
+    )
+}
+
+/// Returned when a connection-class database error persists past the retry schedule.
+#[derive(Debug, thiserror::Error)]
+#[error("database unavailable: {source}")]
+pub(crate) struct DbUnavailable {
+    #[source]
+    pub(crate) source: sqlx::Error,
+}
+
+/// Connection-class errors that warrant waiting for the database to recover.
+pub(crate) fn is_db_connection_error(err: &sqlx::Error) -> bool {
+    match err {
+        sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed | sqlx::Error::Io(_) => true,
+        sqlx::Error::Database(db) => matches!(db.code().as_deref(), Some("53300" | "57P03")),
+        _ => false,
+    }
+}
+
+pub(crate) fn db_unavailable(e: &anyhow::Error) -> Option<&DbUnavailable> {
+    e.chain()
+        .find_map(|cause| cause.downcast_ref::<DbUnavailable>())
+}
+
+pub(crate) fn db_unavailable_err(e: &sqlx::Error, unrecorded: usize) -> anyhow::Error {
+    anyhow!(
+        "database unavailable for 8 minutes: {e}; {unrecorded} files uploaded but not recorded will be adopted on the next run"
+    )
+}
+
+/// Retries a database operation on connection-class errors according to `waits`.
+/// Non-connection errors return immediately without retrying.
+pub(crate) async fn retry_db<T, F, Fut>(waits: &[Duration], op_name: &str, mut op: F) -> Result<T>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = std::result::Result<T, sqlx::Error>>,
+{
+    let mut attempt = 0usize;
+    loop {
+        match op().await {
+            Ok(v) => return Ok(v),
+            Err(e) if is_db_connection_error(&e) => {
+                if let Some(&wait) = waits.get(attempt) {
+                    attempt += 1;
+                    tracing::warn!(
+                        op = op_name,
+                        attempt,
+                        total = waits.len(),
+                        wait_secs = wait.as_secs(),
+                        error = %e,
+                        "database connection error; waiting before retry"
+                    );
+                    eprintln!(
+                        "mirror: database error during {op_name} ({e}); retrying in {}s ({attempt}/{})",
+                        wait.as_secs(),
+                        waits.len()
+                    );
+                    tokio::time::sleep(wait).await;
+                } else {
+                    return Err(anyhow::Error::new(DbUnavailable { source: e }));
+                }
+            }
+            Err(e) => return Err(anyhow::Error::new(e)),
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1216,25 +1722,31 @@ async fn mirror_one(ctx: &Ctx<'_>, t: &Todo, tag: &str) -> Result<Outcome> {
         path
     };
     let (asset, existed) = put_verified(ctx.gh, &rel, &name, &path, &t.sha256, bytes).await?;
+    ctx.note_uploaded();
 
     let url = asset_url(ctx.repo, tag, &name);
-    let n = sqlx::query(
-        "UPDATE docs.files SET mirror_repo = $3, mirror_tag = $4, mirror_asset = $5,
-                mirror_asset_id = $6, mirror_url = $7, mirror_sha256 = $8,
-                mirror_verified_at = now()
-          WHERE doc_id = $1 AND lang = $2 AND sha256 = $8",
-    )
-    .bind(&t.doc_id)
-    .bind(&t.lang)
-    .bind(ctx.repo)
-    .bind(tag)
-    .bind(&name)
-    .bind(i64::try_from(asset.id).unwrap_or(i64::MAX))
-    .bind(&url)
-    .bind(&t.sha256)
-    .execute(ctx.pool)
+    let asset_id = i64::try_from(asset.id).unwrap_or(i64::MAX);
+    let n = retry_db(ctx.db_retry_waits, "record mirrored file", || async {
+        sqlx::query(
+            "UPDATE docs.files SET mirror_repo = $3, mirror_tag = $4, mirror_asset = $5,
+                    mirror_asset_id = $6, mirror_url = $7, mirror_sha256 = $8,
+                    mirror_verified_at = now()
+              WHERE doc_id = $1 AND lang = $2 AND sha256 = $8",
+        )
+        .bind(&t.doc_id)
+        .bind(&t.lang)
+        .bind(ctx.repo)
+        .bind(tag)
+        .bind(&name)
+        .bind(asset_id)
+        .bind(&url)
+        .bind(&t.sha256)
+        .execute(ctx.pool)
+        .await
+    })
     .await?
     .rows_affected();
+    ctx.note_recorded();
     if n == 0 {
         tracing::warn!(doc = %t.doc_id, lang = %t.lang, "the file changed while it was uploaded; not recorded");
     }
@@ -1274,9 +1786,22 @@ pub async fn run(
 }
 
 /// [`run`] with the GitHub side supplied (tests use an in-memory one).
-#[allow(clippy::too_many_lines)]
 pub async fn run_with(
     pool: &PgPool,
+    store: &dyn BlobStore,
+    collection: &str,
+    opts: &MirrorOptions,
+    gh: &dyn Gh,
+) -> Result<MirrorReport> {
+    run_with_record_pool(pool, pool, store, collection, opts, gh).await
+}
+
+/// Like [`run_with`], using `record_pool` for recording verified files and checkpointing.
+#[doc(hidden)]
+#[allow(clippy::too_many_lines)]
+pub async fn run_with_record_pool(
+    pool: &PgPool,
+    record_pool: &PgPool,
     store: &dyn BlobStore,
     collection: &str,
     opts: &MirrorOptions,
@@ -1292,7 +1817,13 @@ pub async fn run_with(
     for m in &opts.months {
         month_range(m)?;
     }
-    prepare_repo(opts)?;
+    let discarded = prepare_repo(opts).map_err(|e| {
+        if refused(&e) {
+            refused_err(&opts.github_repo, &e)
+        } else {
+            e
+        }
+    })?;
 
     // ── plan ──
     let mut todo = load_todo(pool, &col, &opts.months, opts.limit).await?;
@@ -1317,6 +1848,16 @@ pub async fn run_with(
             months.push(m.clone());
         }
     }
+    for path in &discarded {
+        if let Some(stem) = path
+            .strip_prefix("months/")
+            .and_then(|s| s.strip_suffix(".json"))
+            && month_range(stem).is_ok()
+            && !months.iter().any(|m| m == stem)
+        {
+            months.push(stem.to_owned());
+        }
+    }
     months.sort();
     let total_bytes = todo
         .iter()
@@ -1330,7 +1871,8 @@ pub async fn run_with(
         if opts.dry_run { " (dry run)" } else { "" }
     );
 
-    let ctx = Ctx::new(pool, store, gh, &opts.github_repo, opts.dry_run);
+    let ctx = Ctx::new(record_pool, store, gh, &opts.github_repo, opts.dry_run)
+        .with_db_retry_waits(&opts.db_retry_waits);
     let progress = Progress::new(todo.len(), total_bytes);
     let work = opts
         .work_dir
@@ -1376,6 +1918,20 @@ pub async fn run_with(
                 Ok(Outcome::Adopted | Outcome::WouldAdopt) => mr.adopted += 1,
                 Ok(Outcome::WouldUpload) => mr.would_upload += 1,
                 Err(e) => {
+                    if refused(&e) {
+                        drop(inflight);
+                        if !opts.dry_run {
+                            let _ = std::fs::remove_dir_all(&work);
+                        }
+                        return Err(refused_err(&opts.github_repo, &e));
+                    }
+                    if let Some(u) = db_unavailable(&e) {
+                        drop(inflight);
+                        if !opts.dry_run {
+                            let _ = std::fs::remove_dir_all(&work);
+                        }
+                        return Err(db_unavailable_err(&u.source, ctx.unrecorded()));
+                    }
                     mr.failed += 1;
                     let msg = format!("{} {}: {e:#}", t.doc_id, t.lang);
                     eprintln!("mirror: FAILED {msg}");
@@ -1394,13 +1950,21 @@ pub async fn run_with(
 
         if !opts.dry_run {
             std::fs::create_dir_all(&work)?;
-            match checkpoint(pool, &col, &ctx, opts, month, &work, mr.failed == 0).await {
+            match checkpoint(record_pool, &col, &ctx, opts, month, &work, mr.failed == 0).await {
                 Ok(cp) => {
                     mr.text_published = cp.text_published;
                     mr.committed = cp.committed;
                     mr.legacy_retired = cp.legacy_retired;
                 }
                 Err(e) => {
+                    if refused(&e) {
+                        let _ = std::fs::remove_dir_all(&work);
+                        return Err(refused_err(&opts.github_repo, &e));
+                    }
+                    if let Some(u) = db_unavailable(&e) {
+                        let _ = std::fs::remove_dir_all(&work);
+                        return Err(db_unavailable_err(&u.source, ctx.unrecorded()));
+                    }
                     let msg = format!("{month}: checkpoint failed: {e:#}");
                     eprintln!("mirror: {msg}");
                     report.failed += 1;
@@ -1560,7 +2124,10 @@ async fn checkpoint(
     let repo = &opts.repo_dir;
     let token = opts.token.as_deref();
     let (from, to) = month_range(month)?;
-    let docs = load_docs(pool, col, from, to).await?;
+    let docs = retry_db(ctx.db_retry_waits, "checkpoint load docs", || {
+        load_docs_sqlx(pool, col, from, to)
+    })
+    .await?;
     let stats = month_stats(&docs);
     let mut cp = Checkpoint {
         text_published: false,
@@ -1694,12 +2261,13 @@ async fn checkpoint(
         .trim()
         .is_empty()
     {
+        verify_clone_origin(repo, &opts.github_repo, opts.clone_url.as_deref())?;
         git(
             repo,
             None,
             &["commit", "-m", &format!("data: mirror {month}")],
         )?;
-        git(repo, token, &["push"])?;
+        push_pinned(repo, &opts.github_repo, opts.clone_url.as_deref(), token)?;
         cp.committed = true;
     }
 
@@ -1975,5 +2543,619 @@ mod tests {
         let docs = vec![doc("a", vec![a, file("si", "ok", Some("bb"))])];
         let s = month_stats(&docs);
         assert_eq!((s.files_ok, s.files_mirrored), (2, 1));
+    }
+
+    #[test]
+    fn refused_ignores_403_and_401_inside_hashes_and_paths() {
+        for msg in [
+            "git fetch failed: fatal: bad object 4037a1c0de4011aa",
+            "git clone https://github.com/org/repo.git failed: fatal: could not create work tree dir '/store/x/2026-403/': No space left on device",
+            "git fetch failed: error: cannot lock ref 'refs/tags/gz-4013': unable to resolve reference",
+            "git clone https://github.com/org/repo-401.git failed: fatal: destination path exists",
+            "git push failed: ! [rejected] 4031abc -> main (non-fast-forward)",
+        ] {
+            assert!(!refused(&anyhow!("{msg}")), "{msg}");
+        }
+        assert!(refused(&anyhow!(
+            "git fetch failed: error: 403 while accessing https://github.com/org/repo.git"
+        )));
+    }
+
+    #[test]
+    fn redact_userinfo_strips_credentials_from_every_url() {
+        assert_eq!(
+            redact_userinfo("https://x-access-token:SECRET@github.com/org/repo.git"),
+            "https://github.com/org/repo.git"
+        );
+        assert_eq!(
+            redact_userinfo("url.https://u:p@evil.example/.insteadof and http://a@b.c"),
+            "url.https://evil.example/.insteadof and http://b.c"
+        );
+        for unchanged in [
+            "https://github.com/org/repo.git",
+            "git@github.com:org/repo.git",
+            "/tmp/bare.git",
+            "https://example.org/a@b",
+        ] {
+            assert_eq!(redact_userinfo(unchanged), unchanged);
+        }
+    }
+
+    #[test]
+    fn clone_checks_never_print_a_token_from_a_remote_url() {
+        let (root, _bare, work) = setup_clone_pair("redact-token");
+        let secret_url = "https://x-access-token:SECRET@github.com/other/repo.git";
+        git(&work, None, &["remote", "set-url", "origin", secret_url]).unwrap();
+        let err = verify_clone_origin(&work, "org/archive", None).unwrap_err();
+        let expected_err = verify_clone_origin(&work, "org/archive", Some(secret_url)).unwrap_err();
+        git(
+            &work,
+            None,
+            &[
+                "config",
+                "url.https://x-access-token:SECRET@evil.example/.insteadOf",
+                "https://github.com/",
+            ],
+        )
+        .unwrap();
+        let rewrite_err = ensure_no_foreign_url_rewrite(
+            &work,
+            "https://github.com/org/archive.git",
+            "org/archive",
+            None,
+        )
+        .unwrap_err();
+        for e in [&err, &expected_err, &rewrite_err] {
+            for shown in [format!("{e}"), format!("{e:#}"), format!("{e:?}")] {
+                assert!(!shown.contains("SECRET"), "{shown}");
+                assert!(!shown.contains("x-access-token"), "{shown}");
+            }
+        }
+        assert!(
+            format!("{err:#}").contains("github.com/other/repo.git"),
+            "{err:#}"
+        );
+        assert!(
+            format!("{rewrite_err:#}").contains("evil.example"),
+            "{rewrite_err:#}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn refused_distinguishes_auth_failures_from_other_errors() {
+        let e403 = gh_err(GhError::Http {
+            status: 403,
+            message: "Resource not accessible by personal access token".into(),
+        });
+        assert_eq!(
+            e403.to_string(),
+            "GitHub answered 403: Resource not accessible by personal access token"
+        );
+        assert!(refused(&e403));
+        assert!(refused(&e403.context("creating release")));
+
+        let e401 = gh_err(GhError::Http {
+            status: 401,
+            message: "Bad credentials".into(),
+        });
+        assert!(refused(&e401));
+
+        assert!(refused(&anyhow!(
+            "git push failed: remote: Permission to org/repo.git denied to user."
+        )));
+        assert!(refused(&anyhow!(
+            "git push failed: fatal: unable to access 'https://github.com/org/repo.git/': The requested URL returned error: 403"
+        )));
+        assert!(refused(&anyhow!(
+            "git push failed: fatal: Authentication failed for 'https://github.com/org/repo.git/'"
+        )));
+
+        for op in [
+            "git fetch failed",
+            "git clone https://github.com/org/repo.git failed",
+        ] {
+            for detail in [
+                "fatal: unable to access 'https://github.com/org/repo.git/': The requested URL returned error: 403",
+                "fatal: unable to access 'https://github.com/org/repo.git/': The requested URL returned error: 401",
+                "fatal: Authentication failed for 'https://github.com/org/repo.git/'",
+                "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+            ] {
+                assert!(refused(&anyhow!("{op}: {detail}")), "{op}: {detail}");
+            }
+        }
+
+        assert!(!refused(&gh_err(GhError::RateLimited(
+            "secondary rate limit".into(),
+            None
+        ))));
+        assert!(!refused(&gh_err(GhError::NotFound)));
+        assert!(!refused(&gh_err(GhError::Http {
+            status: 500,
+            message: "Internal Server Error".into(),
+        })));
+        assert!(!refused(&anyhow!("something else")));
+        assert!(!refused(&anyhow!(
+            "git push failed: ! [rejected] main -> main (non-fast-forward)"
+        )));
+        assert!(!refused(&anyhow!(
+            "git fetch failed: fatal: unable to access 'https://github.com/org/repo.git/': Could not resolve host: github.com"
+        )));
+        assert!(!refused(&anyhow!(
+            "git clone https://github.com/org/repo.git failed: fatal: unable to access 'https://github.com/org/repo.git/': Failed to connect to github.com port 443: Connection refused"
+        )));
+    }
+
+    fn commit_file(dir: &Path, rel: &str, body: &str, msg: &str) {
+        std::fs::write(dir.join(rel), body).unwrap();
+        git(dir, None, &["add", rel]).unwrap();
+        git(dir, None, &["commit", "-m", msg]).unwrap();
+    }
+
+    fn setup_clone_pair(tag: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let root =
+            std::env::temp_dir().join(format!("lanka-mirror-clone-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let bare = root.join("remote.git");
+        let work = root.join("work");
+        std::fs::create_dir_all(work.join("months")).unwrap();
+        assert!(
+            Command::new("git")
+                .args(["init", "--bare", "-b", "main"])
+                .arg(&bare)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        git(&work, None, &["init", "-b", "main"]).unwrap();
+        for (k, v) in [
+            ("user.email", "t@example.org"),
+            ("user.name", "Test"),
+            ("commit.gpgsign", "false"),
+        ] {
+            git(&work, None, &["config", k, v]).unwrap();
+        }
+        git(
+            &work,
+            None,
+            &["remote", "add", "origin", bare.to_str().unwrap()],
+        )
+        .unwrap();
+        for m in ["2026-08", "2026-09", "2026-10"] {
+            std::fs::write(work.join(format!("months/{m}.json")), "{\"v\":1}\n").unwrap();
+        }
+        git(&work, None, &["add", "."]).unwrap();
+        git(&work, None, &["commit", "-m", "init"]).unwrap();
+        git(&work, None, &["push", "-u", "origin", "main"]).unwrap();
+        (root, bare, work)
+    }
+
+    fn clone_other(bare: &Path, dest: &Path) {
+        assert!(
+            Command::new("git")
+                .arg("clone")
+                .arg(bare)
+                .arg(dest)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        for (k, v) in [
+            ("user.email", "o@example.org"),
+            ("user.name", "Other"),
+            ("commit.gpgsign", "false"),
+        ] {
+            git(dest, None, &["config", k, v]).unwrap();
+        }
+    }
+
+    #[test]
+    fn prepare_clone_refuses_empty_git_dir_inside_parent_repo() {
+        let (root, bare, parent) = setup_clone_pair("empty-git");
+        commit_file(&parent, "months/2026-08.json", "{\"v\":2}\n", "local");
+        std::fs::write(parent.join("months/2026-09.json"), "{\"dirty\":true}\n").unwrap();
+        let parent_head = git(&parent, None, &["rev-parse", "HEAD"]).unwrap();
+
+        let sub = parent.join("nested-clone");
+        std::fs::create_dir_all(sub.join(".git")).unwrap();
+
+        let err =
+            prepare_clone(&sub, "org/archive", Some(bare.to_str().unwrap()), None).unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("refusing to reset:") && msg.contains("is not the top of a git work tree"),
+            "{msg}"
+        );
+        assert_eq!(
+            git(&parent, None, &["rev-parse", "HEAD"]).unwrap(),
+            parent_head
+        );
+        assert_eq!(
+            std::fs::read_to_string(parent.join("months/2026-09.json")).unwrap(),
+            "{\"dirty\":true}\n"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn push_pinned_goes_to_the_pinned_url_only() {
+        let (root, bare, work) = setup_clone_pair("push-pinned");
+        let other = root.join("other.git");
+        assert!(
+            Command::new("git")
+                .args(["init", "--bare", "-b", "main"])
+                .arg(&other)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        let bare_s = bare.to_str().unwrap();
+        let other_s = other.to_str().unwrap();
+        git(&work, None, &["remote", "add", "elsewhere", other_s]).unwrap();
+        git(&work, None, &["config", "remote.pushDefault", "elsewhere"]).unwrap();
+        git(
+            &work,
+            None,
+            &["config", "branch.main.pushRemote", "elsewhere"],
+        )
+        .unwrap();
+        commit_file(&work, "months/2026-08.json", "{\"v\":3}\n", "pinned");
+        push_pinned(&work, "org/archive", Some(bare_s), None).unwrap();
+        let head = git(&work, None, &["rev-parse", "HEAD"]).unwrap();
+        let pushed = git(&bare, None, &["rev-parse", "main"]).unwrap();
+        assert_eq!(head.trim(), pushed.trim());
+        let other_refs = git(&other, None, &["for-each-ref"]).unwrap();
+        assert!(other_refs.trim().is_empty(), "{other_refs}");
+        let tracking = git(&work, None, &["rev-parse", "origin/main"]).unwrap();
+        assert_eq!(tracking.trim(), head.trim());
+
+        // a rewrite of the pinned URL to another repository is refused
+        git(
+            &work,
+            None,
+            &["config", &format!("url.{other_s}.pushInsteadOf"), bare_s],
+        )
+        .unwrap();
+        commit_file(&work, "months/2026-09.json", "{\"v\":4}\n", "rewritten");
+        let err = push_pinned(&work, "org/archive", Some(bare_s), None).unwrap_err();
+        assert!(format!("{err:#}").contains("refusing"), "{err:#}");
+        assert!(
+            git(&other, None, &["for-each-ref"])
+                .unwrap()
+                .trim()
+                .is_empty()
+        );
+        assert_eq!(
+            git(&bare, None, &["rev-parse", "main"]).unwrap().trim(),
+            pushed.trim()
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn url_rewrite_to_the_same_github_repo_is_allowed() {
+        let (root, _bare, work) = setup_clone_pair("rewrite-same");
+        let url = "https://github.com/org/archive.git";
+        git(
+            &work,
+            None,
+            &[
+                "config",
+                "url.git@github.com:.pushInsteadOf",
+                "https://github.com/",
+            ],
+        )
+        .unwrap();
+        ensure_no_foreign_url_rewrite(&work, url, "org/archive", None).unwrap();
+        git(
+            &work,
+            None,
+            &[
+                "config",
+                "url.https://github.com/org/archive-sources.git.insteadOf",
+                url,
+            ],
+        )
+        .unwrap();
+        let err = ensure_no_foreign_url_rewrite(&work, url, "org/archive", None).unwrap_err();
+        assert!(format!("{err:#}").contains("rewrites"), "{err:#}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn origin_matches_github_repo_accepts_only_https_and_ssh_forms() {
+        for ok in [
+            "https://github.com/lanka-data-layer/archive-private",
+            "https://github.com/lanka-data-layer/archive-private.git",
+            "git@github.com:lanka-data-layer/archive-private",
+            "git@github.com:lanka-data-layer/archive-private.git",
+        ] {
+            assert!(
+                origin_matches_github_repo(ok, "lanka-data-layer/archive-private"),
+                "{ok} must match"
+            );
+        }
+        for bad in [
+            "https://github.com/lanka-data-layer/archive-sources",
+            "https://github.com/lanka-data-layer/archive-sources.git",
+            "git@github.com:lanka-data-layer/archive-sources.git",
+            "https://github.com/lanka-data-layer/archive-private/",
+            "https://github.com/lanka-data-layer/archive-private.git.git",
+            "http://github.com/lanka-data-layer/archive-private.git",
+            "https://user:pass@github.com/lanka-data-layer/archive-private.git",
+            "https://github.com.evil.example/lanka-data-layer/archive-private.git",
+            "ssh://git@github.com/lanka-data-layer/archive-private.git",
+            "/store/archive-private",
+            "file:///store/archive-private.git",
+            "",
+        ] {
+            assert!(
+                !origin_matches_github_repo(bad, "lanka-data-layer/archive-private"),
+                "{bad} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn verify_clone_origin_refuses_wrong_fetch_or_push_url() {
+        let (root, bare, work) = setup_clone_pair("origin-check");
+        // Production default (clone_url = None) refuses local bare path origin.
+        let err = verify_clone_origin(&work, "lanka-data-layer/archive-private", None).unwrap_err();
+        assert!(
+            format!("{err:#}")
+                .contains("does not name github.com/lanka-data-layer/archive-private"),
+            "{err:#}"
+        );
+        // Matching local clone_url succeeds.
+        verify_clone_origin(
+            &work,
+            "lanka-data-layer/archive-private",
+            Some(bare.to_str().unwrap()),
+        )
+        .unwrap();
+        // Tampered pushurl is refused even when fetch URL matches.
+        let other_bare = root.join("other.git");
+        git(
+            &work,
+            None,
+            &[
+                "remote",
+                "set-url",
+                "--push",
+                "origin",
+                other_bare.to_str().unwrap(),
+            ],
+        )
+        .unwrap();
+        let err = verify_clone_origin(
+            &work,
+            "lanka-data-layer/archive-private",
+            Some(bare.to_str().unwrap()),
+        )
+        .unwrap_err();
+        assert!(format!("{err:#}").contains("origin push URL"), "{err:#}");
+        // GitHub URL matching exact repo passes; wrong GitHub repo fails.
+        git(
+            &work,
+            None,
+            &[
+                "remote",
+                "set-url",
+                "--push",
+                "origin",
+                "https://github.com/lanka-data-layer/archive-private.git",
+            ],
+        )
+        .unwrap();
+        git(
+            &work,
+            None,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "https://github.com/lanka-data-layer/archive-private.git",
+            ],
+        )
+        .unwrap();
+        verify_clone_origin(&work, "lanka-data-layer/archive-private", None).unwrap();
+        let err = verify_clone_origin(&work, "lanka-data-layer/archive-sources", None).unwrap_err();
+        assert!(
+            format!("{err:#}")
+                .contains("does not name github.com/lanka-data-layer/archive-sources"),
+            "{err:#}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prepare_clone_returns_only_local_changes_and_uncommitted_months() {
+        let (root, bare, work) = setup_clone_pair("diff-and-status");
+        let other = root.join("other");
+        clone_other(&bare, &other);
+        commit_file(&other, "months/2026-08.json", "{\"v\":2}\n", "origin 08");
+        git(&other, None, &["push", "origin", "main"]).unwrap();
+        commit_file(&work, "months/2026-09.json", "{\"v\":99}\n", "local 09");
+
+        let bare_url = bare.to_str().unwrap();
+        let discarded = prepare_clone(&work, "org/archive", Some(bare_url), None).unwrap();
+        assert_eq!(discarded, ["months/2026-09.json"]);
+        assert_eq!(
+            std::fs::read_to_string(work.join("months/2026-08.json")).unwrap(),
+            "{\"v\":2}\n"
+        );
+
+        // not ahead of origin: an uncommitted edit of months/2026-10.json is returned
+        std::fs::write(work.join("months/2026-10.json"), "{\"dirty\":true}\n").unwrap();
+        let discarded = prepare_clone(&work, "org/archive", Some(bare_url), None).unwrap();
+        assert_eq!(discarded, ["months/2026-10.json"]);
+        assert_eq!(
+            std::fs::read_to_string(work.join("months/2026-10.json")).unwrap(),
+            "{\"v\":1}\n"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prepare_clone_ignores_local_branch_shadowing_upstream_name() {
+        let (root, bare, work) = setup_clone_pair("shadow-branch");
+        let old_head = git(&work, None, &["rev-parse", "HEAD"])
+            .unwrap()
+            .trim()
+            .to_owned();
+
+        let other = root.join("other");
+        clone_other(&bare, &other);
+        commit_file(&other, "months/2026-08.json", "{\"v\":2}\n", "advance");
+        git(&other, None, &["push", "origin", "main"]).unwrap();
+        let origin_head = git(&other, None, &["rev-parse", "HEAD"])
+            .unwrap()
+            .trim()
+            .to_owned();
+        assert_ne!(old_head, origin_head);
+
+        // a local branch named `origin/main` must not shadow the upstream commit id
+        git(&work, None, &["branch", "origin/main", &old_head]).unwrap();
+        assert!(
+            prepare_clone(&work, "org/archive", Some(bare.to_str().unwrap()), None)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            git(&work, None, &["rev-parse", "HEAD"]).unwrap().trim(),
+            origin_head
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[derive(Debug)]
+    struct FakeDbError {
+        code: &'static str,
+        msg: &'static str,
+    }
+
+    impl std::fmt::Display for FakeDbError {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(self.msg)
+        }
+    }
+
+    impl std::error::Error for FakeDbError {}
+
+    impl sqlx::error::DatabaseError for FakeDbError {
+        fn message(&self) -> &str {
+            self.msg
+        }
+
+        fn code(&self) -> Option<std::borrow::Cow<'_, str>> {
+            Some(std::borrow::Cow::Borrowed(self.code))
+        }
+
+        fn as_error(&self) -> &(dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn as_error_mut(&mut self) -> &mut (dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn into_error(self: Box<Self>) -> Box<dyn std::error::Error + Send + Sync + 'static> {
+            self
+        }
+
+        fn kind(&self) -> sqlx::error::ErrorKind {
+            if self.code == "23505" {
+                sqlx::error::ErrorKind::UniqueViolation
+            } else {
+                sqlx::error::ErrorKind::Other
+            }
+        }
+    }
+
+    fn db_code_err(code: &'static str, msg: &'static str) -> sqlx::Error {
+        sqlx::Error::Database(Box::new(FakeDbError { code, msg }))
+    }
+
+    #[test]
+    fn db_connection_error_classifies_only_connection_errors() {
+        assert_eq!(
+            DEFAULT_DB_RETRY_WAITS,
+            &[
+                Duration::from_secs(5),
+                Duration::from_secs(15),
+                Duration::from_secs(60),
+                Duration::from_secs(120),
+                Duration::from_secs(300),
+            ]
+        );
+        assert!(is_db_connection_error(&sqlx::Error::PoolTimedOut));
+        assert!(is_db_connection_error(&sqlx::Error::PoolClosed));
+        assert!(is_db_connection_error(&sqlx::Error::Io(
+            std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "refused")
+        )));
+        assert!(is_db_connection_error(&db_code_err(
+            "53300",
+            "too many clients already"
+        )));
+        assert!(is_db_connection_error(&db_code_err(
+            "57P03",
+            "the database system is starting up"
+        )));
+
+        assert!(!is_db_connection_error(&db_code_err(
+            "23505",
+            "duplicate key value violates unique constraint"
+        )));
+        assert!(!is_db_connection_error(&sqlx::Error::RowNotFound));
+        assert!(!is_db_connection_error(&sqlx::Error::Protocol(
+            "unexpected".into()
+        )));
+    }
+
+    #[tokio::test]
+    async fn retry_db_retries_connection_errors_and_skips_unique_violations() {
+        let fast = [Duration::from_millis(1); 3];
+
+        // fails twice with connection-class errors, succeeds on third try
+        let attempts = AtomicUsize::new(0);
+        let ok = retry_db(&fast, "test-recover", || {
+            let n = attempts.fetch_add(1, Ordering::Relaxed);
+            async move {
+                match n {
+                    0 => Err(sqlx::Error::PoolTimedOut),
+                    1 => Err(db_code_err("53300", "too many clients")),
+                    _ => Ok(42),
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(ok, 42);
+        assert_eq!(attempts.load(Ordering::Relaxed), 3);
+
+        // exhausts all waits and returns DbUnavailable
+        let attempts = AtomicUsize::new(0);
+        let err = retry_db(&fast, "test-exhaust", || {
+            attempts.fetch_add(1, Ordering::Relaxed);
+            async { Err::<(), _>(db_code_err("57P03", "shutting down")) }
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(attempts.load(Ordering::Relaxed), 4);
+        assert!(db_unavailable(&err).is_some(), "{err:#}");
+
+        // unique violation is not retried
+        let attempts = AtomicUsize::new(0);
+        let err = retry_db(&fast, "test-unique", || {
+            attempts.fetch_add(1, Ordering::Relaxed);
+            async { Err::<(), _>(db_code_err("23505", "duplicate key")) }
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(attempts.load(Ordering::Relaxed), 1);
+        assert!(db_unavailable(&err).is_none(), "{err:#}");
     }
 }

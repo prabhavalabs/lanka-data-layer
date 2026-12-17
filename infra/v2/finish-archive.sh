@@ -41,6 +41,9 @@
 #
 # Needs on the server: the lanka-worker image that knows `lanka archive`
 # (deploy the merge of this change first).
+# Gate: a FULL run of infra/v2/verify-archive.sh (--inputs DIR, workflows and
+# sample on) must exit 0 first. Exit 1 (failed), 2 (error) or 3 (partial: a
+# check was skipped) means remove nothing.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -292,7 +295,7 @@ log "server state at the end:"; indent "$R"
 step 8 "the server's daily archive job"
 if rsh "grep -qE '^LANKA_ARCHIVE_GITHUB_TOKEN=.+' /etc/lanka/v2.env"; then
   log "LANKA_ARCHIVE_GITHUB_TOKEN is already set in /etc/lanka/v2.env: the daily job runs (01:30 UTC)."
-  log "Add LANKA_ARCHIVE_AUTOPRUNE=1 there (then 'infra/v2/compose.sh up -d --no-deps worker') only when you want it to prune what it verifies."
+  log "Add LANKA_ARCHIVE_AUTOPRUNE=1 there (then 'infra/v2/compose.sh up -d --no-deps --no-build worker') only when you want it to prune what it verifies."
 else
   log "No archive token is set on the server, so the daily job runs but skips the GitHub mirror. To turn the mirror on, as root on $HOST:"
   log "  cd $REPO && infra/v2/set-archive-token.sh     # prompts for the token, hidden"

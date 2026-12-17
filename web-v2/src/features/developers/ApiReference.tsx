@@ -4,6 +4,8 @@
 import { Fragment } from 'react'
 import { useTranslation } from 'react-i18next'
 import { apiUrl } from '@/api/http'
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { API_REFERENCE, type ApiOperation } from '@/data/api-reference.generated'
 import { cn } from '@/lib/utils'
 
@@ -20,36 +22,36 @@ export function ApiReference() {
   return (
     <div>
       <p className="mb-3 text-[13px] text-ink3">{t('rest.fromSpec', { version: API_REFERENCE.version, count: API_REFERENCE.operations.length })}</p>
-      <div className="scroll-thin overflow-x-auto rounded-xl border border-line bg-bg2">
-        <table className="w-full min-w-[720px] border-collapse text-left text-[13.5px]">
-          <thead>
-            <tr className="border-b border-line">
-              <th className="w-14 px-4 py-2.5" />
-              <th className="px-4 py-2.5 font-mono text-[11px] font-normal text-ink3">{t('rest.endpointHead')}</th>
-              <th className="w-[34%] px-4 py-2.5 font-mono text-[11px] font-normal text-ink3">{t('rest.paramsHead')}</th>
-            </tr>
-          </thead>
-          <tbody>
+      <ScrollArea axis="horizontal" className="rounded-xl border border-line bg-bg2">
+        <Table className="w-full min-w-[720px] border-collapse text-left text-[13.5px]">
+          <TableHeader>
+            <TableRow className="border-b border-line">
+              <TableHead className="w-14 px-4 py-2.5" />
+              <TableHead className="px-4 py-2.5 font-mono text-[11px] font-normal text-ink3">{t('rest.endpointHead')}</TableHead>
+              <TableHead className="w-[34%] px-4 py-2.5 font-mono text-[11px] font-normal text-ink3">{t('rest.paramsHead')}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {groups.map(({ tag, ops }) => (
               <Fragment key={tag.name}>
-                <tr className="border-b border-line bg-bg3/50">
-                  <th colSpan={3} scope="colgroup" className="px-4 py-2 text-left font-normal">
+                <TableRow className="border-b border-line bg-bg3/50">
+                  <TableHead colSpan={3} scope="colgroup" className="px-4 py-2 text-left font-normal">
                     <span className="font-mono text-[12px] font-medium text-ink">{tag.name}</span>
                     {tag.description && (
                       <span lang="en" className="ml-3 text-[12.5px] text-ink3">
                         {tag.description}
                       </span>
                     )}
-                  </th>
-                </tr>
+                  </TableHead>
+                </TableRow>
                 {ops.map((op) => {
                   const params = op.params.filter((p) => p.in === 'query' && !PAGING.has(p.name))
                   return (
-                    <tr key={`${op.method} ${op.path}`} id={`op-${op.id}`} className="border-b border-line align-top last:border-0">
-                      <td className="px-4 py-2.5 whitespace-nowrap">
+                    <TableRow key={`${op.method} ${op.path}`} id={`op-${op.id}`} className="border-b border-line align-top last:border-0">
+                      <TableCell className="px-4 py-2.5 align-top whitespace-nowrap">
                         <Method m={op.method} />
-                      </td>
-                      <td className="px-4 py-2.5">
+                      </TableCell>
+                      <TableCell className="px-4 py-2.5 align-top">
                         <a href={docsHref(op)} className="link-draw font-mono text-[12.5px] break-all text-ink">
                           {op.path}
                         </a>
@@ -58,8 +60,8 @@ export function ApiReference() {
                             {op.summary}
                           </span>
                         )}
-                      </td>
-                      <td className="px-4 py-2.5 text-[12px] text-ink2">
+                      </TableCell>
+                      <TableCell className="px-4 py-2.5 align-top text-[12px] text-ink2">
                         <span className="flex flex-wrap gap-x-2 gap-y-1">
                           {params.map((p) => (
                             <code key={p.name} title={p.description} className={cn('font-mono', p.required ? 'text-ink' : 'text-ink2')}>
@@ -69,15 +71,15 @@ export function ApiReference() {
                           ))}
                           {op.collection && <span className="rounded bg-bg3 px-1.5 font-mono text-[11px] text-ink3">{t('rest.paged')}</span>}
                         </span>
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   )
                 })}
               </Fragment>
             ))}
-          </tbody>
-        </table>
-      </div>
+          </TableBody>
+        </Table>
+      </ScrollArea>
     </div>
   )
 }

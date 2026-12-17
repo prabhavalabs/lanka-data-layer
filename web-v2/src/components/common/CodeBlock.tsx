@@ -1,3 +1,5 @@
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { Button } from '@/components/ui/button'
 import { Check, Copy, WrapText } from 'lucide-react'
 import { Fragment, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -39,13 +41,15 @@ const RULES: Record<Lang, [RegExp, string][]> = {
   text: [],
 }
 
-function highlight(code: string, lang: Lang): ReactNode[] {
+type Tok = { text: string; color?: string }
+
+function highlight(code: string, lang: Lang): Tok[] {
   const rules = RULES[lang]
-  const out: ReactNode[] = []
+  const out: Tok[] = []
   let plain = ''
   let i = 0
   const flush = () => {
-    if (plain) out.push(plain)
+    if (plain) out.push({ text: plain })
     plain = ''
   }
   outer: while (i < code.length) {
@@ -54,11 +58,7 @@ function highlight(code: string, lang: Lang): ReactNode[] {
       const m = re.exec(code)
       if (m && m[0].length) {
         flush()
-        out.push(
-          <span key={i} style={{ color }}>
-            {m[0]}
-          </span>,
-        )
+        out.push({ text: m[0], color })
         i += m[0].length
         continue outer
       }
@@ -69,22 +69,78 @@ function highlight(code: string, lang: Lang): ReactNode[] {
   return out
 }
 
+/** Tokens regrouped into lines; a token that spans a line break (a multi-line string) is split, keeping its colour. */
+function toLines(toks: Tok[]): Tok[][] {
+  const lines: Tok[][] = [[]]
+  for (const tok of toks) {
+    tok.text.split('\n').forEach((part, j) => {
+      if (j > 0) lines.push([])
+      if (part) lines[lines.length - 1].push({ text: part, color: tok.color })
+    })
+  }
+  return lines
+}
+
+/** A shell prompt at the start of a line: drawn apart so wrapped text never runs back under it, and left out of a selection. */
+const PROMPT = /^[$›] /
+
+/**
+ * Code, highlighted. `wrap` folds long lines inside the panel: a line breaks between words, and inside a URL or a
+ * JSON value when it must, and each continuation hangs two characters in from where its line's text starts (past
+ * the indent and any `$` prompt), so it reads as part of that line.
+ */
 export function Code({ code, lang = 'bash', className, wrap = false }: { code: string; lang?: Lang; className?: string; wrap?: boolean }) {
-  return (
+  const lines = toLines(highlight(code, lang))
+  const block = (
     <pre
       className={cn(
-        'scroll-thin font-mono text-[12.5px] leading-[1.7] text-code-ink',
-        wrap ? 'overflow-x-hidden break-words whitespace-pre-wrap' : 'overflow-x-auto',
+        'font-mono text-[12.5px] leading-[1.7] text-code-ink',
+        wrap && 'whitespace-pre-wrap [overflow-wrap:anywhere]',
         className,
       )}
     >
-      <code>
-        {highlight(code, lang).map((n, i) => (
-          <Fragment key={i}>{n}</Fragment>
-        ))}
+      <code className={cn(wrap ? 'block' : 'inline-block min-w-full')}>
+        {lines.map((toks, n) => {
+          const text = toks.map((t) => t.text).join('')
+          const prompt = PROMPT.exec(text)?.[0].length ?? 0
+          const lead = prompt + (/^\s*/.exec(text.slice(prompt))?.[0].length ?? 0)
+          const hang = lead + 2
+          let skip = prompt
+          return (
+            <span
+              key={n}
+              className="block min-h-[1.7em]"
+              style={wrap ? { paddingLeft: `${hang}ch`, textIndent: `-${hang}ch` } : undefined}
+            >
+              {prompt > 0 && (
+                <span aria-hidden className="select-none" style={{ color: 'var(--code-ink3)' }}>
+                  {text.slice(0, prompt)}
+                </span>
+              )}
+              {toks.map((t, k) => {
+                // the prompt was drawn above: drop its characters from the tokens that held them
+                let piece = t.text
+                if (skip > 0) {
+                  const cut = Math.min(skip, piece.length)
+                  piece = piece.slice(cut)
+                  skip -= cut
+                }
+                if (!piece) return null
+                return t.color ? (
+                  <span key={k} style={{ color: t.color }}>
+                    {piece}
+                  </span>
+                ) : (
+                  <Fragment key={k}>{piece}</Fragment>
+                )
+              })}
+            </span>
+          )
+        })}
       </code>
     </pre>
   )
+  return wrap ? block : <ScrollArea axis="horizontal">{block}</ScrollArea>
 }
 
 const iconBtn =
@@ -101,14 +157,14 @@ function TrafficLights() {
   )
 }
 
-/** Code panel with window chrome. Follows the page theme; long lines scroll (scrollbar on hover) or wrap via the toggle. */
+/** Code panel with window chrome. Follows the page theme; long lines wrap by default, or scroll (scrollbar on hover) via the toggle. The copy button always copies the original lines, unwrapped and without prompts. */
 export function CodeBlock({
   code,
   lang = 'bash',
   title,
   className,
   copy = true,
-  wrap: wrapDefault = false,
+  wrap: wrapDefault = true,
 }: {
   code: string
   lang?: Lang
@@ -126,7 +182,7 @@ export function CodeBlock({
         <TrafficLights />
         <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-code-ink3">{title}</span>
         <div className="flex shrink-0 items-center gap-0.5">
-          <button
+          <Button variant="inline"
             type="button"
             onClick={() => setWrap((w) => !w)}
             aria-pressed={wrap}
@@ -135,9 +191,9 @@ export function CodeBlock({
             className={cn(iconBtn, wrap && 'bg-code-line text-code-ink')}
           >
             <WrapText className="size-3.5" />
-          </button>
+          </Button>
           {copy && (
-            <button
+            <Button variant="inline"
               type="button"
               onClick={() => doCopy(code.replace(/^[$›]\s/gm, ''))}
               aria-label={copied ? t('actions.copied') : t('code.copyCode')}
@@ -150,7 +206,7 @@ export function CodeBlock({
               <span className={cn('absolute text-[var(--tok-str)] transition-[opacity,filter,transform] duration-200', copied ? 'opacity-100' : 'scale-90 opacity-0 blur-[2px]')}>
                 <Check className="size-3.5" />
               </span>
-            </button>
+            </Button>
           )}
         </div>
       </div>

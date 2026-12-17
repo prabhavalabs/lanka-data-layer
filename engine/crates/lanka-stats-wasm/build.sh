@@ -5,6 +5,11 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here/../.."
+if ! rustup target list --installed | grep -qx 'wasm32-unknown-unknown'; then
+  echo "missing wasm32-unknown-unknown target; run:" >&2
+  echo "  rustup target add wasm32-unknown-unknown --toolchain 1.94" >&2
+  exit 1
+fi
 cargo build --release --target wasm32-unknown-unknown -p lanka-stats-wasm
 wasm=target/wasm32-unknown-unknown/release/lanka_stats_wasm.wasm
 raw=$(wc -c < "$wasm" | tr -d ' ')

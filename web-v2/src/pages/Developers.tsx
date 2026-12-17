@@ -1,4 +1,6 @@
 import { ArrowRight, ArrowUpRight, Bot, Braces, Download, OctagonAlert, Terminal } from 'lucide-react'
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
 import { Fragment, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
@@ -10,8 +12,7 @@ import { Button } from '@/components/ui/button'
 import { ApiReference } from '@/features/developers/ApiReference'
 import { PROBLEM_EXAMPLE } from '@/features/developers/problem'
 import { McpConnect } from '@/features/mcp/McpConnect'
-import { BULK_LAYOUT, CLI_COMMANDS, CLI_INSTALL, CLI_SESSION, DATA_COLUMNS, DUCKDB, MCP_CALL, MCP_RESULT, REST_REQUEST, REST_RESPONSE } from '@/lib/snippets'
-import { SITE_HOST } from '@/lib/site'
+import { BULK_LAYOUT, CLI_COMMANDS, CLI_INSTALL, CLI_SESSION, DATA_COLUMNS, DUCKDB, MCP_CALL, MCP_ENDPOINT, MCP_RESULT, REST_BASE, REST_REQUEST, REST_RESPONSE } from '@/lib/snippets'
 import { cn } from '@/lib/utils'
 
 const NAV = [
@@ -41,30 +42,30 @@ function Part({ id, n, title, lead, children }: { id: string; n: string; title: 
 
 function RefTable({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
   return (
-    <div className="scroll-thin overflow-x-auto rounded-xl border border-line bg-bg2">
-      <table className="w-full min-w-[560px] border-collapse text-left text-[13.5px]">
-        <thead>
-          <tr className="border-b border-line">
+    <ScrollArea axis="horizontal" className="rounded-xl border border-line bg-bg2">
+      <Table className="w-full min-w-[560px] border-collapse text-left text-[13.5px]">
+        <TableHeader>
+          <TableRow className="border-b border-line">
             {head.map((h) => (
-              <th key={h} className="px-4 py-2.5 font-mono text-[11px] font-normal text-ink3">
+              <TableHead key={h} className="px-4 py-2.5 font-mono text-[11px] font-normal text-ink3">
                 {h}
-              </th>
+              </TableHead>
             ))}
-          </tr>
-        </thead>
-        <tbody>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {rows.map((r, i) => (
-            <tr key={i} className="border-b border-line align-top last:border-0">
+            <TableRow key={i} className="border-b border-line align-top last:border-0">
               {r.map((c, j) => (
-                <td key={j} className={cn('px-4 py-2.5', j === r.length - 1 ? 'text-ink2' : 'whitespace-nowrap')}>
+                <TableCell key={j} className={cn('px-4 py-2.5', j === r.length - 1 ? 'text-ink2' : 'whitespace-nowrap')}>
                   {c}
-                </td>
+                </TableCell>
               ))}
-            </tr>
+            </TableRow>
           ))}
-        </tbody>
-      </table>
-    </div>
+        </TableBody>
+      </Table>
+    </ScrollArea>
   )
 }
 
@@ -89,10 +90,12 @@ export default function Developers() {
           <p className="t-lead mt-5 max-w-[54ch]">{t('header.lead')}</p>
           <div className="mt-7 flex flex-wrap gap-2">
             {NAV.map(({ id, Icon }) => (
-              <a key={id} href={`#${id}`} className="pressable inline-flex h-9 items-center gap-2 rounded-lg border border-line2 bg-bg2 px-3 text-[13px] font-medium text-ink2 hover:border-ink3 hover:text-ink">
-                <Icon className="size-3.5" />
-                {t(`nav.${id}`)}
-              </a>
+              <Button asChild key={id} variant="inline">
+                <a href={`#${id}`} className="pressable inline-flex h-9 items-center gap-2 rounded-lg border border-line2 bg-bg2 px-3 text-[13px] font-medium text-ink2 hover:border-ink3 hover:text-ink">
+                  <Icon className="size-3.5" />
+                  {t(`nav.${id}`)}
+                </a>
+              </Button>
             ))}
             <Link to="/developers/errors" className="pressable inline-flex h-9 items-center gap-2 rounded-lg border border-line2 bg-bg2 px-3 text-[13px] font-medium text-ink2 hover:border-ink3 hover:text-ink">
               <OctagonAlert className="size-3.5" />
@@ -102,15 +105,15 @@ export default function Developers() {
         </div>
         <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-line bg-line">
           {[
-            [t('header.baseUrl'), `${SITE_HOST}/v2`],
-            [t('header.mcpEndpoint'), `${SITE_HOST}/mcp`],
+            [t('header.baseUrl'), REST_BASE],
+            [t('header.mcpEndpoint'), MCP_ENDPOINT],
             [t('header.rateLimit'), t('header.rateLimitValue')],
             [t('header.hosting'), t('header.hostingValue')],
           ].map(([k, v]) => (
             <div key={k} className="bg-bg2 p-4">
               <dt className="text-[12px] text-ink3">{k}</dt>
               {/* an address may wrap after a dot or a slash, never in the middle of a word; <wbr> adds no character to what is copied */}
-              <dd className="mt-1.5 font-mono text-[12.5px] [overflow-wrap:anywhere] text-ink">
+              <dd className="mt-1.5 min-h-[3lh] font-mono text-[12.5px] leading-5 sm:min-h-[2lh] [overflow-wrap:anywhere] text-ink">
                 {v.split(/(?<=[./])/).map((part, i) => (
                   <Fragment key={i}>
                     {i > 0 && <wbr />}

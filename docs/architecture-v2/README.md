@@ -23,7 +23,7 @@ One standardised, enriched, versioned, provenance-tracked data layer for Sri Lan
 | [07-operations.md](07-operations.md) | Compose topology, worker, status APIs, backups, security, sandboxing, CI/CD, tests |
 | [08-openness-and-governance.md](08-openness-and-governance.md) | Licensing, contribution model, self-hosting and forking, versioning policy, takedown |
 | [09-roadmap.md](09-roadmap.md) | Work packages WP-01…WP-38 and the keep/extend/rewrite list for `engine/` |
-| [10-map-composition.md](10-map-composition.md) | The map document spec `ldl-map/1`, layer data delivery (frames, value tiles, columnar features), MapLibre + deck.gl rendering and budgets, saved maps, permalinks, embeds, export |
+| [10-map-composition.md](10-map-composition.md) | The map document spec `ldl-map/1`, layer data delivery (frames, value tiles, columnar features), MapLibre + deck.gl rendering and budgets, saved maps, permalinks, embeds, export, and the visualisation-first rule (§8) |
 | [11-analysis-engine.md](11-analysis-engine.md) | `lanka-analysis`: alignment onto a common support, method catalogue, guard rails, request/result contract, execution and caching, property-price data reality |
 | [12-enterprise-and-byod.md](12-enterprise-and-byod.md) | The app plane: accounts, workspaces, private data and uploads, API keys and quotas, white-label embeds, plugin points, audit, deployment profiles |
 | [ui-contract-explore.md](ui-contract-explore.md) | Front-end contract (TypeScript types, fixtures, rendering rules) for the layer panel and analysis UI |
