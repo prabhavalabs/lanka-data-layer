@@ -18,7 +18,6 @@ indicators:
     codelist: immr_age_band
   geo_levels:
   - national
-  - adm2
   period_type: year
 - id: heal.hospital_deaths
   label: Hospital deaths
@@ -33,7 +32,6 @@ indicators:
     codelist: immr_age_band
   geo_levels:
   - national
-  - adm2
   period_type: year
 time_coverage:
   from: '2023'
@@ -43,15 +41,13 @@ method: 'XLSX parse of the IMMR report workbook (sheet "IMMR Report"): one row p
   for 2023 (its Summary sheet: "Live Discharges" and "Deaths - 2023"); periods follow those labels.'
 limits:
 - Government hospitals only; by hospital location not residence.
-- National totals only in the published workbook; district (RDHS) breakdowns are in the Annual Health Bulletin PDF.
+- National totals only. The IMMR workbook has no district sheet (its sheets are Front Page, IMMR Report and Summary),
+  so the indicators declare the national level alone. District (RDHS) figures are printed in the Annual Health Bulletin
+  PDF, a separate source not loaded here.
 - Deaths lag discharges by one year in the 2024 edition.
 enrichment:
   joins:
-  - RDHS/MOH area names -> MOH-area polygons (nuuuwan/lk_moh_regions) -> spatial overlay to ADM3; RDHS ~ district except Kalmunai
-    RDHS (part of Ampara)
-  - 'name->p-code crosswalk at district (ADM2) level: registry/crosswalks/ (ds-name-aliases.csv and siblings) (English/Sinhala/Tamil
-    spellings, renamed units)'
+  - 'national series: no spatial join; joins to other national series by period'
   aggregations:
-  - per-capita and per-100k rates using the matching-year population denominator (dcs-midyear-population-district; cod-ps-lka-population
-    below district)
+  - per-100k rates using the matching-year national population (dcs-midyear-population-district, national total)
 publication_class: A

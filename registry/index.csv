@@ -177,7 +177,7 @@ moe-school-census,"Schools, students and teachers by district and zone",moe-scho
 moh-area-boundaries,Medical Officer of Health (MOH) areas,nuuuwan-lk-moh-regions,HEAL REGI,adm2,irregular,permission_unclear,P1,S,B
 moh-health-bulletin-rdhs,Health service indicators by RDHS (Annual Health Bulletin),moh-health,HEAL,national adm2,annual,permission_unclear,P1,M,B
 moh-health-institutions,Government health institution registry (geocoded),moh-health osm-geofabrik healthsites,HEAL,point adm1 adm2 adm3 adm4,annual,permission_unclear,P1,M,C
-moh-immr,Hospital morbidity and mortality (IMMR),moh-health,HEAL,national adm2,annual,permission_unclear,P1,M,A
+moh-immr,Hospital morbidity and mortality (IMMR),moh-health,HEAL,national,annual,permission_unclear,P1,M,A
 ms-building-footprints,Building footprints (Microsoft),ms-buildings,REGI,adm1 adm2 adm3 adm4,irregular,attribution,P2,S,A
 nasadem,NASADEM elevation (SRTM reprocessed),nasa-earthdata,ENVI,raster adm1 adm2 adm3,daily,open,P3,M,A
 nbro-landslide-hazard-zones,"Landslide hazard zonation (NBRO, pending access)",nbro,ENVI,polygon adm1 adm2 adm3 adm4,irregular,permission_unclear,P2,L,B
