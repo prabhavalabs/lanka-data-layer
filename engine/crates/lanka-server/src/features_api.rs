@@ -717,13 +717,7 @@ async fn tiles_index(
             .flat_map(|t| t.tileset.dataset_ids.iter().map(String::as_str)),
         Vec::new(),
     );
-    // a tile build changes the listing (a new file, or the layer index of a byte-identical one)
-    // without changing a dsv: the ETag covers every listed build and its layers
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    for t in &sets {
-        std::hash::Hash::hash(&(&t.id, &t.sha16, t.layers.to_string()), &mut h);
-    }
-    let built = std::hash::Hasher::finish(&h);
+    let built = listing_hash(&sets);
     crate::respond_page_with(
         &headers,
         &uri,
@@ -733,6 +727,17 @@ async fn tiles_index(
         crate::CACHE_FLOATING,
         Some(built),
     )
+}
+
+/// What the `/v2/tiles` ETag hashes besides the dsvs: a tile build changes the listing (a new
+/// file, the layer index of a byte-identical one, its `built_at`) without changing a dsv, so every
+/// listed build is hashed whole, as it is served.
+fn listing_hash(sets: &[Tileset]) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for t in sets {
+        std::hash::Hash::hash(&serde_json::to_vec(t).unwrap_or_default(), &mut h);
+    }
+    std::hash::Hasher::finish(&h)
 }
 
 /// The tilesets `/v2/tiles` lists: those with no withdrawn dataset (a
@@ -1160,6 +1165,30 @@ mod tests {
         );
         cat.withdrawn_indicators
             .insert("wd.stops".to_owned(), "wd-feat".to_owned());
+    }
+
+    #[test]
+    fn the_tiles_listing_hash_changes_with_any_served_field_of_a_build() {
+        let sets = [tileset("a", &["d"]), tileset("b", &["e"])];
+        let base = listing_hash(&sets);
+        assert_eq!(
+            base,
+            listing_hash(&sets.clone()),
+            "stable for the same builds"
+        );
+        let mut rebuilt = sets.clone();
+        rebuilt[1].built_at += chrono::Duration::seconds(1);
+        assert_ne!(
+            base,
+            listing_hash(&rebuilt),
+            "a rebuild of the same file at a new time"
+        );
+        let mut relayered = sets.clone();
+        relayered[0].layers = serde_json::json!([{ "id": "a", "dataset": "d" }]);
+        assert_ne!(base, listing_hash(&relayered), "a new layer index");
+        let mut rehashed = sets.clone();
+        rehashed[0].sha16 = "ffffffffffffffff".to_owned();
+        assert_ne!(base, listing_hash(&rehashed), "a new file");
     }
 
     #[test]
