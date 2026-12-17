@@ -25,6 +25,8 @@ use crate::error::{CoreError, CoreResult};
 use crate::flags::Flags;
 use crate::geo_code::{GeoCode, Pcode};
 use crate::period::{Freq, Period};
+use crate::pin::Versions;
+use crate::rows::{self, round_opt};
 
 /// Max geographies per series request.
 pub const MAX_SERIES_GEOS: usize = 25;
@@ -84,8 +86,9 @@ struct AreaRow {
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct AreaValue {
     pub obs_id: i64,
-    /// Canonical dimension key, e.g. `sex=female`; empty for undimensioned.
-    pub dims: String,
+    /// Dimension codes, e.g. `{"sex": "female"}`; `{}` when the indicator has none.
+    #[schema(value_type = crate::Dims)]
+    pub dims: BTreeMap<String, String>,
     pub value: Option<f64>,
     pub lo: Option<f64>,
     pub hi: Option<f64>,
@@ -255,7 +258,7 @@ pub async fn area_profile(
             .into_iter()
             .map(|o| AreaValue {
                 obs_id: o.obs_id,
-                dims: dims_text(cat, o.dims_key),
+                dims: rows::dims_map(&dims_text(cat, o.dims_key)),
                 value: o.value,
                 lo: o.lo,
                 hi: o.hi,
@@ -264,7 +267,7 @@ pub async fn area_profile(
                 flags: Flags::from_db_lossy(o.flags),
             })
             .collect();
-        values.sort_by(|a, b| a.dims.cmp(&b.dims));
+        values.sort_by_cached_key(|v| rows::dims_text(&v.dims));
         indicators.push(AreaIndicator {
             indicator_id: ind_id,
             label: info.label.clone(),
@@ -490,7 +493,9 @@ pub struct SeriesLine {
     pub source_dataset: Option<String>,
     pub geo: String,
     pub name: Option<String>,
-    pub dims: String,
+    /// Dimension codes, e.g. `{"sex": "female"}`; `{}` when the indicator has none.
+    #[schema(value_type = crate::Dims)]
+    pub dims: BTreeMap<String, String>,
     pub points: Vec<SeriesPoint>,
 }
 
@@ -541,19 +546,33 @@ fn resolve_indicator<'c>(cat: &'c Catalog, id: &str) -> CoreResult<Resolved<'c>>
 /// Published support by administrative level. The unit count is for the latest
 /// non-null period across all dimensions. Periods are specific to a combination.
 #[derive(Debug, Serialize, ToSchema)]
-pub struct LevelCoverage {
+pub struct LevelSupport {
+    /// Admin level, 0 (national) … 4.
     pub level: i16,
+    /// Units with a value in `period`.
     pub units: i64,
+    /// The latest period with a value at this level, any combination.
     pub period: String,
-    pub periods: BTreeMap<String, Vec<String>>,
+    /// The periods with a value, per dimension combination.
+    pub combinations: Vec<CombinationPeriods>,
+    /// Dataset the values come from (a roll-up's when the level is completed from one).
     pub dataset_id: String,
+}
+
+/// The periods one dimension combination holds at a level.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CombinationPeriods {
+    /// Dimension codes, e.g. `{"sex": "female"}`; `{}` when the indicator has none.
+    #[schema(value_type = crate::Dims)]
+    pub dims: BTreeMap<String, String>,
+    pub periods: Vec<String>,
 }
 
 pub async fn indicator_coverage(
     pool: &PgPool,
     cat: &Catalog,
     id: &str,
-) -> CoreResult<Vec<LevelCoverage>> {
+) -> CoreResult<Vec<LevelSupport>> {
     let shown = resolve_indicator(cat, id)?.ind;
     let cal = &cat.profile()?.calendars;
     let mut result = Vec::new();
@@ -605,11 +624,17 @@ pub async fn indicator_coverage(
                     .push(period.clone());
             }
         }
-        result.push(LevelCoverage {
+        result.push(LevelSupport {
             level,
             units,
             period: Period { freq, start }.render(cal),
-            periods,
+            combinations: periods
+                .into_iter()
+                .map(|(text, periods)| CombinationPeriods {
+                    dims: rows::dims_map(&text),
+                    periods,
+                })
+                .collect(),
             dataset_id: source.dataset_id.clone(),
         });
     }
@@ -714,7 +739,78 @@ pub async fn series(
     indicator_id: &str,
     q: &SeriesQuery,
 ) -> CoreResult<Series> {
-    let r = resolve_indicator(cat, indicator_id)?;
+    series_at(pool, cat, indicator_id, q, &Versions::current(cat)).await
+}
+
+/// An indicator resolved under a pin: what it is read at.
+struct At<'c> {
+    ind: &'c IndicatorInfo,
+    dataset_key: i32,
+    seq: i32,
+    dsv: String,
+    /// The dataset's current version (the partial `vto = open` indexes apply).
+    current: bool,
+}
+
+/// The indicator and the dataset version it is read at under `v`.
+fn resolve_at<'c>(cat: &'c Catalog, id: &str, v: &Versions) -> CoreResult<At<'c>> {
+    if !v.is_pinned() {
+        let r = resolve_indicator(cat, id)?;
+        return Ok(At {
+            ind: r.ind,
+            dataset_key: r.dataset_key,
+            seq: r.ver.seq,
+            dsv: r.ver.dsv.clone(),
+            current: true,
+        });
+    }
+    cat.check_indicator(id)?;
+    let ind = cat
+        .indicators
+        .get(id)
+        .ok_or_else(|| CoreError::not_found(format!("no indicator \"{id}\"")))?;
+    let p = v.get(&ind.dataset_id).ok_or_else(|| {
+        CoreError::not_found(format!(
+            "indicator \"{id}\" has no data in release {}",
+            v.release.as_deref().unwrap_or_default()
+        ))
+    })?;
+    let dk = cat.datasets.get(&ind.dataset_id).map_or(0, |d| d.key);
+    Ok(At {
+        ind,
+        dataset_key: dk,
+        seq: p.seq,
+        dsv: p.dsv.clone(),
+        current: p.current,
+    })
+}
+
+const SERIES_SQL: &str =
+    "SELECT obs_id, geo_key, dims_key, freq, time_start, value, lo, hi, basis, status, flags
+         FROM data.observations
+         WHERE dataset_key = $1 AND indicator_key = $2 AND geo_key = ANY($3)
+           AND vto = 2147483647 AND vfrom <= $4
+           AND ($5::date IS NULL OR time_start >= $5)
+           AND ($6::date IS NULL OR time_start <= $6)
+           AND ($7::int4 IS NULL OR dims_key = $7)";
+const SERIES_PINNED_SQL: &str =
+    "SELECT obs_id, geo_key, dims_key, freq, time_start, value, lo, hi, basis, status, flags
+         FROM data.observations
+         WHERE dataset_key = $1 AND indicator_key = $2 AND geo_key = ANY($3)
+           AND vfrom <= $4 AND vto >= $4
+           AND ($5::date IS NULL OR time_start >= $5)
+           AND ($6::date IS NULL OR time_start <= $6)
+           AND ($7::int4 IS NULL OR dims_key = $7)";
+
+/// [`series`] at the dataset versions of `v` (a pinned release).
+pub async fn series_at(
+    pool: &PgPool,
+    cat: &Catalog,
+    indicator_id: &str,
+    q: &SeriesQuery,
+    v: &Versions,
+) -> CoreResult<Series> {
+    let shown = resolve_at(cat, indicator_id, v)?.ind;
     let profile = cat.profile()?;
     if q.geos.is_empty() {
         return Err(CoreError::bad_request(format!(
@@ -747,18 +843,11 @@ pub async fn series(
     for (level, codes) in groups {
         let source = match level {
             Some(level) => {
-                crate::frame::source_at_level(pool, cat, r.ind, level, |ds| {
-                    cat.datasets
-                        .get(ds)?
-                        .current
-                        .as_ref()
-                        .map(|v| (v.seq, true))
-                })
-                .await?
+                crate::frame::source_at_level(pool, cat, shown, level, |ds| v.seq_of(ds)).await?
             }
-            None => r.ind,
+            None => shown,
         };
-        let mut lines = series_lines(pool, cat, &source.id, q, &codes).await?;
+        let mut lines = series_lines(pool, cat, &source.id, q, &codes, v).await?;
         if source.id != indicator_id {
             for line in &mut lines {
                 line.completed_from = Some(source.id.clone());
@@ -769,7 +858,7 @@ pub async fn series(
     }
     series.sort_by(|a, b| (&a.geo, &a.dims).cmp(&(&b.geo, &b.dims)));
     Ok(Series {
-        indicator: r.ind.clone(),
+        indicator: shown.clone(),
         series,
     })
 }
@@ -780,8 +869,9 @@ async fn series_lines(
     indicator_id: &str,
     q: &SeriesQuery,
     codes: &[String],
+    v: &Versions,
 ) -> CoreResult<Vec<SeriesLine>> {
-    let r = resolve_indicator(cat, indicator_id)?;
+    let r = resolve_at(cat, indicator_id, v)?;
     let from = parse_bound(cat, q.from.as_ref())?;
     let to = parse_bound(cat, q.to.as_ref())?;
     // a full combination reads one interned key; some of its pairs read every combination holding them
@@ -804,20 +894,16 @@ async fn series_lines(
         .map(|(k, c, n)| (*k, (c.as_str(), n.as_str())))
         .collect();
 
-    let fix = budget::Erratum::resolve(cat, &r.ver.dsv, indicator_id);
-    let mut rows: Vec<SeriesRow> = sqlx::query_as(
-        "SELECT obs_id, geo_key, dims_key, freq, time_start, value, lo, hi, basis, status, flags
-         FROM data.observations
-         WHERE dataset_key = $1 AND indicator_key = $2 AND geo_key = ANY($3)
-           AND vto = 2147483647 AND vfrom <= $4
-           AND ($5::date IS NULL OR time_start >= $5)
-           AND ($6::date IS NULL OR time_start <= $6)
-           AND ($7::int4 IS NULL OR dims_key = $7)",
-    )
+    let fix = budget::Erratum::resolve(cat, &r.dsv, indicator_id);
+    let mut rows: Vec<SeriesRow> = sqlx::query_as(if r.current {
+        SERIES_SQL
+    } else {
+        SERIES_PINNED_SQL
+    })
     .bind(r.dataset_key)
     .bind(r.ind.key)
     .bind(&keys)
-    .bind(r.ver.seq)
+    .bind(r.seq)
     .bind(from)
     .bind(to)
     .bind(dims_key.filter(|k| !fix.as_ref().is_some_and(|f| f.affects(*k))))
@@ -846,7 +932,7 @@ async fn series_lines(
     });
 
     let mut series: Vec<SeriesLine> = Vec::new();
-    let disputed = disputed_provinces(&r.ver.dsv, indicator_id);
+    let disputed = disputed_provinces(&r.dsv, indicator_id);
     for mut row in rows {
         if disputed.contains(&code_of(row.geo_key)) {
             row.value = None;
@@ -855,9 +941,9 @@ async fn series_lines(
         }
         let point = SeriesPoint {
             period: render_period(cat, row.freq, row.time_start)?,
-            value: row.value,
-            lo: row.lo,
-            hi: row.hi,
+            value: round_opt(row.value),
+            lo: round_opt(row.lo),
+            hi: round_opt(row.hi),
             basis: basis_of(row.basis).as_str().to_owned(),
             status: status_of(row.status).as_str().to_owned(),
             flags: Flags::from_db_lossy(row.flags),
@@ -872,7 +958,7 @@ async fn series_lines(
             correction_obs_ids: corrections.remove(&row.obs_id).unwrap_or_default(),
         };
         let (code, name) = by_key.get(&row.geo_key).copied().unwrap_or(("", ""));
-        let dims = dims_text(cat, row.dims_key);
+        let dims = rows::dims_map(&dims_text(cat, row.dims_key));
         match series.last_mut() {
             Some(l) if l.geo == code && l.dims == dims => l.points.push(point),
             _ => series.push(SeriesLine {
@@ -913,7 +999,9 @@ pub struct MapData {
     pub unit_mult: i16,
     pub level: i16,
     pub period: String,
-    pub dims: String,
+    /// Dimension codes, e.g. `{"sex": "female"}`; `{}` when the indicator has none.
+    #[schema(value_type = crate::Dims)]
+    pub dims: BTreeMap<String, String>,
     pub pcodes: Vec<String>,
     pub values: Vec<Option<f64>>,
     pub lo: Vec<Option<f64>>,
@@ -922,8 +1010,9 @@ pub struct MapData {
     pub status: Vec<String>,
     /// Quantile class breaks (≤ 5 classes) over non-null values.
     pub breaks: Vec<f64>,
-    /// Other dims keys available for this indicator/period/level.
-    pub available_dims: Vec<String>,
+    /// Dimension combinations available for this indicator/period/level.
+    #[schema(value_type = Vec<crate::Dims>, example = json!([{"sex": "total"}]))]
+    pub available_dims: Vec<BTreeMap<String, String>>,
 }
 
 type MapRow = (String, Option<f64>, Option<f64>, Option<f64>, i16, i16);
@@ -934,7 +1023,53 @@ pub async fn map(
     indicator_id: &str,
     q: &MapQuery,
 ) -> CoreResult<MapData> {
-    let shown = resolve_indicator(cat, indicator_id)?.ind;
+    map_at(pool, cat, indicator_id, q, &Versions::current(cat)).await
+}
+
+/// `(latest period, distinct dims, rows)` statements of [`map_at`]:
+/// current-release reads use the partial `vto = open` indexes.
+const MAP_SQL: [[&str; 3]; 2] = [
+    [
+        "SELECT time_start FROM data.observations
+         WHERE dataset_key = $1 AND indicator_key = $2 AND geo_level = $3
+           AND vto = 2147483647 AND vfrom <= $4
+         ORDER BY time_start DESC LIMIT 1",
+        "SELECT DISTINCT dims_key FROM data.observations
+         WHERE dataset_key = $1 AND indicator_key = $2 AND time_start = $3 AND freq = $4
+           AND geo_level = $5 AND vto = 2147483647 AND vfrom <= $6",
+        "SELECT u.code, o.value, o.lo, o.hi, o.basis, o.status
+         FROM data.observations o JOIN geo.units u ON u.key = o.geo_key
+         WHERE o.dataset_key = $1 AND o.indicator_key = $2 AND o.time_start = $3 AND o.freq = $4
+           AND o.geo_level = $5 AND o.dims_key = $6 AND o.vto = 2147483647 AND o.vfrom <= $7
+           AND ($8::int4 IS NULL OR u.anc_keys @> ARRAY[$8::int4])
+         ORDER BY u.code",
+    ],
+    [
+        "SELECT time_start FROM data.observations
+         WHERE dataset_key = $1 AND indicator_key = $2 AND geo_level = $3
+           AND vfrom <= $4 AND vto >= $4
+         ORDER BY time_start DESC LIMIT 1",
+        "SELECT DISTINCT dims_key FROM data.observations
+         WHERE dataset_key = $1 AND indicator_key = $2 AND time_start = $3 AND freq = $4
+           AND geo_level = $5 AND vfrom <= $6 AND vto >= $6",
+        "SELECT u.code, o.value, o.lo, o.hi, o.basis, o.status
+         FROM data.observations o JOIN geo.units u ON u.key = o.geo_key
+         WHERE o.dataset_key = $1 AND o.indicator_key = $2 AND o.time_start = $3 AND o.freq = $4
+           AND o.geo_level = $5 AND o.dims_key = $6 AND o.vfrom <= $7 AND o.vto >= $7
+           AND ($8::int4 IS NULL OR u.anc_keys @> ARRAY[$8::int4])
+         ORDER BY u.code",
+    ],
+];
+
+/// [`map`] at the dataset versions of `v` (a pinned release).
+pub async fn map_at(
+    pool: &PgPool,
+    cat: &Catalog,
+    indicator_id: &str,
+    q: &MapQuery,
+    v: &Versions,
+) -> CoreResult<MapData> {
+    let shown = resolve_at(cat, indicator_id, v)?.ind;
     let profile = cat.profile()?;
     let max_level = i16::from(profile.admin.max_level());
     if !(0..=max_level).contains(&q.level) {
@@ -942,14 +1077,9 @@ pub async fn map(
             "level must be 0..{max_level}"
         )));
     }
-    let src = crate::frame::source_at_level(pool, cat, shown, q.level, |d| {
-        cat.datasets
-            .get(d)
-            .and_then(|x| x.current.as_ref())
-            .map(|c| (c.seq, true))
-    })
-    .await?;
-    let r = resolve_indicator(cat, &src.id)?;
+    let src = crate::frame::source_at_level(pool, cat, shown, q.level, |d| v.seq_of(d)).await?;
+    let r = resolve_at(cat, &src.id, v)?;
+    let sql = &MAP_SQL[usize::from(!r.current)];
     let freq = r.ind.frequency()?;
     let parent_key: Option<i32> = match q.parent.as_deref() {
         None => None,
@@ -973,37 +1103,28 @@ pub async fn map(
                 .map_err(|e| CoreError::bad_request(e.to_string()))?
                 .start
         }
-        None => sqlx::query_scalar(
-            "SELECT time_start FROM data.observations
-             WHERE dataset_key = $1 AND indicator_key = $2 AND geo_level = $3
-               AND vto = 2147483647 AND vfrom <= $4
-             ORDER BY time_start DESC LIMIT 1",
-        )
-        .bind(r.dataset_key)
-        .bind(r.ind.key)
-        .bind(q.level)
-        .bind(r.ver.seq)
-        .fetch_optional(pool)
-        .await?
-        .ok_or_else(|| {
-            CoreError::not_found(format!("\"{}\" has no data at level {}", shown.id, q.level))
-        })?,
+        None => sqlx::query_scalar(sql[0])
+            .bind(r.dataset_key)
+            .bind(r.ind.key)
+            .bind(q.level)
+            .bind(r.seq)
+            .fetch_optional(pool)
+            .await?
+            .ok_or_else(|| {
+                CoreError::not_found(format!("\"{}\" has no data at level {}", shown.id, q.level))
+            })?,
     };
     let period = Period { freq, start }.render(&profile.calendars);
 
-    let dims_keys: Vec<i32> = sqlx::query_scalar(
-        "SELECT DISTINCT dims_key FROM data.observations
-         WHERE dataset_key = $1 AND indicator_key = $2 AND time_start = $3 AND freq = $4
-           AND geo_level = $5 AND vto = 2147483647 AND vfrom <= $6",
-    )
-    .bind(r.dataset_key)
-    .bind(r.ind.key)
-    .bind(start)
-    .bind(freq.as_db())
-    .bind(q.level)
-    .bind(r.ver.seq)
-    .fetch_all(pool)
-    .await?;
+    let dims_keys: Vec<i32> = sqlx::query_scalar(sql[1])
+        .bind(r.dataset_key)
+        .bind(r.ind.key)
+        .bind(start)
+        .bind(freq.as_db())
+        .bind(q.level)
+        .bind(r.seq)
+        .fetch_all(pool)
+        .await?;
     let mut available: Vec<(String, i32)> = dims_keys
         .into_iter()
         .map(|k| (dims_text(cat, k), k))
@@ -1032,24 +1153,17 @@ pub async fn map(
         None => available.first().cloned().unwrap_or_default(),
     };
 
-    let rows: Vec<MapRow> = sqlx::query_as(
-        "SELECT u.code, o.value, o.lo, o.hi, o.basis, o.status
-         FROM data.observations o JOIN geo.units u ON u.key = o.geo_key
-         WHERE o.dataset_key = $1 AND o.indicator_key = $2 AND o.time_start = $3 AND o.freq = $4
-           AND o.geo_level = $5 AND o.dims_key = $6 AND o.vto = 2147483647 AND o.vfrom <= $7
-           AND ($8::int4 IS NULL OR u.anc_keys @> ARRAY[$8::int4])
-         ORDER BY u.code",
-    )
-    .bind(r.dataset_key)
-    .bind(r.ind.key)
-    .bind(start)
-    .bind(freq.as_db())
-    .bind(q.level)
-    .bind(dims_key)
-    .bind(r.ver.seq)
-    .bind(parent_key)
-    .fetch_all(pool)
-    .await?;
+    let rows: Vec<MapRow> = sqlx::query_as(sql[2])
+        .bind(r.dataset_key)
+        .bind(r.ind.key)
+        .bind(start)
+        .bind(freq.as_db())
+        .bind(q.level)
+        .bind(dims_key)
+        .bind(r.seq)
+        .bind(parent_key)
+        .fetch_all(pool)
+        .await?;
 
     let n = rows.len();
     let mut m = MapData {
@@ -1060,7 +1174,7 @@ pub async fn map(
         unit_mult: shown.unit_mult,
         level: q.level,
         period,
-        dims,
+        dims: rows::dims_map(&dims),
         pcodes: Vec::with_capacity(n),
         values: Vec::with_capacity(n),
         lo: Vec::with_capacity(n),
@@ -1068,18 +1182,21 @@ pub async fn map(
         basis: Vec::with_capacity(n),
         status: Vec::with_capacity(n),
         breaks: Vec::new(),
-        available_dims: available.into_iter().map(|a| a.0).collect(),
+        available_dims: available
+            .into_iter()
+            .map(|a| rows::dims_map(&a.0))
+            .collect(),
     };
-    let disputed = disputed_provinces(&r.ver.dsv, &r.ind.id);
+    let disputed = disputed_provinces(&r.dsv, &r.ind.id);
     for (code, mut v, lo, hi, b, mut s) in rows {
         if disputed.contains(&code.as_str()) {
             v = None;
             s = Status::Suppressed.code();
         }
         m.pcodes.push(code);
-        m.values.push(v);
-        m.lo.push(lo);
-        m.hi.push(hi);
+        m.values.push(round_opt(v));
+        m.lo.push(round_opt(lo));
+        m.hi.push(round_opt(hi));
         m.basis.push(basis_of(b).as_str().to_owned());
         m.status.push(status_of(s).as_str().to_owned());
     }
@@ -1111,19 +1228,7 @@ pub fn quantile_breaks(values: &[Option<f64>], classes: usize) -> Vec<f64> {
 
 // ───────────────────────────── catalog / datasets ──────────────────────────
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct CatalogEntry {
-    pub id: String,
-    pub title: String,
-    pub description: String,
-    pub kind: String,
-    pub publication_class: String,
-    pub themes: Vec<String>,
-    pub licence_statuses: Vec<String>,
-    pub indicator_count: usize,
-    pub published: bool,
-    pub dsv: Option<String>,
-}
+pub use crate::catalogue::CatalogEntry;
 
 #[derive(Debug, Clone, Default)]
 pub struct CatalogQuery {
@@ -1131,67 +1236,19 @@ pub struct CatalogQuery {
     pub theme: Option<String>,
 }
 
+/// Every registered dataset (published or not) matching `q` (all words) and
+/// `theme`, in id order. The full filter set is [`crate::catalogue::datasets`].
 #[must_use]
 pub fn catalog_list(cat: &Catalog, q: &CatalogQuery) -> Vec<CatalogEntry> {
-    let needle =
-        q.q.as_deref()
-            .map(str::to_lowercase)
-            .filter(|s| !s.is_empty());
-    let theme = q.theme.as_deref().map(str::to_uppercase);
-    cat.dataset_order
-        .iter()
-        .filter_map(|id| cat.datasets.get(id))
-        .filter_map(|d| {
-            let sources: Vec<&SourceInfo> = d
-                .source_ids
-                .iter()
-                .filter_map(|s| cat.sources.get(s))
-                .collect();
-            let mut themes: Vec<String> = sources
-                .iter()
-                .flat_map(|s| s.themes.iter().cloned())
-                .collect();
-            themes.sort();
-            themes.dedup();
-            if let Some(t) = &theme
-                && !themes.contains(t)
-            {
-                return None;
-            }
-            if let Some(n) = &needle {
-                let hit = d.title.to_lowercase().contains(n)
-                    || d.description.to_lowercase().contains(n)
-                    || d.indicator_ids.iter().any(|i| {
-                        i.contains(n.as_str())
-                            || cat
-                                .indicators
-                                .get(i)
-                                .is_some_and(|ii| ii.label.to_lowercase().contains(n))
-                    });
-                if !hit {
-                    return None;
-                }
-            }
-            let mut licence_statuses: Vec<String> = sources
-                .iter()
-                .filter_map(|s| cat.licences.get(&s.licence_id).map(|l| l.status.clone()))
-                .collect();
-            licence_statuses.sort();
-            licence_statuses.dedup();
-            Some(CatalogEntry {
-                id: d.id.clone(),
-                title: d.title.clone(),
-                description: d.description.clone(),
-                kind: d.kind.clone(),
-                publication_class: d.publication_class.clone(),
-                themes,
-                licence_statuses,
-                indicator_count: d.indicator_ids.len(),
-                published: d.current.is_some(),
-                dsv: d.current.as_ref().map(|c| c.dsv.clone()),
-            })
-        })
-        .collect()
+    crate::catalogue::datasets(
+        cat,
+        &crate::catalogue::DatasetFilter {
+            q: q.q.clone(),
+            theme: q.theme.clone(),
+            published: crate::catalogue::Published::All,
+            ..Default::default()
+        },
+    )
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema, FromRow)]
@@ -1211,9 +1268,30 @@ pub struct DatasetCard {
     #[serde(flatten)]
     pub dataset: DatasetInfo,
     pub sources: Vec<SourceInfo>,
-    pub licences: Vec<LicenceInfo>,
+    pub licences: Vec<CardLicence>,
     pub indicators: Vec<IndicatorInfo>,
     pub freshness: Vec<SourceFreshness>,
+}
+
+/// A licence of a dataset card, with where its terms are and when they were
+/// last checked.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct CardLicence {
+    #[serde(flatten)]
+    pub licence: LicenceInfo,
+    /// The terms page the dataset's sources point to (their registry
+    /// `licence.url`, else the licence's).
+    pub terms_url: Option<String>,
+    /// The earliest registry `verified_at` of the dataset's sources under
+    /// this licence; null when never recorded.
+    pub checked_on: Option<NaiveDate>,
+}
+
+impl std::ops::Deref for CardLicence {
+    type Target = LicenceInfo;
+    fn deref(&self) -> &LicenceInfo {
+        &self.licence
+    }
 }
 
 /// Freshness of the given sources from `ops.source_freshness` (migration
@@ -1245,9 +1323,25 @@ pub async fn dataset_card(pool: &PgPool, cat: &Catalog, id: &str) -> CoreResult<
         .iter()
         .filter_map(|s| cat.sources.get(s).cloned())
         .collect();
-    let mut licences: Vec<LicenceInfo> = sources
+    let terms: Vec<(String, Option<NaiveDate>, Option<String>)> = sqlx::query_as(
+        "SELECT s.licence_id, min(s.verified_at),
+                min(nullif(btrim(s.spec #>> '{licence,url}'), ''))
+         FROM catalog.sources s WHERE s.id = ANY($1) GROUP BY s.licence_id",
+    )
+    .bind(&d.source_ids)
+    .fetch_all(pool)
+    .await?;
+    let mut licences: Vec<CardLicence> = sources
         .iter()
         .filter_map(|s| cat.licences.get(&s.licence_id).cloned())
+        .map(|l| {
+            let t = terms.iter().find(|t| t.0 == l.id);
+            CardLicence {
+                terms_url: t.and_then(|t| t.2.clone()).or_else(|| l.url.clone()),
+                checked_on: t.and_then(|t| t.1),
+                licence: l,
+            }
+        })
         .collect();
     licences.sort_by(|a, b| a.id.cmp(&b.id));
     licences.dedup_by(|a, b| a.id == b.id);
@@ -1288,7 +1382,9 @@ pub struct Provenance {
     pub indicator_id: String,
     pub geo_code: String,
     pub period: String,
-    pub dims: String,
+    /// Dimension codes, e.g. `{"sex": "female"}`; `{}` when the indicator has none.
+    #[schema(value_type = crate::Dims)]
+    pub dims: BTreeMap<String, String>,
     pub value: Option<f64>,
     pub lo: Option<f64>,
     pub hi: Option<f64>,
@@ -1390,7 +1486,7 @@ pub async fn provenance(pool: &PgPool, cat: &Catalog, obs_id: i64) -> CoreResult
         indicator_id,
         geo_code: r.geo_code,
         period: render_period(cat, r.freq, r.time_start)?,
-        dims: dims_text(cat, r.dims_key),
+        dims: rows::dims_map(&dims_text(cat, r.dims_key)),
         value: r.value,
         lo: r.lo,
         hi: r.hi,

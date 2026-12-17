@@ -1,6 +1,6 @@
 import { queryOptions } from '@tanstack/react-query'
 import generated from '@/data/credits.generated.json'
-import { getJson } from '@/api/http'
+import { getAll } from '@/api/http'
 import { i18n } from '@/i18n'
 
 /* ---------------- what scripts/build-credits.mjs writes ---------------- */
@@ -26,8 +26,8 @@ export const publishedQuery = () =>
     queryKey: ['credits', 'published'],
     staleTime: 60 * 60 * 1000,
     queryFn: async (): Promise<PublishedDataset[]> => {
-      const all = await getJson<{ id: string; title: string; published?: boolean }[]>('/v2/catalog')
-      return all.filter(d => d.published).map(({ id, title }) => ({ id, title }))
+      const { items } = await getAll<{ id: string; title: string; published?: boolean }>('/v2/datasets')
+      return items.filter((d) => d.published !== false).map(({ id, title }) => ({ id, title }))
     },
   })
 

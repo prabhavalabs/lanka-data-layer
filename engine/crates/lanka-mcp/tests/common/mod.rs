@@ -189,6 +189,8 @@ pub fn context() -> McpContext {
         app: None,
         public: None,
         reverse: None,
+        grids: None,
+        store_dir: None,
     }
 }
 

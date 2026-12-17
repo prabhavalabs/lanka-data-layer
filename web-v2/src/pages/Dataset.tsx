@@ -6,7 +6,7 @@ import { ArrowUpRight, Check, ChevronRight, CircleHelp, Copy, TriangleAlert } fr
 import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useParams, useSearchParams } from 'react-router'
-import { ApiError } from '@/api/http'
+import { ApiProblem } from '@/api/http'
 import { datasetQuery, themesQuery } from '@/api/queries'
 import { indicatorCoverageQuery } from '@/api/real/coverage'
 import { choroplethCandidates, drawable, planOf, previewLook, registryHas, tilesQuery, type MapPlan } from '@/api/real/mappable'
@@ -23,6 +23,7 @@ import { MapPreview } from '@/features/dataset-map/MapPreview'
 import { Seg } from '@/features/workspace/inspector/controls'
 import { fmtInt } from '@/lib/format'
 import { useCopy } from '@/lib/hooks'
+import { API, DOWNLOADS } from '@/lib/site'
 import { cn } from '@/lib/utils'
 
 function Block({ id, title, kicker, children, className }: { id: string; title: string; kicker?: string; children: ReactNode; className?: string }) {
@@ -39,8 +40,10 @@ function Block({ id, title, kicker, children, className }: { id: string; title: 
 
 function snippets(d: DatasetDetail) {
   return {
-    api: d.downloads.slice(0, 2).map((f) => `curl "${f.href}"`).join('\n'),
+    api: `$ curl "${API}/datasets/${d.id}"\n$ curl "${API}/data?dataset=${d.id}"\n# a long filter: POST ${API}/query takes the same fields as JSON`,
     mcp: `{\n  "method": "tools/call",\n  "params": {\n    "name": "describe_dataset",\n    "arguments": { "dataset_id": "${d.id}" }\n  }\n}`,
+    cli: `$ lanka dataset ${d.id}\n$ lanka pull --dataset ${d.id}`,
+    sql: `select *\nfrom read_parquet('${DOWNLOADS}/datasets/${d.id}/latest/data.parquet')\nlimit 10;`,
   }
 }
 
@@ -167,7 +170,7 @@ export default function DatasetPage() {
 
   const gone = withdrawnReason(error)
   if (gone) return <Withdrawn id={id} reason={gone} />
-  if (error instanceof ApiError && error.status === 404) return (
+  if (error instanceof ApiProblem && error.status === 404) return (
     <div role="alert" className="mx-auto max-w-lg px-5 py-32 text-center">
       <h1 className="t-h3">{common('error.notFound')}</h1>
       <p className="mt-2 font-mono text-sm break-all text-ink2">{id}</p>
@@ -195,6 +198,8 @@ export default function DatasetPage() {
     )
 
   const s = snippets(d)
+  // DuckDB reads the Parquet file in place: only offered when the release has one for this dataset
+  const parquet = d.downloads.some((f) => f.label === 'data.parquet')
   const stats: [string, ReactNode][] = [
     [t('page.stats.rows'), fmtInt(d.rows)],
     [t('page.stats.indicators'), d.indicators ? fmtInt(d.indicators) : t('page.stats.none')],
@@ -418,10 +423,17 @@ export default function DatasetPage() {
                     <span className="truncate">{v.dsv}</span>
                     {i === 0 && <Badge variant="brand">{t('page.currentBadge')}</Badge>}
                   </code>
-                  <span className="t-num text-[12.5px] whitespace-nowrap text-ink3 sm:text-right xl:text-left">{fmtDay(v.date)}</span>
+                  <span className="t-num text-[12.5px] text-ink3">{fmtDay(v.date)}</span>
+                  {v.note && (
+                    <span lang="en" className="text-[13.5px] text-ink2">
+                      {v.note}
+                    </span>
+                  )}
+                  {v.rows != null && <span className="t-num font-mono text-[11.5px] text-ink2">{t('page.versionRows', { count: v.rows, n: fmtInt(v.rows) })}</span>}
                 </div>
               ))}
             </div>
+            <p className="mt-2.5 text-xs text-ink3">{t('page.versionsNote', { path: `/dl/datasets/${d.id}/` })}</p>
           </Block>
         </div>
 
@@ -433,10 +445,20 @@ export default function DatasetPage() {
                 {t('page.release', { version: d.dataVersion ?? '—' })}
               </span>
             </div>
+            {d.downloads.length === 0 && (
+              <p className="px-4 py-3 text-[13px] leading-relaxed text-ink2">
+                {t('page.noFiles')}
+                {d.downloadsNote && (
+                  <span lang="en" className="mt-1 block text-[12px] text-ink3">
+                    {d.downloadsNote}
+                  </span>
+                )}
+              </p>
+            )}
             <ul>
               {d.downloads.map((f) => (
                 <li key={f.href} className="border-b border-line last:border-0">
-                  <a href={f.href} target="_blank" rel="noopener noreferrer" className="group flex items-center gap-3 px-4 py-2.5 transition-colors duration-150 hover:bg-bg3/60">
+                  <a href={f.href} title={f.sha256 ? `SHA-256 ${f.sha256}` : undefined} className="group flex items-center gap-3 px-4 py-2.5 transition-colors duration-150 hover:bg-bg3/60">
                     <span className="w-[86px] shrink-0 text-[13px] font-medium text-ink">{f.format}</span>
                     <span className="min-w-0 flex-1 wrap-anywhere font-mono text-[11.5px] text-ink3">{f.label}</span>
                     <ArrowUpRight className="size-3.5 text-ink3 transition-transform duration-200 ease-[var(--ease-out)] group-hover:translate-y-0.5 group-hover:text-ink" />
@@ -444,12 +466,15 @@ export default function DatasetPage() {
                 </li>
               ))}
             </ul>
+            {d.downloads.some((f) => f.sha256) && <p className="border-t border-line px-4 py-2.5 text-[11.5px] leading-relaxed text-ink3">{t('page.checksummed')}</p>}
           </div>
 
           <Tabs defaultValue="api">
             <TabsList className="w-full [&>button]:flex-1 [&>button]:px-1.5">
               <TabsTrigger value="api">API</TabsTrigger>
               <TabsTrigger value="mcp">MCP</TabsTrigger>
+              <TabsTrigger value="cli">CLI</TabsTrigger>
+              {parquet && <TabsTrigger value="sql">DuckDB</TabsTrigger>}
             </TabsList>
             <TabsPanels>
               <TabsContent value="api" forceMount>
@@ -458,6 +483,14 @@ export default function DatasetPage() {
               <TabsContent value="mcp" forceMount>
                 <CodeBlock code={s.mcp} lang="json" className="h-full" />
               </TabsContent>
+              <TabsContent value="cli" forceMount>
+                <CodeBlock code={s.cli} className="h-full" />
+              </TabsContent>
+              {parquet && (
+                <TabsContent value="sql" forceMount>
+                  <CodeBlock code={s.sql} lang="sql" className="h-full" />
+                </TabsContent>
+              )}
             </TabsPanels>
           </Tabs>
 

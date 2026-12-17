@@ -552,16 +552,16 @@ async fn withdrawn_grid_is_not_served(pool: &sqlx::PgPool, root: &std::path::Pat
     ];
     let listed = |body: &str| -> Vec<String> {
         let v: serde_json::Value = serde_json::from_str(body).expect("json");
-        v["payload"]
+        v["data"]
             .as_array()
-            .expect("payload")
+            .expect("data")
             .iter()
             .filter_map(|g| g["id"].as_str().map(str::to_owned))
             .collect()
     };
     let point_layers = |body: &str| -> Vec<String> {
         let v: serde_json::Value = serde_json::from_str(body).expect("json");
-        v["payload"]["values"]
+        v["data"]["values"]
             .as_array()
             .expect("values")
             .iter()

@@ -7,7 +7,7 @@
 //   GET /v2/frame?indicators&level&dims&periods
 //   GET /v2/indicators/{id}/series?geo&dims&from&to
 import { queryOptions } from '@tanstack/react-query'
-import { ApiError, getEnvelope, type Meta } from '@/api/http'
+import { ApiProblem, getEnvelope, type Doc } from '@/api/http'
 import { units, type Unit } from './names'
 
 const HOUR = 60 * 60 * 1000
@@ -41,26 +41,26 @@ export type DatasetMeta = {
   dataVersion: string | null
 }
 
-const records = new Map<string, Promise<{ payload: unknown; meta: Meta | undefined }>>()
+const records = new Map<string, Promise<Doc<unknown>>>()
 /**
  * `GET /v2/datasets/{id}`, once per page: the dataset page, its chart, its map preview and Explore all read the
  * same record. A refusal (404 unknown, 410 withdrawn) is kept, since asking again cannot change it; a failure is not.
  */
-export function datasetRecord<T>(id: string): Promise<{ payload: T; meta: Meta | undefined }> {
+export function datasetRecord<T>(id: string): Promise<Doc<T>> {
   let p = records.get(id)
   if (!p) {
     p = getEnvelope<unknown>(`/v2/datasets/${encodeURIComponent(id)}`)
     records.set(id, p)
-    p.catch((e) => !(e instanceof ApiError && (e.status === 404 || e.status === 410)) && records.delete(id))
+    p.catch((e) => !(e instanceof ApiProblem && (e.status === 404 || e.status === 410)) && records.delete(id))
   }
-  return p as Promise<{ payload: T; meta: Meta | undefined }>
+  return p as Promise<Doc<T>>
 }
 export async function datasetMeta(id: string): Promise<DatasetMeta> {
-  const { payload, meta } = await datasetRecord<Omit<DatasetMeta, 'dataVersion'>>(id)
+  const { data: payload, meta } = await datasetRecord<Omit<DatasetMeta, 'dataVersion'>>(id)
   return { ...payload, indicators: payload.indicators ?? [], sources: payload.sources ?? [], licences: payload.licences ?? [], dataVersion: meta?.data_version ?? null }
 }
 /** The engine's reason, when the dataset was withdrawn (410 Gone); null for anything else. */
-export const withdrawnReason = (e: unknown): string | null => (e instanceof ApiError && e.status === 410 ? e.message.replace(/^gone:\s*/i, '') : null)
+export const withdrawnReason = (e: unknown): string | null => (e instanceof ApiProblem && e.code === 'withdrawn' ? e.detail.replace(/^gone:\s*/i, '') : null)
 
 export const datasetMetaQuery = (id: string) =>
   queryOptions({
@@ -91,7 +91,23 @@ export const dimsKey = (d: Record<string, string>) =>
     .sort()
     .map((k) => `${k}=${d[k]}`)
     .join(';')
-const parseDims = (s: string): Record<string, string> => Object.fromEntries(s.split(';').filter(Boolean).map((p) => [p.slice(0, p.indexOf('=')), p.slice(p.indexOf('=') + 1)]))
+/** A dims string, the canonical `a=x;b=y` the engine returns or the request form `a:x,b:y`, as an object. */
+const parseDims = (s: string): Record<string, string> =>
+  Object.fromEntries(
+    s
+      .split(s.includes(';') || !s.includes(':') ? ';' : ',')
+      .filter(Boolean)
+      .map((p) => {
+        const i = p.search(/[=:]/)
+        return [p.slice(0, i), p.slice(i + 1)]
+      }),
+  )
+/** Dimension codes as requests send them (ADR 0030 §6): `a:x,b:y`, from an object or a canonical `a=x;b=y` key; undefined for none. */
+export const dimsParam = (d: Record<string, string> | string | null | undefined): string | undefined => {
+  const o = typeof d === 'string' ? parseDims(d) : (d ?? {})
+  const keys = Object.keys(o).sort()
+  return keys.length ? keys.map((k) => `${k}:${o[k]}`).join(',') : undefined
+}
 
 export function dimensionChoices(periods: Record<string, string[]>): DimCombos {
   const combos = Object.keys(periods).map(parseDims)
@@ -109,13 +125,13 @@ export function dimensionChoices(periods: Record<string, string[]>): DimCombos {
 
 /* ------------------------------ series ------------------------------ */
 export type SeriesPoint = { period: string; value: number | null; basis: string; status: string }
-export type RawSeries = { geo: string; name: string; dims: string; points: SeriesPoint[] }
+export type RawSeries = { geo: string; name: string; dims: Record<string, string>; points: SeriesPoint[] }
 
 export const seriesQuery = (indicator: string, geos: string[], dims: string, enabled = true) =>
   queryOptions({
     queryKey: ['chart', 'series', indicator, geos.join(','), dims],
     queryFn: async () => {
-      const { payload } = await getEnvelope<{ series: RawSeries[] }>(`/v2/indicators/${indicator}/series`, { geo: geos.join(','), dims })
+      const { data: payload } = await getEnvelope<{ series: RawSeries[] }>(`/v2/indicators/${indicator}/series`, { geo: geos.join(','), dims: dimsParam(dims) })
       return payload.series
     },
     staleTime: HOUR,
@@ -131,8 +147,8 @@ export const frameQuery = (indicator: string, level: number, dims: string, perio
   queryOptions({
     queryKey: ['chart', 'frame', indicator, level, dims, period],
     queryFn: async (): Promise<Frame> => {
-      const { payload, meta } = await getEnvelope<{ codes: string[]; columns: FrameColumn[] }>('/v2/frame', { indicators: indicator, level, dims, periods: period })
-      return { codes: payload.codes, columns: payload.columns, sources: meta?.source ?? [], dsvs: meta?.dataset_versions ?? [], dataVersion: meta?.data_version ?? null }
+      const { data: payload, meta } = await getEnvelope<{ codes: string[]; columns: FrameColumn[] }>('/v2/frame', { indicators: indicator, level, dims: dimsParam(dims), periods: period })
+      return { codes: payload.codes, columns: payload.columns, sources: meta?.sources ?? [], dsvs: meta?.dataset_versions ?? [], dataVersion: meta?.data_version ?? null }
     },
     staleTime: HOUR,
     enabled: enabled && !!period,

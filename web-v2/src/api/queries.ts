@@ -1,14 +1,14 @@
 // TanStack Query option factories — the only place components get data from.
 import { keepPreviousData, queryOptions } from '@tanstack/react-query'
 import { get } from './client'
-import { ApiError } from './http'
+import { ApiProblem } from './http'
 import type { Area, AreaProfile, Dataset, DatasetDetail, Indicator, IndicatorMap, Landmark, Provenance, Stats, ThemeInfo } from './types'
 
 const HOUR = 60 * 60 * 1000
 
 // A missing, invalid or withdrawn record cannot recover on immediate retry.
 const retryRecord = (failures: number, error: Error) =>
-  failures < 1 && !(error instanceof ApiError && error.status >= 400 && error.status < 500)
+  failures < 1 && !(error instanceof ApiProblem && error.status >= 400 && error.status < 500)
 
 export const statsQuery = () => queryOptions({ queryKey: ['status'], queryFn: () => get<Stats>('/v2/status'), staleTime: HOUR })
 export const themesQuery = () => queryOptions({ queryKey: ['themes'], queryFn: () => get<ThemeInfo[]>('/v2/themes'), staleTime: HOUR })
@@ -30,7 +30,7 @@ export const indicatorSeriesQuery = (id: string, geo: string[]) =>
     staleTime: HOUR,
     enabled: geo.length > 0,
   })
-export const datasetsQuery = () => queryOptions({ queryKey: ['datasets'], queryFn: () => get<Dataset[]>('/v2/catalog'), staleTime: HOUR })
+export const datasetsQuery = () => queryOptions({ queryKey: ['datasets'], queryFn: () => get<Dataset[]>('/v2/datasets'), staleTime: HOUR })
 // a refusal (410 withdrawn) is final: asking again cannot change it
 export const datasetQuery = (id: string) =>
   queryOptions({ queryKey: ['dataset', id], queryFn: () => get<DatasetDetail>(`/v2/datasets/${id}`), staleTime: HOUR, retry: retryRecord })

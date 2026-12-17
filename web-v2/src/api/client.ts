@@ -1,3 +1,9 @@
+// Transport for the page-level data reads (home stats, catalogue, dataset, area profile, provenance).
+//
+// `get()` answers the live v2 API's reads through the adapters in ./real/pages, which read the ADR 0030 envelope
+// (`{data, meta, links}`) and follow `links.next` where a page needs a whole collection; a failure is the API's
+// problem document (`ApiProblem`). The other paths are the bundled reference data the pages group and label
+// by (themes, landmarks, the boundary list) and the sample indicators of the sample map layers.
 import * as db from '@/mocks/db'
 import * as real from './real/pages'
 
@@ -6,7 +12,7 @@ type Handler = (m: RegExpMatchArray, q: Params) => unknown | Promise<unknown>
 
 const realRoutes: [RegExp, Handler][] = [
   [/^\/v2\/status$/, () => real.stats()],
-  [/^\/v2\/catalog$/, () => real.datasets()],
+  [/^\/v2\/datasets$/, () => real.datasets()],
   [/^\/v2\/datasets\/([\w.-]+)$/, (m) => real.dataset(m[1])],
   [/^\/v2\/areas\/([A-Za-z0-9]+)$/, (m) => real.areaProfile(m[1])],
   [/^\/v2\/observations\/(\d+)\/provenance$/, (m) => real.provenance(m[1])],

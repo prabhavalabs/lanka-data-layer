@@ -12,6 +12,7 @@ lanka-core.workspace = true
 lanka-analysis.workspace = true
 lanka-app.workspace = true
 lanka-mapdoc.workspace = true
+lanka-export.workspace = true
 rmcp.workspace = true
 anyhow.workspace = true
 tokio.workspace = true
@@ -21,10 +22,10 @@ sqlx.workspace = true
 axum.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
-
 tower = { version = "=0.5.3", features = ["util"] }
 
 [dev-dependencies]
+lanka-core = { workspace = true, features = ["http"] }
 http-body-util = "=0.1.5"
 
 [lints]

@@ -9,7 +9,7 @@ import { buildSriPada } from './sriPada'
 import { buildTempleTooth } from './templeTooth'
 import { buildTrincomalee } from './trincomalee'
 
-/** keyed by landmark id (see LANDMARKS in the API mocks) */
+/** keyed by landmark id (see LANDMARKS in ../../sites) */
 export const MODELS: Record<string, ModelDef> = {
   sigiriya: {
     id: 'sigiriya',

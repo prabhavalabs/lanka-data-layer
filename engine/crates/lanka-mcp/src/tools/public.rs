@@ -6,7 +6,7 @@ use axum::{
     body::{Body, to_bytes},
     http::Request,
 };
-use lanka_core::{Catalog, civic::percent_encode};
+use lanka_core::{Catalog, ProblemCode, ProblemItem, civic::percent_encode};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -22,42 +22,42 @@ use crate::{
 const READS: &[(&str, &str)] = &[
     (
         "gazettes",
-        "q no from to kind type place in sort page cursor limit",
+        "q no from to kind type place in sort cursor limit",
     ),
     ("gazettes/meta", "type"),
     ("gazettes/{doc_id}", ""),
     ("documents/{doc_id}", ""),
-    ("civic/instruments", ""),
+    ("civic/instruments", "cursor limit"),
     ("civic/instruments/{doc_id}/changes", ""),
     ("civic/structure", "at"),
     ("civic/diff", "from to"),
     ("civic/lineage", "from to"),
-    ("civic/entities", "q limit"),
+    ("civic/entities", "q limit cursor"),
     ("civic/entities/{key}", ""),
-    ("civic/presidents", ""),
-    ("civic/eras", "from to"),
+    ("civic/presidents", "cursor limit"),
+    ("civic/eras", "from to cursor limit"),
     ("civic/offices", "at"),
-    ("civic/offices/counts", "from to"),
+    ("civic/offices/counts", "from to cursor limit"),
     ("civic/persons/{key}", ""),
-    ("civic/portfolio-families", ""),
+    ("civic/portfolio-families", "cursor limit"),
     ("civic/portfolio-families/{family_key}/places", ""),
-    ("civic/tenures", "office person family"),
+    ("civic/tenures", "office person family cursor limit"),
     ("places/{pcode}/government", ""),
-    ("observations/{id}/provenance", ""),
-    ("indicators/{id}/coverage", ""),
+    ("observations/{id}/provenance", "depth"),
+    ("indicators/{id}/coverage", "cursor limit"),
     ("status", ""),
     ("status/sources", "state schedulable"),
     ("status/datasets", "state"),
     ("status/incidents", "open limit"),
     ("status/outages", ""),
     ("status/runs", "since source status cursor limit"),
-    ("status/events", "after level source limit"),
-    ("units", "level parent cursor limit"),
+    ("status/events", "after level source limit cursor"),
+    ("units", "level parent cursor limit q"),
     ("units/{pcode}/geometry", "simplify"),
-    ("tiles", ""),
-    ("grids", ""),
-    ("grids/{id}", ""),
-    ("point", "lat lon layers"),
+    ("tiles", "cursor limit"),
+    ("grids", "cursor limit"),
+    ("grids/{id}", "cursor limit"),
+    ("point", "lat lon layers radius_m"),
     ("radius", "lat lon km layer period"),
     ("features/{dataset}", "bbox within kind q cursor limit"),
     ("features/{dataset}/{key}", ""),
@@ -74,8 +74,8 @@ pub fn read_schema() -> Value {
         json!({
             "resource":{"type":"string","enum":READS.iter().map(|r|r.0).collect::<Vec<_>>()},
             "params":{"type":"object","additionalProperties":{"type":"string"},"description":format!("Supply each {{placeholder}} by name, e.g. key or doc_id. Use strings for all values. Query parameters by resource: {params}")},
-            "select":{"type":"string","description":"Optional JSON Pointer within the payload, e.g. /portfolios/0."},
-            "offset":{"type":"integer","minimum":0,"description":"Resume a selected array or large object at next_offset. For endpoint pagination use params.page or params.cursor."}
+            "select":{"type":"string","description":"Optional JSON Pointer within the response data, e.g. /portfolios/0."},
+            "offset":{"type":"integer","minimum":0,"description":"Resume a selected array or large object at next_offset. For endpoint pagination pass meta.page.next_cursor as params.cursor."}
         }),
         &["resource"],
     )
@@ -156,7 +156,7 @@ fn portion(value: &Value, select: &str, offset: usize) -> Result<Value, ToolErro
             );
         }
         return Ok(
-            json!({"payload":&rows[offset..end],"total":rows.len(),"next_offset":(end<rows.len()).then_some(end)}),
+            json!({"value":&rows[offset..end],"total":rows.len(),"next_offset":(end<rows.len()).then_some(end)}),
         );
     }
     if size(value) > BUDGET {
@@ -185,13 +185,13 @@ fn portion(value: &Value, select: &str, offset: usize) -> Result<Value, ToolErro
         }
         let end = offset + page.len() + select_fields.len();
         return Ok(
-            json!({"payload":page,"select_fields":select_fields,"total":obj.len(),"next_offset":(end<obj.len()).then_some(end)}),
+            json!({"value":page,"select_fields":select_fields,"total":obj.len(),"next_offset":(end<obj.len()).then_some(end)}),
         );
     }
     if offset != 0 {
         return Err(ToolError::bad("Offset requires an array or large object"));
     }
-    Ok(json!({"payload":value}))
+    Ok(json!({"value":value}))
 }
 
 pub async fn read(
@@ -225,20 +225,55 @@ pub async fn read(
     let body: Value = serde_json::from_slice(&bytes)
         .map_err(|_| ToolError::bad(format!("No JSON response ({status})")))?;
     if !status.is_success() {
-        return Err(ToolError::bad(
-            body["message"]
+        // the REST problem document (ADR 0030 §4): same code, same detail
+        let code = body["code"]
+            .as_str()
+            .and_then(ProblemCode::parse)
+            .filter(|c| c.status() < 500)
+            .unwrap_or(ProblemCode::InvalidParameter);
+        let mut e = ToolError::coded(
+            code,
+            body["detail"]
                 .as_str()
                 .unwrap_or("Invalid public data request"),
-        ));
+        );
+        for it in body["errors"].as_array().into_iter().flatten() {
+            let Some(mut obj) = it.as_object().cloned() else {
+                continue;
+            };
+            let text = |v: Option<Value>| v.and_then(|v| v.as_str().map(str::to_owned));
+            let mut item = ProblemItem::general(text(obj.remove("message")).unwrap_or_default());
+            item.parameter = text(obj.remove("parameter"));
+            item.did_you_mean = text(obj.remove("did_you_mean"));
+            item.valid = obj
+                .remove("valid")
+                .and_then(|v| v.as_array().cloned())
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect();
+            item.extra = obj;
+            e = e.item(item);
+        }
+        return Err(e);
     }
     let selected = body
-        .get("payload")
+        .get("data")
         .unwrap_or(&body)
         .pointer(&a.select)
-        .ok_or_else(|| ToolError::bad("Unknown payload field"))?;
+        .ok_or_else(|| ToolError::bad("Unknown data field"))?;
     let mut result = portion(selected, &a.select, a.offset)?;
-    result["meta"] = body["meta"].clone();
+    // the REST document's paging and links stay with the slice; its datasets
+    // are cited in this result's own meta
+    result["page"] = body["meta"]["page"].clone();
+    result["links"] = body["links"].clone();
     result["href"] = json!(uri);
+    let datasets: Vec<String> = body["meta"]["dataset_versions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|d| d["dataset"].as_str().map(str::to_owned))
+        .collect();
     let text = format!("{} {}\n{}", a.resource, a.select, result);
-    Ok(Out::new(result, text))
+    Ok(Out::new(result, text).datasets(datasets))
 }

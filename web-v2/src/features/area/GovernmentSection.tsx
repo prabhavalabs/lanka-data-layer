@@ -24,6 +24,7 @@ import { useTheme } from '@/lib/hooks'
 import { ramp } from '@/lib/palettes'
 import { cn } from '@/lib/utils'
 import { ChartTitle, SectionCard } from './SectionCard'
+import { RequestId } from '@/components/common/RequestId'
 
 const names = (p: PlaceRef): Trilingual => ({ en: p.name, si: p.name_si, ta: p.name_ta })
 
@@ -442,6 +443,7 @@ export function GovernmentSection({ profile, n }: { profile: AreaProfile; n: str
         </div>
       ) : q.isError || !data ? (
         <StateBox title={t('government.failed')} tone="bad">
+          <RequestId error={q.error} />
           <Button variant="outline" size="sm" className="mt-1" onClick={() => void q.refetch()}>
             {t('error.retry')}
           </Button>

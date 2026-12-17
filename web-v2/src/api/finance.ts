@@ -4,7 +4,7 @@
 //   GET /v2/indicators/{id}/series?geo=LK[&from&to][&dims][&include=printed_label]
 //
 // With no `dims` the series of every combination of the indicator comes back in one answer. `dims` may also name only
-// some pairs (`head=111;expenditure_type=total`): every combination holding them. `include=printed_label` adds, to each
+// some pairs (`head=111;expenditure_type=total`, the canonical form; `head:111,expenditure_type:total` likewise): every combination holding them. `include=printed_label` adds, to each
 // point, the row label the source book printed ("111 Ministry of Health"). There are no mock fallbacks: a chart of
 // invented public finances would be worse than none.
 import { queryOptions } from '@tanstack/react-query'
@@ -13,7 +13,8 @@ import { getEnvelope, type Meta } from '@/api/http'
 const HOUR = 60 * 60 * 1000
 
 type RawPoint = { period: string; value: number | null; status: string; basis: string; obs_id: number; printed_label?: string }
-type RawLine = { geo: string; dims: string; points: RawPoint[] }
+/** `dims` is an object (ADR 0030): `{}` when the indicator has none. */
+type RawLine = { geo: string; dims: Record<string, string>; points: RawPoint[] }
 type RawSeries = { indicator: { id: string; unit: string; unit_mult: number; dataset_id: string }; series: RawLine[] }
 
 /** One year of one series. `value` is in Rs million for money, in per cent for shares. */
@@ -21,19 +22,11 @@ export type Pt = { value: number; status: string; obsId: number; label?: string 
 export type Line = { dims: Record<string, string>; pts: Map<number, Pt> }
 export type Fin = { indicator: string; dataset: string; lines: Line[]; meta: Meta | undefined }
 
-const parseDims = (s: string): Record<string, string> =>
-  Object.fromEntries(
-    s
-      .split(';')
-      .filter(Boolean)
-      .map((p) => [p.slice(0, p.indexOf('=')), p.slice(p.indexOf('=') + 1)]),
-  )
-
 /** The money of an indicator in Rs million, whatever its stored unit (`unit_mult` is the power of ten of its unit). */
 function toLines(payload: RawSeries): Line[] {
   const scale = payload.indicator.unit === 'LKR' ? 10 ** payload.indicator.unit_mult / 1e6 : 1
   return payload.series.map((s) => ({
-    dims: parseDims(s.dims),
+    dims: { ...s.dims },
     pts: new Map(
       s.points
         .filter((p) => p.value !== null && /^\d{4}$/.test(p.period))
@@ -45,7 +38,7 @@ function toLines(payload: RawSeries): Line[] {
 type Params = { from?: number; to?: number; dims?: string; labels?: boolean }
 
 export async function readFin(indicator: string, p: Params = {}): Promise<Fin> {
-  const { payload, meta } = await getEnvelope<RawSeries>(`/v2/indicators/${indicator}/series`, {
+  const { data: payload, meta } = await getEnvelope<RawSeries>(`/v2/indicators/${indicator}/series`, {
     geo: 'LK',
     from: p.from,
     to: p.to,
@@ -81,7 +74,7 @@ export const isFinal = (p: Pt | undefined) => !!p && p.status === 'normal'
 /** The `Fin` meta reduced to what a credit line needs. */
 export type Credit = { publisher: string; title: string; url: string; licence: string | null; attribution: string | null; version: string | null; dataset: string }
 export function creditOf(fin: Fin | undefined): Credit | null {
-  const s = fin?.meta?.source?.[0]
+  const s = fin?.meta?.sources?.[0]
   if (!s || !fin) return null
   return {
     publisher: s.publisher,
@@ -127,7 +120,7 @@ export const financeIndicators = queryOptions({
   queryFn: async ({ signal }) => {
     const datasets = ['budget-estimates-heads', 'derived-budget-sector-totals', 'cbsl-fiscal-operations']
     const cards = await Promise.all(datasets.map(id => getEnvelope<{ indicator_ids: string[] }>(`/v2/datasets/${id}`, {}, { signal })))
-    return cards.flatMap(card => card.payload.indicator_ids)
+    return cards.flatMap(card => card.data.indicator_ids)
   },
   staleTime: HOUR,
   retry: 1,

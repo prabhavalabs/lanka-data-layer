@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, Landmark } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { diffQuery, earliestOf, erasQuery, instrumentsQuery, isApplied, lineageQuery, presidentsQuery, structureQuery } from '@/api/civic'
-import { ApiError } from '@/api/http'
+import { ApiProblem } from '@/api/http'
 import { SampleMark } from '@/components/common/bits'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -24,6 +24,7 @@ import { Timeline } from '@/features/government/timeline/Timeline'
 import { useLang } from '@/i18n'
 import { useReducedMotion } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
+import { RequestId } from '@/components/common/RequestId'
 
 function BodySkeleton({ h }: { h: string }) {
   const { t } = useTranslation('government')
@@ -41,6 +42,7 @@ function Failure({ error, retry }: { error: unknown; retry: () => void }) {
   return (
     <StateBox title={t('page.failure.title')} tone="bad">
       <p>{error instanceof Error ? error.message : t('page.failure.fallback')}</p>
+      <RequestId error={error} className="mt-2" />
       <Button variant="outline" size="sm" className="mt-3" onClick={retry}>
         {t('tryAgain')}
       </Button>
@@ -93,7 +95,7 @@ export default function GovernmentPage() {
 
   const sample = !!(instruments.data?.sample || structure.data?.sample || diff.data?.sample)
   const first = earliestOf(structure.error) ?? earliestOf(diff.error) ?? schedules[schedules.length - 1]?.effective_from
-  const noSchedule = structure.error instanceof ApiError && structure.error.status === 404
+  const noSchedule = structure.error instanceof ApiProblem && structure.error.code === 'not_in_coverage'
   const refreshing = compare ? diff.isPlaceholderData : structure.isPlaceholderData
 
   // who issued the gazette on screen: its own head of state, else whoever held office on its first day
@@ -305,7 +307,7 @@ export default function GovernmentPage() {
                 ) : diff.isPending ? (
                   <BodySkeleton h="h-80" />
                 ) : diff.isError ? (
-                  diff.error instanceof ApiError && diff.error.status === 404 ? (
+                  diff.error instanceof ApiProblem && diff.error.code === 'not_in_coverage' ? (
                     <StateBox title={t('page.compare.noList.title')}>{first ? t('page.compare.noList.body', { date: fmtDay(first) }) : t('page.compare.noList.bodyNoDate')}</StateBox>
                   ) : (
                     <Failure error={diff.error} retry={() => void diff.refetch()} />

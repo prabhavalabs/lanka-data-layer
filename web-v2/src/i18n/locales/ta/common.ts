@@ -7,6 +7,7 @@ const common: Namespace<'common'> = {
   previous: 'முந்தைய',
   loading: 'ஏற்றுகிறது…',
   retry: 'மீண்டும் முயற்சிக்கவும்',
+  requestId: 'கோரிக்கை அடையாளம் {{id}}: இதைப் புகாரளிக்கும்போது இதைக் குறிப்பிடுங்கள்.',
   search: 'தேடு',
   clear: 'அழி',
   copy: 'நகலெடு',

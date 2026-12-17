@@ -13,12 +13,13 @@ import { GovernmentSection } from '@/features/area/GovernmentSection'
 import { HeadlineStrip } from '@/features/area/HeadlineStrip'
 import { RankSection } from '@/features/area/RankSection'
 import { SectionNav } from '@/features/area/SectionNav'
+import { RequestId } from '@/components/common/RequestId'
 import { ClimateSection, PublishedSection } from '@/features/area/sections'
 
 export default function AreaProfile() {
   const { t } = useTranslation('area')
   const { pcode = 'LK' } = useParams()
-  const { data, isPending, isError, refetch } = useQuery(areaProfileQuery(pcode.toUpperCase()))
+  const { data, isPending, isError, error, refetch } = useQuery(areaProfileQuery(pcode.toUpperCase()))
 
   return (
     <div className="mx-auto max-w-[1240px] px-5 pt-28 pb-24 sm:px-8">
@@ -30,6 +31,7 @@ export default function AreaProfile() {
           <p className="mt-2 text-sm text-ink2">
             <Trans t={t} i18nKey="error.body" values={{ pcode }} components={{ 1: <span className="font-mono text-ink" /> }} />
           </p>
+          <RequestId error={error} className="mt-2" />
           <div className="mt-5 flex justify-center gap-2">
             <Button variant="outline" onClick={() => void refetch()}>
               {t('error.retry')}

@@ -1,7 +1,7 @@
 // SAMPLE DATA for the gazette search, used while the engine is not reachable. Real gazette numbers, dates and titles
 // (a dozen rows read from the production archive on 2026-12-04); the excerpts are short passages of the printed text.
 // `src/api/gazettes.ts` flags everything this file returns as `sample`, and the page marks it.
-import { ApiError } from '@/api/http'
+import { localProblem } from '@/api/http'
 import type { FileLang, Gazette, GazetteFile, GazetteFileFull, GazetteMeta, PlaceOption, SearchPage, Snippet } from '@/api/gazettes'
 
 const GH = 'https://github.com/lanka-data-layer/archive-gazettes/releases/download'
@@ -113,11 +113,9 @@ const search = async (p: Record<string, string | number | undefined>): Promise<S
   const sort = p.sort ?? (words.length ? 'best' : 'new')
   rows = [...rows].sort((a, b) => (sort === 'old' ? a.issued_on.localeCompare(b.issued_on) : b.issued_on.localeCompare(a.issued_on)))
   const limit = Number(p.limit) || 20
-  const pages = Math.max(1, Math.ceil(rows.length / limit))
-  const page = Number(p.page) || 1
-  // the engine's answer to a page that does not exist
-  if (page < 1 || page > pages) throw new ApiError(`page ${page}: this search has ${pages} page${pages === 1 ? '' : 's'} of ${limit}`, 400, null)
-  const offset = p.page ? (page - 1) * limit : Number(String(p.cursor ?? '').replace(/^m/, '')) || 0
+  const offset = Number(String(p.cursor ?? '').replace(/^m/, '')) || 0
+  // the engine's answer to a cursor it did not issue
+  if (p.cursor && !/^m\d+$/.test(String(p.cursor))) throw localProblem('invalid_cursor', 'This cursor was not issued by this search.')
   const items = rows.slice(offset, offset + limit)
   const count = (key: 'kind') => [...new Set(rows.map((g) => g[key]))].map((id) => ({ id, count: rows.filter((g) => g[key] === id).length }))
   const exact = no ? (rows.find((g) => g.number === no) ?? null) : null
@@ -128,10 +126,6 @@ const search = async (p: Record<string, string | number | undefined>): Promise<S
     detected: { number: /^\d{3,4}\/\d{1,3}$/.test(no) ? no : null, place: null, script: /[\u0D80-\u0DFF]/.test(String(p.q ?? '')) ? 'sinh' : /[\u0B80-\u0BFF]/.test(String(p.q ?? '')) ? 'taml' : 'latn' },
     exact,
     items,
-    page: Math.floor(offset / limit) + 1,
-    pages,
-    pages_capped: false,
-    page_size: limit,
     next_cursor: offset + limit < rows.length ? `m${offset + limit}` : null,
     facets: { kind: count('kind'), year: [...new Set(rows.map((g) => Number(g.issued_on.slice(0, 4))))].map((id) => ({ id, count: rows.filter((g) => g.issued_on.startsWith(String(id))).length })), language: [], type: rows.length ? [{ id: 'extraordinary', count: rows.length }] : [] },
     place: null,

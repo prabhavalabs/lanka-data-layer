@@ -1,15 +1,18 @@
+import { ArrowRight, ArrowUpRight, Bot, Braces, Download, OctagonAlert, Terminal } from 'lucide-react'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
-import { ArrowRight, Bot, Braces, Download, Terminal } from 'lucide-react'
 import { Fragment, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
+import { apiUrl } from '@/api/http'
 import { Eyebrow, Reveal } from '@/components/common/bits'
 import { CodeBlock } from '@/components/common/CodeBlock'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { ApiReference } from '@/features/developers/ApiReference'
+import { PROBLEM_EXAMPLE } from '@/features/developers/problem'
 import { McpConnect } from '@/features/mcp/McpConnect'
-import { CLI_COMMANDS, CLI_INSTALL, CLI_SESSION, REST_BASE, MCP_ENDPOINT, MCP_CALL, MCP_RESULT, REST_ENDPOINTS, REST_REQUEST, REST_RESPONSE } from '@/lib/snippets'
+import { BULK_LAYOUT, CLI_COMMANDS, CLI_INSTALL, CLI_SESSION, DATA_COLUMNS, DUCKDB, MCP_CALL, MCP_ENDPOINT, MCP_RESULT, REST_BASE, REST_REQUEST, REST_RESPONSE } from '@/lib/snippets'
 import { cn } from '@/lib/utils'
 
 const NAV = [
@@ -18,6 +21,8 @@ const NAV = [
   { id: 'cli', Icon: Terminal },
   { id: 'bulk', Icon: Download },
 ] as const
+
+const CONTRACT = ['data', 'meta', 'links', 'errors'] as const
 
 function Part({ id, n, title, lead, children }: { id: string; n: string; title: string; lead: ReactNode; children: ReactNode }) {
   const { t } = useTranslation('developers')
@@ -64,7 +69,15 @@ function RefTable({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
   )
 }
 
-const Method = ({ m }: { m: string }) => <span className={cn('inline-block w-10 font-mono text-[11px] font-medium', m === 'GET' ? 'text-ok' : 'text-warn')}>{m}</span>
+/** A link out of the page (the API's own documents), styled as a quiet button. */
+function OutLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <a href={href} className="pressable inline-flex h-9 items-center gap-1.5 rounded-lg border border-line2 bg-bg2 px-3 text-[13px] font-medium text-ink2 hover:border-ink3 hover:text-ink">
+      {children}
+      <ArrowUpRight className="size-3.5" />
+    </a>
+  )
+}
 
 export default function Developers() {
   const { t } = useTranslation('developers')
@@ -84,13 +97,17 @@ export default function Developers() {
                 </a>
               </Button>
             ))}
+            <Link to="/developers/errors" className="pressable inline-flex h-9 items-center gap-2 rounded-lg border border-line2 bg-bg2 px-3 text-[13px] font-medium text-ink2 hover:border-ink3 hover:text-ink">
+              <OctagonAlert className="size-3.5" />
+              {t('nav.errors')}
+            </Link>
           </div>
         </div>
         <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-line bg-line">
           {[
             [t('header.baseUrl'), REST_BASE],
             [t('header.mcpEndpoint'), MCP_ENDPOINT],
-            ['OpenAPI', REST_BASE + '/openapi.json'],
+            [t('header.rateLimit'), t('header.rateLimitValue')],
             [t('header.hosting'), t('header.hostingValue')],
           ].map(([k, v]) => (
             <div key={k} className="bg-bg2 p-4">
@@ -110,59 +127,82 @@ export default function Developers() {
       </header>
 
       <Part id="rest" n="01" title={t('rest.title')} lead={t('rest.lead')}>
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[0.8fr_1.2fr]">
-          <div className="space-y-4">
-            <CodeBlock title={t('rest.requestTitle')} code={REST_REQUEST} />
-            <Button asChild variant="outline"><a href={`${REST_BASE}/openapi.json`}>OpenAPI JSON <ArrowRight /></a></Button>
-            <RefTable
-              head={['', t('rest.endpointHead')]}
-              rows={(Object.keys(REST_ENDPOINTS) as (keyof typeof REST_ENDPOINTS)[]).map(key => [
-                <Method key="m" m="GET" />,
-                <span key="p" className="whitespace-normal">
-                  <code className="text-[12.5px] break-all text-ink">{REST_ENDPOINTS[key]}</code>
-                  <span className="mt-0.5 block text-[12.5px] text-ink3">{t(`rest.purpose.${key}`)}</span>
-                </span>,
-              ])}
-            />
-          </div>
-          <CodeBlock title="payload.series[0] · 20261214.2 · …" code={REST_RESPONSE} lang="json" className="self-start lg:sticky lg:top-24" />
+        <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {CONTRACT.map((k) => (
+            <li key={k} className="surface p-4">
+              <div className="font-mono text-[13px] font-medium text-ink">{t(`rest.contract.${k}.title`)}</div>
+              <p className="mt-1.5 text-[13px] leading-relaxed text-ink2">{t(`rest.contract.${k}.body`)}</p>
+            </li>
+          ))}
+        </ul>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <OutLink href={apiUrl('/v2/openapi.json')}>{t('rest.openapi')}</OutLink>
+          <OutLink href={apiUrl('/v2/docs')}>{t('rest.docs')}</OutLink>
+          <OutLink href={apiUrl('/v2/llms.txt')}>{t('rest.llms')}</OutLink>
+          <Link to="/developers/errors" className="pressable inline-flex h-9 items-center gap-1.5 rounded-lg border border-line2 bg-bg2 px-3 text-[13px] font-medium text-ink2 hover:border-ink3 hover:text-ink">
+            {t('rest.errorCodes')} <ArrowRight className="size-3.5" />
+          </Link>
         </div>
+        {/* the two columns end level: the error example fills what the request leaves of the left column */}
+        <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-[0.9fr_1.1fr]">
+          <div className="flex min-w-0 flex-col gap-4">
+            <CodeBlock title={t('rest.requestTitle')} code={REST_REQUEST} />
+            <CodeBlock title={`${t('rest.errorTitle')} · 400 application/problem+json`} code={PROBLEM_EXAMPLE} lang="json" className="flex-1" />
+          </div>
+          <CodeBlock title="200 application/json" code={REST_RESPONSE} lang="json" />
+        </div>
+        <h3 className="t-h3 mt-12 mb-4">{t('rest.referenceTitle')}</h3>
+        <ApiReference />
       </Part>
 
       <Part id="mcp" n="02" title={t('mcp.title')} lead={t('mcp.lead')}>
         <McpConnect />
         <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <CodeBlock title="tools/call" code={MCP_CALL} lang="json" />
-          <CodeBlock title="result.rows[0] · 20261214.2 · …" code={MCP_RESULT} lang="json" />
-        </div>
-        <div className="mt-4 flex flex-wrap gap-2">
-          {['readOnlyHint', 'idempotentHint', t('mcp.noDestructive'), t('mcp.cap')].map((label) => (
-            <Badge key={label} variant="mono">
-              {label}
-            </Badge>
-          ))}
+          <div className="flex min-w-0 flex-col gap-4">
+            <CodeBlock title={t('mcp.callTitle')} code={MCP_CALL} lang="json" />
+            <div className="surface flex-1 p-5">
+              <p className="text-[13.5px] leading-relaxed text-ink2">{t('mcp.resultNote')}</p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                {['readOnlyHint', 'idempotentHint', t('mcp.noDestructive'), t('mcp.cap')].map((label) => (
+                  <Badge key={label} variant="mono">
+                    {label}
+                  </Badge>
+                ))}
+              </div>
+            </div>
+          </div>
+          <CodeBlock title={t('mcp.resultTitle')} code={MCP_RESULT} lang="json" />
         </div>
       </Part>
 
       <Part id="cli" n="03" title={t('cli.title')} lead={t('cli.lead')}>
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1.15fr_0.85fr]">
           <CodeBlock title="zsh" code={CLI_SESSION} />
-          <div className="flex flex-col gap-4">
+          <div className="flex min-w-0 flex-col gap-4">
             <CodeBlock title={t('cli.installTitle')} code={CLI_INSTALL} />
+            <div className="surface flex-1 p-5">
+              <div className="t-num text-[34px] leading-none font-semibold tracking-[-0.04em]">{t('cli.speedValue')}</div>
+              <div className="mt-2 text-[13.5px] text-ink2">{t('cli.speed')}</div>
+            </div>
           </div>
         </div>
         <div className="mt-4">
-          <RefTable head={[t('cli.commandHead'), t('cli.whatHead')]} rows={(Object.keys(CLI_COMMANDS) as (keyof typeof CLI_COMMANDS)[]).map(key => [<code key="c" className="text-[12.5px] text-ink">{CLI_COMMANDS[key]}</code>, t(`cli.what.${key}`)])} />
+          <RefTable head={[t('cli.commandHead'), t('cli.whatHead')]} rows={CLI_COMMANDS.map(([key, cmd]) => [<code key="c" className="text-[12.5px] text-ink">{cmd}</code>, t(`cli.what.${key}`)])} />
         </div>
       </Part>
 
       <Part id="bulk" n="04" title={t('bulk.title')} lead={t('bulk.lead')}>
-        <CodeBlock title="REST" code={`curl "${REST_BASE}/features/geonames-postal-codes?limit=100"
-curl "${REST_BASE}/units?level=2&limit=100"`} />
-        <CodeBlock className="mt-4" title="MCP · tools/call" lang="json" code={JSON.stringify({
-          jsonrpc: '2.0', id: 2, method: 'tools/call',
-          params: { name: 'read_public_data', arguments: { resource: 'features/{dataset}', params: { dataset: 'geonames-postal-codes', limit: '100' } } },
-        }, null, 2)} />
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="flex min-w-0 flex-col gap-4">
+            <CodeBlock title="duckdb" code={DUCKDB} lang="sql" />
+            <div className="surface flex-1 p-5">
+              <div className="t-label">{t('bulk.columns')}</div>
+              <p className="mt-2 font-mono text-[12.5px] leading-relaxed break-words text-ink">{DATA_COLUMNS.join(', ')}</p>
+            </div>
+          </div>
+          <CodeBlock title={t('bulk.layoutTitle')} lang="text" code={BULK_LAYOUT} />
+        </div>
+        <p className="mt-4 max-w-[80ch] text-[13.5px] leading-relaxed text-ink2">{t('bulk.licence')}</p>
         <div className="mt-8 flex flex-wrap gap-2.5">
           <Button asChild>
             <Link to="/data">

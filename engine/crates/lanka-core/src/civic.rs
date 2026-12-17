@@ -914,6 +914,17 @@ pub async fn entities(
             "limit must be 1..={ENTITIES_MAX_LIMIT}"
         )));
     }
+    entities_page(pool, q, 0, limit).await
+}
+
+/// [`entities`] from `offset`, at most `limit` rows (unchecked: the caller
+/// bounds `limit`).
+pub async fn entities_page(
+    pool: &PgPool,
+    q: Option<&str>,
+    offset: i64,
+    limit: i64,
+) -> CoreResult<Vec<EntityRow>> {
     let pat = q
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -927,10 +938,11 @@ pub async fn entities(
             OR EXISTS (SELECT 1 FROM unnest(e.aliases) al WHERE al ILIKE $1)
          ORDER BY (EXISTS (SELECT 1 FROM civic.assignments a WHERE a.entity_key = e.entity_key AND a.valid_to IS NULL)) DESC,
                   e.name, e.entity_key
-         LIMIT $2",
+         LIMIT $2 OFFSET $3",
     )
     .bind(pat)
     .bind(limit)
+    .bind(offset.max(0))
     .fetch_all(pool)
     .await?;
     Ok(rows
@@ -1162,7 +1174,7 @@ pub fn gazette_meta(meta: &mut crate::Meta) {
     use crate::envelope::{LicenceRef, SourceRef};
     const ATTRIBUTION: &str =
         "Presidential Secretariat, Government of Sri Lanka (official gazette text)";
-    meta.source.push(SourceRef {
+    meta.sources.push(SourceRef {
         id: "lk-gazette-extraordinary".to_owned(),
         publisher: "Government of Sri Lanka, Department of Government Printing".to_owned(),
         title: "Gazette Extraordinary of the Democratic Socialist Republic of Sri Lanka".to_owned(),

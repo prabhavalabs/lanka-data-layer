@@ -257,7 +257,7 @@ export function Interfaces() {
                   ]}
                 />
               </div>
-              <CodeBlock title="payload.series[0] · 20261214.2 · …" code={REST_RESPONSE} lang="json" />
+              <CodeBlock title="200 application/json" code={REST_RESPONSE} lang="json" />
             </div>
           </TabsContent>
           <TabsContent value="mcp" className="w-full">
@@ -281,8 +281,8 @@ export function Interfaces() {
               <div className="flex min-w-0 flex-col gap-4">
                 <Facts
                   items={[
-                    ['lanka reverse', t('interfaces.cliGeocode')],
-                    [t('interfaces.cliOffline.title'), t('interfaces.cliOffline.body')],
+                    ['geocode-csv', t('interfaces.cliGeocode')],
+                    [t('interfaces.cliSources.title'), t('interfaces.cliSources.body')],
                     ['lanka mcp', t('interfaces.cliMcp')],
                   ]}
                 />

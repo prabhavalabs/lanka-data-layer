@@ -1,11 +1,11 @@
-// Adapters: live v2 payloads -> the page-level types in ../types.
-//
+// Adapters: live v2 responses (the ADR 0030 envelope, `{data, meta, links}`) -> the page-level types in ../types.
+// Collections the pages need whole (the catalogue, grids, units) are read by following `links.next`.
 import { SITE } from '@/lib/site'
 import type { Area, AreaProfile, ChildRow, Dataset, DatasetDetail, Headline, LicenceStatus, Meta, Provenance, Breakdown, RankItem, Stats, ThemeId } from '../types'
-import { absoluteApiUrl, getEnvelope, getJson, type Meta as ApiMeta } from '../http'
+import { absoluteApiUrl, getAll, getBytes, getEnvelope, getJson, type Meta as ApiMeta } from '../http'
 import { units } from './names'
 import { indicatorCoverage } from './coverage'
-import { datasetRecord, type RawIndicator } from './series'
+import { datasetRecord, dimsKey, type RawIndicator } from './series'
 
 /* ------------------------------ plumbing ------------------------------ */
 const memo = new Map<string, Promise<unknown>>()
@@ -47,7 +47,7 @@ type RawFrame = {
   codes: string[]
   columns: { indicator: string; dims: Record<string, string> | null; period: string; unit: string; values: (number | null)[] }[]
 }
-type Obs = { flags?: string[]; obs_id: number; dims: string; value: number | null; basis: string; status: string }
+type Obs = { flags?: string[]; obs_id: number; dims: Record<string, string>; value: number | null; basis: string; status: string }
 /** `completed_from`: a value the engine completed from another indicator (ADM1 census counts summed from the districts) */
 type AreaInd = { indicator_id: string; label: string; unit: string; dataset_id: string; period: string; values: Obs[]; class?: string; completed_from?: string }
 type RawRef = { pcode: string; level: number; name_en: string; name_si: string | null; name_ta: string | null }
@@ -62,12 +62,12 @@ export async function stats(): Promise<Stats> {
   const [st, ds, grids, admin] = await Promise.all([
     getJson<{ release: { data_version: string; cut_at: string } | null; sources: { schedulable: number } }>('/v2/status'),
     getJson<{ state: string }[]>('/v2/status/datasets'),
-    getJson<{ serve: boolean }[]>('/v2/grids'),
+    getAll<{ serve: boolean }>('/v2/grids').then((r) => r.items),
     detail('cod-ab-lka-boundaries'),
   ])
   return {
     datasets: ds.filter(d => d.state === 'published').length,
-    areas: admin.payload.current?.row_count ?? null,
+    areas: admin.data.current?.row_count ?? null,
     grids: grids.filter(g => g.serve).length,
     sources: st.sources.schedulable,
     dataVersion: st.release?.data_version ?? '—',
@@ -149,11 +149,12 @@ function toDataset(e: CatalogEntry, raw: RawDataset | null): Dataset {
   }
 }
 
+/** The published catalogue: `GET /v2/datasets` (published only by default), every page. */
 export async function datasets(): Promise<Dataset[]> {
-  const cat = await getJson<CatalogEntry[]>('/v2/catalog')
-  const published = cat.filter((e) => e.published)
+  const { items: cat } = await getAll<CatalogEntry>('/v2/datasets', { limit: 500 })
+  const published = cat.filter((e) => e.published !== false)
   if (!published.length) throw new Error('empty catalogue')
-  return Promise.all(published.map(async (e) => toDataset(e, (await detail(e.id)).payload)))
+  return Promise.all(published.map(async (e) => toDataset(e, (await detail(e.id)).data)))
 }
 
 /* ------------------------------ dataset page ------------------------------ */
@@ -207,7 +208,8 @@ async function preview(raw: RawDataset, d: Dataset): Promise<Pick<DatasetDetail,
   if (raw.kind === 'boundaries') {
     // the boundary rows themselves: the districts, the level most people look for first
     const level = 2
-    const { units, total } = await getJson<{ units: RawUnit[]; total: number }>('/v2/units', { level })
+    const { data: units, meta: unitsMeta } = await getEnvelope<RawUnit[]>('/v2/units', { level, limit: 10 })
+    const total = unitsMeta.page?.total ?? null
     if (!units.length) return null
     const rows = units.slice(0, 10)
     return {
@@ -246,8 +248,29 @@ async function preview(raw: RawDataset, d: Dataset): Promise<Pick<DatasetDetail,
 }
 const fmtN = (n: number) => n.toLocaleString('en')
 
+/* ------------------------------ bulk files of the current release ------------------------------ */
+type ManifestFile = { name: string; url: string; bytes: number; sha256: string; media_type: string; compression?: string }
+type Manifest = { release: string; datasets: { id: string; dsv: string; files: ManifestFile[]; note?: string | null }[] }
+const FILE_LABEL: Record<string, string> = { 'data.parquet': 'Parquet', 'data.csv.gz': 'CSV (gzip)', 'features.geojson.gz': 'GeoJSON (gzip)', 'README.md': 'README', 'LICENSE.txt': 'Licence', 'datapackage.json': 'Data Package' }
+const fmtBytes = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(2)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : n >= 1e3 ? `${Math.round(n / 1e3)} KB` : `${n} B`)
+/** The release's manifest: `/dl/releases/latest.json` names it; every file is listed with its size and SHA-256. */
+const manifest = () =>
+  once('manifest', async () => {
+    const latest = (await (await getBytes('/dl/releases/latest.json')).json()) as { manifest: string }
+    return (await (await getBytes(latest.manifest)).json()) as Manifest
+  })
+/** A dataset's files in the current release (none, with the reason, when its licence allows links only); null when the release has no entry for it. */
+async function releaseFiles(id: string): Promise<{ files: DatasetDetail['downloads']; note?: string } | null> {
+  const entry = (await manifest()).datasets.find((d) => d.id === id)
+  if (!entry) return null
+  return {
+    files: entry.files.map((f) => ({ format: FILE_LABEL[f.name] ?? f.name, label: f.name, size: fmtBytes(f.bytes), href: f.url, sha256: f.sha256 })),
+    note: entry.files.length ? undefined : (entry.note ?? undefined),
+  }
+}
+
 export async function dataset(id: string): Promise<DatasetDetail> {
-  const { payload: raw, meta } = await detail(id)
+  const { data: raw, meta } = await detail(id)
   const base = toDataset({ id: raw.id, title: raw.title, description: raw.description, kind: raw.kind, themes: [], published: true }, raw)
   const pv = await orNull(preview(raw, base))
   // no rows from the engine: the page says so, rather than showing another dataset's sample rows
@@ -257,6 +280,7 @@ export async function dataset(id: string): Promise<DatasetDetail> {
   const method = steps.length > 8 ? [...steps.slice(0, 7), steps.slice(7).join(' ')] : steps
   const year = (base.vintage.match(/\d{4}/)?.[0] ?? base.updated.slice(0, 4)) || String(new Date().getFullYear())
   const lic = (id: string | null) => raw.licences.find((l) => l.id === id)
+  const files = await orNull(releaseFiles(id))
   return {
     ...base,
     description: raw.description,
@@ -276,7 +300,8 @@ export async function dataset(id: string): Promise<DatasetDetail> {
     preview: pv?.preview ?? noRows.preview,
     previewColumns: pv?.previewColumns ?? noRows.previewColumns,
     previewNote: pv?.previewNote,
-    downloads: [
+    // the release's bulk files when it has them (each with its SHA-256), else the API reads that return the data
+    downloads: files?.files.length ? files.files : [
       { format: 'JSON', label: `datasets/${id}`, href: absoluteApiUrl(`/v2/datasets/${id}`) },
       ...(raw.kind === 'features' ? [{ format: 'GeoJSON', label: `features/${id}?limit=25`, href: absoluteApiUrl(`/v2/features/${id}?limit=25`) }] : []),
       ...(raw.kind === 'boundaries' ? [0, 1, 2, 3, 4].map(level => ({
@@ -286,7 +311,8 @@ export async function dataset(id: string): Promise<DatasetDetail> {
         format: 'JSON', label: `indicators/${i.id}/coverage`, href: absoluteApiUrl(`/v2/indicators/${encodeURIComponent(i.id)}/coverage`),
       })),
     ],
-    versions: raw.current ? [{ dsv: raw.current.dsv, date: day(raw.current.published_at) }] : [],
+    downloadsNote: files?.note,
+    versions: raw.current ? [{ dsv: raw.current.dsv, date: day(raw.current.published_at), rows: raw.current.row_count ?? undefined }] : [],
     usedIn: [],
     citation: `${raw.sources[0]?.publisher ?? 'Lanka Data Layer'} (${year}). ${raw.title}. Published ${base.updated} via Lanka Data Layer, data version ${dataVersion}, dataset ${raw.id}.`,
     dataVersion,
@@ -299,7 +325,7 @@ const sum = (xs: number[]) => xs.reduce((s, x) => s + x, 0)
 const num = (v: number | null | undefined): v is number => typeof v === 'number' && Number.isFinite(v)
 
 const pick = (a: RawArea, id: string) => a.indicators.find((i) => i.indicator_id === id)
-const obsOf = (i: AreaInd | undefined, dims = '') => i?.values.find((v) => v.dims === dims)
+const obsOf = (i: AreaInd | undefined, dims = '') => i?.values.find((v) => dimsKey(v.dims) === dims)
 /** A figure the engine completed from the units below (ADM1 census counts from the districts) says so, quietly. */
 const basisOf = (i: AreaInd | undefined): Headline['basis'] => (i?.completed_from ? { kind: 'computed', label: 'computed', hint: 'Summed from the districts: the census publishes this table by district and DS division' } : undefined)
 
@@ -418,7 +444,7 @@ async function childStats(a: RawArea): Promise<ChildStats | null> {
 function landFrom(i: AreaInd | undefined): AreaProfile['land'] | null {
   if (!i) return null
   const by = new Map<string, number>()
-  for (const v of i.values) if (num(v.value)) by.set(v.dims.replace('lc_class=', ''), v.value)
+  for (const v of i.values) if (num(v.value)) by.set(v.dims.lc_class ?? '', v.value)
   if (by.size !== i.values.length || !['10', '40', '50', '80', '90'].every((key) => by.has(key))) return null
   const g = (...k: string[]) => sum(k.map((x) => by.get(x) ?? 0))
   const tree = g('10')
@@ -437,6 +463,7 @@ function landFrom(i: AreaInd | undefined): AreaProfile['land'] | null {
 
 async function postalFor(pcode: string): Promise<AreaProfile['postal']> {
   type Post = { properties: { postal_code: string; name: string; name_si?: string; name_ta?: string } }
+  // `data` of `/v2/features/{id}` is a GeoJSON FeatureCollection
   const page = await getJson<{ features: Post[] }>('/v2/features/geonames-postal-codes', { within: pcode, limit: 8 })
   return page.features.map(({ properties: p }) => ({ code: p.postal_code, name: { en: p.name, si: p.name_si ?? '', ta: p.name_ta ?? '' } }))
 }
@@ -445,14 +472,14 @@ async function postalFor(pcode: string): Promise<AreaProfile['postal']> {
 function metaFor(env: ApiMeta | undefined): Meta {
   return {
     data_version: env?.data_version ?? '—',
-    source: (env?.source ?? []).map((s) => ({ publisher: s.publisher, title: s.title, url: s.url || SITE })),
+    sources: (env?.sources ?? []).map((s) => ({ publisher: s.publisher, title: s.title, url: s.url || SITE })),
     licences: (env?.licences ?? []).map((l) => ({ id: l.id, status: licStatus(l.status), attribution: l.attribution })),
     completeness: { status: 'complete' },
   }
 }
 
 export async function areaProfile(pcodeRaw: string): Promise<AreaProfile> {
-  const { payload: a, meta: env } = await getEnvelope<RawArea>(`/v2/areas/${pcodeRaw.toUpperCase()}`)
+  const { data: a, meta: env } = await getEnvelope<RawArea>(`/v2/areas/${pcodeRaw.toUpperCase()}`)
   const [ranks, climate, kids, meta, postal] = await Promise.all([
     orNull(ranksFor(a)), orNull(climateFor(a)), orNull(childStats(a)), metaFor(env), orNull(postalFor(a.pcode)),
   ])
@@ -475,7 +502,7 @@ export async function areaProfile(pcodeRaw: string): Promise<AreaProfile> {
   const popObs = obsOf(popInd, 'sex=total')
   const popValue = popObs?.value ?? (ageObs.every((o) => num(o?.value)) ? sum(ageObs.map((o) => o!.value as number)) : null)
   // density from the census where it counts the unit; a GN division has no census count, so its density is WorldPop's model
-  const censusDen = a.indicators.find((i) => i.indicator_id === 'derived.per_km2')?.values.find((v) => v.dims.endsWith('census24.pop_total'))
+  const censusDen = a.indicators.find((i) => i.indicator_id === 'derived.per_km2')?.values.find((v) => (v.dims.source_indicator ?? '').endsWith('census24.pop_total'))
   const denObs = censusDen ?? obsOf(pick(a, 'pop.grid_density'))
   const denBasis: Headline['basis'] = !censusDen && denObs ? { kind: 'modelled', label: 'modelled (WorldPop)', hint: 'WorldPop 2025, 100 m constrained population grid, summed over the unit and divided by its area' } : undefined
   const areaObs = obsOf(pick(a, 'admin.area_km2'))
@@ -500,7 +527,7 @@ export async function areaProfile(pcodeRaw: string): Promise<AreaProfile> {
   const breakdowns = {
     people: breakdown(ageInd, ageObs.flatMap((o, i) => o && num(o.value) ? [{ id: ['0–14', '15–59', '60–64', '65+'][i], value: o.value }] : [])),
     access: breakdown(facilities, (facilities?.values ?? []).flatMap(({ dims, value }) =>
-      num(value) && dims !== 'amenity_type=total' ? [{ id: dims.replace('amenity_type=', ''), value }] : []
+      num(value) && dims.amenity_type && dims.amenity_type !== 'total' ? [{ id: dims.amenity_type, value }] : []
     ).sort((a, b) => b.value - a.value)),
     land: breakdown(lc, land.map(({ id, share }) => ({ id, value: share }))),
   }
@@ -531,8 +558,8 @@ type RawProvenance = {
 }
 
 export async function provenance(id: string): Promise<Provenance> {
-  const { payload: p, meta } = await getEnvelope<RawProvenance>(`/v2/observations/${id}/provenance`)
-  const src = meta?.source?.[0]
+  const { data: p, meta } = await getEnvelope<RawProvenance>(`/v2/observations/${id}/provenance`)
+  const src = meta?.sources?.[0]
   const lic = meta?.licences?.find((l) => l.id === src?.licence) ?? meta?.licences?.[0]
   const loc = p.locator ?? {}
   const value = p.value === null ? '—' : p.value.toLocaleString('en', { maximumSignificantDigits: 15 })

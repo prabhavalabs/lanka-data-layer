@@ -162,7 +162,7 @@ const clampYear = (ind: Indicator, year: number) => Math.min(ind.years[ind.years
 
 export const META: Meta = {
   data_version: DATA_VERSION,
-  source: [{ publisher: 'Department of Census and Statistics', title: 'Census of Population and Housing 2024 — preliminary report', url: 'https://www.statistics.gov.lk/' }],
+  sources: [{ publisher: 'Department of Census and Statistics', title: 'Census of Population and Housing 2024 — preliminary report', url: 'https://www.statistics.gov.lk/' }],
   licences: [{ id: 'lk-gov-unstated', status: 'unclear', attribution: 'Department of Census and Statistics, Sri Lanka' }],
   completeness: { status: 'partial', note: 'GN level not published for this table' },
 }

@@ -190,6 +190,15 @@ pub async fn find_features(
     )
     .datasets([dataset.clone()])
     .datasets(cat.boundary_dataset().map(str::to_owned));
+    if a.near.is_none() {
+        // a page of the dataset: `meta.page.next_cursor` is the `cursor` argument of the next call
+        out = out.page(lanka_core::PageMeta::new(
+            u32::try_from(limit).unwrap_or(u32::MAX),
+            features.len(),
+            None,
+            next_cursor.map(|c| c.to_string()),
+        ));
+    }
     if let Some(c) = next_cursor {
         out = out.next(Next::new(
             "find_features",

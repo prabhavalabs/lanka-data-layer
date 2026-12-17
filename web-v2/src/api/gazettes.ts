@@ -1,7 +1,8 @@
-// Public records come exclusively from the live service.
-import { keepPreviousData, queryOptions, useQuery } from '@tanstack/react-query'
+// Document search: `/v2/gazettes` (extraordinary and weekly gazettes, Acts and Bills; `type=` picks), `/v2/gazettes/meta`,
+// the Atom feed and the QR code of a feed link. Public records come exclusively from the live service.
+import { infiniteQueryOptions, keepPreviousData, queryOptions, useQuery } from '@tanstack/react-query'
 import type { Trilingual } from '@/i18n/localized'
-import { absoluteApiUrl, apiUrl, ApiError, getJson } from './http'
+import { absoluteApiUrl, apiUrl, ApiProblem, getAll, getEnvelope, getJson } from './http'
 
 export type FileLang = 'en' | 'si' | 'ta'
 export const FILE_LANGS: readonly FileLang[] = ['en', 'si', 'ta']
@@ -68,14 +69,8 @@ export type SearchPage = {
   detected: { number: string | null; place: string | null; script: 'latn' | 'sinh' | 'taml' }
   exact: Gazette | null
   items: Gazette[]
-  /** the page these items are, from 1 */
-  page: number
-  /** how many pages of `page_size` there are (at least 1); never more than the first 5,000 results hold */
-  pages: number
-  /** more results than the 5,000 that can be paged: `pages` stops there, `total` does not */
-  pages_capped: boolean
-  page_size: number
-  next_cursor: string | null
+  /** the bundled sample's own cursor (the engine names its next page in `links.next`) */
+  next_cursor?: string | null
   facets: { kind: { id: string; count: number }[]; year: { id: number; count: number }[]; language: { id: string; count: number }[]; type?: { id: DocType; count: number }[] }
   place: { input: string; units: { pcode: string; level: number; name_en: string; name_si?: string | null; name_ta?: string | null }[]; terms: string[] } | null
 }
@@ -118,38 +113,49 @@ const filled = (p: GazetteParams): Raw => ({
 
 /** Results on a page of the search. */
 export const PAGE_SIZE = 20
-/** The engine pages the first 5,000 results of a search and no further. */
-export const MAX_WINDOW = 5000
 
-/** What an engine from before `page` leaves out, worked out from the total. */
-type Unpaged = Omit<SearchPage, 'page' | 'pages' | 'pages_capped' | 'page_size'> & Partial<Pick<SearchPage, 'page' | 'pages' | 'pages_capped' | 'page_size'>>
-function paged(r: Unpaged, page: number, limit: number): SearchPage {
-  const all = Math.ceil(r.total / limit)
-  const reach = Math.floor(MAX_WINDOW / limit)
-  return { ...r, page: r.page ?? page, pages: r.pages ?? Math.min(Math.max(all, 1), reach), pages_capped: r.pages_capped ?? all > reach, page_size: r.page_size ?? limit }
-}
+/** One page of a search: the results, what the whole search matched (on every page), and the link to the next page. */
+export type GazettePage = Sampled<SearchPage> & { next: string | null }
 
-async function readSearch(params: Raw, signal?: AbortSignal): Promise<Sampled<SearchPage>> {
-  const page = Number(params.page) || 1
-  const limit = Number(params.limit) || PAGE_SIZE
-  const r = await getJson<Unpaged>('/v2/gazettes', params, { signal })
-  return { ...paged(r, page, limit), sample: false }
+const NO_FACETS: SearchPage['facets'] = { kind: [], year: [], language: [] }
+/** `meta.search` of `/v2/gazettes`: how the query was read and what it covers. */
+type SearchInfo = Pick<SearchPage, 'total' | 'total_is_estimate' | 'restricted_in_scope' | 'exact' | 'place'> & { detected: { number: string | null; script: SearchPage['detected']['script'] } }
+
+/**
+ * The first page of a search (`next` null), or the page `links.next` of the one before names. The engine's
+ * cursor is opaque: only its own links are followed.
+ */
+async function readSearch(params: Raw, next: string | null, signal?: AbortSignal): Promise<GazettePage> {
+  // `data` is the page's items; `meta.search` and `meta.facets` describe every match, `links.next` the next page
+  const doc = next ? await getEnvelope<Gazette[]>(next, {}, { signal }) : await getEnvelope<Gazette[]>('/v2/gazettes', params, { signal })
+  const info = (doc.meta.search ?? {}) as Partial<SearchInfo>
+  return {
+    total: info.total ?? doc.meta.page?.total ?? doc.data.length,
+    total_is_estimate: info.total_is_estimate ?? false,
+    restricted_in_scope: info.restricted_in_scope ?? 0,
+    detected: { place: null, ...(info.detected ?? { number: null, script: 'latn' }) },
+    exact: info.exact ?? null,
+    place: info.place ?? null,
+    facets: (doc.meta.facets as SearchPage['facets'] | undefined) ?? NO_FACETS,
+    items: doc.data,
+    sample: false,
+    next: doc.links.next ?? null,
+  }
 }
 
 const MINUTE = 60 * 1000
-const retry = (n: number, e: unknown) => !(e instanceof ApiError && e.status < 500) && n < 1
-
-/** The engine said there is no such page of this search (a 400 that names the last page). */
-export const isNoSuchPage = (e: unknown) => e instanceof ApiError && e.status === 400 && /\bpage -?\d+:/.test(`${e.message} ${e.problem?.detail ?? ''}`)
+const retry = (n: number, e: unknown) => !(e instanceof ApiProblem && e.status < 500) && n < 1
 
 /**
- * One page of 20, by number. `params` null (an invalid search) keeps the query off. While another page (or another
- * search) loads, the one on screen stays (`isPlaceholderData`).
+ * A search, 20 results at a time: the first page, then "more" follows `links.next`. `params` null (an invalid search)
+ * keeps the query off. While another search loads, the one on screen stays (`isPlaceholderData`).
  */
-export const gazetteSearchQuery = (params: GazetteParams | null, page = 1, limit = PAGE_SIZE) =>
-  queryOptions({
-    queryKey: ['gazettes', 'search', params && [filled(params), params.sort], page, limit],
-    queryFn: ({ signal }) => readSearch({ ...filled(params!), sort: params!.sort || undefined, page: page > 1 ? page : undefined, limit }, signal),
+export const gazetteSearchQuery = (params: GazetteParams | null, limit = PAGE_SIZE) =>
+  infiniteQueryOptions({
+    queryKey: ['gazettes', 'search', params && [filled(params), params.sort], limit],
+    queryFn: ({ signal, pageParam }) => readSearch({ ...filled(params!), sort: params!.sort || undefined, limit }, pageParam, signal),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.next,
     enabled: params !== null,
     placeholderData: keepPreviousData,
     staleTime: 5 * MINUTE,
@@ -160,14 +166,14 @@ export const gazetteSearchQuery = (params: GazetteParams | null, page = 1, limit
 export const gazetteNewestQuery = (params: GazetteParams | null, enabled: boolean) =>
   queryOptions({
     queryKey: ['gazettes', 'newest', params && filled(params)],
-    queryFn: async ({ signal }) => (await readSearch({ ...filled(params!), sort: 'new', limit: 1 }, signal)).items[0]?.issued_on ?? null,
+    queryFn: async ({ signal }) => (await readSearch({ ...filled(params!), sort: 'new', limit: 1 }, null, signal)).items[0]?.issued_on ?? null,
     enabled: params !== null && enabled,
     staleTime: 5 * MINUTE,
     retry: false,
   })
 
 /** The engine answered 404 for the gazette itself (not for a route it does not have). */
-const isNoSuchGazette = (e: ApiError) => /no such (gazette|document)/i.test(`${e.message} ${e.problem?.detail ?? ''}`)
+const isNoSuchGazette = (e: ApiProblem) => /no such (gazette|document)/i.test(`${e.message} ${e.problem?.detail ?? ''}`)
 
 /**
  * One gazette by document id (the `?doc=` of a link, and of the feed's entries), from `/v2/gazettes/{doc_id}`:
@@ -180,7 +186,7 @@ export const gazetteDetailQuery = (docId: string) =>
       try {
         return { gazette: await getJson<GazetteFull>(`/v2/gazettes/${encodeURIComponent(docId)}`, {}, { signal }), sample: false }
       } catch (e) {
-        if (e instanceof ApiError && e.status === 404 && isNoSuchGazette(e)) return { gazette: null, sample: false }
+        if (e instanceof ApiProblem && e.status === 404 && isNoSuchGazette(e)) return { gazette: null, sample: false }
         throw e
       }
     },
@@ -204,13 +210,13 @@ export const gazetteMetaQuery = (type: TypeFilter = DEFAULT_TYPE) =>
   })
 
 export type PlaceOption = { pcode: string; level: 2 | 3; name: Trilingual }
-type UnitList = { units: { pcode: string; name_en: string; name_si?: string | null; name_ta?: string | null }[] }
+type Unit = { pcode: string; name_en: string; name_si?: string | null; name_ta?: string | null }
 /** Districts and divisional secretariats, to suggest places in the reader's language (the search itself takes the p-code). */
 export const gazettePlacesQuery = () =>
   queryOptions({
     queryKey: ['gazettes', 'places'],
     queryFn: async (): Promise<PlaceOption[]> => {
-      const read = async (level: 2 | 3) => (await getJson<UnitList>('/v2/units', { level, limit: 2000 })).units.map((u): PlaceOption => ({ pcode: u.pcode, level, name: { en: u.name_en, si: u.name_si, ta: u.name_ta } }))
+      const read = async (level: 2 | 3) => (await getAll<Unit>('/v2/units', { level, limit: 2000 })).items.map((u): PlaceOption => ({ pcode: u.pcode, level, name: { en: u.name_en, si: u.name_si, ta: u.name_ta } }))
       return (await Promise.all([read(2), read(3)])).flat()
     },
     staleTime: 24 * 60 * MINUTE,

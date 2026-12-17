@@ -1,15 +1,14 @@
 //! `query_indicator`, `rank_areas`, `compare_areas`: values of indicators,
 //! through the same `query::series` / `query::map` the REST routes call.
 
-use std::collections::BTreeMap;
-
 use lanka_core::Catalog;
+use lanka_core::compare::{CompareQuery, rank_of};
 use lanka_core::places::unit_names;
-use lanka_core::query::{self, MapData, MapQuery, SeriesQuery};
+use lanka_core::query::{self, MapQuery, SeriesQuery};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Caller, Level, StringList, check_level, parse, schema, search_hint};
+use super::{Caller, Level, StringList, check_level, parse, query_string, schema, search_hint};
 use crate::McpContext;
 use crate::out::{
     MAX_ROWS, Next, Out, ToolError, cap_rows, is_estimate_basis, is_estimate_indicator, num,
@@ -19,6 +18,18 @@ use crate::out::{
 fn indicator_not_found(e: lanka_core::CoreError, id: &str) -> ToolError {
     let tail = id.rsplit('.').next().unwrap_or(id).replace('_', " ");
     ToolError::from(e).next(search_hint(&tail))
+}
+
+/// The `key=code;…` text of a row's `dims` object.
+fn dims_of(v: &Value) -> String {
+    v.as_object()
+        .map(|o| {
+            o.iter()
+                .map(|(k, c)| format!("{k}={}", c.as_str().unwrap_or_default()))
+                .collect::<Vec<_>>()
+                .join(";")
+        })
+        .unwrap_or_default()
 }
 
 fn pct(v: Option<f64>) -> String {
@@ -191,7 +202,7 @@ pub async fn query_indicator(
                 "- {} {} [{}] {}={value}{interval} ({} / {})\n",
                 r["geo"].as_str().unwrap_or(""),
                 name,
-                r["dims"].as_str().unwrap_or(""),
+                dims_of(&r["dims"]),
                 r["period"].as_str().unwrap_or(""),
                 r["basis"].as_str().unwrap_or(""),
                 r["status"].as_str().unwrap_or("")
@@ -219,7 +230,17 @@ pub async fn query_indicator(
         .datasets(cat.boundary_dataset().map(str::to_owned))
         .estimate(estimate);
         if more {
-            out = out.next(next_page(end));
+            let geo = geos.join(",");
+            out = out.next(next_page(end).with_href(query_string(
+                "/v2/data",
+                &[
+                    ("indicators", Some(ind.id.as_str())),
+                    ("geo", Some(geo.as_str())),
+                    ("from", a.from.as_deref()),
+                    ("to", a.to.as_deref()),
+                    ("dims", dims.as_deref()),
+                ],
+            )));
         }
         if let Some(g) = first_geo {
             out = out.next(Next::new(
@@ -302,7 +323,7 @@ pub async fn query_indicator(
         if m.dims.is_empty() {
             String::new()
         } else {
-            format!(", dims {}", m.dims)
+            format!(", dims {}", lanka_core::rows::dims_text(&m.dims))
         },
         a.parent
             .as_deref()
@@ -354,7 +375,18 @@ pub async fn query_indicator(
     .datasets(cat.boundary_dataset().map(str::to_owned))
     .estimate(estimate);
     if more {
-        out = out.next(next_page(end));
+        let level_text = m.level.to_string();
+        out = out.next(next_page(end).with_href(query_string(
+            "/v2/data",
+            &[
+                ("indicators", Some(m.indicator_id.as_str())),
+                ("level", Some(level_text.as_str())),
+                ("parent", a.parent.as_deref()),
+                ("from", Some(m.period.as_str())),
+                ("to", Some(m.period.as_str())),
+                ("dims", dims.as_deref()),
+            ],
+        )));
     }
     out = out.next(Next::new(
         "rank_areas",
@@ -390,14 +422,6 @@ struct RankArgs {
     dims: Option<String>,
     order: Option<String>,
     limit: Option<usize>,
-}
-
-/// `(rank, of)` of `value` among `values` (1 = highest when `desc`); ties share a rank.
-fn rank_of(values: &[f64], value: f64, desc: bool) -> usize {
-    1 + values
-        .iter()
-        .filter(|v| if desc { **v > value } else { **v < value })
-        .count()
 }
 
 pub async fn rank_areas(
@@ -471,7 +495,7 @@ pub async fn rank_areas(
         if m.dims.is_empty() {
             String::new()
         } else {
-            format!(", dims {}", m.dims)
+            format!(", dims {}", lanka_core::rows::dims_text(&m.dims))
         },
         n_with,
         m.pcodes.len(),
@@ -551,76 +575,36 @@ pub async fn compare_areas(
     let a: CompareArgs = parse("compare_areas", args)?;
     let geos = a.geo.0;
     let inds = a.indicator_ids.0;
-    if geos.len() < 2 {
-        return Err(ToolError::bad(
-            "compare_areas needs at least two p-codes in `geo`",
-        ));
-    }
-    if geos.len() > query::MAX_SERIES_GEOS {
-        return Err(ToolError::bad(format!(
-            "at most {} p-codes",
-            query::MAX_SERIES_GEOS
-        )));
-    }
-    if inds.is_empty() || inds.len() > 8 {
-        return Err(ToolError::bad("1 to 8 indicator ids"));
-    }
-    // levels of the requested units (ranks are within a level)
-    let mut levels: Vec<u8> = Vec::new();
-    for g in &geos {
-        levels.push(query::parse_pcode(cat, g)?.level());
-    }
-    let same_level = levels.windows(2).all(|w| w[0] == w[1]).then(|| levels[0]);
-    let dims = a.dims.clone().filter(|s| !s.trim().is_empty());
-
-    let mut rows: Vec<Value> = Vec::new();
-    let mut datasets: Vec<String> = Vec::new();
+    let q = CompareQuery {
+        geos: geos.clone(),
+        indicators: inds.clone(),
+        period: a.period.clone().filter(|s| !s.trim().is_empty()),
+        dims: a.dims.clone().filter(|s| !s.trim().is_empty()),
+    };
+    // limits first (no database), then the shared core (REST /v2/compare)
+    lanka_core::compare::check_limits(&q)?;
+    let c = lanka_core::compare::compare(&ctx.pool, cat, &q)
+        .await
+        .map_err(|e| match inds.first() {
+            Some(id) if matches!(&e, lanka_core::CoreError::Coded(c) if c.code == lanka_core::ProblemCode::UnknownIndicator)
+                || matches!(&e, lanka_core::CoreError::NotFound(_)) =>
+            {
+                indicator_not_found(e, id)
+            }
+            _ => ToolError::from(e),
+        })?;
     let mut estimate = false;
-    let mut notes: Vec<String> = Vec::new();
     let mut text = format!(
         "COMPARE {} area(s) on {} indicator(s)\n",
-        geos.len(),
+        c.geos.len(),
         inds.len()
     );
-    for id in &inds {
-        let s = query::series(
-            &ctx.pool,
-            cat,
-            id,
-            &SeriesQuery {
-                geos: geos.clone(),
-                from: a.period.clone(),
-                to: a.period.clone(),
-                dims: dims.clone(),
-                ..SeriesQuery::default()
-            },
-        )
-        .await
-        .map_err(|e| indicator_not_found(e, id))?;
-        let ind = &s.indicator;
-        datasets.push(ind.dataset_id.clone());
-        datasets.extend(
-            s.series
-                .iter()
-                .filter_map(|line| line.source_dataset.clone()),
-        );
+    let mut rows: Vec<Value> = Vec::new();
+    for ind in &c.indicators {
         estimate |= is_estimate_indicator(&ind.id, &ind.class);
-        // the latest point of every (geo, dims) line, grouped by dims
-        let mut groups: BTreeMap<String, Vec<(&query::SeriesLine, &query::SeriesPoint)>> =
-            BTreeMap::new();
-        for l in &s.series {
-            if let Some(p) = l.points.last() {
-                groups.entry(l.dims.clone()).or_default().push((l, p));
-            }
-        }
-        if groups.is_empty() {
-            notes.push(format!(
-                "{id}: no values for these units{}",
-                a.period
-                    .as_deref()
-                    .map(|p| format!(" in {p}"))
-                    .unwrap_or_default()
-            ));
+        let mine: Vec<&lanka_core::compare::CompareRow> =
+            c.rows.iter().filter(|r| r.indicator == ind.id).collect();
+        if mine.is_empty() {
             continue;
         }
         text.push_str(&format!(
@@ -634,80 +618,49 @@ pub async fn compare_areas(
             )
             .trim_start_matches("0 ")
         ));
-        for (gdims, members) in groups.iter().take(6) {
-            // rank among every unit of the level, in the latest period of the group
-            let ranking: Option<(MapData, Vec<f64>)> = match same_level {
-                Some(level) => {
-                    let period = members.iter().map(|(_, p)| p.period.clone()).max();
-                    query::map(
-                        &ctx.pool,
-                        cat,
-                        id,
-                        &MapQuery {
-                            level: i16::from(level),
-                            period,
-                            parent: None,
-                            dims: (!gdims.is_empty()).then(|| gdims.clone()),
-                        },
-                    )
-                    .await
-                    .ok()
-                    .map(|m| {
-                        let v: Vec<f64> = m.values.iter().flatten().copied().collect();
-                        (m, v)
-                    })
+        let mut last_dims: Option<&str> = None;
+        for r in mine {
+            estimate |= is_estimate_basis(&r.basis);
+            if last_dims != Some(r.dims_key.as_str()) {
+                if !r.dims_key.is_empty() {
+                    text.push_str(&format!("[{}]\n", r.dims_key));
                 }
-                None => None,
-            };
-            if !gdims.is_empty() {
-                text.push_str(&format!("[{gdims}]\n"));
+                last_dims = Some(r.dims_key.as_str());
             }
-            for (line, p) in members {
-                estimate |= is_estimate_basis(&p.basis);
-                let rank = ranking
-                    .as_ref()
-                    .zip(p.value)
-                    .filter(|((m, _), _)| m.period == p.period)
-                    .map(|((_, vals), v)| (rank_of(vals, v, true), vals.len()));
-                rows.push(json!({
-                    "completed_from": line.completed_from, "source_dataset": line.source_dataset,
-                    "indicator_id": ind.id, "dims": gdims, "geo": line.geo, "name": line.name, "period": p.period,
-                    "value": p.value, "lo": p.lo, "hi": p.hi, "basis": p.basis, "status": p.status, "obs_id": p.obs_id,
-                    "rank": rank.map(|r| r.0), "of": rank.map(|r| r.1),
-                }));
-                text.push_str(&format!(
-                    "- {} {} ({}): {}{}{}\n",
-                    line.geo,
-                    line.name.as_deref().unwrap_or(""),
-                    p.period,
-                    pct(p.value),
-                    if p.basis == "reported" {
-                        String::new()
-                    } else {
-                        format!(" ({})", p.basis)
-                    },
-                    rank.map(|(r, of)| format!(" — rank {r} of {of}"))
-                        .unwrap_or_default(),
-                ));
-            }
+            rows.push(json!({
+                "indicator_id": r.indicator, "dims": r.dims_key, "geo": r.geo, "name": r.geo_name, "period": r.period,
+                "value": r.value, "lo": r.lo, "hi": r.hi, "basis": r.basis, "status": r.status, "obs_id": r.obs_id,
+                "rank": r.rank, "of": r.of,
+                "completed_from": r.completed_from, "source_dataset": r.source_dataset,
+            }));
+            text.push_str(&format!(
+                "- {} {} ({}): {}{}{}\n",
+                r.geo,
+                r.geo_name.as_deref().unwrap_or(""),
+                r.period,
+                pct(r.value),
+                if r.basis == "reported" {
+                    String::new()
+                } else {
+                    format!(" ({})", r.basis)
+                },
+                r.rank
+                    .zip(r.of)
+                    .map(|(k, of)| format!(" — rank {k} of {of}"))
+                    .unwrap_or_default(),
+            ));
         }
     }
-    if same_level.is_none() {
-        notes.push(
-            "the areas are at different levels, so no ranks are given (ranks are within one level)"
-                .to_owned(),
-        );
-    }
-    for n in &notes {
+    for n in &c.notes {
         text.push_str(&format!("note: {n}\n"));
     }
     let total = rows.len();
     let capped = cap_rows(&mut rows);
     let mut out = Out::new(
-        json!({ "geo": geos, "indicator_ids": inds, "rows": rows, "row_count": total, "notes": notes, "rank_basis": "rank 1 = highest value among all units of the level, same period" }),
+        json!({ "geo": geos, "indicator_ids": inds, "rows": rows, "row_count": total, "notes": c.notes, "rank_basis": c.rank_basis }),
         text,
     )
-    .datasets(datasets)
+    .datasets(c.datasets.clone())
     .datasets(cat.boundary_dataset().map(str::to_owned))
     .estimate(estimate);
     if capped.is_some() {

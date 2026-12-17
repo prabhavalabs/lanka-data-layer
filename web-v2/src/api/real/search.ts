@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import type { Era, Holder, Offices } from '../civic'
 import type { Gazette } from '../gazettes'
-import { getJson } from '../http'
+import { getAll, getJson } from '../http'
 import type { SearchHit } from '../types'
 import { units } from './names'
 import { datasetMeta } from './series'
@@ -12,11 +12,13 @@ import { NUMBER_RE, tidyNumber } from '@/features/gazettes/state'
 import { tokenFilter } from '@/components/ui/combobox'
 
 type Entry = { id: string; published: boolean; title: string; indicator_count: number }
-type Suggestion = { type: string; id: string | number; label: string; sublabel?: string; pcode?: string; lat: number; lon: number }
+/** A candidate of `GET /v2/lookup?suggest=1`: a unit (p-code) or a postal code's point. */
+type Suggestion = { kind: 'coordinate' | 'postal' | 'pcode' | 'name'; pcode: string | null; label: string | null; sublabel: string | null; postal_code: string | null; place: string | null; lat: number | null; lon: number | null }
 type OfficeList = Offices & { speaker?: Holder; cabinet: { holder: Holder | null }[] }
 
 const cache = { staleTime: 3600_000, retry: false } as const
-const catalogue = async () => (await getJson<Entry[]>('/v2/catalog')).filter(d => d.published)
+// every published dataset: `/v2/datasets` lists the published ones by default, a page at a time
+const catalogue = async () => (await getAll<Entry>('/v2/datasets', { limit: 500 })).items.filter(d => d.published !== false)
 
 // Reuse the dataset page cache. Only fetch records that actually have indicators,
 // after a search starts, with at most three outstanding requests.
@@ -39,7 +41,7 @@ async function indicators(entries: Entry[], signal: AbortSignal) {
 }
 
 async function people() {
-  const [offices, eras] = await Promise.all([getJson<OfficeList>('/v2/civic/offices'), getJson<Era[]>('/v2/civic/eras')])
+  const [offices, eras] = await Promise.all([getJson<OfficeList>('/v2/civic/offices'), getAll<Era>('/v2/civic/eras').then((r) => r.items)])
   const holders = [offices.president, offices.prime_minister, offices.speaker, ...offices.cabinet.map(c => c.holder),
     ...offices.deputy_ministers, ...offices.state_ministers, ...offices.secretaries, ...eras.flatMap(e => [e.president, e.prime_minister])]
   const unique = new Map<string, SearchHit>()
@@ -64,19 +66,22 @@ export function useSearch(text: string) {
   const measures = useQuery({ ...cache, queryKey: ['published-indicators'], queryFn: ({ signal }) => indicators(datasets.data!, signal), enabled: !!datasets.data && q.length >= 2 })
   const officials = useQuery({ ...cache, queryKey: ['officials'], queryFn: people, enabled })
   const areas = useQuery({ ...cache, queryKey: ['area-index'], queryFn: async () => (await Promise.all([1, 2, 3].map(l => units(l)))).flat(), enabled })
-  const places = useQuery({ ...cache, queryKey: ['lookup', q], enabled: enabled && q.length <= 100,
-    queryFn: ({ signal }) => getJson<Suggestion[]>('/v1/lookup', { q, suggest: 1 }, { signal }) })
+  const places = useQuery({ ...cache, queryKey: ['lookup', q, lang], enabled: enabled && q.length <= 100,
+    queryFn: ({ signal }) => getJson<Suggestion[]>('/v2/lookup', { q, suggest: 1, lang }, { signal }) })
   const number = NUMBER_RE.test(q)
   const docs = useQuery({ ...cache, queryKey: ['document-search', q], enabled: enabled && q.length >= 3 && q.split(/\s+/).length <= 12,
-    queryFn: ({ signal }) => getJson<{ items: Gazette[] }>('/v2/gazettes', { type: 'all', limit: 4, ...(number ? { no: tidyNumber(q) } : { q }) }, { signal }) })
+    // `data` is the page's gazettes (ADR 0030); what the search matched is in `meta.search`
+    queryFn: ({ signal }) => getJson<Gazette[]>('/v2/gazettes', { type: 'all', limit: 4, ...(number ? { no: tidyNumber(q) } : { q }) }, { signal }) })
   const hits = useMemo(() => {
     if (q.length < 2) return []
     const result = new Map<string, SearchHit>()
     const add = (hit: SearchHit) => result.set(hit.href, hit)
     for (const p of places.data ?? []) {
-      const area = p.type === 'admin' && p.pcode
+      // a postal code is a point; anything else names the unit it resolved to
+      const area = p.kind !== 'postal' && p.pcode
       if (!area && !(Number.isFinite(p.lon) && Number.isFinite(p.lat))) continue
-      add({ kind: area ? 'area' : 'place', id: p.type + p.id, title: p.label, subtitle: p.sublabel ?? '', code: area || undefined,
+      const id = area || `${p.postal_code ?? ''}${p.place ?? ''}`
+      add({ kind: area ? 'area' : 'place', id: p.kind + id, title: p.label ?? id, subtitle: p.sublabel ?? '', code: area || undefined,
         href: area ? '/area/' + area : `/explore?v=${p.lon},${p.lat},14` })
     }
     for (const a of areas.data ?? []) {
@@ -90,7 +95,7 @@ export function useSearch(text: string) {
     for (const list of [measures.data, officials.data]) {
       for (const h of list ?? []) if (tokenFilter(h.title, q, [h.id, h.subtitle])) add(h)
     }
-    for (const d of docs.data?.items ?? []) add({ kind: 'document', id: d.doc_id,
+    for (const d of docs.data ?? []) add({ kind: 'document', id: d.doc_id,
       title: pickLocalized(d.title, lang).text || d.number || d.doc_id, subtitle: [d.number, d.issued_on].filter(Boolean).join(' · '),
       href: '/gazettes?doc=' + encodeURIComponent(d.doc_id) })
     return [...result.values()].sort((a, b) => Number(b.id.toLowerCase() === q.toLowerCase()) - Number(a.id.toLowerCase() === q.toLowerCase()))

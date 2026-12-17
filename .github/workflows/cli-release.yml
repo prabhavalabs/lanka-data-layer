@@ -1,0 +1,149 @@
+name: CLI release
+
+# Builds the `lanka` binary for macOS (arm64, x86_64) and Linux (x86_64,
+# arm64) and publishes the tarballs + SHA256SUMS as a GitHub release.
+# Runs only on a `cli-v*` tag (e.g. `cli-v0.1.0`); web-v2/public/install.sh
+# installs from the newest such release.
+#
+# Linux builds are glibc (built on Ubuntu 22.04, so glibc >= 2.35) with
+# OpenSSL linked statically: the engine's reqwest enables `native-tls` for
+# the ingest connectors' legacy TLS hosts, so openssl-sys is in the tree and
+# a musl build would need a vendored OpenSSL. Nothing needs GDAL, PROJ or
+# other system libraries; aws-lc-sys and zstd-sys are built from source with
+# the runner's C compiler and cmake.
+
+on:
+  push:
+    tags: ['cli-v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cli-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-15
+          # Cross-compiled on the arm64 runner (Apple's toolchain targets both).
+          - target: x86_64-apple-darwin
+            os: macos-15
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-22.04-arm
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: engine
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version from the tag
+        run: |
+          VERSION="${GITHUB_REF_NAME#cli-v}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "ASSET=lanka-$VERSION-$TARGET" >> "$GITHUB_ENV"
+
+      - name: Install Rust (the version the Dockerfile builds with)
+        run: |
+          rustup toolchain install 1.94 --profile minimal --target "$TARGET"
+          rustup default 1.94
+
+      - name: System packages (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libssl-dev cmake
+          # Link the distribution's static libssl.a / libcrypto.a.
+          echo "OPENSSL_STATIC=1" >> "$GITHUB_ENV"
+          echo "OPENSSL_LIB_DIR=/usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH)" >> "$GITHUB_ENV"
+          echo "OPENSSL_INCLUDE_DIR=/usr/include" >> "$GITHUB_ENV"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+          key: cli-${{ matrix.target }}
+
+      - name: Build
+        run: cargo build --release --locked -p lanka-cli --target "$TARGET"
+
+      - name: Check the binary
+        run: |
+          BIN="target/$TARGET/release/lanka"
+          file "$BIN"
+          if [ "$RUNNER_OS" = Linux ]; then
+            ldd "$BIN"
+            if ldd "$BIN" | grep -Eq 'libssl|libcrypto'; then
+              echo "::error::OpenSSL is linked dynamically"; exit 1
+            fi
+          else
+            otool -L "$BIN"
+          fi
+          if [ "$TARGET" != x86_64-apple-darwin ]; then
+            "$BIN" --version
+            "$BIN" lookup --help > /dev/null
+            BUILT="$("$BIN" --version | awk '{print $2}')"
+            if [ "$BUILT" != "$VERSION" ]; then
+              echo "::warning::tag $GITHUB_REF_NAME but the binary reports $BUILT (engine/Cargo.toml workspace version)"
+            fi
+          fi
+
+      - name: Package
+        run: |
+          mkdir -p "dist/$ASSET"
+          cp "target/$TARGET/release/lanka" "dist/$ASSET/"
+          cp ../LICENSE "dist/$ASSET/"
+          tar -C dist -czf "dist/$ASSET.tar.gz" "$ASSET"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ASSET }}
+          path: engine/dist/${{ env.ASSET }}.tar.gz
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: dist
+        run: |
+          sha256sum lanka-*.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Publish the release
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION="${TAG#cli-v}"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" lanka-*.tar.gz SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" lanka-*.tar.gz SHA256SUMS \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "lanka CLI $VERSION" \
+              --notes "The \`lanka\` command-line tool $VERSION for macOS (arm64, x86_64) and Linux (x86_64, arm64; glibc 2.35+).
+
+          Install: \`curl -fsSL https://lanka-data-layer.prabhavalabs.com/install.sh | sh\` (verifies SHA256SUMS).
+          Or download a tarball below and check it with \`sha256sum -c SHA256SUMS --ignore-missing\`."
+          fi

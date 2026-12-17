@@ -6,6 +6,7 @@ const common = {
   previous: 'Previous',
   loading: 'Loading…',
   retry: 'Try again',
+  requestId: 'Request ID {{id}}: quote it when you report this.',
   search: 'Search',
   clear: 'Clear',
   copy: 'Copy',

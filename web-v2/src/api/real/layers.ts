@@ -3,7 +3,7 @@
 // a frame joined to the admin tileset, value tiles, a raster-dem, GeoJSON, columnar points or vector tiles.
 // Unavailable or denied live sources remain unavailable in the workspace.
 import type { Feature, FeatureCollection } from 'geojson'
-import { absoluteApiUrl, ApiError, apiAvailable, getBytes, getEnvelope, postJson, type Attribution } from '@/api/http'
+import { absoluteApiUrl, ApiProblem, apiAvailable, getAll, getAllFeatures, getBytes, getEnvelope, postJson, type Attribution } from '@/api/http'
 import { featureMeta, GEOMS, geometriesOf, gridMeta, indicatorMeta, type AdminTiles, type DataClass, type FeaturesPayload, type Geom, type FieldMeta, type FrameColumn, type FramePayload, type LayerData } from '@/mocks/layers'
 import type { MapDocument, Source } from '@/lib/map-spec'
 import { POINT_KINDS, REAL_GRIDS } from './registry'
@@ -94,7 +94,7 @@ function problemText(p: ResolveProblem): string {
   return `${h.reason ?? p.code.toLowerCase().replace(/_/g, ' ')}${valid ? `; valid: ${valid}` : ''}`
 }
 async function post(doc: unknown): Promise<Resolved> {
-  const { payload } = await postJson<{ resolved: Resolved }>('/app/v1/maps/resolve', doc)
+  const { data: payload } = await postJson<{ resolved: Resolved }>('/app/v1/maps/resolve', doc)
   const r = payload.resolved
   // `/sources/{id}/…` names the source a problem belongs to
   for (const p of r.problems) {
@@ -113,9 +113,9 @@ export type TilesetInfo = {
   layers: { id: string; dataset?: string; features?: number; fields?: Record<string, string>; minzoom?: number; maxzoom?: number }[]
 }
 let tilesetList: Promise<TilesetInfo[]> | null = null
-/** `GET /v2/tiles`, once per page. */
+/** `GET /v2/tiles` (every page of the collection), once per page load. */
 export function tilesets(): Promise<TilesetInfo[]> {
-  tilesetList ??= getEnvelope<TilesetInfo[]>('/v2/tiles').then((r) => r.payload)
+  tilesetList ??= getAll<TilesetInfo>('/v2/tiles').then((r) => r.items)
   tilesetList.catch(() => (tilesetList = null))
   return tilesetList
 }
@@ -196,9 +196,9 @@ function smallQuery(dataset: string, q: string[]): Promise<boolean> {
   let p = sizes.get(url)
   if (!p) {
     p = getEnvelope<{ count?: number; lon?: unknown[] }>(url).then(
-      (r) => (r.payload.count ?? r.payload.lon?.length ?? Infinity) <= GEOJSON_MAX,
+      (r) => (r.data.count ?? r.data.lon?.length ?? Infinity) <= GEOJSON_MAX,
       (e: unknown) => {
-        if (!(e instanceof ApiError && e.status === 413)) sizes.delete(url)
+        if (!(e instanceof ApiProblem && e.status === 413)) sizes.delete(url)
         return false
       },
     )
@@ -290,11 +290,11 @@ export async function resolveSources(sources: Record<string, Source>, pin: MapDo
   try {
     return await post(doc)
   } catch (e) {
-    if (e instanceof ApiError && e.status === 404) {
+    if (e instanceof ApiProblem && e.status === 404) {
       publicOnly = true
       return resolvePublic(sources)
     }
-    if (!(e instanceof ApiError) || e.status >= 500) return null
+    if (!(e instanceof ApiProblem) || e.status >= 500) return null
     const parts = await Promise.all(ids.map((id) => post(resolvable({ [id]: sources[id] }, pin).doc).catch(() => null)))
     const out: Resolved = { ...EMPTY_RESOLVED, sources: {}, attribution: [], notices: [], problems: [] }
     for (const p of parts) {
@@ -356,7 +356,7 @@ export async function adminLevels(): Promise<Record<number, number>> {
 }
 
 async function frame(source: Extract<Source, { kind: 'indicator' }>, r: ResolvedSource): Promise<FramePayload> {
-  const { payload: f } = await getEnvelope<ServerFrame>(r.frame!)
+  const { data: f } = await getEnvelope<ServerFrame>(r.frame!)
   const ids = source.indicators?.length ? source.indicators : [source.indicator]
   const metas = ids.map((id) => indicatorMeta(id, source.dims))
   const columns: FrameColumn[] = []
@@ -446,8 +446,8 @@ function fieldsFromCollection(fc: FeatureCollection): FieldInfo[] {
 
 async function geojson(source: Extract<Source, { kind: 'features' }>, r: ResolvedSource): Promise<FeaturesPayload> {
   // `format=geojson` is a bare FeatureCollection, not an envelope; its properties are flat (`key, kind, name, …fields`)
-  const fc = (await (await getBytes(r.url!)).json()) as FeatureCollection
-  const collection: FeatureCollection = { type: 'FeatureCollection', features: (fc.features ?? []).map((f) => ({ ...f, id: (f.properties?.key as string | undefined) ?? f.id })) }
+  const features = await getAllFeatures<FeatureCollection['features'][number]>(r.url!)
+  const collection: FeatureCollection = { type: 'FeatureCollection', features: features.map((f) => ({ ...f, id: (f.properties?.key as string | undefined) ?? f.id })) }
   const meta = featureMeta(source.dataset)
   const info = r.fields ?? fieldsFromCollection(collection)
   const fields = fieldsOf(source.dataset, info, collection)

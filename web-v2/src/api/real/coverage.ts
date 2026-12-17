@@ -1,9 +1,9 @@
 import { queryOptions } from '@tanstack/react-query'
 import { getJson } from '@/api/http'
 import { tilesets } from './layers'
-import { levelsOf, type DatasetMeta, type RawIndicator } from './series'
+import { dimsKey, levelsOf, type DatasetMeta, type RawIndicator } from './series'
 
-/** One level's values: how many units have one, and the latest period held there. */
+/** One level's values: how many units have one, the latest period held there, and the periods of each combination (keyed `a=x;b=y`). */
 export type LevelCoverage = { units: number; period: string | null; periods: Record<string, string[]> }
 /** By level: the values there, `null` when the engine has none, `undefined` when it could not be told. */
 export type IndicatorCoverage = Record<number, LevelCoverage | null | undefined>
@@ -28,10 +28,13 @@ export function indicatorCoverage(ind: RawIndicator): Promise<IndicatorCoverage>
   }
   return p
 }
+/** One level of `GET /v2/indicators/{id}/coverage`: the periods of each dimension combination, `dims` an object. */
+type RawLevel = { level: number; units: number; period: string | null; combinations: { dims: Record<string, string>; periods: string[] }[] }
 async function probeIndicator(ind: RawIndicator): Promise<IndicatorCoverage> {
-  const rows = await getJson<(LevelCoverage & { level: number })[]>(`/v2/indicators/${encodeURIComponent(ind.id)}/coverage`)
+  // a collection of at most five levels: one page
+  const rows = await getJson<RawLevel[]>(`/v2/indicators/${encodeURIComponent(ind.id)}/coverage`)
   const out: IndicatorCoverage = Object.fromEntries(levelsOf(ind).map(level => [level, null]))
-  for (const row of rows) out[row.level] = row
+  for (const row of rows) out[row.level] = { units: row.units, period: row.period, periods: Object.fromEntries(row.combinations.map((c) => [dimsKey(c.dims), c.periods])) }
   return out
 }
 

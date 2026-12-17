@@ -61,6 +61,12 @@ chrono = { version = "=0.4.45", default-features = false, features = ["std", "cl
 axum = { version = "=0.8.9", features = ["macros"] }
 tower-http = { version = "=0.7.1", features = ["compression-gzip", "compression-br", "trace", "cors", "timeout"] }
 utoipa = { version = "=6.0.0", features = ["axum_extras", "chrono"] }
+# ADR 0030: request ids, strict query parsing (parameter names in errors), opaque cursors
+ulid = "=3.0.0"
+serde_urlencoded = "=0.7.1"
+serde_path_to_error = "=0.1.20"
+form_urlencoded = "=1.2.3"
+base64 = "=0.22.1"
 # native-tls: platform TLS (OpenSSL / Security.framework) for profile `fetch.legacy_tls_hosts` only;
 # every client selects its backend explicitly (lanka_ingest::http).
 reqwest = { version = "=0.13.5", default-features = false, features = ["rustls", "native-tls", "gzip", "json", "stream"] }
@@ -74,6 +80,8 @@ regex = "=1.13.2"
 qrcode = { version = "=0.15.0", default-features = false, features = ["std", "svg"] }
 zip = { version = "=9.8.1", default-features = false, features = ["deflate"] }
 clap = { version = "=4.6.9", features = ["derive", "env"] }
+# `lanka geocode-csv`: streaming CSV in and out
+csv = "=1.3.1"
 nix = { version = "=0.32.0", default-features = false, features = ["fs"] }
 tracing = "=0.1.44"
 memmap2 = "=0.9.12"

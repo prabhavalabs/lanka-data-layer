@@ -8,7 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-lanka-core.workspace = true
+lanka-core = { workspace = true, features = ["http"] }
 lanka-mapdoc.workspace = true
 anyhow.workspace = true
 tokio.workspace = true

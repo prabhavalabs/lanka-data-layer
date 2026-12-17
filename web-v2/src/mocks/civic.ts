@@ -4,7 +4,7 @@
 // the 2403/53 schedule is illustrative (it is not parsed from the gazette). The timeline's earlier baselines are
 // real gazette numbers with approximate dates and no parsed schedule. Everything this file returns is flagged
 // `sample` by `src/api/civic.ts`, and the page marks it.
-import { ApiError } from '@/api/http'
+import { localProblem } from '@/api/http'
 import { mockPeople } from './people'
 import type { AmendmentChange, AmendmentChanges, Diff, EntityDetail, EntityHit, EntityKind, Era, Family, FamilyTenures, GazetteDocument, Instrument, Lineage, LineageInterim, LineageLink, Offices, Person, PersonRef, PresidentTerm, Structure, StructureInstitution, StructurePortfolio } from '@/api/civic'
 
@@ -303,7 +303,7 @@ export const mockCivic = {
     if (!terms.length) {
       const minister = mockPeople.person(key)
       if (minister) return minister
-      throw new ApiError(`No such person: ${key}`, 404, null)
+      throw localProblem('not_found', `No such person: ${key}`)
     }
     const t = terms[0]
     return {
@@ -342,7 +342,7 @@ export const mockCivic = {
   async structure(at: string): Promise<Structure> {
     await lag()
     const base = baselineAt(at)
-    if (!base) throw new ApiError(`No parsed schedule in force on ${at}`, 404, { problem: { code: 'not_in_coverage', earliest: parsed[parsed.length - 1].date } })
+    if (!base) throw localProblem('not_in_coverage', `No parsed schedule in force on ${at}`, { earliest: parsed[parsed.length - 1].date })
     const portfolios = (BUILT.get(base.id) ?? []).map((p) => ({ ...p, ...mockPeople.holdersFor(p, at) }))
     const named = portfolios.filter((p) => p.holder_state === 'known' || p.holder_state === 'held_by_president').length
     return {
@@ -358,7 +358,7 @@ export const mockCivic = {
   async offices(at: string): Promise<Offices> {
     await lag()
     const base = baselineAt(at)
-    if (!base) throw new ApiError(`No parsed schedule in force on ${at}`, 404, { problem: { code: 'not_in_coverage', earliest: parsed[parsed.length - 1].date } })
+    if (!base) throw localProblem('not_in_coverage', `No parsed schedule in force on ${at}`, { earliest: parsed[parsed.length - 1].date })
     const president = PRESIDENTS.find((t) => at >= t.from && (t.to === null || at < t.to)) ?? null
     return mockPeople.offices(at, BUILT.get(base.id) ?? [], president)
   },
@@ -377,7 +377,7 @@ export const mockCivic = {
     await lag()
     const a = baselineAt(from)
     const b = baselineAt(to)
-    if (!a || !b) throw new ApiError('No parsed schedule in force on one of the dates', 404, { problem: { code: 'not_in_coverage', earliest: parsed[parsed.length - 1].date } })
+    if (!a || !b) throw localProblem('not_in_coverage', 'No parsed schedule in force on one of the dates', { earliest: parsed[parsed.length - 1].date })
     const index = (id: string) => {
       const m = new Map<string, { name: string; kind: EntityKind; ref: { portfolio_key: string; title: string; short_title: string; page: number | null } }>()
       for (const p of BUILT.get(id) ?? []) for (const i of p.institutions) m.set(i.entity_key!, { name: i.text, kind: i.kind, ref: { portfolio_key: p.portfolio_key, title: p.title, short_title: p.short_title!, page: i.page } })
@@ -448,14 +448,14 @@ export const mockCivic = {
         else rows.push({ portfolio_title: title, portfolio_key: p.portfolio_key, valid_from: d.date, valid_to: i > 0 ? dayBefore(parsed[i - 1].date) : null, doc_id: d.id, page: it.page })
       }
     }
-    if (!rows.length) throw new ApiError(`No such institution: ${key}`, 404, null)
+    if (!rows.length) throw localProblem('not_found', `No such institution: ${key}`)
     return { entity_key: key, name, kind, aliases: [], history: rows.reverse() }
   },
 
   /** A few real changes of 2458/65 (2025), as the engine reports them. */
   async changes(docId: string): Promise<AmendmentChanges> {
     await lag()
-    if (docId !== 'gze-2458-65') throw new ApiError(`${docId} is not an extracted amendment`, 404, { problem: { code: 'not_found' } })
+    if (docId !== 'gze-2458-65') throw localProblem('not_found', `${docId} is not an extracted amendment`)
     const c = (n: number, clause: string, no: number, title: string, op: AmendmentChange['op'], col: AmendmentChange['col'], page: number, text: string, note: string, extra: Partial<AmendmentChange> = {}): AmendmentChange => ({
       change_no: n,
       clause,
@@ -495,7 +495,7 @@ export const mockCivic = {
   async document(docId: string): Promise<GazetteDocument> {
     await lag()
     const d = DOCS.find((x) => x.id === docId)
-    if (!d) throw new ApiError(`No such document: ${docId}`, 404, null)
+    if (!d) throw localProblem('not_found', `No such document: ${docId}`)
     return {
       doc_id: d.id,
       number: d.number,
