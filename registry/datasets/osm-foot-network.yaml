@@ -32,7 +32,7 @@ limits:
 - Ways, not edges. A way runs through several intersections; split it at shared vertices to route on it. Size on the
   2026-11-21 extract - 338,443 ways, 3.84 M vertices of which 416,258 are shared, which gives 705,186 undirected edges
   island-wide (Colombo district - 34,713 ways, 68,921 edges); 210 MB as geo.features rows. Stored as features (queryable
-  by bbox and unit, versioned like every OSM layer); no vector tileset of its own (the road and trail tilesets draw it).
+  by bbox and unit, versioned like every OSM layer) and drawn from its own vector tileset (see `tiles`).
 - Sidewalks mapped as separate footways and the road they follow are both present (OSMnx keeps both as well).
 enrichment:
   joins:
@@ -51,3 +51,17 @@ fields:
 - {name: access, type: string, label: Access (as tagged)}
 - {name: bridge, type: string, label: Bridge}
 - {name: tunnel, type: string, label: Tunnel}
+# Its own tileset, so the network draws as it is (the road and trail tilesets
+# hold other selections). Major roads from z5 like osm-road-network, paths
+# (the hiking network this layer adds) from z9, footways and residential
+# streets from z11, service ways and steps last. Every kind is listed: an
+# unlisted one would come in at z5. tippecanoe simplifies each zoom and drops
+# the densest lines where a tile is still too large.
+tiles:
+  minzoom: 5
+  maxzoom: 14
+  attrs: [foot, sidewalk, surface, lit]
+  drop_densest: true
+  minzoom_by_kind: {trunk: 5, primary: 6, secondary: 7, tertiary: 8, path: 9, track: 10, unclassified: 10,
+    trunk_link: 10, primary_link: 10, secondary_link: 11, tertiary_link: 11, residential: 11, footway: 11,
+    pedestrian: 11, cycleway: 11, bridleway: 11, living_street: 12, service: 12, road: 12, steps: 13, corridor: 13}
