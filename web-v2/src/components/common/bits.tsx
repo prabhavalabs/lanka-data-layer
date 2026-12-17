@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button'
 import { CircleAlert, CircleCheck, CircleHelp, Copy, Check } from 'lucide-react'
 import type { CSSProperties, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -48,10 +49,10 @@ export function PcodePlate({ code, size = 'md', className, copyable = false }: {
   )
   if (!copyable) return <span className={cls}>{inner}</span>
   return (
-    <button type="button" onClick={() => copy(code)} className={cn(cls, 'pressable hover:border-ink3/60')} aria-label={t('pcode.copyLabel', { code })}>
+    <Button variant="inline" type="button" onClick={() => copy(code)} className={cn(cls, 'pressable hover:border-ink3/60')} aria-label={t('pcode.copyLabel', { code })}>
       {inner}
       {copied ? <Check className="size-3.5 text-ok" /> : <Copy className="size-3.5 text-ink3" />}
-    </button>
+    </Button>
   )
 }
 
@@ -88,9 +89,9 @@ export function LicenceLight({ status, label, className }: { status: LicenceStat
   )
 }
 
-export function FreshnessDot({ state }: { state: 'fresh' | 'due' | 'stale' }) {
+export function FreshnessDot({ state }: { state: 'fresh' | 'due' | 'stale' | 'unconfirmed' }) {
   const { t } = useTranslation('dataset')
-  const dot = { fresh: 'bg-ok', due: 'bg-warn', stale: 'bg-bad' } as const
+  const dot = { fresh: 'bg-ok', due: 'bg-warn', stale: 'bg-bad', unconfirmed: 'bg-ink3' } as const
   return (
     <span className="inline-flex shrink-0 items-center gap-1.5 text-xs whitespace-nowrap text-ink2">
       <span className={cn('size-1.5 shrink-0 rounded-full', dot[state])} />
@@ -120,10 +121,6 @@ export function Eyebrow({ children, n, className }: { children: ReactNode; n?: s
       <span className="h-px w-10 bg-line2" />
     </div>
   )
-}
-
-export function Kbd({ children, className }: { children: ReactNode; className?: string }) {
-  return <kbd className={cn('inline-grid h-5 min-w-5 place-items-center rounded-[5px] border border-line2 bg-bg3 px-1 font-mono text-[10.5px] text-ink2', className)}>{children}</kbd>
 }
 
 /** Marks values that are bundled sample data, not (yet) served by the live API. Quiet by design: dashed outline, mono, muted. */

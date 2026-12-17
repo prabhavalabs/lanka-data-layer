@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button'
 import { ArrowUpRight, Info } from 'lucide-react'
 import { Trans, useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
@@ -24,14 +25,14 @@ export function PostalAndNeighbours({ profile }: { profile: AreaProfile }) {
         </h2>
         <ul className="mt-4 flex flex-wrap gap-2">
           {postal.map((p) => (
-            <li key={p.code} className="inline-flex h-8 items-center gap-2 rounded-lg border border-line bg-bg2 pr-3 pl-1 text-[13px] text-ink2">
+            <li key={p.code + p.name.en} className="inline-flex h-8 items-center gap-2 rounded-lg border border-line bg-bg2 pr-3 pl-1 text-[13px] text-ink2">
               <span className="t-num rounded-[5px] bg-bg3 px-1.5 py-0.5 font-mono text-[11.5px] font-medium text-ink">{p.code}</span>
               <L v={p.name} marker={false} />
             </li>
           ))}
         </ul>
       </section>
-      <section aria-labelledby="neighbours-title">
+      {!!neighbours.length && <section aria-labelledby="neighbours-title">
         <div className="flex flex-wrap items-center gap-3">
           <Eyebrow>{t('appendix.neighboursEyebrow')}</Eyebrow>
           {isSample(profile.sample, 'neighbours') && <SampleMark title={t('appendix.neighboursSample')} />}
@@ -42,19 +43,21 @@ export function PostalAndNeighbours({ profile }: { profile: AreaProfile }) {
         <ul className="mt-4 flex flex-wrap gap-2">
           {neighbours.map((n) => (
             <li key={n.pcode}>
-              <Link to={`/area/${n.pcode}`} className="pressable inline-flex h-8 items-center gap-2 rounded-lg border border-line bg-bg2 pr-3 pl-1 text-[13px] font-medium text-ink hover:border-ink3/60 hover:bg-bg3">
-                <PcodePlate code={n.pcode} size="sm" />
-                <L v={n.name} marker={false} />
-              </Link>
+              <Button asChild variant="inline">
+                <Link to={`/area/${n.pcode}`} className="pressable inline-flex h-8 items-center gap-2 rounded-lg border border-line bg-bg2 pr-3 pl-1 text-[13px] font-medium text-ink hover:border-ink3/60 hover:bg-bg3">
+                  <PcodePlate code={n.pcode} size="sm" />
+                  <L v={n.name} marker={false} />
+                </Link>
+              </Button>
             </li>
           ))}
         </ul>
-      </section>
+      </section>}
     </Reveal>
   )
 }
 
-const LIMITS = ['limitCensus', 'limitTravel', 'limitLand', 'limitElections'] as const
+const LIMITS = ['limitCensus', 'limitLand'] as const
 
 export function SourcesAndLimits({ profile }: { profile: AreaProfile }) {
   const { t } = useTranslation('area')
@@ -62,7 +65,7 @@ export function SourcesAndLimits({ profile }: { profile: AreaProfile }) {
   const { area, meta } = profile
   const url = `${SITE}/area/${area.pcode}`
   const cite = t('appendix.cite', { name: text(area.name), level: t(`level.${LEVEL_KEYS[area.level]}`).toLowerCase(), pcode: area.pcode, version: meta.data_version, url })
-  const embed = `<iframe src="${url}/embed?v=${meta.data_version}"\n  width="100%" height="520" loading="lazy"\n  title="${area.name.en} — Lanka Data Layer"></iframe>`
+  const embed = `<iframe src="${url}"\n  width="100%" height="520" loading="lazy"\n  title="${area.pcode} — Lanka Data Layer"></iframe>`
   return (
     <Reveal as="section" className="surface ticks shadow-[var(--shadow-sm)]">
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">

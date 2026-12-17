@@ -56,7 +56,7 @@ export function useGazetteSearch() {
       /** the page of results, from 1 */
       page,
       doc: p.get('doc') ?? '',
-      /** how many of the filters (kind, dates, place, language) are on; the type is a tab above them, not one of them */
+      /** how many of the filters (kind, dates, place, language) are on; type is tracked separately */
       filters,
       /** a type other than the extraordinary gazettes is chosen */
       typed,
@@ -90,7 +90,7 @@ export function useGazetteSearch() {
     [setParams],
   )
   /** Every search field cleared (the page language and `doc` stay). */
-  const clear = useCallback(() => set({ q: '', no: '', from: '', to: '', kind: [], place: '', in: '', sort: '' }, { push: true }), [set])
+  const clear = useCallback(() => set({ type: DEFAULT_TYPE, q: '', no: '', from: '', to: '', kind: [], place: '', in: '', sort: '' }, { push: true }), [set])
   /** The address of a page of this search (without the open gazette): what the pager's links point at. */
   const pageHref = useCallback(
     (page: number) => {

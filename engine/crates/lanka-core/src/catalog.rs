@@ -358,6 +358,22 @@ impl Catalog {
         )
         .fetch_all(&mut *tx)
         .await?;
+        // A replaced definition can keep its id for old references without
+        // having observations in this release. Check once per catalog snapshot,
+        // with a single indexed probe per indicator, never per HTTP request.
+        let empty: Vec<i32> = sqlx::query_scalar(
+            "SELECT i.key FROM catalog.indicators i
+             JOIN catalog.datasets d ON d.id = i.dataset_id
+             JOIN data.current_versions cv ON cv.dataset_id = i.dataset_id
+             WHERE d.kind = 'indicators' AND (
+                SELECT 1 FROM data.observations o
+                WHERE o.dataset_key = d.key AND o.indicator_key = i.key
+                  AND o.vto = 2147483647 AND o.vfrom <= cv.seq LIMIT 1
+             ) IS NULL",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        let empty: BTreeSet<_> = empty.into_iter().collect();
         tx.commit().await?;
 
         let mut current: HashMap<String, CurrentVersionRow> = current
@@ -369,7 +385,7 @@ impl Catalog {
             source_ids.entry(d).or_default().push(s);
         }
         let mut indicator_ids: HashMap<String, Vec<String>> = HashMap::new();
-        for i in &indicators {
+        for i in indicators.iter().filter(|i| !empty.contains(&i.key)) {
             indicator_ids
                 .entry(i.dataset_id.clone())
                 .or_default()

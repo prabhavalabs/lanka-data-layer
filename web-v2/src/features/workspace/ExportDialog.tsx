@@ -1,3 +1,5 @@
+import { Label } from '@/components/ui/label'
+import { ScrollArea } from '@/components/ui/scroll-area'
 // Export: the map as an image and its layers as data, optionally clipped to one admin area. With an area,
 // the image is framed on it and cut to its outline, and each layer keeps only what lies in it. Several
 // files leave as one zip, with a note of where every layer came from and under what licence.
@@ -123,7 +125,7 @@ export function ExportDialog({ open, onOpenChange, doc, solo, credits, render }:
             {t('export.description')}
           </DialogDescription>
         </div>
-        <div className="scroll-thin min-h-0 flex-1 space-y-5 overflow-y-auto border-t border-line px-5 pt-4 pb-5">
+        <ScrollArea className="min-h-0 flex-1 border-t border-line px-5 pt-4 pb-5"><div className="space-y-5">
           {/* area */}
           <section>
             <h3 className="t-label mb-2 tracking-[0.08em] uppercase">{t('export.clipTo')}</h3>
@@ -140,17 +142,17 @@ export function ExportDialog({ open, onOpenChange, doc, solo, credits, render }:
           {/* image */}
           <section>
             <h3 className="t-label mb-2 tracking-[0.08em] uppercase">{t('export.image')}</h3>
-            <label className="flex min-h-10 cursor-pointer items-center gap-3 rounded-lg border border-line px-3 py-2 hover:bg-bg3/40">
+            <Label className="flex min-h-10 cursor-pointer items-center gap-3 rounded-lg border border-line px-3 py-2 hover:bg-bg3/40">
               <Checkbox checked={image} onCheckedChange={(v) => setImage(v === true)} aria-label={t('export.imageAria')} />
               <FileImage className="size-4 shrink-0 text-ink3" />
               <span className="min-w-0 flex-1 text-[13px] text-ink">{t('export.mapImage')}</span>
               <span className="font-mono text-[11px] text-ink3">PNG</span>
-            </label>
+            </Label>
             {image && area && (
               <div className="mt-2 flex min-h-8 items-center gap-3 pl-1">
-                <label htmlFor="export-mask" className="min-w-0 flex-1 cursor-pointer text-[12.5px] text-ink2">
+                <Label htmlFor="export-mask" className="min-w-0 flex-1 cursor-pointer text-[12.5px] text-ink2">
                   {t('export.cut')} <span className="text-ink3">{t('export.cutHint')}</span>
-                </label>
+                </Label>
                 <Switch id="export-mask" checked={mask} onCheckedChange={setMask} />
               </div>
             )}
@@ -204,7 +206,7 @@ export function ExportDialog({ open, onOpenChange, doc, solo, credits, render }:
               {error}
             </p>
           )}
-        </div>
+        </div></ScrollArea>
         <div className="flex items-center gap-3 border-t border-line px-5 py-3 max-md:pb-[max(12px,env(safe-area-inset-bottom))]">
           <span className="min-w-0 flex-1 truncate text-[12px] text-ink3" role="status">
             {busy ?? (count === 0 ? t('export.status.none') : count === 1 ? t('export.status.one') : t('export.status.many', { n: fmtInt(count) }))}

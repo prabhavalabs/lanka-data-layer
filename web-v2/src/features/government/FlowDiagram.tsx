@@ -148,7 +148,7 @@ export function FlowDiagram({ pairs, selected, onSelect }: { pairs: Pair[]; sele
     return (
       <Tooltip key={`${side}${n.key}`} delayDuration={150}>
         <TooltipTrigger asChild>
-          <button
+          <Button variant="inline"
             type="button"
             aria-pressed={on}
             aria-label={t('flow.select', { sentence })}
@@ -159,7 +159,7 @@ export function FlowDiagram({ pairs, selected, onSelect }: { pairs: Pair[]; sele
             <span className="line-clamp-3 text-xs leading-tight font-medium text-ink">
               <L v={n.title} marker={false} /> <span className="t-num font-normal text-ink3">{n.count}</span>
             </span>
-          </button>
+          </Button>
         </TooltipTrigger>
         <TooltipContent side={side === 'L' ? 'right' : 'left'} className="max-w-xs">
           <span className="font-medium"><L v={n.title} marker={false} /></span>

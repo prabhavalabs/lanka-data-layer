@@ -30,7 +30,6 @@ datasets:
 - dcs-lfs-annual-subnational
 - dcs-building-construction
 - dcs-local-government-finance
-- dcs-abstract-transport
 - dcs-abstract-education-health
 - dcs-abstract-justice
 - police-road-accidents

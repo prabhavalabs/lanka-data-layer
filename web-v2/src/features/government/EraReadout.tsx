@@ -46,11 +46,13 @@ export function EraReadout({ at, today, structure, term, primeMinister, state, e
   if (compare) return <CompareReadout {...compare} />
   if (state === 'loading')
     return (
-      <div className="mt-6 flex items-start gap-4" aria-busy aria-label={t('loading')}>
+      <div className="mt-6 flex min-h-72 items-start gap-4 sm:min-h-44 lg:min-h-34" aria-busy aria-label={t('loading')}>
         <Skeleton className="size-10 shrink-0 rounded-full sm:size-14" />
         <div className="flex flex-1 flex-col gap-2">
           <Skeleton className="h-5 w-[min(560px,90%)]" />
           <Skeleton className="h-5 w-[min(420px,70%)]" />
+          <Skeleton className="mt-2 h-5 w-[min(520px,85%)]" />
+          <Skeleton className="h-4 w-[min(360px,65%)]" />
         </div>
       </div>
     )
@@ -95,9 +97,9 @@ export function EraReadout({ at, today, structure, term, primeMinister, state, e
   const ongoing = !until
   const name = term && (
     <PresidentCard term={term} instruments={instruments} onShowTerm={onShowTerm ?? noop} onCompareTerm={onCompareTerm ?? noop}>
-      <button type="button" className="link-draw pressable rounded-sm font-semibold text-ink">
+      <Button variant="inline" type="button" className="link-draw pressable rounded-sm font-semibold text-ink">
         {term.name}
-      </button>
+      </Button>
     </PresidentCard>
   )
   const gazette = <GazetteStamp docId={structure.instrument.doc_id} number={structure.instrument.number} />
@@ -151,13 +153,13 @@ export function EraReadout({ at, today, structure, term, primeMinister, state, e
             </span>
           )}
           {pendingChanges > 0 && (
-            <button
+            <Button variant="inline"
               type="button"
               className="link-draw rounded-sm text-warn"
               onClick={onLaterChanges ?? (() => document.getElementById('later-changes')?.scrollIntoView({ behavior: 'smooth', block: 'center' }))}
             >
               {t('readout.later', { count: pendingChanges })}
-            </button>
+            </Button>
           )}
         </p>
         <Button variant="ghost" size="sm" className="-ml-2.5 sm:ml-0" asChild>
@@ -183,7 +185,7 @@ function HoldersSentence({ cov, shown }: { cov: NonNullable<Structure['holders_c
           i18nKey="readout.holders.some"
           count={cov.ministries}
           values={{ named: fmtInt(cov.with_holder), total: fmtInt(cov.ministries) }}
-          components={{ 2: <button type="button" onClick={toTable} className="link-draw t-num rounded-sm font-semibold" /> }}
+          components={{ 2: <Button variant="inline" type="button" onClick={toTable} className="link-draw t-num rounded-sm font-semibold" /> }}
         />
       )}
       {cov.needs_review > 0 && <> {t('readout.holders.review', { count: cov.needs_review, n: fmtInt(cov.needs_review) })}</>}

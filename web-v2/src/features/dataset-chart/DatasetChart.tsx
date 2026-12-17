@@ -1,3 +1,5 @@
+import { Skeleton } from '@/components/ui/skeleton'
+import { Button } from '@/components/ui/button'
 // A chart for a statistical dataset: the right chart for the data (ranking, trend, spread, makeup), a plain
 // sentence about it, the numbers as a table, and where they come from. Data comes from `useDatasetSeries`.
 import { ArrowUpRight, CircleAlert, RotateCcw, X } from 'lucide-react'
@@ -49,15 +51,15 @@ function Message({ icon, title, children, action }: { icon?: ReactNode; title: s
   )
 }
 
-function Skeleton() {
+function ChartSkeleton() {
   const { t } = useTranslation('dataset')
   return (
     <div aria-busy="true" aria-label={t('chart.skeleton')} className="space-y-3">
-      <div className="skeleton h-4 w-3/4" />
+      <Skeleton className="h-4 w-3/4" />
       {Array.from({ length: 8 }, (_, i) => (
         <div key={i} className="grid grid-cols-[110px_1fr] gap-3">
-          <div className="skeleton h-4" />
-          <div className="skeleton h-4" style={{ width: `${88 - i * 9}%` }} />
+          <Skeleton className="h-4" />
+          <Skeleton className="h-4" style={{ width: `${88 - i * 9}%` }} />
         </div>
       ))}
     </div>
@@ -93,7 +95,7 @@ export function DatasetChart({
   const col = palette(theme)
   const [chosen, setTable] = useState<View | 'map' | null>(null)
   // a dataset with anything to draw opens on its map; its chart and table are one click away
-  const table = chosen ?? (preview ? 'map' : 'chart')
+  const table = chosen ?? (preview && !indicator ? 'map' : 'chart')
   const [all, setAll] = useState<{ key: string; on: boolean }>({ key: '', on: false })
   const { ind } = s
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `lang` is in the list so the unit words follow a language switch
@@ -115,10 +117,12 @@ export function DatasetChart({
             {[t('chart.footer.source', { publishers: publishers.join('; ') || t('chart.footer.sourceNone') }), s.meta?.current ? t('chart.footer.version', { dsv: s.meta.current.dsv }) : ''].filter(Boolean).join(' · ')}
           </p>
           {mapHref && (
-            <a href={mapHref} target="_blank" rel="noopener" className="group pressable inline-flex min-h-9 items-center gap-1 text-[13px] font-medium text-brand-ink max-md:min-h-10">
-              <span className="link-draw">{t('chart.footer.openMap')}</span>
-              <ArrowUpRight className="size-3.5" />
-            </a>
+            <Button asChild variant="inline">
+              <a href={mapHref} target="_blank" rel="noopener" className="group pressable inline-flex min-h-9 items-center gap-1 text-[13px] font-medium text-brand-ink max-md:min-h-10">
+                <span className="link-draw">{t('chart.footer.openMap')}</span>
+                <ArrowUpRight className="size-3.5" />
+              </a>
+            </Button>
           )}
         </footer>
       </div>
@@ -126,7 +130,7 @@ export function DatasetChart({
   }
   if (s.metaError) return <Message title={t('chart.noStatsLive')}>{sample ? <SampleMark /> : t('chart.noStatsLiveHint')}</Message>
   if (!s.loading && !ind) return <Message title={t('chart.noStats')}>{t('chart.noStatsHint')}</Message>
-  if (!ind || !f || (s.loading && !s.view)) return <Skeleton />
+  if (!ind || !f || (s.loading && !s.view)) return <ChartSkeleton />
 
   const view = s.view
   const key = `${ind.id}|${s.level}|${s.period}`
@@ -228,11 +232,11 @@ export function DatasetChart({
           {s.level > 0 && (
             <div className="mt-3 flex flex-wrap items-center gap-2">
               {s.selected.map((id, i) => (
-                <button key={id} type="button" onClick={() => s.toggle(id)} className="pressable inline-flex min-h-8 items-center gap-1.5 rounded-full border border-line2 bg-bg3 px-2.5 text-[12.5px] text-ink max-md:min-h-10" aria-label={t('chart.trendUi.remove', { name: s.names.get(id) ?? id })}>
+                <Button variant="inline" key={id} type="button" onClick={() => s.toggle(id)} className="pressable inline-flex min-h-8 items-center gap-1.5 rounded-full border border-line2 bg-bg3 px-2.5 text-[12.5px] text-ink max-md:min-h-10" aria-label={t('chart.trendUi.remove', { name: s.names.get(id) ?? id })}>
                   <span className="size-2 rounded-full" style={{ background: col.compare[i % col.compare.length] }} />
                   {s.names.get(id) ?? id}
                   <X className="size-3 text-ink3" />
-                </button>
+                </Button>
               ))}
               <span className="text-[12px] text-ink3">{s.selected.length === 0 ? t('chart.trendUi.pickUnits', { max: MAX_COMPARE, level: lvlPlural }) : s.selected.length >= MAX_COMPARE ? t('chart.trendUi.maxUnits', { max: MAX_COMPARE }) : ''}</span>
             </div>
@@ -352,11 +356,11 @@ export function DatasetChart({
         )}
         <div className={cn('transition-opacity duration-150', s.fetching && 'opacity-60')}>
           {s.error ? (
-            <Message icon={<CircleAlert className="size-5 text-bad" />} title={t('chart.error.title')} action={<button type="button" onClick={() => window.location.reload()} className="pressable inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-line2 px-3 text-[13px] text-ink hover:bg-bg3 max-md:min-h-10"><RotateCcw className="size-3.5" />{t('chart.error.retry')}</button>}>
+            <Message icon={<CircleAlert className="size-5 text-bad" />} title={t('chart.error.title')} action={<Button variant="inline" type="button" onClick={() => window.location.reload()} className="pressable inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-line2 px-3 text-[13px] text-ink hover:bg-bg3 max-md:min-h-10"><RotateCcw className="size-3.5" />{t('chart.error.retry')}</Button>}>
               {s.error instanceof Error ? s.error.message : t('chart.error.noAnswer')}
             </Message>
           ) : s.loading && !body && !empty ? (
-            <Skeleton />
+            <ChartSkeleton />
           ) : empty ? (
             <DataSummary
               datasetId={datasetId}
@@ -405,10 +409,12 @@ export function DatasetChart({
           </div>
         </div>
         {mapHref && (
-          <a href={mapHref} target="_blank" rel="noopener" className="group pressable inline-flex min-h-9 items-center gap-1 text-[13px] font-medium text-brand-ink max-md:min-h-10">
-            <span className="link-draw">{t('chart.footer.openMap')}</span>
-            <ArrowUpRight className="size-3.5" />
-          </a>
+          <Button asChild variant="inline">
+            <a href={mapHref} target="_blank" rel="noopener" className="group pressable inline-flex min-h-9 items-center gap-1 text-[13px] font-medium text-brand-ink max-md:min-h-10">
+              <span className="link-draw">{t('chart.footer.openMap')}</span>
+              <ArrowUpRight className="size-3.5" />
+            </a>
+          </Button>
         )}
       </footer>
     </div>

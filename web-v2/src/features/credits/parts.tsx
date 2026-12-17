@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button'
 import { Check, Copy, ExternalLink } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -46,7 +47,7 @@ function CopyCredit({ text }: { text: string }) {
   const [copied, copy] = useCopy()
   const { t } = useTranslation('credits')
   return (
-    <button
+    <Button variant="inline"
       type="button"
       onClick={() => copy(text)}
       aria-label={copied ? t('entry.copiedAria') : t('entry.copyAria')}
@@ -54,7 +55,7 @@ function CopyCredit({ text }: { text: string }) {
     >
       {copied ? <Check className="size-3.5 text-ok" /> : <Copy className="size-3.5" />}
       <SwapLabel on={copied} off={t('entry.copy')} onLabel={t('entry.copied')} />
-    </button>
+    </Button>
   )
 }
 

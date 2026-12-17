@@ -187,6 +187,7 @@ impl AppState {
             catalog: self.catalog_fn(),
             analysis: self.analysis.clone(),
             app: self.app.clone(),
+            public: Some(public_routes().with_state(self.clone())),
             reverse: Some(Arc::new(move |lat, lon| st.grids().reverse(lat, lon))),
         }
     }
@@ -830,6 +831,28 @@ pub struct SeriesParams {
     pub include: Option<String>,
 }
 
+/// Levels, current unit counts and available periods for each dimension combination.
+#[utoipa::path(get,path="/v2/indicators/{id}/coverage",tag="indicators",
+    params(("id" = String, Path, description="Indicator id")),
+    responses((status=200,body=Envelope<Vec<query::LevelCoverage>>),(status=404,body=ErrorBody),(status=410,body=ErrorBody)))]
+async fn indicator_coverage(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> ApiResult {
+    let cat = st.catalog();
+    let rows = query::indicator_coverage(&st.pool, &cat, &id)
+        .await
+        .map_err(|e| ApiError::from(e).with_version(cat.data_version.clone()))?;
+    let ids = rows
+        .iter()
+        .map(|r| r.dataset_id.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    let meta = cat.meta_for(ids, vec![]);
+    respond(&headers, &uri, rows, meta)
+}
+
 /// Time series of one indicator for up to 25 areas.
 #[utoipa::path(get, path = "/v2/indicators/{id}/series", tag = "indicators",
     params(("id" = String, Path, description = "Indicator id, e.g. wdi.sp_pop_totl"), SeriesParams),
@@ -873,7 +896,14 @@ async fn series(
             )
         })
         .collect();
-    let meta = cat.meta_for([s.indicator.dataset_id.as_str()], next);
+    let sources = s
+        .series
+        .iter()
+        .filter_map(|line| line.source_dataset.as_deref());
+    let meta = cat.meta_for(
+        std::iter::once(s.indicator.dataset_id.as_str()).chain(sources),
+        next,
+    );
     respond(&headers, &uri, s, meta)
 }
 
@@ -1357,18 +1387,8 @@ async fn fallback() -> ApiError {
     )
 }
 
-pub fn router(state: AppState) -> Router {
-    let mcp_state = state.clone();
-    let app_plane = state.app.as_ref().map(lanka_app::AppPlane::router);
-    // Analysis takes POST bodies (WP-29): its own CORS, so the rest of /v2
-    // stays GET-only.
-    let analysis = analysis_api::routes().with_state(state.clone()).layer(
-        CorsLayer::new()
-            .allow_origin(tower_http::cors::Any)
-            .allow_methods([axum::http::Method::GET, axum::http::Method::POST])
-            .allow_headers([header::CONTENT_TYPE]),
-    );
-    let v2 = Router::new()
+fn public_routes() -> Router<AppState> {
+    Router::new()
         .route("/v2/health", get(health))
         .route("/v2/status", get(status_summary))
         .route("/v2/status/sources", get(status_sources))
@@ -1380,6 +1400,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v2/catalog", get(catalog))
         .route("/v2/datasets/{id}", get(dataset))
         .route("/v2/areas/{pcode}", get(area))
+        .route("/v2/indicators/{id}/coverage", get(indicator_coverage))
         .route("/v2/indicators/{id}/series", get(series))
         .route("/v2/indicators/{id}/map", get(indicator_map))
         .route("/v2/frame", get(frame))
@@ -1393,13 +1414,27 @@ pub fn router(state: AppState) -> Router {
         .route("/v2/grids/{id}", get(grids::detail))
         .route("/v2/grids/{id}/tiles/{z}/{x}/{y}", get(grids::tile))
         .route("/v2/grids/{id}/values/{z}/{x}/{y}", get(grids::values_tile))
-        .route("/v2/mcp", get(mcp_discovery))
-        .route("/v2/openapi.json", get(openapi_json))
         .merge(features_api::routes())
         .merge(units_api::routes())
         .merge(civic_api::routes())
         .merge(docs_api::routes())
         .merge(places_api::routes())
+}
+
+pub fn router(state: AppState) -> Router {
+    let mcp_state = state.clone();
+    let app_plane = state.app.as_ref().map(lanka_app::AppPlane::router);
+    // Analysis takes POST bodies (WP-29): its own CORS, so the rest of /v2
+    // stays GET-only.
+    let analysis = analysis_api::routes().with_state(state.clone()).layer(
+        CorsLayer::new()
+            .allow_origin(tower_http::cors::Any)
+            .allow_methods([axum::http::Method::GET, axum::http::Method::POST])
+            .allow_headers([header::CONTENT_TYPE]),
+    );
+    let v2 = public_routes()
+        .route("/v2/mcp", get(mcp_discovery))
+        .route("/v2/openapi.json", get(openapi_json))
         .fallback(fallback)
         .with_state(state)
         .layer(

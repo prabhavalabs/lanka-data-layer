@@ -1534,6 +1534,7 @@ mod tests {
         serde_json::from_value(serde_json::json!({
             "head": { "pattern": r"^(?:[IVXLC]+\s+)?[0O]*(\d{1,4})(?:[\s.),°]|[A-Za-z])", "dim": "head", "pad": 3 },
             "lines": [
+                { "labels": ["0135 Human Rights Commission of Sri Lanka"], "dims": { "head": "013" } },
                 { "labels": ["Recurrent Expenditure"], "set": { "expenditure_type": "recurrent", "head_type": "total" }, "dims": { "head": "total" } },
                 { "labels": ["Special Spending Unit", "Special Spending Units"], "set": { "head_type": "ssu" }, "dims": { "head": "total" } },
                 { "labels": ["Ministry", "Ministries"], "set": { "head_type": "ministry" }, "dims": { "head": "total" } },
@@ -1556,6 +1557,7 @@ mod tests {
             "Recurrent Expenditure",
             "S p e c i a l S p e n d i n g U n i t",
             "XXXIII 13 Human Rights Commission",
+            "0135 Human Rights Commission of Sri Lanka",
             "0101 Ministry of Buddha Sasana",
             "Ministry",
             "0176Ministry of Ports",
@@ -1574,6 +1576,8 @@ mod tests {
             [
                 "expenditure_type=recurrent;head=total;head_type=total",
                 "expenditure_type=recurrent;head=total;head_type=ssu",
+                "expenditure_type=recurrent;head=013;head_type=ssu",
+                // An exact label can correct the head without resetting its section.
                 "expenditure_type=recurrent;head=013;head_type=ssu",
                 // Leading zeros are dropped: 0101 is head 101.
                 "expenditure_type=recurrent;head=101;head_type=ssu",

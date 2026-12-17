@@ -1,3 +1,5 @@
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { Button } from '@/components/ui/button'
 import { ChevronDown } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -179,12 +181,12 @@ export function LegendCard({ className, style }: { className?: string; style?: R
   const count = useWs((s) => allLayers(s.doc!.layers).filter((l) => l.legend.show && l.visible).length)
   return (
     <div className={cn('glass flex max-h-[min(46vh,420px)] w-[264px] flex-col overflow-hidden rounded-2xl', className)} style={style} role="group" aria-label={t('legend.label')}>
-      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex h-9 shrink-0 items-center gap-2 px-3.5 text-left outline-none">
+      <Button variant="inline" type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex h-9 shrink-0 items-center gap-2 px-3.5 text-left outline-none">
         <span className="t-label tracking-[0.08em] uppercase">{t('legend.title')}</span>
         {!open && <span className="t-label t-num text-ink2">{count}</span>}
         <ChevronDown className={cn('ml-auto size-3.5 text-ink3 transition-transform duration-200 ease-[var(--ease-out)]', !open && 'rotate-180')} />
-      </button>
-      {open && <LegendList className="scroll-thin min-h-0 overflow-y-auto border-t border-glass-line" />}
+      </Button>
+      {open && <ScrollArea className="border-t border-glass-line"><LegendList /></ScrollArea>}
     </div>
   )
 }

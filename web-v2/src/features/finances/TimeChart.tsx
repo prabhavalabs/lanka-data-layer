@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next'
 import { AXIS_TEXT, ChartTip, Swatch, TipRow, TipTitle, useMeasure } from '@/components/charts/chartKit'
 import { useCursor, yearTicks } from './cursor'
 
-export type TLine = { id: string; label: string; color: string; values: (number | null)[]; dashed?: boolean }
+export type TLine = { id: string; label: string; color: string; values: (number | null)[]; dashed?: boolean; provisionalFrom?: number | null }
 export type TBars = { label: string; values: (number | null)[]; positive: string; negative: string; positiveLabel: string; negativeLabel: string }
 
 const M = { l: 54, r: 14, t: 12, b: 24 }
@@ -41,7 +41,8 @@ export function TimeChart({
   const step = sx.step()
   const cur = useCursor(n, M.l, step)
   const px = (i: number) => (sx(years[i]) ?? 0) + step / 2
-  const provIdx = provisionalFrom == null ? n : Math.max(0, years.indexOf(provisionalFrom))
+  const start = (year?: number | null) => year == null ? n : years.filter(y => y < year).length
+  const provIdx = start(provisionalFrom)
 
   const vals = lines.flatMap((l) => l.values.filter((v): v is number => v !== null))
   const hi = Math.max(0, ...vals)
@@ -94,20 +95,23 @@ export function TimeChart({
             </g>
           ))}
           {i !== null && <line x1={px(i)} x2={px(i)} y1={M.t} y2={bars ? barsTop + barsHeight - 10 : lineBottom} stroke="var(--ink3)" strokeWidth={1} strokeDasharray="3 3" />}
-          {lines.map((l) => (
-            <g key={l.id}>
-              <path d={path(l.values, 0, Math.max(0, provIdx - 1))} fill="none" stroke={l.color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" strokeDasharray={l.dashed ? '5 4' : undefined} />
-              {provIdx < n && <path d={path(l.values, Math.max(0, provIdx - 1), n - 1)} fill="none" stroke={l.color} strokeWidth={2} strokeDasharray="2 4" strokeLinecap="round" />}
-              {l.values.map((v, k) => {
-                if (v === null) return null
-                const last = k === n - 1
-                const isCur = k === i
-                if (!last && !isCur) return null
-                const prov = k >= provIdx
-                return <circle key={k} cx={px(k)} cy={sy(v)} r={isCur ? 4 : 3.5} fill={prov ? 'var(--bg2)' : l.color} stroke={l.color} strokeWidth={2} />
-              })}
-            </g>
-          ))}
+          {lines.map((l) => {
+            const from = l.provisionalFrom === undefined ? provIdx : start(l.provisionalFrom)
+            return (
+              <g key={l.id}>
+                <path d={path(l.values, 0, Math.max(0, from - 1))} fill="none" stroke={l.color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" strokeDasharray={l.dashed ? '5 4' : undefined} />
+                {from < n && <path d={path(l.values, Math.max(0, from - 1), n - 1)} fill="none" stroke={l.color} strokeWidth={2} strokeDasharray="2 4" strokeLinecap="round" />}
+                {l.values.map((v, k) => {
+                  if (v === null) return null
+                  const last = l.values[k + 1] == null
+                  const isCur = k === i
+                  if (!last && !isCur) return null
+                  const prov = k >= from
+                  return <circle key={k} cx={px(k)} cy={sy(v)} r={isCur ? 4 : 3.5} fill={prov ? 'var(--bg2)' : l.color} stroke={l.color} strokeWidth={2} />
+                })}
+              </g>
+            )
+          })}
           {bars && (
             <g transform={`translate(0 ${barsTop})`}>
               <text x={M.l} y={0} dy="-0.2em" {...AXIS_TEXT} textAnchor="start" fontWeight={500}>
@@ -133,7 +137,7 @@ export function TimeChart({
                     x={px(k) - bw / 2}
                     y={Math.min(y0, y1)}
                     width={bw}
-                    height={Math.max(1, Math.abs(y1 - y0))}
+                    height={Math.abs(y1 - y0)}
                     fill={v >= 0 ? bars.positive : bars.negative}
                     fillOpacity={prov ? 0.45 : k === i ? 1 : 0.85}
                     stroke={prov ? (v >= 0 ? bars.positive : bars.negative) : undefined}
@@ -166,7 +170,7 @@ export function TimeChart({
                   {i >= provIdx && <span className="ml-1.5 font-normal text-ink3">{t('provisional')}</span>}
                 </TipTitle>
                 {lines.map((l) => (
-                  <TipRow key={l.id} color={l.color} mark="line" label={l.label} value={l.values[i] === null ? '–' : fmt(l.values[i] as number)} />
+                  <TipRow key={l.id} color={l.color} mark="line" label={i >= start(l.provisionalFrom) ? `${l.label} · ${t('provisional')}` : l.label} value={l.values[i] === null ? '–' : fmt(l.values[i] as number)} />
                 ))}
                 {bars && bars.values[i] !== null && (
                   <TipRow color={(bars.values[i] as number) >= 0 ? bars.positive : bars.negative} label={(bars.values[i] as number) >= 0 ? bars.positiveLabel : bars.negativeLabel} value={fmt(bars.values[i] as number)} />
@@ -194,6 +198,12 @@ export function TimeChart({
               {bars.negativeLabel}
             </li>
           </>
+        )}
+        {lines.some(l => l.provisionalFrom != null) && (
+          <li className="inline-flex items-center gap-1.5 text-ink3">
+            <Swatch color="var(--ink3)" kind="ring" />
+            {t('provisional')}
+          </li>
         )}
         {provisionalFrom != null && provIdx < n && (
           <li className="inline-flex items-center gap-1.5 text-ink3">

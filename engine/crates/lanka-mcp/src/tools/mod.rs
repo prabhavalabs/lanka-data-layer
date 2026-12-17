@@ -19,11 +19,13 @@ pub mod data;
 pub mod features;
 pub mod maplink;
 pub mod places;
+mod public;
 
 /// What a tool needs beyond the database.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Needs {
     Nothing,
+    Public,
     /// The analysis engine (`lanka_analysis` pool).
     Analysis,
     /// The app plane (`LANKA_APP_PLANE=on`).
@@ -141,7 +143,7 @@ fn all() -> Vec<ToolDef> {
         ToolDef {
             name: "query_indicator",
             title: "Query an indicator",
-            description: "Values of one indicator: a time series for up to 25 p-codes (geo), or every unit of one admin level (level, optional parent) for one period. Rows carry basis, status and lo/hi intervals; at most 500 rows (overflow → download link in next).",
+            description: "Values of one indicator: a time series for up to 25 p-codes (geo), or every unit of one admin level (level, optional parent) for one period. Rows carry basis, status and lo/hi intervals; up to 500 rows per page. Follow next_offset for more. Use include=printed_label with geo for printed names.",
             schema: data::query_schema,
             read_only: true,
             needs: Needs::Nothing,
@@ -173,6 +175,15 @@ fn all() -> Vec<ToolDef> {
             read_only: true,
             needs: Needs::Nothing,
             handler: handler!(features::find_features),
+        },
+        ToolDef {
+            name: "read_public_data",
+            title: "Read a public record or data layer",
+            description: "Search gazettes, inspect government structures, officeholders, people and source documents, or read observation provenance, service status, boundaries, features and grid data. Choose a resource template and supply its path and query parameters in params. Dates use YYYY-MM-DD. For large responses read select_item or each select_fields path using select and offset 0. Continue each level using next_offset until null.",
+            schema: public::read_schema,
+            read_only: true,
+            needs: Needs::Public,
+            handler: handler!(public::read),
         },
         ToolDef {
             name: "list_releases",
@@ -229,6 +240,7 @@ pub fn registered(ctx: &McpContext) -> Vec<ToolDef> {
         .into_iter()
         .filter(|t| match t.needs {
             Needs::Nothing => true,
+            Needs::Public => ctx.public.is_some(),
             Needs::Analysis => ctx.analysis.is_some(),
             Needs::AppPlane => ctx.app.is_some(),
         })

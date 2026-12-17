@@ -1,3 +1,5 @@
+import { Skeleton } from '@/components/ui/skeleton'
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
 // "Relate layers": put two variables on a common support, test the association, and say what it does
 // and does not mean. The request lives in the document (`analyses`), so every layer drawn from the
 // result follows it; this panel only edits the request and reads the result.
@@ -146,7 +148,7 @@ function Guards({ guards, onAction, onOverride, overriding }: { guards: Guard[];
       {quiet.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           {quiet.map((g) => (
-            <button
+            <Button variant="inline"
               key={g.code}
               type="button"
               aria-expanded={g.code === open}
@@ -155,7 +157,7 @@ function Guards({ guards, onAction, onOverride, overriding }: { guards: Guard[];
             >
               <Info className="size-3.5 shrink-0 text-ink3" />
               {guardName(g.code)}
-            </button>
+            </Button>
           ))}
         </div>
       )}
@@ -319,9 +321,9 @@ function Setup({ doc, req, write }: { doc: MapDocument; req: RelateRequest; writ
     return (
       <Tooltip>
         <TooltipTrigger asChild>
-          <button type="button" aria-pressed={on} aria-label={t('relate.logAria', { axis })} onClick={() => write({ ...req, variables: { ...req.variables, [axis]: { ...req.variables[axis], transform: on ? 'identity' : 'log' } } })} className={cn('pressable h-9 shrink-0 rounded-lg border px-2 font-mono text-[11px] outline-none max-md:h-10', on ? 'border-ink/60 bg-ink/10 text-ink' : 'border-line2 text-ink3 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink2')}>
+          <Button variant="inline" type="button" aria-pressed={on} aria-label={t('relate.logAria', { axis })} onClick={() => write({ ...req, variables: { ...req.variables, [axis]: { ...req.variables[axis], transform: on ? 'identity' : 'log' } } })} className={cn('pressable h-9 shrink-0 rounded-lg border px-2 font-mono text-[11px] outline-none max-md:h-10', on ? 'border-ink/60 bg-ink/10 text-ink' : 'border-line2 text-ink3 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink2')}>
             log
-          </button>
+          </Button>
         </TooltipTrigger>
         <TooltipContent>{t('relate.logTip')}</TooltipContent>
       </Tooltip>
@@ -339,9 +341,9 @@ function Setup({ doc, req, write }: { doc: MapDocument; req: RelateRequest; writ
         ))}
         <Tooltip>
           <TooltipTrigger asChild>
-            <button type="button" onClick={() => write({ ...req, variables: { ...req.variables, x: req.variables.y, y: req.variables.x } })} aria-label={t('relate.swapAria')} className="pressable absolute top-1/2 left-0 grid size-6 -translate-y-1/2 place-items-center rounded-full border border-line2 bg-bg2 text-ink3 outline-none [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink">
+            <Button variant="inline" type="button" onClick={() => write({ ...req, variables: { ...req.variables, x: req.variables.y, y: req.variables.x } })} aria-label={t('relate.swapAria')} className="pressable absolute top-1/2 left-0 grid size-6 -translate-y-1/2 place-items-center rounded-full border border-line2 bg-bg2 text-ink3 outline-none [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink">
               <ArrowDownUp className="size-3" />
-            </button>
+            </Button>
           </TooltipTrigger>
           <TooltipContent side="left">{t('relate.swap')}</TooltipContent>
         </Tooltip>
@@ -351,7 +353,7 @@ function Setup({ doc, req, write }: { doc: MapDocument; req: RelateRequest; writ
           {vars.filter((m) => m.id !== x && m.id !== y).map((m) => {
             const on = controls.includes(m.id)
             return (
-              <button
+              <Button variant="inline"
                 key={m.id}
                 type="button"
                 aria-pressed={on}
@@ -360,7 +362,7 @@ function Setup({ doc, req, write }: { doc: MapDocument; req: RelateRequest; writ
               >
                 {on ? <Check className="size-3" /> : <Plus className="size-3" />}
                 {m.short}
-              </button>
+              </Button>
             )
           })}
         </div>
@@ -556,10 +558,10 @@ export function RelatePanel() {
         </section>
       ) : !r ? (
         <div className="space-y-3 border-t border-glass-line p-4">
-          <div className="skeleton h-14 w-full" />
-          <div className="skeleton h-5 w-10/12" />
-          <div className="skeleton h-3.5 w-full" />
-          <div className="skeleton mt-4 h-[248px] w-full" />
+          <Skeleton className="h-14 w-full" />
+          <Skeleton className="h-5 w-10/12" />
+          <Skeleton className="h-3.5 w-full" />
+          <Skeleton className="mt-4 h-[248px] w-full" />
           <p className="t-label pt-1">{t('relate.aligning', { units: levelPluralLc(req.support.level) })}</p>
         </div>
       ) : r.state === 'blocked' || !d || !e ? (
@@ -657,26 +659,26 @@ export function RelatePanel() {
             {(e.scale_sensitivity?.length ?? 0) > 1 && (
               <>
                 <h3 className="t-label mt-4 mb-2 tracking-[0.08em] uppercase">{t('relate.sameQuestion')}</h3>
-                <table className="w-full text-[12.5px]">
-                  <thead className="sr-only">
-                    <tr>
-                      <th>{t('relate.unitsCol')}</th>
-                      <th>n</th>
-                      <th>{t('stat.spearmanCol')}</th>
-                      <th>{t('stat.pearsonCol')}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
+                <Table className="w-full text-[12.5px]">
+                  <TableHeader className="sr-only">
+                    <TableRow>
+                      <TableHead>{t('relate.unitsCol')}</TableHead>
+                      <TableHead>n</TableHead>
+                      <TableHead>{t('stat.spearmanCol')}</TableHead>
+                      <TableHead>{t('stat.pearsonCol')}</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
                     {e.scale_sensitivity!.map((s) => (
-                      <tr key={s.level} className={cn('border-t border-line first:border-t-0', s.level === d.support.level ? 'text-ink' : 'text-ink2')}>
-                        <td className="py-1.5 first-letter:uppercase">{levelPlural(s.level)}</td>
-                        <td className="t-num py-1.5 text-right font-mono text-[11.5px] text-ink3">{t('stat.nUnits', { n: fmtInt(s.n) })}</td>
-                        <td className="t-num w-[72px] py-1.5 text-right font-mono text-[11.5px]">{s['x-spearman'] === undefined ? '' : `ρ ${signed(s['x-spearman'])}`}</td>
-                        <td className="t-num w-[72px] py-1.5 text-right font-mono text-[11.5px]">r {signed(s.pearson_r)}</td>
-                      </tr>
+                      <TableRow key={s.level} className={cn('border-t border-line first:border-t-0', s.level === d.support.level ? 'text-ink' : 'text-ink2')}>
+                        <TableCell className="py-1.5 first-letter:uppercase">{levelPlural(s.level)}</TableCell>
+                        <TableCell className="t-num py-1.5 text-right font-mono text-[11.5px] text-ink3">{t('stat.nUnits', { n: fmtInt(s.n) })}</TableCell>
+                        <TableCell className="t-num w-[72px] py-1.5 text-right font-mono text-[11.5px]">{s['x-spearman'] === undefined ? '' : `ρ ${signed(s['x-spearman'])}`}</TableCell>
+                        <TableCell className="t-num w-[72px] py-1.5 text-right font-mono text-[11.5px]">r {signed(s.pearson_r)}</TableCell>
+                      </TableRow>
                     ))}
-                  </tbody>
-                </table>
+                  </TableBody>
+                </Table>
               </>
             )}
             <div className="mt-4">
@@ -716,7 +718,7 @@ export function RelatePanel() {
                   </div>
                 </>
               ) : !z?.estimates ? (
-                <div className="skeleton h-28 w-full" />
+                <Skeleton className="h-28 w-full" />
               ) : (
                 <>
                   <Guards guards={z.guards} />

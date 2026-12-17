@@ -1,3 +1,7 @@
+import { Skeleton } from '@/components/ui/skeleton'
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, TableCaption } from '@/components/ui/table'
+import { Button } from '@/components/ui/button'
 import { ExternalLink } from 'lucide-react'
 import { type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -21,7 +25,7 @@ export function Section({ id, title, lead, controls, children, credits }: { id: 
           </h2>
           {lead && <p className="mt-2 text-[15px] leading-relaxed text-ink2">{lead}</p>}
         </div>
-        {controls && <div className="flex flex-wrap items-center gap-2">{controls}</div>}
+        {controls && <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">{controls}</div>}
       </div>
       <div className="mt-5">{children}</div>
       {credits && <Credits credits={credits} />}
@@ -64,9 +68,9 @@ export function Credits({ credits }: { credits: (Credit | null)[] }) {
 /** A segmented choice that always has one option picked. */
 export function Seg<T extends string>({ value, onChange, options, label }: { value: T; onChange: (v: T) => void; options: { value: T; label: string }[]; label: string }) {
   return (
-    <ToggleGroup type="single" value={value} onValueChange={(v) => v && onChange(v as T)} aria-label={label} className="h-9">
+    <ToggleGroup type="single" value={value} onValueChange={(v) => v && onChange(v as T)} aria-label={label} className="h-auto min-h-9 max-w-full flex-wrap">
       {options.map((o) => (
-        <ToggleGroupItem key={o.value} value={o.value} className="px-3 text-[12.5px]">
+        <ToggleGroupItem key={o.value} value={o.value} className="h-auto min-h-7 min-w-fit flex-auto px-2 text-[12.5px] sm:px-3">
           {o.label}
         </ToggleGroupItem>
       ))}
@@ -84,42 +88,42 @@ export function ChartData({ columns, rows, caption }: { columns: string[]; rows:
         {t('chart.showTable')}
       </CollapsibleTrigger>
       <CollapsibleContent>
-        <div className="relative max-h-72 overflow-auto rounded-lg border border-line" tabIndex={0} role="region" aria-label={caption}>
-          <table className="w-full min-w-max border-collapse text-[12.5px]">
-            <caption className="sr-only">{caption}</caption>
-            <thead className="sticky top-0 bg-bg3">
-              <tr>
+        <ScrollArea axis="both" className="relative max-h-72 rounded-lg border border-line" viewportProps={{ tabIndex: 0, role: 'region', 'aria-label': caption }}>
+          <Table className="w-full min-w-max border-collapse text-[12.5px]">
+            <TableCaption className="sr-only">{caption}</TableCaption>
+            <TableHeader className="sticky top-0 bg-bg3">
+              <TableRow>
                 {columns.map((c, k) => (
-                  <th key={c} scope="col" className={cn('px-3 py-2 font-medium text-ink2', k === 0 ? 'text-left' : 'text-right')}>
+                  <TableHead key={c} scope="col" className={cn('px-3 py-2 font-medium text-ink2', k === 0 ? 'text-left' : 'text-right')}>
                     {c}
-                  </th>
+                  </TableHead>
                 ))}
-              </tr>
-            </thead>
-            <tbody>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {rows.map((r) => (
-                <tr key={String(r[0])} className="border-t border-line">
+                <TableRow key={String(r[0])} className="border-t border-line">
                   {r.map((c, k) => (
-                    <td key={k} className={cn('t-num px-3 py-1.5', k === 0 ? 'text-left font-medium text-ink' : 'text-right text-ink2')}>
+                    <TableCell key={k} className={cn('t-num px-3 py-1.5', k === 0 ? 'text-left font-medium text-ink' : 'text-right text-ink2')}>
                       {c}
-                    </td>
+                    </TableCell>
                   ))}
-                </tr>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
-        </div>
+            </TableBody>
+          </Table>
+        </ScrollArea>
       </CollapsibleContent>
     </Collapsible>
   )
 }
 
 /** A number with its label, for the rows of figures: all cards of a row stretch to the tallest. */
-export function Stat({ label, value, sub, tone, children }: { label: string; value: ReactNode; sub?: ReactNode; tone?: 'bad' | 'ok'; children?: ReactNode }) {
+export function Stat({ full, label, value, sub, tone, children }: { full?: boolean; label: string; value: ReactNode; sub?: ReactNode; tone?: 'bad' | 'ok'; children?: ReactNode }) {
   return (
     <div className="surface flex h-full flex-col gap-1 p-4 sm:p-5">
       <p className="text-[12.5px] font-medium text-ink2">{label}</p>
-      <p className={cn('t-num text-[1.65rem] leading-tight font-semibold tracking-tight text-ink', tone === 'bad' && 'text-bad')}>{value}</p>
+      <p className={cn('t-num leading-tight font-semibold tracking-tight text-ink [overflow-wrap:anywhere]', full ? 'text-[17px]' : 'text-[1.65rem]', tone === 'bad' && 'text-bad')}>{value}</p>
       {sub && <p className="text-[12.5px] leading-snug text-ink2">{sub}</p>}
       {children && <div className="mt-auto pt-2">{children}</div>}
     </div>
@@ -129,7 +133,7 @@ export function Stat({ label, value, sub, tone, children }: { label: string; val
 /** Something to look at while a section's data is on its way: as tall as the finished chart, so nothing jumps. */
 export function ChartSkeleton({ h = 'h-72' }: { h?: string }) {
   const { t } = useTranslation('finances')
-  return <div className={cn('skeleton w-full rounded-xl', h)} aria-busy aria-label={t('loading')} />
+  return <Skeleton className={cn('w-full rounded-xl', h)} aria-busy aria-label={t('loading')} />
 }
 
 export function ErrorBox({ error, retry }: { error: unknown; retry: () => void }) {
@@ -138,9 +142,9 @@ export function ErrorBox({ error, retry }: { error: unknown; retry: () => void }
     <div role="alert" className="rounded-2xl border border-dashed border-bad/40 bg-bad-soft p-6 text-center">
       <p className="text-[15px] font-semibold text-ink">{t('error.title')}</p>
       <p className="mx-auto mt-1 max-w-[56ch] text-[13.5px] text-ink2">{error instanceof Error ? error.message : t('error.body')}</p>
-      <button type="button" onClick={retry} className="pressable mt-3 inline-flex h-8 items-center rounded-md border border-line2 px-3 text-[13px] text-ink hover:bg-bg3">
+      <Button variant="inline" type="button" onClick={retry} className="pressable mt-3 inline-flex h-8 items-center rounded-md border border-line2 px-3 text-[13px] text-ink hover:bg-bg3">
         {t('error.retry')}
-      </button>
+      </Button>
     </div>
   )
 }

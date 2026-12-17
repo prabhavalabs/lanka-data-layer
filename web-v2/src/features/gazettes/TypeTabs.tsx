@@ -51,7 +51,7 @@ export function TypeTabs({ s, meta }: { s: S; meta?: GazetteMeta }) {
       {TYPE_TABS.map((type) => {
         const n = countOf(meta, type)
         return (
-          <Button key={type} type="button" variant="outline" size="sm" className="h-9 rounded-full" aria-pressed={current === type} onClick={() => choose(type)}>
+          <Button key={type} type="button" variant="outline" size="sm" className="h-auto min-h-9 max-w-full rounded-full whitespace-normal aria-pressed:border-ink aria-pressed:bg-bg3" aria-pressed={current === type} onClick={() => choose(type)}>
             {label(type)}
             {n !== undefined && <span className="t-num ml-1.5 font-mono text-[11px] text-ink3">{fmtInt(n)}</span>}
           </Button>

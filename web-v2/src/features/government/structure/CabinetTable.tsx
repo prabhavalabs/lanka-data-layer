@@ -1,3 +1,6 @@
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, TableCaption } from '@/components/ui/table'
+import { Button } from '@/components/ui/button'
 // "Who is in the Cabinet on this day?": one row per ministry in the gazette's order, then the deputy and state ministers.
 // One full-width block under whichever layout is on screen, so there are no columns to level. A name appears only where a gazette prints it.
 import { useQuery } from '@tanstack/react-query'
@@ -57,9 +60,9 @@ export function CabinetTable({ s, at, onMinistry }: { s: Structure; at: string; 
     <section id="cabinet-table" aria-labelledby="cabinet-q" className="mt-5 flex scroll-mt-32 flex-col gap-4">
       <Question id="cabinet-q" title={t('cabinet.title')} note={t('cabinet.note')} />
       {wide ? (
-        <div className="overflow-x-auto rounded-xl border border-line bg-bg2">
-          <table className="w-full table-fixed border-collapse text-left text-sm">
-            <caption className="sr-only">{t('cabinet.caption', { date: fmtDay(at) })}</caption>
+        <ScrollArea axis="horizontal" className="rounded-xl border border-line bg-bg2">
+          <Table className="w-full table-fixed border-collapse text-left text-sm">
+            <TableCaption className="sr-only">{t('cabinet.caption', { date: fmtDay(at) })}</TableCaption>
             <colgroup>
               <col className="w-12" />
               <col className="w-[34%]" />
@@ -67,56 +70,56 @@ export function CabinetTable({ s, at, onMinistry }: { s: Structure; at: string; 
               <col className="w-36" />
               <col className="w-14" />
             </colgroup>
-            <thead>
-              <tr className="border-b border-line text-ink2">
-                <th scope="col" className="t-label px-4 py-2.5 font-normal">
+            <TableHeader>
+              <TableRow className="border-b border-line text-ink2">
+                <TableHead scope="col" className="t-label px-4 py-2.5 font-normal">
                   {t('cabinet.col.seq')}
-                </th>
-                <th scope="col" className="t-label px-2 py-2.5 font-normal">
+                </TableHead>
+                <TableHead scope="col" className="t-label px-2 py-2.5 font-normal">
                   {t('cabinet.col.ministry')}
-                </th>
-                <th scope="col" className="t-label px-2 py-2.5 font-normal">
+                </TableHead>
+                <TableHead scope="col" className="t-label px-2 py-2.5 font-normal">
                   {t('cabinet.col.minister')}
-                </th>
-                <th scope="col" className="t-label px-2 py-2.5 font-normal">
+                </TableHead>
+                <TableHead scope="col" className="t-label px-2 py-2.5 font-normal">
                   {t('cabinet.col.since')}
-                </th>
-                <th scope="col" className="t-label px-2 py-2.5 text-right font-normal">
+                </TableHead>
+                <TableHead scope="col" className="t-label px-2 py-2.5 text-right font-normal">
                   {t('cabinet.col.proof')}
-                </th>
-              </tr>
-            </thead>
-            <tbody>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {rows.map((p) => (
-                <tr key={`${p.doc_id}-${p.seq}`} className="border-b border-line align-top last:border-b-0">
-                  <td className="t-label t-num px-4 py-3">{String(p.seq).padStart(2, '0')}</td>
-                  <td className="px-2 py-3">
-                    <button type="button" onClick={() => onMinistry(p.portfolio_key)} data-ministry={p.portfolio_key} title={p.title} className="rounded-sm text-left font-medium text-ink underline-offset-2 hover:text-brand-ink hover:underline">
+                <TableRow key={`${p.doc_id}-${p.seq}`} className="border-b border-line align-top last:border-b-0">
+                  <TableCell className="t-label t-num px-4 py-3">{String(p.seq).padStart(2, '0')}</TableCell>
+                  <TableCell className="px-2 py-3">
+                    <Button variant="inline" type="button" onClick={() => onMinistry(p.portfolio_key)} data-ministry={p.portfolio_key} title={p.title} className="rounded-sm text-left font-medium text-ink underline-offset-2 hover:text-brand-ink hover:underline">
                       <L v={shortOf(p)} marker={false} />
-                    </button>
-                  </td>
-                  <td className="px-2 py-2.5">
+                    </Button>
+                  </TableCell>
+                  <TableCell className="px-2 py-2.5">
                     <HolderLine info={info(p)!} coverageFrom={cov} cell />
-                  </td>
-                  <td className="t-num px-2 py-3 text-ink2">{sinceOf(p)}</td>
-                  <td className="px-2 py-2 text-right">
+                  </TableCell>
+                  <TableCell className="t-num px-2 py-3 text-ink2">{sinceOf(p)}</TableCell>
+                  <TableCell className="px-2 py-2 text-right">
                     <div className="flex justify-end">
                       <Stamp ev={proofOf(p)} />
                     </div>
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
-        </div>
+            </TableBody>
+          </Table>
+        </ScrollArea>
       ) : (
         <ol className="divide-y divide-line rounded-xl border border-line bg-bg2" aria-label={t('cabinet.caption', { date: fmtDay(at) })}>
           {rows.map((p) => (
             <li key={`${p.doc_id}-${p.seq}`} className="flex flex-col gap-1.5 px-4 py-3">
-              <button type="button" onClick={() => onMinistry(p.portfolio_key)} data-ministry={p.portfolio_key} className="self-start rounded-sm text-left text-sm font-semibold text-ink">
+              <Button variant="inline" type="button" onClick={() => onMinistry(p.portfolio_key)} data-ministry={p.portfolio_key} className="self-start rounded-sm text-left text-sm font-semibold text-ink">
                 <span className="t-label t-num mr-2">{String(p.seq).padStart(2, '0')}</span>
                 <L v={shortOf(p)} marker={false} />
-              </button>
+              </Button>
               <HolderLine info={info(p)!} coverageFrom={cov} />
             </li>
           ))}

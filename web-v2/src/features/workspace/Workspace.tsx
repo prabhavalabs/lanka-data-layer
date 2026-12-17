@@ -1,9 +1,12 @@
+import { Skeleton } from '@/components/ui/skeleton'
+import { ScrollArea } from '@/components/ui/scroll-area'
 // The map workspace: a layered map document on the canvas, the layer stack on the left, the
 // inspector and the analysis on the right. On a phone the two docks fold into one bottom sheet.
 import { useQuery } from '@tanstack/react-query'
 import { ChartScatter, Layers, ListTree, LocateFixed, Minus, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Plus, SlidersHorizontal } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
+import { columnAt, isBinding } from './engine/compile'
 import { areasQuery, indicatorMapQuery, indicatorsQuery } from '@/api/queries'
 import { PcodePlate } from '@/components/common/bits'
 import { Button } from '@/components/ui/button'
@@ -47,9 +50,9 @@ const readUi = (): Ui => {
 const ctrl = 'pressable grid size-9 place-items-center text-ink2 outline-none [@media(hover:hover)_and_(pointer:fine)]:hover:bg-bg3/70 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink'
 const PanelFallback = () => (
   <div className="space-y-3 p-4">
-    <div className="skeleton h-9 w-full" />
-    <div className="skeleton h-9 w-full" />
-    <div className="skeleton h-40 w-full" />
+    <Skeleton className="h-9 w-full" />
+    <Skeleton className="h-9 w-full" />
+    <Skeleton className="h-40 w-full" />
   </div>
 )
 
@@ -139,14 +142,24 @@ export function Workspace({ doc, docActions, initialView, docKey, onView, area, 
     const s = pick && doc.sources[pick.source]
     return s?.kind === 'indicator' && s.level <= 2 ? { layer: pick, source: s } : null
   }, [doc.layers, doc.sources, selected, solo])
-  const { data: indicators } = useQuery({ ...indicatorsQuery(), enabled: !!area })
-  const indicator = indicators?.find((i) => i.id === areaLayer?.source.indicator)
+  const frame = areaLayer && data.get(areaLayer.layer.id)
+  const demo = frame?.origin === 'sample'
+  const live = useMemo(() => {
+    if (!area || !areaLayer || frame?.kind !== 'frame' || frame.origin !== 'api') return
+    const fill = areaLayer.layer.style.fill
+    const { col } = columnAt(frame, isBinding(fill) ? fill.field : 'value', areaLayer.source, doc.time)
+    const index = frame.codes.indexOf(area)
+    if (!col || index < 0) return
+    return { label: col.label, period: col.period, unit: col.unit, value: col.values[index] }
+  }, [area, areaLayer, frame, doc.time])
+  const { data: indicators } = useQuery({ ...indicatorsQuery(), enabled: !!area && demo })
+  const indicator = demo ? indicators?.find((i) => i.id === areaLayer?.source.indicator) : undefined
   const year = indicator && areaLayer ? Number(resolvePeriod(areaLayer.source.period, doc.time, indicator.years.map(String))) : 2024
   const areaMap = useQuery({ ...indicatorMapQuery(indicator?.id ?? '', (areaLayer?.source.level ?? 2) as 1 | 2, year), enabled: !!area && !!indicator })
-  const { data: areaList } = useQuery({ ...areasQuery(), enabled: !!area })
+  const { data: areaList } = useQuery({ ...areasQuery(), enabled: !!area && demo })
   const areas = useMemo(() => areaList && new Map(areaList.map((a) => [a.pcode, a])), [areaList])
   const areaModel = useMemo(() => (indicator && areaMap.data ? buildModel(indicator, areaMap.data, scheme) : null), [indicator, areaMap.data, scheme])
-  const areaShown = area && indicator && area.length === (areaLayer?.source.level === 1 ? 3 : 4) ? area : null
+  const areaShown = area && (indicator || live) && area.length === (areaLayer?.source.level === 1 ? 3 : 4) ? area : null
   useEffect(() => {
     engine.current?.select(areaShown)
   }, [areaShown, tick])
@@ -298,9 +311,9 @@ export function Workspace({ doc, docActions, initialView, docKey, onView, area, 
                     doc={all}
                     onMaps={openMaps}
                     extra={
-                      <button type="button" onClick={() => setUi((u) => ({ ...u, leftOpen: false }))} aria-label={t('dock.hideLayers')} className="pressable grid size-7 shrink-0 place-items-center rounded-md text-ink3 outline-none [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color-mix(in_oklab,var(--ink)_9%,transparent)] [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink">
+                      <Button variant="inline" type="button" onClick={() => setUi((u) => ({ ...u, leftOpen: false }))} aria-label={t('dock.hideLayers')} className="pressable grid size-7 shrink-0 place-items-center rounded-md text-ink3 outline-none [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color-mix(in_oklab,var(--ink)_9%,transparent)] [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink">
                         <PanelLeftClose className="size-4" />
-                      </button>
+                      </Button>
                     }
                   />
                 }
@@ -328,12 +341,12 @@ export function Workspace({ doc, docActions, initialView, docKey, onView, area, 
                     <PanelRightClose />
                   </Button>
                 </div>
-                <TabsContent value="inspect" className="scroll-thin min-h-0 flex-1 overflow-y-auto border-t border-glass-line">
+                <TabsContent value="inspect" asChild><ScrollArea className="flex-1 border-t border-glass-line">
                   <Inspector onRelate={openRelate} />
-                </TabsContent>
-                <TabsContent value="relate" className="scroll-thin min-h-0 flex-1 overflow-y-auto border-t border-glass-line">
+                </ScrollArea></TabsContent>
+                <TabsContent value="relate" asChild><ScrollArea className="flex-1 border-t border-glass-line">
                   {relate}
-                </TabsContent>
+                </ScrollArea></TabsContent>
               </Tabs>
             </aside>
             <Button variant="glass" size="icon" onClick={() => setUi((u) => ({ ...u, rightOpen: true }))} aria-label={t('dock.showInspector')} inert={rightShown || !!areaShown} className={cn('absolute top-[68px] right-4 z-20 size-10 rounded-xl transition-opacity duration-200', rightShown || areaShown ? 'pointer-events-none opacity-0' : 'opacity-100 delay-150')}>
@@ -393,20 +406,20 @@ export function Workspace({ doc, docActions, initialView, docKey, onView, area, 
         <div className={cn('glass ws-float absolute right-4 z-20 flex flex-col overflow-hidden rounded-xl max-md:top-[68px] max-md:right-3 md:bottom-12', loading && 'after:absolute after:inset-x-0 after:bottom-0 after:h-px after:animate-pulse after:bg-ink2')} style={{ transform: desktop ? 'translateX(calc(-1 * var(--inset-r)))' : undefined }}>
           {desktop && (
             <>
-              <button type="button" onClick={() => engine.current?.zoomIn()} aria-label={t('controls.zoomIn')} className={ctrl}>
+              <Button variant="inline" type="button" onClick={() => engine.current?.zoomIn()} aria-label={t('controls.zoomIn')} className={ctrl}>
                 <Plus className="size-4" />
-              </button>
-              <button type="button" onClick={() => engine.current?.zoomOut()} aria-label={t('controls.zoomOut')} className={cn(ctrl, 'border-t border-glass-line')}>
+              </Button>
+              <Button variant="inline" type="button" onClick={() => engine.current?.zoomOut()} aria-label={t('controls.zoomOut')} className={cn(ctrl, 'border-t border-glass-line')}>
                 <Minus className="size-4" />
-              </button>
+              </Button>
             </>
           )}
-          <button type="button" onClick={() => engine.current?.reset(doc.view)} aria-label={t('controls.resetView')} className={cn(ctrl, 'max-md:size-11 md:border-t md:border-glass-line')}>
+          <Button variant="inline" type="button" onClick={() => engine.current?.reset(doc.view)} aria-label={t('controls.resetView')} className={cn(ctrl, 'max-md:size-11 md:border-t md:border-glass-line')}>
             <LocateFixed className="size-4" />
-          </button>
+          </Button>
         </div>
 
-        <AreaDrawer pcode={areaShown} model={areaModel} areas={areas} theme={scheme} year={year} mobile={!desktop} onYear={(y) => actions.setCursor(String(y))} onClose={() => onArea(null)} />
+        <AreaDrawer pcode={areaShown} live={live} model={areaModel} areas={demo ? areas : undefined} theme={scheme} year={year} mobile={!desktop} onYear={(y) => actions.setCursor(String(y))} onClose={() => onArea(null)} />
         {addOpen && (
           <Suspense fallback={null}>
             <AddLayerDialog open={addOpen} onOpenChange={setAddOpen} scheme={scheme} />

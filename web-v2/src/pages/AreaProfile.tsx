@@ -3,6 +3,7 @@ import { Trans, useTranslation } from 'react-i18next'
 import { Link, useParams } from 'react-router'
 import { hasPlaceGovernment } from '@/api/places'
 import { areaProfileQuery } from '@/api/queries'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { PostalAndNeighbours, SourcesAndLimits } from '@/features/area/Appendix'
 import { AreaHeader } from '@/features/area/AreaHeader'
@@ -12,7 +13,7 @@ import { GovernmentSection } from '@/features/area/GovernmentSection'
 import { HeadlineStrip } from '@/features/area/HeadlineStrip'
 import { RankSection } from '@/features/area/RankSection'
 import { SectionNav } from '@/features/area/SectionNav'
-import { AccessSection, ClimateSection, ElectionsSection, LandSection, PeopleSection } from '@/features/area/sections'
+import { ClimateSection, PublishedSection } from '@/features/area/sections'
 
 export default function AreaProfile() {
   const { t } = useTranslation('area')
@@ -41,29 +42,32 @@ export default function AreaProfile() {
       ) : (
         <article key={data.area.pcode}>
           <AreaHeader profile={data} />
+          {data.censusUnderReview && (
+            <Alert className="mt-6">
+              <AlertDescription>{t('censusReview')}</AlertDescription>
+            </Alert>
+          )}
           <div className="mt-12">
             <HeadlineStrip profile={data} />
           </div>
-          <div className="mt-16">
-            <RankSection profile={data} />
-          </div>
+          {!!data.ranks.length && <div className="mt-16"><RankSection profile={data} /></div>}
           <div className="mt-16 grid grid-cols-1 gap-x-10 lg:grid-cols-[132px_minmax(0,1fr)]">
-            <SectionNav omit={hasPlaceGovernment(data.area.level) ? [] : ['government']} />
+            <SectionNav omit={[
+              'elections', ...(['people', 'access', 'land'] as const).filter((key) => !data.breakdowns?.[key]),
+              ...(!data.climate.length ? ['climate'] : []),
+              ...(!hasPlaceGovernment(data.area.level) ? ['government'] : []),
+              ...(!data.children.length ? ['sub-units'] : []),
+            ]} />
             <div className="flex min-w-0 flex-col gap-8">
-              <PeopleSection profile={data} />
-              <AccessSection profile={data} />
-              <LandSection profile={data} />
-              <ClimateSection profile={data} />
-              <ElectionsSection profile={data} />
-              <GovernmentSection profile={data} n="06" />
-              <div className="mt-8">
-                <ChildrenTable profile={data} />
-              </div>
+              <PublishedSection profile={data} id="people" />
+              <PublishedSection profile={data} id="access" />
+              <PublishedSection profile={data} id="land" />
+              {!!data.climate.length && <ClimateSection profile={data} />}
+              <GovernmentSection profile={data} n="05" />
+              {!!data.children.length && <div className="mt-8"><ChildrenTable profile={data} /></div>}
             </div>
           </div>
-          <div className="mt-20">
-            <PostalAndNeighbours profile={data} />
-          </div>
+          {!!data.postal.length && <div className="mt-20"><PostalAndNeighbours profile={data} /></div>}
           <div className="mt-16">
             <SourcesAndLimits profile={data} />
           </div>

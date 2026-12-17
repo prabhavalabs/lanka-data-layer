@@ -239,6 +239,18 @@ pub async fn area_profile(
         if !touched.contains(&info.dataset_id) {
             touched.push(info.dataset_id.clone());
         }
+        if cat
+            .datasets
+            .get(&info.dataset_id)
+            .and_then(|d| d.current.as_ref())
+            .is_some_and(|v| disputed_provinces(&v.dsv, &ind_id).contains(&pcode.as_str()))
+        {
+            for o in &mut obs {
+                o.value = None;
+                o.status = Status::Suppressed.code();
+                o.flags |= Flags::SOURCE_INCONSISTENT.to_db();
+            }
+        }
         let mut values: Vec<AreaValue> = obs
             .into_iter()
             .map(|o| AreaValue {
@@ -463,10 +475,19 @@ pub struct SeriesPoint {
     /// code once; a source can print another name for the same code in each edition.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub printed_label: Option<String>,
+    /// Original observations behind the 2027 Table 4.4 head 013 OCR correction.
+    /// For a corrected sector sum, use both IDs to trace the value.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub correction_obs_ids: Vec<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct SeriesLine {
+    /// Source for a level completed from a published roll-up.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub completed_from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_dataset: Option<String>,
     pub geo: String,
     pub name: Option<String>,
     pub dims: String,
@@ -480,18 +501,18 @@ pub struct Series {
 }
 
 #[derive(Debug, Clone, FromRow)]
-struct SeriesRow {
-    obs_id: i64,
-    geo_key: i32,
-    dims_key: i32,
-    freq: i8,
-    time_start: NaiveDate,
-    value: Option<f64>,
-    lo: Option<f64>,
-    hi: Option<f64>,
-    basis: i16,
-    status: i16,
-    flags: i32,
+pub(crate) struct SeriesRow {
+    pub(crate) obs_id: i64,
+    pub(crate) geo_key: i32,
+    pub(crate) dims_key: i32,
+    pub(crate) freq: i8,
+    pub(crate) time_start: NaiveDate,
+    pub(crate) value: Option<f64>,
+    pub(crate) lo: Option<f64>,
+    pub(crate) hi: Option<f64>,
+    pub(crate) basis: i16,
+    pub(crate) status: i16,
+    pub(crate) flags: i32,
 }
 
 struct Resolved<'c> {
@@ -515,6 +536,84 @@ fn resolve_indicator<'c>(cat: &'c Catalog, id: &str) -> CoreResult<Resolved<'c>>
         dataset_key: ds.map_or(0, |d| d.key),
         ver,
     })
+}
+
+/// Published support by administrative level. The unit count is for the latest
+/// non-null period across all dimensions. Periods are specific to a combination.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct LevelCoverage {
+    pub level: i16,
+    pub units: i64,
+    pub period: String,
+    pub periods: BTreeMap<String, Vec<String>>,
+    pub dataset_id: String,
+}
+
+pub async fn indicator_coverage(
+    pool: &PgPool,
+    cat: &Catalog,
+    id: &str,
+) -> CoreResult<Vec<LevelCoverage>> {
+    let shown = resolve_indicator(cat, id)?.ind;
+    let cal = &cat.profile()?.calendars;
+    let mut result = Vec::new();
+    for level in 0..=4 {
+        let source = crate::frame::source_at_level(pool, cat, shown, level, |ds| {
+            cat.datasets
+                .get(ds)?
+                .current
+                .as_ref()
+                .map(|v| (v.seq, true))
+        })
+        .await?;
+        let r = resolve_indicator(cat, &source.id)?;
+        let freq = source.frequency()?;
+        let rows: Vec<(NaiveDate, i64, Vec<i32>)> = sqlx::query_as(
+            "SELECT time_start, count(DISTINCT geo_key), array_agg(DISTINCT dims_key)
+           FROM data.observations WHERE dataset_key=$1 AND indicator_key=$2
+           AND geo_level=$3 AND freq=$4 AND vfrom <= $5 AND vto=2147483647
+           AND value IS NOT NULL
+           AND geo_key NOT IN (SELECT key FROM geo.units WHERE code = ANY($6))
+           GROUP BY time_start ORDER BY time_start",
+        )
+        .bind(r.dataset_key)
+        .bind(source.key)
+        .bind(level)
+        .bind(freq.as_db())
+        .bind(r.ver.seq)
+        .bind(disputed_provinces(&r.ver.dsv, &source.id))
+        .fetch_all(pool)
+        .await?;
+        let Some(&(start, units, _)) = rows.last() else {
+            continue;
+        };
+        let mut periods: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let fix = budget::Erratum::resolve(cat, &r.ver.dsv, &source.id);
+        for (date, _, mut keys) in rows {
+            if let Some(fix) = &fix {
+                fix.correct_keys(&mut keys, &[date]);
+            }
+            let period = Period { freq, start: date }.render(cal);
+            for k in keys {
+                let text = cat
+                    .dims
+                    .text(k)
+                    .ok_or_else(|| CoreError::not_found("missing dimension key"))?;
+                periods
+                    .entry(text.to_owned())
+                    .or_default()
+                    .push(period.clone());
+            }
+        }
+        result.push(LevelCoverage {
+            level,
+            units,
+            period: Period { freq, start }.render(cal),
+            periods,
+            dataset_id: source.dataset_id.clone(),
+        });
+    }
+    Ok(result)
 }
 
 fn parse_bound(cat: &Catalog, p: Option<&String>) -> CoreResult<Option<NaiveDate>> {
@@ -582,6 +681,33 @@ async fn printed_labels(
     Ok(found.into_iter().collect())
 }
 
+pub(crate) mod budget;
+
+// The original provincial roll-up attributed Ampara (LK52) to Uva, even
+// though the current hierarchy is correct. Quarantine just the affected
+// release values, including rates that used the incorrect denominator.
+// See engine/checks/census-provinces.sql. New versions are unaffected.
+pub(crate) fn disputed_provinces(dsv: &str, indicator: &str) -> &'static [&'static str] {
+    match (dsv, indicator) {
+        ("dsv_2c1495b5d41e2b9f", _)
+        | ("dsv_3761902c4276c418", "derived.per_km2")
+        | ("dsv_8b79bb2e17d1f1cf", "derived.facility_per_10k") => &["LK5", "LK8"],
+        _ => &[],
+    }
+}
+
+#[test]
+fn quarantine_is_specific_to_version_and_measure() {
+    assert!(
+        disputed_provinces("dsv_2c1495b5d41e2b9f", "rollup.census24.pop_total").contains(&"LK5")
+    );
+    assert!(disputed_provinces("dsv_8b79bb2e17d1f1cf", "derived.facility_count").is_empty());
+    assert!(
+        disputed_provinces("dsv_8b79bb2e17d1f1cf", "derived.facility_per_10k").contains(&"LK8")
+    );
+    assert!(disputed_provinces("new", "rollup.census24.pop_total").is_empty());
+}
+
 pub async fn series(
     pool: &PgPool,
     cat: &Catalog,
@@ -601,23 +727,63 @@ pub async fn series(
             "at most {MAX_SERIES_GEOS} geographies per request"
         )));
     }
-    let codes: Vec<String> = q
-        .geos
-        .iter()
-        .map(|g| {
-            profile
-                .admin
-                .parse_geo(g)
-                .map(|g| g.to_code())
-                .map_err(|e| CoreError::bad_request(e.to_string()))
-        })
-        .collect::<CoreResult<_>>()?;
+    // A request can mix reported districts and computed provinces. Resolve
+    // once per level, then read each source only for its own geographies.
+    let mut groups = BTreeMap::<_, Vec<String>>::new();
+    for code in &q.geos {
+        let geo = profile
+            .admin
+            .parse_geo(code)
+            .map_err(|e| CoreError::bad_request(e.to_string()))?;
+        let level = match &geo {
+            GeoCode::Admin(pc) if cat.completed_by.contains_key(indicator_id) => {
+                Some(i16::from(pc.level()))
+            }
+            _ => None,
+        };
+        groups.entry(level).or_default().push(geo.to_code());
+    }
+    let mut series = Vec::new();
+    for (level, codes) in groups {
+        let source = match level {
+            Some(level) => {
+                crate::frame::source_at_level(pool, cat, r.ind, level, |ds| {
+                    cat.datasets
+                        .get(ds)?
+                        .current
+                        .as_ref()
+                        .map(|v| (v.seq, true))
+                })
+                .await?
+            }
+            None => r.ind,
+        };
+        let mut lines = series_lines(pool, cat, &source.id, q, &codes).await?;
+        if source.id != indicator_id {
+            for line in &mut lines {
+                line.completed_from = Some(source.id.clone());
+                line.source_dataset = Some(source.dataset_id.clone());
+            }
+        }
+        series.extend(lines);
+    }
+    series.sort_by(|a, b| (&a.geo, &a.dims).cmp(&(&b.geo, &b.dims)));
+    Ok(Series {
+        indicator: r.ind.clone(),
+        series,
+    })
+}
+
+async fn series_lines(
+    pool: &PgPool,
+    cat: &Catalog,
+    indicator_id: &str,
+    q: &SeriesQuery,
+    codes: &[String],
+) -> CoreResult<Vec<SeriesLine>> {
+    let r = resolve_indicator(cat, indicator_id)?;
     let from = parse_bound(cat, q.from.as_ref())?;
     let to = parse_bound(cat, q.to.as_ref())?;
-    let empty = || Series {
-        indicator: r.ind.clone(),
-        series: Vec::new(),
-    };
     // a full combination reads one interned key; some of its pairs read every combination holding them
     let (dims_key, pairs) = match dims_filter(cat, q.dims.as_deref())? {
         Ok(key) => (key, None),
@@ -628,16 +794,17 @@ pub async fn series(
             .transpose()?
         {
             Some(Some(p)) if !p.is_empty() => (None, Some(p)),
-            _ => return Ok(empty()),
+            _ => return Ok(Vec::new()),
         },
     };
-    let units = resolve_geos(pool, &codes).await?;
+    let units = resolve_geos(pool, codes).await?;
     let keys: Vec<i32> = units.iter().map(|u| u.0).collect();
     let by_key: HashMap<i32, (&str, &str)> = units
         .iter()
         .map(|(k, c, n)| (*k, (c.as_str(), n.as_str())))
         .collect();
 
+    let fix = budget::Erratum::resolve(cat, &r.ver.dsv, indicator_id);
     let mut rows: Vec<SeriesRow> = sqlx::query_as(
         "SELECT obs_id, geo_key, dims_key, freq, time_start, value, lo, hi, basis, status, flags
          FROM data.observations
@@ -653,9 +820,14 @@ pub async fn series(
     .bind(r.ver.seq)
     .bind(from)
     .bind(to)
-    .bind(dims_key)
+    .bind(dims_key.filter(|k| !fix.as_ref().is_some_and(|f| f.affects(*k))))
     .fetch_all(pool)
     .await?;
+    let mut corrections = HashMap::new();
+    if let Some(fix) = fix {
+        corrections = fix.apply(&mut rows);
+        rows.retain(|row| dims_key.is_none_or(|k| k == row.dims_key));
+    }
     if let Some(pairs) = &pairs {
         rows.retain(|row| dims_hold(&dims_text(cat, row.dims_key), pairs));
     }
@@ -674,7 +846,13 @@ pub async fn series(
     });
 
     let mut series: Vec<SeriesLine> = Vec::new();
-    for row in rows {
+    let disputed = disputed_provinces(&r.ver.dsv, indicator_id);
+    for mut row in rows {
+        if disputed.contains(&code_of(row.geo_key)) {
+            row.value = None;
+            row.status = Status::Suppressed.code();
+            row.flags |= Flags::SOURCE_INCONSISTENT.to_db();
+        }
         let point = SeriesPoint {
             period: render_period(cat, row.freq, row.time_start)?,
             value: row.value,
@@ -684,13 +862,22 @@ pub async fn series(
             status: status_of(row.status).as_str().to_owned(),
             flags: Flags::from_db_lossy(row.flags),
             obs_id: row.obs_id,
-            printed_label: printed.get(&row.obs_id).cloned(),
+            printed_label: printed.get(&row.obs_id).map(|label| {
+                if corrections.contains_key(&row.obs_id) {
+                    label.replacen("0135 ", "013 ", 1)
+                } else {
+                    label.clone()
+                }
+            }),
+            correction_obs_ids: corrections.remove(&row.obs_id).unwrap_or_default(),
         };
         let (code, name) = by_key.get(&row.geo_key).copied().unwrap_or(("", ""));
         let dims = dims_text(cat, row.dims_key);
         match series.last_mut() {
             Some(l) if l.geo == code && l.dims == dims => l.points.push(point),
             _ => series.push(SeriesLine {
+                completed_from: None,
+                source_dataset: None,
                 geo: code.to_owned(),
                 name: Some(name.to_owned()),
                 dims,
@@ -698,10 +885,7 @@ pub async fn series(
             }),
         }
     }
-    Ok(Series {
-        indicator: r.ind.clone(),
-        series,
-    })
+    Ok(series)
 }
 
 // ───────────────────────────── choropleth map ──────────────────────────────
@@ -886,7 +1070,12 @@ pub async fn map(
         breaks: Vec::new(),
         available_dims: available.into_iter().map(|a| a.0).collect(),
     };
-    for (code, v, lo, hi, b, s) in rows {
+    let disputed = disputed_provinces(&r.ver.dsv, &r.ind.id);
+    for (code, mut v, lo, hi, b, mut s) in rows {
+        if disputed.contains(&code.as_str()) {
+            v = None;
+            s = Status::Suppressed.code();
+        }
         m.pcodes.push(code);
         m.values.push(v);
         m.lo.push(lo);
@@ -1068,8 +1257,17 @@ pub async fn dataset_card(pool: &PgPool, cat: &Catalog, id: &str) -> CoreResult<
         .filter_map(|i| cat.indicators.get(i).cloned())
         .collect();
     let freshness = source_freshness(pool, &d.source_ids).await?;
+    let mut dataset = d.clone();
+    if dataset.current.as_ref().is_some_and(|v| {
+        dataset
+            .indicator_ids
+            .iter()
+            .any(|id| !disputed_provinces(&v.dsv, id).is_empty())
+    }) {
+        dataset.limits.insert(0, "Eastern and Uva provincial census totals and rates that depend on them are withheld in this version. The population roll-up assigned Ampara District to the wrong province.".into());
+    }
     Ok(DatasetCard {
-        dataset: d.clone(),
+        dataset,
         sources,
         licences,
         indicators,
@@ -1151,7 +1349,7 @@ pub async fn provenance(pool: &PgPool, cat: &Catalog, obs_id: i64) -> CoreResult
     let missing = || CoreError::not_found(format!("no observation {obs_id}"));
     let dataset_key = i32::try_from(obs_id >> OBS_KEY_SHIFT).map_err(|_| missing())?;
     let dataset_id = cat.dataset_by_key.get(&dataset_key).ok_or_else(missing)?;
-    let r: ProvRow = sqlx::query_as(
+    let mut r: ProvRow = sqlx::query_as(
         "SELECT o.obs_id, vf.dsv, vt.dsv AS closed_by_dsv, o.indicator_key, u.code AS geo_code,
                 o.dims_key, o.freq, o.time_start, o.value, o.lo, o.hi, o.basis, o.status, o.flags,
                 p.verbatim, p.locator, p.method, p.confidence, p.review, vf.reviewed_by, vf.reviewed_at,
@@ -1160,8 +1358,10 @@ pub async fn provenance(pool: &PgPool, cat: &Catalog, obs_id: i64) -> CoreResult
          FROM data.observations o
          JOIN geo.units u ON u.key = o.geo_key
          JOIN data.dataset_versions vf ON vf.dataset_id = $3 AND vf.seq = o.vfrom
+             AND vf.status IN ('published', 'superseded')
          -- a release of seq n closes rows with vto = n - 1
          LEFT JOIN data.dataset_versions vt ON vt.dataset_id = $3 AND vt.seq - 1 = o.vto
+             AND vt.status IN ('published', 'superseded')
          LEFT JOIN data.obs_provenance p ON p.dataset_key = o.dataset_key AND p.obs_id = o.obs_id
          LEFT JOIN ops.artifacts a ON a.id = p.artifact_id
          WHERE o.dataset_key = $1 AND o.obs_id = $2",
@@ -1177,6 +1377,11 @@ pub async fn provenance(pool: &PgPool, cat: &Catalog, obs_id: i64) -> CoreResult
         .get(&r.indicator_key)
         .cloned()
         .unwrap_or_default();
+    if disputed_provinces(&r.dsv, &indicator_id).contains(&r.geo_code.as_str()) {
+        r.value = None;
+        r.status = Status::Suppressed.code();
+        r.flags |= Flags::SOURCE_INCONSISTENT.to_db();
+    }
     Ok(Provenance {
         obs_id: r.obs_id,
         dataset_id: dataset_id.clone(),

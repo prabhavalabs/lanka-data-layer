@@ -187,6 +187,7 @@ pub fn context() -> McpContext {
         catalog: Arc::new(move || Arc::clone(&cat)),
         analysis: None,
         app: None,
+        public: None,
         reverse: None,
     }
 }

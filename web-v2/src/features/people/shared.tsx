@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button'
 // The pieces every place that shows a minister shares: the face, the holder line (all six states), the marks, and one ledger row.
 // One treatment for everyone: greyscale face or initials, plain name, a gazette stamp. No party colour, no honorific.
 import { CircleDashed, Clock, Info, Scale, User, type LucideIcon } from 'lucide-react'
@@ -132,9 +133,9 @@ function NoneInfo() {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <button type="button" aria-label={t('holder.none.infoLabel')} className={cn('pressable inline-flex size-6 shrink-0 items-center justify-center rounded-md text-ink3 hover:bg-bg4 hover:text-ink', TOUCH_LINK)}>
+        <Button variant="inline" type="button" aria-label={t('holder.none.infoLabel')} className={cn('pressable inline-flex size-6 shrink-0 items-center justify-center rounded-md text-ink3 hover:bg-bg4 hover:text-ink', TOUCH_LINK)}>
           <Info className="size-4" aria-hidden />
-        </button>
+        </Button>
       </PopoverTrigger>
       <PopoverContent className="w-72 text-[13px] leading-relaxed text-ink2">
         <p>{t('holder.none.why')}</p>

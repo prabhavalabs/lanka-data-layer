@@ -1,3 +1,4 @@
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, TableCaption } from '@/components/ui/table'
 // "Has the government grown or shrunk?": two small step charts, each from zero, on one time axis with the presidents behind them (design spec 8.1).
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
@@ -139,10 +140,10 @@ export function SizeSteps({ instruments, terms, today, onAt, onCompare }: Props)
                         ) : (
                           <div className="sticky left-1 z-10 flex h-full w-fit max-w-full items-center">
                             <PresidentCard term={b.t} instruments={instruments} onShowTerm={(x) => onAt(termLanding(x, instruments, DOMAIN_START))} onCompareTerm={(x) => { const c = termCompare(x, instruments); if (c) onCompare(c[0], c[1]) }}>
-                              <button type="button" aria-label={b.t.name} className="pressable flex max-w-full items-center gap-1.5 rounded-full py-1 pr-2 pl-1 hover:bg-bg2/70">
+                              <Button variant="inline" type="button" aria-label={b.t.name} className="pressable flex max-w-full items-center gap-1.5 rounded-full py-1 pr-2 pl-1 hover:bg-bg2/70">
                                 <PresidentAvatar person={b.t} size={phone ? 20 : 28} />
                                 {chip !== 'face' && <span className="truncate text-xs font-semibold text-ink">{chip === 'full' ? b.t.name : b.t.short_name}</span>}
-                              </button>
+                              </Button>
                             </PresidentCard>
                           </div>
                         )}
@@ -306,29 +307,29 @@ export function SizeSteps({ instruments, terms, today, onAt, onCompare }: Props)
         </span>
       </div>
       <div className="sr-only">
-      <table>
-        <caption>{t('steps.caption')}</caption>
-        <thead>
-          <tr>
-            <th>{t('steps.colDate')}</th>
-            <th>{t('steps.colGazette')}</th>
-            <th>{t('steps.colMinistries')}</th>
-            <th>{t('steps.colInstitutions')}</th>
-            <th>{t('steps.colNote')}</th>
-          </tr>
-        </thead>
-        <tbody>
+      <Table>
+        <TableCaption>{t('steps.caption')}</TableCaption>
+        <TableHeader>
+          <TableRow>
+            <TableHead>{t('steps.colDate')}</TableHead>
+            <TableHead>{t('steps.colGazette')}</TableHead>
+            <TableHead>{t('steps.colMinistries')}</TableHead>
+            <TableHead>{t('steps.colInstitutions')}</TableHead>
+            <TableHead>{t('steps.colNote')}</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {pts.map((p) => (
-            <tr key={p.doc_id}>
-              <td>{fmtDay(p.date)}</td>
-              <td>{p.number}</td>
-              <td>{fmtInt(p.ministries)}</td>
-              <td>{fmtInt(p.institutions)}</td>
-              <td>{p.interim ? t('steps.interimTip', { days: t('count.days', { count: p.inForce ?? 0, n: fmtInt(p.inForce ?? 0) }) }) : p.partial ? t('steps.partialTip') : ''}</td>
-            </tr>
+            <TableRow key={p.doc_id}>
+              <TableCell>{fmtDay(p.date)}</TableCell>
+              <TableCell>{p.number}</TableCell>
+              <TableCell>{fmtInt(p.ministries)}</TableCell>
+              <TableCell>{fmtInt(p.institutions)}</TableCell>
+              <TableCell>{p.interim ? t('steps.interimTip', { days: t('count.days', { count: p.inForce ?? 0, n: fmtInt(p.inForce ?? 0) }) }) : p.partial ? t('steps.partialTip') : ''}</TableCell>
+            </TableRow>
           ))}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
       </div>
     </section>
   )

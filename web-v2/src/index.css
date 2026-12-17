@@ -820,6 +820,18 @@
     transform: scale(0.97);
   }
 }
+@keyframes content-in {
+  from {
+    opacity: 0.65;
+    transform: translateY(3px);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-slot="tabs-content"][data-state="active"],
+  .results-page {
+    animation: content-in 150ms var(--ease-out);
+  }
+}
 @keyframes fade-up {
   from {
     opacity: 0;
@@ -848,31 +860,11 @@
   animation: shimmer 1.4s linear infinite;
 }
 
-/* thin scrollbars inside panels: invisible until the panel is hovered or focused */
-.scroll-thin {
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
-  overscroll-behavior: contain;
-  transition: scrollbar-color 0.2s ease-out;
-}
-.scroll-thin:hover,
-.scroll-thin:focus-within {
-  scrollbar-color: var(--line2) transparent;
-}
-.scroll-thin::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-.scroll-thin::-webkit-scrollbar-track {
-  background: transparent;
-}
-.scroll-thin::-webkit-scrollbar-thumb {
-  background: transparent;
-  border-radius: 999px;
-}
-.scroll-thin:hover::-webkit-scrollbar-thumb,
-.scroll-thin:focus-within::-webkit-scrollbar-thumb {
-  background: var(--line2);
+/* Radix uses an intrinsic table for measuring scroll width. A vertical panel
+   must instead wrap its content, including long place names and identifiers. */
+[data-slot="scroll-area"][data-axis="vertical"] > [data-slot="scroll-area-viewport"] > div {
+  display: block !important;
+  min-width: 0 !important;
 }
 
 /* MapLibre chrome re-skinned */
@@ -911,6 +903,9 @@
   *,
   *::before,
   *::after {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+    animation-delay: 0ms !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     scroll-behavior: auto !important;

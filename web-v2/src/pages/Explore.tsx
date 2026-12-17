@@ -1,3 +1,5 @@
+import { Skeleton } from '@/components/ui/skeleton'
+import { Button } from '@/components/ui/button'
 // /explore: opens a map document and hands it to the workspace.
 //
 // Which document: `#d=…` (a whole map in the link), `?map=<id>` (a starter or one of the visitor's own),
@@ -245,12 +247,12 @@ export default function Explore({ shared }: { shared?: MapDocument } = {}) {
           <div className="max-w-sm text-center">
             <h1 className="t-h3">{noLayers ? (gone ? tr('page.withdrawnTitle') : tr('page.noLayerTitle')) : tr('page.failedTitle')}</h1>
             <p className="mt-2 text-[14px] leading-[1.55] text-ink2">{noLayers ? (gone ?? tr('page.noLayerBody')) : inline ? tr('page.badLinkBody') : tr('page.notFoundBody')}</p>
-            <button type="button" onClick={() => navigate('/explore')} className="pressable mt-5 h-9 rounded-lg bg-ink px-4 text-[13.5px] font-medium text-bg">
+            <Button variant="inline" type="button" onClick={() => navigate('/explore')} className="pressable mt-5 h-9 rounded-lg bg-ink px-4 text-[13.5px] font-medium text-bg">
               {tr('page.openDefault')}
-            </button>
+            </Button>
           </div>
         ) : (
-          <div className="skeleton h-1 w-40" role="status" aria-label={tr('page.opening')} />
+          <Skeleton className="h-1 w-40" role="status" aria-label={tr('page.opening')} />
         )}
       </div>
     )

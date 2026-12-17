@@ -27,7 +27,7 @@ export type PaginationProps = Omit<React.ComponentProps<'nav'>, 'children'> & {
   /** a plain click on a page: navigate in place (the link's default is prevented). Modified clicks are left to the browser. */
   onPageChange: (page: number) => void
   labels: PaginationLabels
-  /** pages shown on each side of the current one (default 2) */
+  /** pages shown on each side of the current one (default 1) */
   siblings?: number
 }
 
@@ -63,7 +63,7 @@ const edge =
  * A numbered pager: Previous, 1 … 4 5 [6] 7 8 … 11, Next. On a phone the numbers give way to "Page 6 of 11" between
  * the two buttons. It renders nothing when there is one page.
  */
-function Pagination({ page, pages, hrefFor, onPageChange, labels, siblings = 2, className, ...props }: PaginationProps) {
+function Pagination({ page, pages, hrefFor, onPageChange, labels, siblings = 1, className, ...props }: PaginationProps) {
   if (pages <= 1) return null
   const num = labels.number ?? String
   const go = (n: number) => (e: React.MouseEvent<HTMLAnchorElement>) => {
@@ -75,7 +75,7 @@ function Pagination({ page, pages, hrefFor, onPageChange, labels, siblings = 2, 
     const body = (
       <>
         {rel === 'prev' && <ChevronLeft aria-hidden className="size-4" />}
-        <span>{label}</span>
+        <span className="sr-only @min-[820px]:not-sr-only">{label}</span>
         {rel === 'next' && <ChevronRight aria-hidden className="size-4" />}
       </>
     )
@@ -91,10 +91,10 @@ function Pagination({ page, pages, hrefFor, onPageChange, labels, siblings = 2, 
     )
   }
   return (
-    <nav data-slot="pagination" aria-label={labels.nav} className={cn('flex w-full items-center justify-between gap-2 sm:w-auto sm:justify-center', className)} {...props}>
+    <nav data-slot="pagination" aria-label={labels.nav} className={cn('@container mx-auto flex w-full min-w-0 items-center justify-center gap-2', className)} {...props}>
       {step(page - 1, labels.previous, 'prev')}
-      <p className="px-1 text-center text-sm text-ink2 tabular-nums sm:hidden">{labels.status(page, pages)}</p>
-      <ol className="hidden items-center gap-1 sm:flex">
+      <p className="px-1 text-center text-sm text-ink2 tabular-nums @min-[540px]:hidden">{labels.status(page, pages)}</p>
+      <ol className="hidden items-center gap-1 @min-[540px]:flex">
         {pageItems(page, pages, siblings).map((it, i) =>
           it === 'gap' ? (
             <li key={`gap-${i}`} aria-hidden="true" className="inline-flex h-11 w-8 items-center justify-center text-ink3 select-none">

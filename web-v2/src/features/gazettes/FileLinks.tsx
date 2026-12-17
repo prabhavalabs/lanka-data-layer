@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button'
 import { ArrowUpRight } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { FILE_LANGS, type FileLang, type Gazette, type GazetteFile } from '@/api/gazettes'
@@ -45,20 +46,20 @@ export function FileLinks({ g, stacked = false, className }: { g: Pick<Gazette, 
         if (direct) {
           const where = f.host === 'github' ? t('file.github') : t('file.publisher')
           return (
-            <a
-              key={l}
+            <Button asChild key={l} variant="outline" size="sm" className="h-auto min-h-11 max-w-full flex-wrap gap-y-1 px-2.5 text-[12.5px] font-normal whitespace-normal sm:min-h-8">
+              <a
               href={f.url!}
               target="_blank"
               rel="noreferrer noopener"
               aria-label={t('file.aria', { language: NATIVE[l], detail: detail || t('file.noDetail'), where })}
-              className="pressable inline-flex min-h-11 items-center gap-2 rounded-md border border-line2 bg-bg2/60 px-2.5 text-[12.5px] hover:border-ink3/60 hover:bg-bg3 sm:min-h-8"
             >
               {label}
               <span className="inline-flex items-center gap-0.5 text-ink3">
                 {where}
                 <ArrowUpRight className="size-3" aria-hidden />
               </span>
-            </a>
+              </a>
+            </Button>
           )
         }
         return (

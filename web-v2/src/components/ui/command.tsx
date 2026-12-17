@@ -1,3 +1,4 @@
+import { ScrollArea } from './scroll-area'
 import { Command as CommandPrimitive } from 'cmdk'
 import { Search } from 'lucide-react'
 import type * as React from 'react'
@@ -18,7 +19,11 @@ function CommandInput({ className, ...props }: React.ComponentProps<typeof Comma
   )
 }
 function CommandList({ className, ...props }: React.ComponentProps<typeof CommandPrimitive.List>) {
-  return <CommandPrimitive.List className={cn('scroll-thin max-h-[min(52vh,420px)] overflow-y-auto p-1.5', className)} {...props} />
+  return (
+    <ScrollArea className={cn('max-h-[min(52vh,420px)]', className)}>
+      <CommandPrimitive.List className="p-1.5" {...props} />
+    </ScrollArea>
+  )
 }
 function CommandEmpty(props: React.ComponentProps<typeof CommandPrimitive.Empty>) {
   return <CommandPrimitive.Empty className="py-8 text-center text-sm text-ink3" {...props} />

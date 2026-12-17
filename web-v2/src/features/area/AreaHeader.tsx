@@ -42,7 +42,9 @@ export function AreaHeader({ profile }: { profile: AreaProfile }) {
     download(
       `${area.pcode}-profile-${meta.data_version}.csv`,
       'text/csv',
-      ['pcode,name,population_2024,density_per_km2,change_2012_2024_pct,hospital_min', ...children.map((c) => [c.pcode, `"${c.name.en}"`, c.population, c.density.toFixed(1), c.change.toFixed(2), c.hospitalMin.toFixed(1)].join(','))].join('\n'),
+      ['pcode,name,population_2024,density_per_km2', ...children.map((c) =>
+        [c.pcode, `"${c.name.en.replaceAll('"', '""')}"`, c.population, c.density].join(','),
+      )].join('\n'),
     )
   const geojson = () =>
     download(
@@ -120,10 +122,10 @@ export function AreaHeader({ profile }: { profile: AreaProfile }) {
               {t('header.openMap')}
             </Link>
           </Button>
-          <Button variant="outline" onClick={csv}>
+          {!!children.length && <Button variant="outline" onClick={csv}>
             <Download />
             CSV
-          </Button>
+          </Button>}
           <Button variant="outline" onClick={geojson}>
             <Download />
             GeoJSON

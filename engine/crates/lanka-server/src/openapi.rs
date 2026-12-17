@@ -23,6 +23,7 @@ use utoipa::OpenApi;
         super::catalog,
         super::dataset,
         super::area,
+        super::indicator_coverage,
         super::series,
         super::indicator_map,
         super::frame,

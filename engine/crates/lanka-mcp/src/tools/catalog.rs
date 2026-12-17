@@ -151,6 +151,9 @@ pub async fn search_catalog(
         })
         .filter_map(|i| {
             let ds = cat.datasets.get(&i.dataset_id);
+            if ds.is_some_and(|d| !d.indicator_ids.contains(&i.id)) {
+                return None;
+            }
             let hay = format!(
                 "{} {} {}",
                 i.id.to_lowercase(),
@@ -508,7 +511,9 @@ pub async fn describe_indicator(
                 .collect()
         })
         .unwrap_or_default();
-    let published = ds.and_then(|d| d.current.as_ref());
+    let published = ds
+        .filter(|d| d.indicator_ids.contains(&i.id))
+        .and_then(|d| d.current.as_ref());
     let mut text = format!("INDICATOR {} — {}\n", i.id, i.label);
     text.push_str(&format!(
         "unit: {}{}; measure {}; aggregation {}; class {}{}\n",

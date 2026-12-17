@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button'
 // The gazettes themselves: full lists in the upper lane; changes in the lower lane (a count per quarter at "All years", one tick each otherwise).
 // Every mark is a real button with a tooltip; together they are one tab stop (roving tabindex).
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
@@ -156,7 +157,7 @@ export function Marks({ instruments, scale, geo, zoom, only, shown, roving, onRo
           return (
             <Tooltip key={m.id} delayDuration={150}>
               <TooltipTrigger asChild>
-                <button
+                <Button variant="inline"
                   type="button"
                   data-mark
                   {...common}
@@ -170,7 +171,7 @@ export function Marks({ instruments, scale, geo, zoom, only, shown, roving, onRo
                     {hP > 0 && <span aria-hidden className={cn('w-full border border-dashed border-ink3 bg-bg4 transition-opacity', only === 'applied' && 'opacity-20')} style={{ height: hP }} />}
                     {hA > 0 && <span aria-hidden className={cn('w-full bg-ink2 transition-opacity', only === 'pending' && 'opacity-20')} style={{ height: hA }} />}
                   </span>
-                </button>
+                </Button>
               </TooltipTrigger>
               <TooltipContent>
                 <p className="font-semibold">{q.label}</p>
@@ -208,7 +209,7 @@ export function Marks({ instruments, scale, geo, zoom, only, shown, roving, onRo
         return (
           <Tooltip key={m.id} delayDuration={150}>
             <TooltipTrigger asChild>
-              <button
+              <Button variant="inline"
                 type="button"
                 data-mark
                 {...common}
@@ -232,7 +233,7 @@ export function Marks({ instruments, scale, geo, zoom, only, shown, roving, onRo
                   </span>
                 )}
                 <span aria-hidden className={cn('rounded-[1.5px] outline-offset-2 transition-opacity duration-150 group-focus-visible:outline-2 group-focus-visible:outline-brand', bar, dim && 'opacity-20')} style={{ height: h }} />
-              </button>
+              </Button>
             </TooltipTrigger>
             <TooltipContent>
               <p className="font-semibold">{t('timeline.markTitle', { number: i.number, state: MARK_LABEL[state] })}</p>

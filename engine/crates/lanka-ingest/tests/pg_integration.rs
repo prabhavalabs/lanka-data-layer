@@ -787,6 +787,18 @@ async fn run_cycle(url: String) {
     .expect("series during review");
     assert_eq!(s1.series[0].points[0].value, Some(150.0));
 
+    let pending: i64 = sqlx::query_scalar(
+        "SELECT obs_id FROM data.observations WHERE dataset_key = $1 AND vfrom = 2 LIMIT 1",
+    )
+    .bind(cat.datasets["it-a"].key)
+    .fetch_one(&pool)
+    .await
+    .expect("staged observation");
+    assert!(matches!(
+        query::provenance(&pool, &cat, pending).await,
+        Err(lanka_core::CoreError::NotFound(_))
+    ));
+
     let ok = approve(&pool, &r2.dsv, "tester", Some("checked"))
         .await
         .expect("approve");

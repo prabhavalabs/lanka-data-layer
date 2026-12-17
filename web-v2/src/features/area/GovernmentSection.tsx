@@ -1,3 +1,5 @@
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, TableCaption } from '@/components/ui/table'
 // "Government here": who holds the gazetted offices of this place's province, what the gazettes say about the place,
 // and which bodies issue them (docs/architecture-v2/13-civic-record.md §2.5). Provinces, districts and DS divisions only.
 //
@@ -15,7 +17,7 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useKindLabel } from '@/features/gazettes/kinds'
 import { fmtDay, GazetteStamp, StateBox } from '@/features/government/shared'
-import { fmtDuration, PersonLink } from '@/features/people/shared'
+import { PersonLink } from '@/features/people/shared'
 import { L, useLocalizedText, type Trilingual } from '@/i18n/localized'
 import { fmtInt } from '@/lib/format'
 import { useTheme } from '@/lib/hooks'
@@ -24,7 +26,6 @@ import { cn } from '@/lib/utils'
 import { ChartTitle, SectionCard } from './SectionCard'
 
 const names = (p: PlaceRef): Trilingual => ({ en: p.name, si: p.name_si, ta: p.name_ta })
-const today = () => new Date().toISOString().slice(0, 10)
 
 /* ------------------------------ who holds office ------------------------------ */
 
@@ -57,7 +58,7 @@ function OfficeTile({ office }: { office: PlaceOffice }) {
             </p>
             {h.from && (
               <p className="t-num mt-0.5 text-xs text-ink2">
-                {t('government.since', { date: fmtDay(h.from) })} · {fmtDuration(h.from, today())}
+                {t('government.since', { date: fmtDay(h.from) })}
               </p>
             )}
           </div>
@@ -76,48 +77,48 @@ function TermsTable({ offices, id }: { offices: PlaceOffice[]; id: string }) {
   const { t } = useTranslation('area')
   const th = 'sticky top-0 z-10 border-b border-line2 bg-bg3 px-3 py-2 text-left text-[11.5px] font-medium whitespace-nowrap text-ink2'
   return (
-    <div id={id} className="scroll-thin mt-3 max-h-[440px] overflow-auto rounded-lg border border-line">
-      <table className="w-full border-collapse text-[13px]">
-        <caption className="sr-only">{t('government.tableCaption')}</caption>
-        <thead>
-          <tr>
-            <th scope="col" className={th}>{t('government.col.office')}</th>
-            <th scope="col" className={th}>{t('government.col.name')}</th>
-            <th scope="col" className={th}>{t('government.col.from')}</th>
-            <th scope="col" className={th}>{t('government.col.to')}</th>
-            <th scope="col" className={th}>{t('government.col.ended')}</th>
-            <th scope="col" className={th}>{t('government.col.gazettes')}</th>
-          </tr>
-        </thead>
-        <tbody>
+    <ScrollArea axis="both" id={id} className="mt-3 max-h-[440px] rounded-lg border border-line">
+      <Table className="w-full border-collapse text-[13px]">
+        <TableCaption className="sr-only">{t('government.tableCaption')}</TableCaption>
+        <TableHeader>
+          <TableRow>
+            <TableHead scope="col" className={th}>{t('government.col.office')}</TableHead>
+            <TableHead scope="col" className={th}>{t('government.col.name')}</TableHead>
+            <TableHead scope="col" className={th}>{t('government.col.from')}</TableHead>
+            <TableHead scope="col" className={th}>{t('government.col.to')}</TableHead>
+            <TableHead scope="col" className={th}>{t('government.col.ended')}</TableHead>
+            <TableHead scope="col" className={th}>{t('government.col.gazettes')}</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {offices.flatMap((o) =>
             o.terms.map((term, i) => {
               const from = term.from ? fmtDay(term.from) : t('government.startUnknown')
               const to = term.to === null ? t('government.inOffice') : term.end_known ? fmtDay(term.to) : t('government.endedBy', { date: fmtDay(term.to) })
               return (
-                <tr key={`${o.office_kind}-${o.place.pcode}-${i}`} className="border-b border-line align-top last:border-0">
-                  <td className="px-3 py-2 whitespace-nowrap text-ink2">{t(`government.office.${o.office_kind}`)}</td>
-                  <td className="min-w-[12rem] px-3 py-2 text-ink">
+                <TableRow key={`${o.office_kind}-${o.place.pcode}-${i}`} className="border-b border-line align-top last:border-0">
+                  <TableCell className="px-3 py-2 whitespace-nowrap text-ink2">{t(`government.office.${o.office_kind}`)}</TableCell>
+                  <TableCell className="min-w-[12rem] px-3 py-2 text-ink">
                     <TermName term={term} />
-                  </td>
-                  <td className={cn('t-num px-3 py-2 whitespace-nowrap', term.from ? 'text-ink2' : 'text-ink3')}>{from}</td>
-                  <td className="t-num px-3 py-2 whitespace-nowrap text-ink2">{to}</td>
-                  <td className="px-3 py-2 whitespace-nowrap text-ink2">{term.ended_by ? t(`government.ending.${term.ended_by}`) : '—'}</td>
-                  <td className="px-3 py-1.5 whitespace-nowrap">
+                  </TableCell>
+                  <TableCell className={cn('t-num px-3 py-2 whitespace-nowrap', term.from ? 'text-ink2' : 'text-ink3')}>{from}</TableCell>
+                  <TableCell className="t-num px-3 py-2 whitespace-nowrap text-ink2">{to}</TableCell>
+                  <TableCell className="px-3 py-2 whitespace-nowrap text-ink2">{term.ended_by ? t(`government.ending.${term.ended_by}`) : '—'}</TableCell>
+                  <TableCell className="px-3 py-1.5 whitespace-nowrap">
                     <span className="flex items-center gap-1.5">
                       {term.evidence && <GazetteStamp docId={term.evidence.doc_id} number={term.evidence.number ?? undefined} page={term.evidence.page} />}
                       {term.end_evidence && term.end_evidence.doc_id !== term.evidence?.doc_id && (
                         <GazetteStamp docId={term.end_evidence.doc_id} number={term.end_evidence.number ?? undefined} page={term.end_evidence.page} />
                       )}
                     </span>
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               )
             }),
           )}
-        </tbody>
-      </table>
-    </div>
+        </TableBody>
+      </Table>
+    </ScrollArea>
   )
 }
 

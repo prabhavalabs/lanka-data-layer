@@ -1,3 +1,6 @@
+import { Skeleton } from '@/components/ui/skeleton'
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { Input } from '@/components/ui/input'
 // The document's own controls: its name, whether it is saved, and what can be done with it as a whole.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Bot, Check, Copy, Ellipsis, FileJson, FilePlus, FolderOpen, ImageDown, Link2, RotateCcw, Save, Trash2, Upload } from 'lucide-react'
@@ -59,14 +62,14 @@ export function DocBar({ doc, onMaps, compact = false, extra }: { doc: DocAction
     <div className={cn('px-3.5 pt-3 pb-2.5', compact && 'pt-2 pb-2')}>
       {!compact && (
         <div className="flex items-center gap-1">
-          <input
+          <Input
             key={title}
             defaultValue={title}
             aria-label={t('doc.mapTitle')}
             data-sheet-nodrag
             onBlur={(e) => (e.target.value.trim() ? actions.setTitle(e.target.value) : (e.target.value = title))}
             onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
-            className="-ml-1.5 min-w-0 flex-1 truncate rounded-md border border-transparent bg-transparent px-1.5 py-0.5 text-[14.5px] font-semibold tracking-[-0.015em] text-ink outline-none focus:border-line2 focus:bg-bg2/70 [@media(hover:hover)_and_(pointer:fine)]:hover:border-line2"
+            className="-ml-1.5 h-auto w-auto shadow-none min-w-0 flex-1 truncate rounded-md border border-transparent bg-transparent px-1.5 py-0.5 text-[14.5px] font-semibold tracking-[-0.015em] text-ink outline-none focus:border-line2 focus:bg-bg2/70 [@media(hover:hover)_and_(pointer:fine)]:hover:border-line2"
           />
           {extra}
         </div>
@@ -87,9 +90,9 @@ export function DocBar({ doc, onMaps, compact = false, extra }: { doc: DocAction
         </Button>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <button type="button" aria-label={t('doc.mapActions')} className="pressable grid size-7 shrink-0 place-items-center rounded-md text-ink3 outline-none max-md:size-10 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color-mix(in_oklab,var(--ink)_9%,transparent)] [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink">
+            <Button variant="inline" type="button" aria-label={t('doc.mapActions')} className="pressable grid size-7 shrink-0 place-items-center rounded-md text-ink3 outline-none max-md:size-10 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color-mix(in_oklab,var(--ink)_9%,transparent)] [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink">
               <Ellipsis className="size-4" />
-            </button>
+            </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="min-w-[212px]">
             <DropdownMenuItem onSelect={doc.save} disabled={!canSave}>
@@ -135,7 +138,7 @@ export function DocBar({ doc, onMaps, compact = false, extra }: { doc: DocAction
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      <input
+      <Input
         ref={file}
         type="file"
         accept=".json,application/json"
@@ -159,9 +162,9 @@ export function DocBar({ doc, onMaps, compact = false, extra }: { doc: DocAction
               {t('doc.connectDescription')}
             </DialogDescription>
           </div>
-          <div className="scroll-thin min-h-0 flex-1 overflow-y-auto border-t border-line px-5 pt-4 pb-5">
+          <ScrollArea className="min-h-0 flex-1 border-t border-line px-5 pt-4 pb-5">
             <McpConnect compact />
-          </div>
+          </ScrollArea>
         </DialogContent>
       </Dialog>
     </div>
@@ -173,7 +176,7 @@ function MapCard({ m, current, scheme, onOpen, onFork, onDelete }: { m: MapSumma
   const [confirm, setConfirm] = useState(false)
   return (
     <div className={cn('group/card relative flex flex-col rounded-xl border bg-bg2/40 transition-colors duration-150', current ? 'border-ink/50' : 'border-line2 [@media(hover:hover)_and_(pointer:fine)]:hover:border-ink3/70')}>
-      <button type="button" onClick={onOpen} className="pressable flex min-h-[112px] flex-1 flex-col rounded-xl p-3.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-brand/60">
+      <Button variant="inline" type="button" onClick={onOpen} className="pressable flex min-h-[112px] flex-1 flex-col rounded-xl p-3.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-brand/60">
         <span className="flex items-center gap-1">
           {m.preview.slice(0, 6).map((l) => (
             <LayerThumb key={l.id} node={l} scheme={scheme} />
@@ -187,26 +190,26 @@ function MapCard({ m, current, scheme, onOpen, onFork, onDelete }: { m: MapSumma
           {m.analyses ? ` · ${t('doc.card.analyses', { count: m.analyses })}` : ''}
           {m.starter ? '' : ` · ${ago(m.updated_at)}`}
         </span>
-      </button>
+      </Button>
       <div className="absolute right-2 bottom-2 flex items-center gap-0.5">
         {confirm ? (
           <>
-            <button type="button" onClick={() => setConfirm(false)} className="pressable h-7 rounded-md px-2 text-[12px] text-ink2 outline-none max-md:h-9">
+            <Button variant="inline" type="button" onClick={() => setConfirm(false)} className="pressable h-7 rounded-md px-2 text-[12px] text-ink2 outline-none max-md:h-9">
               {t('doc.card.keep')}
-            </button>
-            <button type="button" onClick={onDelete} className="pressable h-7 rounded-md bg-bad-soft px-2 text-[12px] font-medium text-bad outline-none max-md:h-9">
+            </Button>
+            <Button variant="inline" type="button" onClick={onDelete} className="pressable h-7 rounded-md bg-bad-soft px-2 text-[12px] font-medium text-bad outline-none max-md:h-9">
               {t('doc.card.delete')}
-            </button>
+            </Button>
           </>
         ) : (
           <>
-            <button type="button" onClick={onFork} aria-label={t('doc.card.duplicateAria', { title: m.title })} title={t('doc.card.duplicate')} className="pressable grid size-7 place-items-center rounded-md text-ink3 outline-none max-md:size-9 [@media(hover:hover)_and_(pointer:fine)]:opacity-0 [@media(hover:hover)_and_(pointer:fine)]:group-hover/card:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-bg4 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink focus-visible:opacity-100">
+            <Button variant="inline" type="button" onClick={onFork} aria-label={t('doc.card.duplicateAria', { title: m.title })} title={t('doc.card.duplicate')} className="pressable grid size-7 place-items-center rounded-md text-ink3 outline-none max-md:size-9 [@media(hover:hover)_and_(pointer:fine)]:opacity-0 [@media(hover:hover)_and_(pointer:fine)]:group-hover/card:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-bg4 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink focus-visible:opacity-100">
               <Copy className="size-3.5" />
-            </button>
+            </Button>
             {onDelete && (
-              <button type="button" onClick={() => setConfirm(true)} aria-label={t('doc.card.deleteAria', { title: m.title })} title={t('doc.card.delete')} className="pressable grid size-7 place-items-center rounded-md text-ink3 outline-none max-md:size-9 [@media(hover:hover)_and_(pointer:fine)]:opacity-0 [@media(hover:hover)_and_(pointer:fine)]:group-hover/card:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-bad-soft [@media(hover:hover)_and_(pointer:fine)]:hover:text-bad focus-visible:opacity-100">
+              <Button variant="inline" type="button" onClick={() => setConfirm(true)} aria-label={t('doc.card.deleteAria', { title: m.title })} title={t('doc.card.delete')} className="pressable grid size-7 place-items-center rounded-md text-ink3 outline-none max-md:size-9 [@media(hover:hover)_and_(pointer:fine)]:opacity-0 [@media(hover:hover)_and_(pointer:fine)]:group-hover/card:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-bad-soft [@media(hover:hover)_and_(pointer:fine)]:hover:text-bad focus-visible:opacity-100">
                 <Trash2 className="size-3.5" />
-              </button>
+              </Button>
             )}
           </>
         )}
@@ -237,10 +240,10 @@ export function MapsDialog({ open, onOpenChange, doc, scheme }: { open: boolean;
             {t('doc.dialog.description')}
           </DialogDescription>
         </div>
-        <div className="scroll-thin min-h-0 flex-1 overflow-y-auto border-t border-line px-5 pt-4 pb-5">
+        <ScrollArea className="min-h-0 flex-1 border-t border-line px-5 pt-4 pb-5">
           <h3 className="t-label mb-2.5 tracking-[0.08em] uppercase">{t('doc.dialog.starters')}</h3>
           <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">
-            {!maps && Array.from({ length: 4 }, (_, i) => <div key={i} className="skeleton h-[128px] rounded-xl" />)}
+            {!maps && Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-[128px] rounded-xl" />)}
             {starters.map((m) => (
               <MapCard key={m.id} m={m} current={m.id === currentId} scheme={scheme} onOpen={() => pick(m.id)} onFork={() => fork.mutate(m.id)} />
             ))}
@@ -283,7 +286,7 @@ export function MapsDialog({ open, onOpenChange, doc, scheme }: { open: boolean;
               ))}
             </div>
           )}
-        </div>
+        </ScrollArea>
       </DialogContent>
     </Dialog>
   )

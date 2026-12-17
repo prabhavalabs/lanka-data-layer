@@ -425,21 +425,10 @@ fn coded(codes: &[Option<i16>], name: impl Fn(i16) -> &'static str) -> Option<Co
     }
 }
 
-type ObsCell = (
-    i32,
-    i32,
-    NaiveDate,
-    Option<f64>,
-    Option<f64>,
-    Option<f64>,
-    i16,
-    i16,
-    i32,
-);
-
 struct Plan<'c> {
     /// The requested indicator (column `indicator`, `unit`, `class`).
     shown: &'c IndicatorInfo,
+    fix: Option<crate::query::budget::Erratum>,
     /// The indicator whose rows are read: `shown`, or the roll-up that
     /// completes it at this level.
     ind: &'c IndicatorInfo,
@@ -539,12 +528,12 @@ fn dims_sql(current: bool) -> &'static str {
 
 fn rows_sql(current: bool) -> &'static str {
     if current {
-        "SELECT geo_key, dims_key, time_start, value, lo, hi, basis, status, flags
+        "SELECT obs_id, freq, geo_key, dims_key, time_start, value, lo, hi, basis, status, flags
          FROM data.observations
          WHERE dataset_key = $1 AND indicator_key = $2 AND geo_level = $3 AND freq = $4
            AND time_start = ANY($6) AND dims_key = ANY($7) AND vto = 2147483647 AND vfrom <= $5"
     } else {
-        "SELECT geo_key, dims_key, time_start, value, lo, hi, basis, status, flags
+        "SELECT obs_id, freq, geo_key, dims_key, time_start, value, lo, hi, basis, status, flags
          FROM data.observations
          WHERE dataset_key = $1 AND indicator_key = $2 AND geo_level = $3 AND freq = $4
            AND time_start = ANY($6) AND dims_key = ANY($7) AND vfrom <= $5 AND vto >= $5"
@@ -636,7 +625,7 @@ pub async fn frame(pool: &PgPool, cat: &Catalog, q: &FrameQuery) -> CoreResult<F
             .datasets
             .get(&ind.dataset_id)
             .ok_or_else(|| CoreError::not_found(format!("no dataset for \"{id}\"")))?;
-        let (seq, _, _, current) = versions.get(&ind.dataset_id).cloned().ok_or_else(|| {
+        let (seq, dsv, _, current) = versions.get(&ind.dataset_id).cloned().ok_or_else(|| {
             CoreError::not_found(match &q.pin.release {
                 Some(r) => format!("\"{id}\" has no data in release {r}"),
                 None => format!("indicator \"{id}\" has no published data yet"),
@@ -696,7 +685,7 @@ pub async fn frame(pool: &PgPool, cat: &Catalog, q: &FrameQuery) -> CoreResult<F
                 periods.len()
             )));
         }
-        let keys: Vec<i32> = if periods.is_empty() {
+        let mut keys: Vec<i32> = if periods.is_empty() {
             Vec::new()
         } else {
             sqlx::query_scalar(dims_sql(current))
@@ -709,6 +698,10 @@ pub async fn frame(pool: &PgPool, cat: &Catalog, q: &FrameQuery) -> CoreResult<F
                 .fetch_all(pool)
                 .await?
         };
+        let fix = crate::query::budget::Erratum::resolve(cat, &dsv, &ind.id);
+        if let Some(fix) = &fix {
+            fix.correct_keys(&mut keys, &periods);
+        }
         let mut available: Vec<(i32, String)> = keys
             .into_iter()
             .map(|k| (k, cat.dims.text(k).unwrap_or_default().to_owned()))
@@ -745,6 +738,7 @@ pub async fn frame(pool: &PgPool, cat: &Catalog, q: &FrameQuery) -> CoreResult<F
             picked
         };
         plans.push(Plan {
+            fix,
             shown,
             ind,
             dataset_key: ds.key,
@@ -825,8 +819,11 @@ pub async fn frame(pool: &PgPool, cat: &Catalog, q: &FrameQuery) -> CoreResult<F
         if plan.dims.is_empty() || plan.periods.is_empty() {
             continue;
         }
-        let dims_keys: Vec<i32> = plan.dims.iter().map(|d| d.0).collect();
-        let rows: Vec<ObsCell> = sqlx::query_as(rows_sql(plan.current))
+        let mut dims_keys: Vec<i32> = plan.dims.iter().map(|d| d.0).collect();
+        if let Some(fix) = &plan.fix {
+            fix.include_pair(&mut dims_keys);
+        }
+        let mut rows: Vec<crate::query::SeriesRow> = sqlx::query_as(rows_sql(plan.current))
             .bind(plan.dataset_key)
             .bind(plan.ind.key)
             .bind(q.level)
@@ -839,7 +836,24 @@ pub async fn frame(pool: &PgPool, cat: &Catalog, q: &FrameQuery) -> CoreResult<F
         let width = columns.len() - base;
         let mut basis: Vec<Vec<Option<i16>>> = vec![vec![None; n]; width];
         let mut status: Vec<Vec<Option<i16>>> = vec![vec![None; n]; width];
-        for (geo, dk, t, v, lo, hi, b, s, f) in rows {
+        if let Some(fix) = &plan.fix {
+            fix.apply(&mut rows);
+        }
+        let disputed =
+            crate::query::disputed_provinces(&versions[&plan.ind.dataset_id].1, &plan.ind.id);
+        for crate::query::SeriesRow {
+            geo_key: geo,
+            dims_key: dk,
+            time_start: t,
+            value: v,
+            lo,
+            hi,
+            basis: b,
+            status: s,
+            flags: f,
+            ..
+        } in rows
+        {
             let Some(&c) = col_of.get(&(dk, t)) else {
                 continue;
             };
@@ -850,6 +864,14 @@ pub async fn frame(pool: &PgPool, cat: &Catalog, q: &FrameQuery) -> CoreResult<F
                 continue;
             };
             let col = &mut columns[c];
+            if disputed.contains(&units[i].1.as_str()) {
+                status[c - base][i] = Some(Status::Suppressed.code());
+                basis[c - base][i] = Some(b);
+                if let Some(x) = col.flags.as_mut() {
+                    x[i] = f | crate::flags::Flags::SOURCE_INCONSISTENT.to_db();
+                }
+                continue;
+            }
             col.values[i] = v;
             if let Some(x) = col.lo.as_mut() {
                 x[i] = lo;

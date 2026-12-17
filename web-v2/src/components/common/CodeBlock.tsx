@@ -1,3 +1,5 @@
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { Button } from '@/components/ui/button'
 import { Check, Copy, WrapText } from 'lucide-react'
 import { Fragment, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -89,11 +91,11 @@ const PROMPT = /^[$›] /
  */
 export function Code({ code, lang = 'bash', className, wrap = false }: { code: string; lang?: Lang; className?: string; wrap?: boolean }) {
   const lines = toLines(highlight(code, lang))
-  return (
+  const block = (
     <pre
       className={cn(
-        'scroll-thin font-mono text-[12.5px] leading-[1.7] text-code-ink',
-        wrap ? 'overflow-x-hidden whitespace-pre-wrap [overflow-wrap:anywhere]' : 'overflow-x-auto',
+        'font-mono text-[12.5px] leading-[1.7] text-code-ink',
+        wrap && 'whitespace-pre-wrap [overflow-wrap:anywhere]',
         className,
       )}
     >
@@ -138,6 +140,7 @@ export function Code({ code, lang = 'bash', className, wrap = false }: { code: s
       </code>
     </pre>
   )
+  return wrap ? block : <ScrollArea axis="horizontal">{block}</ScrollArea>
 }
 
 const iconBtn =
@@ -179,7 +182,7 @@ export function CodeBlock({
         <TrafficLights />
         <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-code-ink3">{title}</span>
         <div className="flex shrink-0 items-center gap-0.5">
-          <button
+          <Button variant="inline"
             type="button"
             onClick={() => setWrap((w) => !w)}
             aria-pressed={wrap}
@@ -188,9 +191,9 @@ export function CodeBlock({
             className={cn(iconBtn, wrap && 'bg-code-line text-code-ink')}
           >
             <WrapText className="size-3.5" />
-          </button>
+          </Button>
           {copy && (
-            <button
+            <Button variant="inline"
               type="button"
               onClick={() => doCopy(code.replace(/^[$›]\s/gm, ''))}
               aria-label={copied ? t('actions.copied') : t('code.copyCode')}
@@ -203,7 +206,7 @@ export function CodeBlock({
               <span className={cn('absolute text-[var(--tok-str)] transition-[opacity,filter,transform] duration-200', copied ? 'opacity-100' : 'scale-90 opacity-0 blur-[2px]')}>
                 <Check className="size-3.5" />
               </span>
-            </button>
+            </Button>
           )}
         </div>
       </div>

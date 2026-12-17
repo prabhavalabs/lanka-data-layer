@@ -1,7 +1,10 @@
+import { Skeleton } from '@/components/ui/skeleton'
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { SearchField } from '@/components/common/SearchField'
 // "Add layer": the mappable catalogue, searchable, with a real preview of the selected dataset drawn
 // the way the chosen preset would draw it.
 import { useQuery } from '@tanstack/react-query'
-import { Check, CircleDot, Grid3x3, Hexagon, Plus, Search, Spline } from 'lucide-react'
+import { Check, CircleDot, Grid3x3, Hexagon, Plus, Spline } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { paintTile, islandTiles } from '@/api/real/valueTiles'
@@ -107,7 +110,7 @@ function Preview({ preset, scheme: mapScheme }: { preset: Preset; scheme: Theme 
   return (
     <div className="relative overflow-hidden rounded-xl border border-line bg-bg3/50">
       <canvas ref={canvas} className="block h-[236px] w-full" role="img" aria-label={tr('add.previewOf', { name: preset.name })} />
-      {!data && <div className="skeleton absolute inset-0 rounded-none opacity-60" />}
+      {!data && <Skeleton className="absolute inset-0 rounded-none opacity-60" />}
       {tiledNote && <p className="absolute inset-x-0 bottom-2 text-center font-mono text-[10.5px] text-ink3">{tiledNote}</p>}
     </div>
   )
@@ -245,27 +248,25 @@ export function AddLayerDialog({ open, onOpenChange, scheme }: { open: boolean; 
           <DialogDescription id="add-layer-desc" className="mt-0.5 text-[12.5px] text-ink3">
             {t('add.description')}
           </DialogDescription>
-          <div className="relative mt-3">
-            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink3" />
-            <input
-              autoFocus
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-                  e.preventDefault()
-                  move(e.key === 'ArrowDown' ? 1 : -1)
-                } else if (e.key === 'Enter') add()
-              }}
-              placeholder={t('add.searchPlaceholder')}
-              aria-label={t('add.searchLabel')}
-              className="h-10 w-full rounded-lg border border-line2 bg-bg3/50 pr-3 pl-9 text-[14px] text-ink outline-none placeholder:text-ink3 focus:border-ink3 max-md:h-11"
-            />
-          </div>
+          <SearchField
+            className="mt-3"
+            autoFocus
+            value={q}
+            onValueChange={setQ}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault()
+                move(e.key === 'ArrowDown' ? 1 : -1)
+              } else if (e.key === 'Enter') add()
+            }}
+            placeholder={t('add.searchPlaceholder')}
+            label={t('add.searchLabel')}
+          />
         </div>
         <div className="flex min-h-0 flex-1 border-t border-line max-md:flex-col">
-          <div ref={list} role="listbox" aria-label={t('add.datasets')} className="scroll-thin min-h-0 w-[340px] shrink-0 overflow-y-auto p-2 max-md:w-full max-md:flex-1">
-            {!catalogue && Array.from({ length: 8 }, (_, i) => <div key={i} className="skeleton mx-1 my-2 h-10" />)}
+          <ScrollArea viewportRef={list} role="listbox" aria-label={t('add.datasets')} className="min-h-0 w-[340px] shrink-0 p-2 max-md:w-full max-md:flex-1">
+            {!catalogue && Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="mx-1 my-2 h-10" />)}
             {catalogue && hits.length === 0 && <p className="px-3 py-10 text-center text-[13px] text-ink3">{t('add.empty', { q })}</p>}
             {groups.map((g) => (
               <div key={g.theme} className="mb-1">
@@ -274,7 +275,7 @@ export function AddLayerDialog({ open, onOpenChange, scheme }: { open: boolean; 
                   const Icon = SHAPE_ICON[c.shape]
                   const on = c.id === item?.id
                   return (
-                    <button
+                    <Button variant="inline"
                       key={c.id}
                       type="button"
                       role="option"
@@ -293,15 +294,15 @@ export function AddLayerDialog({ open, onOpenChange, scheme }: { open: boolean; 
                         <span className="mt-0.5 block truncate text-[11.5px] text-ink3">{c.sample ? t('add.sampleBy', { publisher: c.publisher }) : c.publisher}</span>
                       </span>
                       <span className="shrink-0 font-mono text-[10.5px] text-ink3">{t(`add.shape.${c.shape}`)}</span>
-                    </button>
+                    </Button>
                   )
                 })}
               </div>
             ))}
-          </div>
+          </ScrollArea>
           {item && preset && (
             <div className="flex min-h-0 min-w-0 flex-1 flex-col border-l border-line max-md:max-h-[46%] max-md:flex-none max-md:border-t max-md:border-l-0">
-              <div className="scroll-thin min-h-0 flex-1 overflow-y-auto p-5 max-md:p-4">
+              <ScrollArea className="min-h-0 flex-1 p-5 max-md:p-4">
                 <div className="flex gap-4">
                   <div className="w-[210px] shrink-0 max-md:hidden">
                     <Preview preset={preset} scheme={scheme} />
@@ -338,7 +339,7 @@ export function AddLayerDialog({ open, onOpenChange, scheme }: { open: boolean; 
                   {item.presets.map((p) => {
                     const on = p.id === preset.id
                     return (
-                      <button key={p.id} type="button" role="radio" aria-checked={on} onClick={() => setPresetId(p.id)} className={cn('pressable flex min-h-[52px] items-center gap-3 rounded-xl border px-3 py-2 text-left outline-none', on ? 'border-ink/55 bg-ink/[0.06]' : 'border-line2 [@media(hover:hover)_and_(pointer:fine)]:hover:border-ink3/60')}>
+                      <Button variant="inline" key={p.id} type="button" role="radio" aria-checked={on} onClick={() => setPresetId(p.id)} className={cn('pressable flex min-h-[52px] items-center gap-3 rounded-xl border px-3 py-2 text-left outline-none', on ? 'border-ink/55 bg-ink/[0.06]' : 'border-line2 [@media(hover:hover)_and_(pointer:fine)]:hover:border-ink3/60')}>
                         <span className={cn('grid size-4 shrink-0 place-items-center rounded-full border', on ? 'border-ink bg-ink text-bg' : 'border-line2')}>{on && <Check className="size-2.5" strokeWidth={3.5} />}</span>
                         <span className="min-w-0 flex-1">
                           <span className="flex items-center gap-2 text-[13px] font-medium text-ink">
@@ -347,11 +348,11 @@ export function AddLayerDialog({ open, onOpenChange, scheme }: { open: boolean; 
                           </span>
                           <span className="mt-0.5 block truncate text-[12px] text-ink3">{p.hint}</span>
                         </span>
-                      </button>
+                      </Button>
                     )
                   })}
                 </div>
-              </div>
+              </ScrollArea>
               <div className="flex items-center gap-3 border-t border-line px-5 py-3 max-md:px-4 max-md:pb-[max(12px,env(safe-area-inset-bottom))]">
                 <span className="min-w-0 flex-1 truncate text-[12px] text-ink3">
                   {preset.blend && preset.blend !== 'normal' ? t('add.addsBlended', { name: preset.name, blend: preset.blend }) : t('add.adds', { name: preset.name })}

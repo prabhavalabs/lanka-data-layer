@@ -73,9 +73,13 @@ export type RankItem = {
 }
 
 export type PyramidRow = { age: string; m: number; f: number; m0: number; f0: number }
-export type ChildRow = { pcode: string; name: Trilingual; population: number; density: number; change: number; hospitalMin: number; spark: number[] }
+export type ChildRow = { pcode: string; name: Trilingual; population: number | null; density: number | null; change?: number; hospitalMin?: number; spark?: number[] }
+
+export type Breakdown = { dataset: string; period: string; rows: { id: string; value: number }[] }
 
 export type AreaProfile = {
+  censusUnderReview?: boolean
+  breakdowns?: Partial<Record<'people' | 'access' | 'land', Breakdown>>
   area: Area
   breadcrumb: Area[]
   headline: Headline[]
@@ -128,10 +132,10 @@ export type Dataset = {
   indicators: number
   vintage: string
   updated: string
-  freshness: 'fresh' | 'due' | 'stale'
+  freshness: 'fresh' | 'due' | 'stale' | 'unconfirmed'
   formats: string[]
-  sizeMb: number
-  spark: number[]
+  sizeMb?: number
+  spark?: number[]
   sample?: SampleKeys
 }
 
@@ -143,8 +147,8 @@ export type DatasetDetail = Dataset & {
   sources: { n: number; title: string; publisher: string; url: string; licence: string; status: LicenceStatus; retrieved: string; sha256: string }[]
   columns: { name: string; type: string; note: string }[]
   preview: (string | number)[][]
-  downloads: { format: string; label: string; size: string; href: string }[]
-  versions: { dsv: string; date: string; note: string; added: number; changed: number; removed: number }[]
+  downloads: { format: string; label: string; size?: string; href: string }[]
+  versions: { dsv: string; date: string; note?: string; added?: number; changed?: number; removed?: number }[]
   usedIn: { label: string; href: string }[]
   citation: string
   /** Column headers of `preview` when they differ from `columns` (live data) */
@@ -153,9 +157,9 @@ export type DatasetDetail = Dataset & {
   dataVersion?: string
 }
 
-export type SearchHit = { kind: 'area' | 'dataset' | 'indicator' | 'place'; id: string; title: string; subtitle: string; href: string; code?: string }
+export type SearchHit = { kind: 'area' | 'dataset' | 'indicator' | 'place' | 'person' | 'document'; id: string; title: string; subtitle: string; href: string; code?: string }
 
-export type Stats = { datasets: number; areas: number; cells: number; sources: number; observations: number; dataVersion: string; lastRelease: string; sample?: SampleKeys }
+export type Stats = { datasets: number; areas: number | null; grids: number; sources: number; dataVersion: string; lastRelease: string; sample?: SampleKeys }
 
 export type Landmark = {
   id: string

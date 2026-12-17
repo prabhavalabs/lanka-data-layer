@@ -1,11 +1,10 @@
+import { SearchField } from '@/components/common/SearchField'
 // The toolbar above all three layouts: search, the layout toggle, and the "Show only" kind filter.
-import { LayoutDashboard, LayoutGrid, Network, Search, X } from 'lucide-react'
+import { LayoutDashboard, LayoutGrid, Network } from 'lucide-react'
 import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { EntityKind } from '@/api/civic'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { PanArea } from '@/components/ui/pan-area'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -56,26 +55,7 @@ export function Toolbar({ q, onQ, kinds, onKinds, counts, layout, onLayout, them
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
         <div className="relative w-full sm:max-w-[440px] sm:flex-1">
-          <Label htmlFor={searchId} className="sr-only">
-            {t('toolbar.find')}
-          </Label>
-          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink3" aria-hidden />
-          <Input
-            ref={input}
-            id={searchId}
-            type="search"
-            value={q}
-            onChange={(e) => onQ(e.target.value)}
-            onKeyDown={(e) => e.key === 'Escape' && q && onQ('')}
-            placeholder={t('toolbar.placeholder')}
-            autoComplete="off"
-            className="h-11 truncate rounded-xl border-line2 bg-bg2 pr-10 pl-9 text-base text-ink sm:h-10 sm:text-sm dark:bg-bg2 [&::-webkit-search-cancel-button]:hidden"
-          />
-          {q && (
-            <Button type="button" variant="ghost" size="icon-sm" onClick={() => onQ('')} aria-label={t('toolbar.clearSearch')} className="absolute top-1/2 right-1.5 size-8 -translate-y-1/2 text-ink3">
-              <X className="size-4" />
-            </Button>
-          )}
+          <SearchField id={searchId} inputRef={input} value={q} onValueChange={onQ} label={t('toolbar.find')} placeholder={t('toolbar.placeholder')} clearLabel={t('toolbar.clearSearch')} />
         </div>
         <ToggleGroup
           type="single"

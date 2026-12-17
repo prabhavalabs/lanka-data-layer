@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button'
 import { ExternalLink } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { ArchiveDay, StatusPayload } from '@/api/status'
@@ -31,7 +32,7 @@ function Cell({ day, next }: { day: ArchiveDay; next?: ArchiveDay }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <button type="button" aria-label={label} className={cn('size-3.5 rounded-[3px] outline-offset-2', CELL[day.status] ?? CELL.not_run)} style={day.status === 'failed' ? HATCH : undefined} />
+        <Button variant="inline" type="button" aria-label={label} className={cn('size-3.5 rounded-[3px] outline-offset-2', CELL[day.status] ?? CELL.not_run)} style={day.status === 'failed' ? HATCH : undefined} />
       </TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>
     </Tooltip>

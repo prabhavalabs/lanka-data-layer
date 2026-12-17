@@ -1,3 +1,4 @@
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { CircleAlert, CircleCheck, CircleHelp, Mail } from 'lucide-react'
 import { useEffect, type ReactNode } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
@@ -619,12 +620,14 @@ function EnglishText({ id }: { id: (typeof NAV)[number] }) {
   const { t } = useTranslation('terms')
   const Body = ENGLISH_BODIES[id]
   return (
-    <details className="rounded-xl border border-line bg-bg2">
-      <summary className="cursor-pointer px-4 py-3 text-[13.5px] font-medium text-ink outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">{t('english.label')}</summary>
+    <Collapsible className="rounded-xl border border-line bg-bg2">
+      <CollapsibleTrigger className="group flex w-full items-center justify-between px-4 py-3 text-[13.5px] font-medium text-ink outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">{t('english.label')}<span aria-hidden className="group-data-[state=open]:rotate-180">⌄</span></CollapsibleTrigger>
+      <CollapsibleContent asChild>
       <div lang="en" className="space-y-5 border-t border-line p-5">
         <Body />
       </div>
-    </details>
+      </CollapsibleContent>
+    </Collapsible>
   )
 }
 
@@ -669,11 +672,13 @@ export default function Terms() {
           <ol className="flex flex-wrap gap-2 lg:block lg:space-y-0.5">
             {NAV.map((id, i) => (
               <li key={id}>
-                <a href={`#${id}`} className="pressable flex items-baseline gap-2 rounded-lg border border-line2 bg-bg2 px-3 py-1.5 text-[13px] font-medium text-ink2 outline-none hover:border-ink3 hover:text-ink focus-visible:ring-[3px] focus-visible:ring-ring/50 lg:border-transparent lg:bg-transparent lg:px-2 lg:py-1.5 lg:hover:bg-bg3/60">
-                  <span className="t-num font-mono text-[11px] text-ink3">{String(i + 1).padStart(2, '0')}</span>
-                  {/* i18n-used: terms:sections. */}
-                  {t(`sections.${id}`)}
-                </a>
+                <Button asChild variant="inline">
+                  <a href={`#${id}`} className="pressable flex items-baseline gap-2 rounded-lg border border-line2 bg-bg2 px-3 py-1.5 text-[13px] font-medium text-ink2 outline-none hover:border-ink3 hover:text-ink focus-visible:ring-[3px] focus-visible:ring-ring/50 lg:border-transparent lg:bg-transparent lg:px-2 lg:py-1.5 lg:hover:bg-bg3/60">
+                    <span className="t-num font-mono text-[11px] text-ink3">{String(i + 1).padStart(2, '0')}</span>
+                    {/* i18n-used: terms:sections. */}
+                    {t(`sections.${id}`)}
+                  </a>
+                </Button>
               </li>
             ))}
           </ol>

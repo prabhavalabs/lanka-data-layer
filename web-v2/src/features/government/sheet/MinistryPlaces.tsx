@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button'
 // Where a ministry acts: the districts its gazettes name most, as links to their area profiles
 // (docs/architecture-v2/13-civic-record.md §2.5). One quiet line above the tabs; nothing when the record has no place.
 import { useQuery } from '@tanstack/react-query'
@@ -28,13 +29,15 @@ export function MinistryPlaces({ familyKey }: { familyKey?: string | null }) {
       <ul className="contents">
         {top.map((p) => (
           <li key={p.pcode}>
-            <Link
-              to={`/area/${encodeURIComponent(p.pcode)}#government`}
-              className="pressable inline-flex h-6 items-center gap-1.5 rounded-md border border-line bg-bg3 px-1.5 whitespace-nowrap text-ink2 hover:border-line2 hover:bg-bg4 hover:text-brand-ink max-sm:h-8"
-            >
-              <L v={{ en: p.name, si: p.name_si, ta: p.name_ta }} marker={false} />
-              <span className="t-num text-ink3">{fmtInt(p.count)}</span>
-            </Link>
+            <Button asChild variant="inline">
+              <Link
+                to={`/area/${encodeURIComponent(p.pcode)}#government`}
+                className="pressable inline-flex min-h-6 max-w-full items-center gap-1.5 rounded-md border border-line bg-bg3 px-1.5 [overflow-wrap:anywhere] text-ink2 hover:border-line2 hover:bg-bg4 hover:text-brand-ink max-sm:min-h-8"
+              >
+                <L v={{ en: p.name, si: p.name_si, ta: p.name_ta }} marker={false} />
+                <span className="t-num text-ink3">{fmtInt(p.count)}</span>
+              </Link>
+            </Button>
           </li>
         ))}
       </ul>

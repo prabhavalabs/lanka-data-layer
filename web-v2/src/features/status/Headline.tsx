@@ -1,3 +1,4 @@
+import { Skeleton } from '@/components/ui/skeleton'
 import { RefreshCw } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -66,8 +67,14 @@ export function Headline({ data, failed, updatedAt, onCheck }: { data?: StatusPa
       <Eyebrow>{t('eyebrow')}</Eyebrow>
       {overall === 'loading' ? (
         <div role="status" aria-label={t('loading')} className="mt-5">
-          <div className="skeleton h-12 w-[min(34rem,90%)]" />
-          <div className="skeleton mt-5 h-5 w-[min(28rem,80%)]" />
+          <div className="t-h1 flex h-[2lh] flex-col justify-around">
+            <Skeleton className="h-[0.8lh] w-[min(23ch,90%)]" />
+            <Skeleton className="h-[0.8lh] w-[min(16ch,65%)]" />
+          </div>
+          <div className="t-lead mt-4 flex h-[2lh] flex-col justify-around sm:h-[1lh]">
+            <Skeleton className="h-[0.7lh] w-[min(55ch,90%)]" />
+            <Skeleton className="h-[0.7lh] w-1/2 sm:hidden" />
+          </div>
         </div>
       ) : (
         <>

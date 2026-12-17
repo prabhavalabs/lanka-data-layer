@@ -107,7 +107,7 @@ function TreemapView({ heading, portfolios, all, kinds, onMinistry }: Pick<Layou
         {layout.tiles.map((tile) => (
           <Tooltip key={tile.key}>
             <TooltipTrigger asChild>
-              <button
+              <Button variant="inline"
                 type="button"
                 aria-label={`${tile.name}: ${tileCount(tile)}`}
                 onClick={() => onMinistry(tile.key)}
@@ -137,7 +137,7 @@ function TreemapView({ heading, portfolios, all, kinds, onMinistry }: Pick<Layou
                     className={cn('absolute rounded-[3px]', !resizing && 'transition-[left,top,width,height,opacity] duration-[240ms] ease-[var(--ease-out)] motion-reduce:transition-none')}
                   />
                 ))}
-              </button>
+              </Button>
             </TooltipTrigger>
             <TooltipContent>
               <p className="font-medium">{tile.name}</p>

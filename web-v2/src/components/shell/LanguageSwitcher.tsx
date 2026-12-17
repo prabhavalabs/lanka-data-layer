@@ -94,9 +94,9 @@ export function LanguageLinks({ className }: { className?: string }) {
       {LANGS.map((l, i) => (
         <span key={l.code} className="inline-flex items-center gap-1">
           {i > 0 && <span aria-hidden className="text-line2">·</span>}
-          <button type="button" lang={l.code} aria-current={l.code === lang ? 'true' : undefined} onClick={() => void choose(l.code)} className={cn('rounded px-1 text-[13px] hover:text-ink', l.code === lang ? 'text-ink' : 'text-ink3')}>
+          <Button variant="inline" type="button" lang={l.code} aria-current={l.code === lang ? 'true' : undefined} onClick={() => void choose(l.code)} className={cn('rounded px-1 text-[13px] hover:text-ink', l.code === lang ? 'text-ink' : 'text-ink3')}>
             {l.native}
-          </button>
+          </Button>
         </span>
       ))}
     </nav>

@@ -304,3 +304,56 @@ export function ElectionsSection({ profile }: { profile: AreaProfile }) {
     </SectionCard>
   )
 }
+
+/** The live profile only charts categories present in the published area response. */
+export function PublishedSection({ profile, id }: { profile: AreaProfile; id: 'people' | 'access' | 'land' }) {
+  const { t } = useTranslation('area')
+  const [theme] = useTheme()
+  const [view, setView] = useState<View>('chart')
+  const data = profile.breakdowns?.[id]
+  if (!data) return null
+  const title = t(`published.${id}`)
+  const maximum = id === 'land' ? 100 : Math.max(1, ...data.rows.map((r) => r.value))
+  const labels: Record<string, string> = {
+    clinic: t('facilities.clinic'),
+    college: t('facilities.college'),
+    doctors: t('facilities.doctors'),
+    fire_station: t('facilities.fire_station'),
+    hospital: t('facilities.hospital'),
+    pharmacy: t('facilities.pharmacy'),
+    police: t('facilities.police'),
+    post_office: t('facilities.post_office'),
+    school: t('facilities.school'),
+    university: t('facilities.university'),
+  }
+  const rows = data.rows.map(({ id: key, value }) => ({
+    name: id === 'land' ? landClassLabel(t, key, key) : labels[key] ?? key,
+    formatted: id === 'land' ? fmtPct(value) : fmtInt(value),
+    width: (value / maximum) * 100,
+  }))
+  return (
+    <SectionCard id={id} n={{ people: '01', access: '02', land: '03' }[id]}
+      kicker={`${t(`nav.${id}`)} · ${data.period}`} title={title}
+      lead={id === 'access' ? t('published.mapped') : undefined}
+      actions={<ViewToggle value={view} onChange={setView} label={title} />}
+      source={`${data.dataset} · ${profile.meta.data_version}`} href={`/data/${data.dataset}`} hrefLabel={t('published.dataset')}>
+      {view === 'table' ? (
+        <MiniTable caption={title} head={[t(`nav.${id}`), data.period]} rows={rows.map((r) => [r.name, r.formatted])} />
+      ) : (
+        <dl className="space-y-3">
+          {rows.map((r) => (
+            <div key={r.name} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 text-sm sm:grid-cols-[minmax(8rem,1fr)_3fr]">
+              <dt className="text-ink2">{r.name}</dt>
+              <dd className="t-num flex items-center justify-end gap-3 max-sm:contents">
+                <span aria-hidden className="h-2.5 grow overflow-hidden rounded-sm bg-bg3 max-sm:col-span-2 max-sm:row-start-2">
+                  <span className="block h-full rounded-sm" style={{ width: `${r.width}%`, background: ramp(id === 'land' ? 'vegetation' : id, theme)[4] }} />
+                </span>
+                <span className="min-w-20 text-right font-medium">{r.formatted}</span>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </SectionCard>
+  )
+}

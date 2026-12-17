@@ -38,7 +38,7 @@ function TabsPanels({ className, ...props }: React.ComponentProps<'div'>) {
   return (
     <div
       data-slot="tabs-panels"
-      className={cn('grid [&>[data-slot=tabs-content]]:[grid-area:1/1] [&>[data-slot=tabs-content][data-state=inactive]]:invisible', className)}
+      className={cn('grid min-w-0 grid-cols-1 [&>[data-slot=tabs-content]]:min-w-0 [&>[data-slot=tabs-content]]:[grid-area:1/1] [&>[data-slot=tabs-content][data-state=inactive]]:invisible', className)}
       {...props}
     />
   )

@@ -1,3 +1,4 @@
+import { Skeleton } from '@/components/ui/skeleton'
 import { CircleAlert, CircleCheck, CircleHelp, CirclePause, CircleX, type LucideIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -40,7 +41,7 @@ export function Block({ id, title, children, className, note }: { id?: string; t
 /** A tiny skeleton row, as tall as a finished component row, so nothing jumps when the answer arrives. */
 export const RowSkeleton = () => (
   <li className="grid grid-cols-[1.5rem_minmax(0,1fr)] items-center gap-x-3 border-t border-line px-4 py-3.5 first:border-t-0 sm:px-5">
-    <span className="skeleton size-5 rounded-full" />
-    <span className="skeleton h-5 w-2/3" />
+    <Skeleton as="span" className="size-5 rounded-full" />
+    <Skeleton as="span" className="h-5 w-2/3" />
   </li>
 )
