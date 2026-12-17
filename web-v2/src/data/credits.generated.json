@@ -1533,7 +1533,8 @@
     "derived-admin-metrics",
     "derived-budget-sector-totals",
     "derived-census-2024-rollups",
-    "derived-facility-counts"
+    "derived-facility-counts",
+    "derived-wfp-district-prices"
    ]
   },
   {
@@ -2868,7 +2869,8 @@
    },
    "datasets": [
     "wfp-food-prices",
-    "wfp-rainfall-ndvi-subnational"
+    "wfp-rainfall-ndvi-subnational",
+    "derived-wfp-district-prices"
    ]
   },
   {
