@@ -863,6 +863,10 @@ impl Gh for RefusingGh {
         Err(self.refuse())
     }
 
+    async fn rename_asset(&self, _asset_id: u64, _name: &str) -> Result<Asset, GhError> {
+        Err(self.refuse())
+    }
+
     async fn delete_release(&self, _release_id: u64, _tag: &str) -> Result<(), GhError> {
         Err(self.refuse())
     }
@@ -1615,7 +1619,7 @@ async fn run_cache_sweep(url: String) {
     .await
     .expect("text archive");
     sqlx::query(
-        "UPDATE docs.files SET text_status = 'text', text_sha256 = $1, text_mirror_month = '2026-09',
+        "UPDATE docs.files SET text_status = 'text', text_sha256 = $1, text_mirror_month = '2026-09', text_mirror_scope = 'public',
                 text_mirror_sha256 = $1, text_mirror_verified_at = now(), text_local = true
           WHERE doc_id = 'gze-8002-01'",
     )
@@ -1843,7 +1847,7 @@ async fn run_cache_sweep_verified_age(url: String) {
         ("gze-8102-01", &txt_old, "3 days"),
     ] {
         sqlx::query(
-            "UPDATE docs.files SET text_status = 'text', text_sha256 = $2, text_mirror_month = '2026-09',
+            "UPDATE docs.files SET text_status = 'text', text_sha256 = $2, text_mirror_month = '2026-09', text_mirror_scope = 'public',
                     text_mirror_sha256 = $2, text_mirror_verified_at = now() - $3::interval, text_local = true
               WHERE doc_id = $1",
         )
@@ -2064,7 +2068,7 @@ async fn run_cache_sweep_guards(url: String) {
         "UPDATE docs.files SET mirror_repo = 'o/r', mirror_tag = 't', mirror_asset = 'g.pdf',
                 mirror_asset_id = 1, mirror_url = 'https://example.invalid/g.pdf',
                 mirror_sha256 = $1, mirror_verified_at = now() - interval '5 days',
-                text_status = 'text', text_sha256 = $2, text_mirror_month = '2026-09',
+                text_status = 'text', text_sha256 = $2, text_mirror_month = '2026-09', text_mirror_scope = 'public',
                 text_mirror_sha256 = $2, text_mirror_verified_at = now() - interval '5 days',
                 local = true, text_local = true
           WHERE doc_id = 'gze-8201-01'",

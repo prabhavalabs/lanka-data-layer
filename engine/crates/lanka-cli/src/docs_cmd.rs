@@ -147,8 +147,11 @@ pub enum DocsCmd {
     /// Recognise the `text-YYYY-MM` releases already on GitHub: build each
     /// month's text tarball and manifest from our blobs and compare them with
     /// the assets GitHub holds. A match marks every file's text verified
-    /// (`--record`); `--upload` publishes a month that does not match. Does
-    /// not touch git. Without `--record` and `--upload` it only reports.
+    /// (`--record`); `--upload` publishes a month that does not match, after
+    /// uploading the month's title-only text to the private archive
+    /// (`LANKA_ARCHIVE_PRIVATE_REPO`; without one that text is held in the
+    /// store). Does not touch git. Without `--record` and `--upload` it only
+    /// reports.
     TextVerify {
         /// Collection id (default `lk-gazette-extraordinary`).
         #[arg(default_value = "lk-gazette-extraordinary")]
@@ -168,6 +171,10 @@ pub enum DocsCmd {
         /// GitHub repository, `owner/name`.
         #[arg(long, env = "LANKA_ARCHIVE_REPO", default_value = mirror::DEFAULT_REPO)]
         github_repo: String,
+        /// The private archive for the title-only text, `owner/name` (must be
+        /// private on GitHub).
+        #[arg(long, env = "LANKA_ARCHIVE_PRIVATE_REPO")]
+        private_repo: Option<String>,
         /// The GitHub CLI binary.
         #[arg(long, env = "LANKA_GH_BIN", default_value = "gh")]
         gh_bin: String,
@@ -175,6 +182,74 @@ pub enum DocsCmd {
         #[arg(long, env = "LANKA_ARCHIVE_GITHUB_TOKEN", hide_env_values = true)]
         token: Option<String>,
         /// Directory for the temporary tarball.
+        #[arg(long)]
+        work_dir: Option<std::path::PathBuf>,
+    },
+    /// Split the gazette text (PDPA safeguard, migration 0031): the text of the
+    /// title-only kinds (land, designation lists, the weekly sections other
+    /// than General and Provincial Councils, and every gazette not yet
+    /// classified) leaves the public `text-YYYY-MM` tarballs of the gazette
+    /// archive for the private archive (`LANKA_ARCHIVE_PRIVATE_REPO`).
+    /// Exactly one of `--stage`, `--promote` or `--check`. Works from GitHub,
+    /// not the store.
+    ///
+    /// `--stage`: per month, download the verified public tarball, upload and
+    /// verify the private tarball, then the new public tarball and manifest
+    /// as `text-M.next.tar.gz` and `manifest-M.next.jsonl`; record both only
+    /// when every upload is verified. Deletes nothing.
+    ///
+    /// `--promote` (IRREVERSIBLE): only when every title-only text row is
+    /// verified in a private tarball whose GitHub digest matches; deletes the
+    /// old public tarball and manifest of each staged month, renames the
+    /// `.next` assets to the stable names and records them; then, with
+    /// `--repo-dir`, refreshes `months/<M>.json` in the archive repository
+    /// (a `docs mirror` of the promoted months). Run it with `--dry-run` first.
+    ///
+    /// `--check`: exits 0 only when no recorded public tarball holds a
+    /// title-only text, every title-only text is verified in a private
+    /// tarball, every month is promoted and the digests on GitHub match.
+    #[command(group(clap::ArgGroup::new("step").required(true).args(["stage", "promote", "check"])))]
+    TextSplit {
+        /// Collection id (default `lk-gazette-extraordinary`).
+        #[arg(default_value = "lk-gazette-extraordinary")]
+        collection: String,
+        #[arg(long)]
+        stage: bool,
+        #[arg(long)]
+        promote: bool,
+        #[arg(long)]
+        check: bool,
+        /// Only this month (YYYY-MM); repeatable. Default: every month.
+        #[arg(long, value_name = "YYYY-MM")]
+        month: Vec<String>,
+        /// Report only. `--stage --dry-run` reads only the database;
+        /// `--promote --dry-run` runs the preflight and lists what it would
+        /// delete and rename.
+        #[arg(long)]
+        dry_run: bool,
+        /// Print the report as JSON.
+        #[arg(long)]
+        json: bool,
+        /// `--check` without GitHub: the database only.
+        #[arg(long)]
+        no_github: bool,
+        /// The public gazette archive, `owner/name`.
+        #[arg(long, env = "LANKA_ARCHIVE_REPO", default_value = mirror::DEFAULT_REPO)]
+        github_repo: String,
+        /// The private archive, `owner/name` (must be private on GitHub).
+        #[arg(long, env = "LANKA_ARCHIVE_PRIVATE_REPO")]
+        private_repo: Option<String>,
+        /// Local clone of the public archive repository: with `--promote`, the
+        /// promoted months' `months/<M>.json` are refreshed and pushed.
+        #[arg(long, env = "LANKA_ARCHIVE_DIR")]
+        repo_dir: Option<std::path::PathBuf>,
+        /// The GitHub CLI binary.
+        #[arg(long, env = "LANKA_GH_BIN", default_value = "gh")]
+        gh_bin: String,
+        /// Token for `gh` (default: the machine's login).
+        #[arg(long, env = "LANKA_ARCHIVE_GITHUB_TOKEN", hide_env_values = true)]
+        token: Option<String>,
+        /// Directory for the temporary tarballs.
         #[arg(long)]
         work_dir: Option<std::path::PathBuf>,
     },
@@ -339,6 +414,7 @@ pub async fn run(g: &Global, cmd: DocsCmd) -> Result<()> {
             upload,
             dry_run,
             github_repo,
+            private_repo,
             gh_bin,
             token,
             work_dir,
@@ -346,22 +422,32 @@ pub async fn run(g: &Global, cmd: DocsCmd) -> Result<()> {
             let dir = find_registry(g.registry.as_deref())?;
             let st = store(g, &dir);
             let pool = pool(g, PoolRole::Ingest).await?;
-            let gh = lanka_ingest::docs::gh::GhCli::new(
-                &gh_bin,
-                &github_repo,
-                token.filter(|t| !t.trim().is_empty()),
-                80,
-                500,
-            );
+            let token = token.filter(|t| !t.trim().is_empty());
+            let gh =
+                lanka_ingest::docs::gh::GhCli::new(&gh_bin, &github_repo, token.clone(), 80, 500);
+            let private_repo = private_repo
+                .map(|r| r.trim().to_owned())
+                .filter(|r| !r.is_empty());
+            let private_gh = private_repo
+                .as_deref()
+                .map(|r| lanka_ingest::docs::gh::GhCli::new(&gh_bin, r, token.clone(), 80, 500));
+            let private = match (&private_repo, &private_gh) {
+                (Some(repo), Some(pgh)) => Some(textmirror::PrivateTarget {
+                    gh: pgh as &dyn lanka_ingest::docs::gh::Gh,
+                    repo: repo.as_str(),
+                }),
+                _ => None,
+            };
             let work = work_dir
                 .unwrap_or_else(std::env::temp_dir)
                 .join(format!("lanka-text-verify-{}", std::process::id()));
             std::fs::create_dir_all(&work)?;
-            let res = textmirror::check_months(
+            let res = textmirror::check_months_with_private(
                 &pool,
                 &st,
                 &gh,
                 &github_repo,
+                private,
                 &textmirror::CheckOptions {
                     collection,
                     months: month,
@@ -374,6 +460,49 @@ pub async fn run(g: &Global, cmd: DocsCmd) -> Result<()> {
             .await;
             let _ = std::fs::remove_dir_all(&work);
             print_json(&res?)
+        }
+        DocsCmd::TextSplit {
+            collection,
+            stage,
+            promote,
+            check,
+            month,
+            dry_run,
+            json,
+            no_github,
+            github_repo,
+            private_repo,
+            repo_dir,
+            gh_bin,
+            token,
+            work_dir,
+        } => {
+            let step = if stage {
+                TextSplitStep::Stage
+            } else if promote {
+                TextSplitStep::Promote
+            } else {
+                debug_assert!(check);
+                TextSplitStep::Check
+            };
+            text_split(
+                g,
+                step,
+                TextSplitArgs {
+                    collection,
+                    month,
+                    dry_run,
+                    json,
+                    no_github,
+                    github_repo,
+                    private_repo,
+                    repo_dir,
+                    gh_bin,
+                    token,
+                    work_dir,
+                },
+            )
+            .await
         }
         DocsCmd::PruneLocal {
             collection,
@@ -558,6 +687,198 @@ pub async fn run(g: &Global, cmd: DocsCmd) -> Result<()> {
             Ok(())
         }
     }
+}
+
+enum TextSplitStep {
+    Stage,
+    Promote,
+    Check,
+}
+
+struct TextSplitArgs {
+    collection: String,
+    month: Vec<String>,
+    dry_run: bool,
+    json: bool,
+    no_github: bool,
+    github_repo: String,
+    private_repo: Option<String>,
+    repo_dir: Option<std::path::PathBuf>,
+    gh_bin: String,
+    token: Option<String>,
+    work_dir: Option<std::path::PathBuf>,
+}
+
+async fn text_split(g: &Global, step: TextSplitStep, a: TextSplitArgs) -> Result<()> {
+    use lanka_ingest::docs::gh::GhCli;
+    use lanka_ingest::docs::textmirror::PrivateTarget;
+    use lanka_ingest::docs::textsplit::{self, CheckScope, SplitOptions};
+
+    let dir = find_registry(g.registry.as_deref())?;
+    let st = store(g, &dir);
+    let pool = pool(g, PoolRole::Ingest).await?;
+    let token = a.token.filter(|t| !t.trim().is_empty());
+    let private_repo = a
+        .private_repo
+        .map(|r| r.trim().to_owned())
+        .filter(|r| !r.is_empty());
+    let public_gh = GhCli::new(&a.gh_bin, &a.github_repo, token.clone(), 80, 500);
+    let private_gh = private_repo
+        .as_deref()
+        .map(|r| GhCli::new(&a.gh_bin, r, token.clone(), 80, 500));
+    let private = match (&private_repo, &private_gh) {
+        (Some(repo), Some(gh)) => Some(PrivateTarget {
+            gh: gh as &dyn lanka_ingest::docs::gh::Gh,
+            repo: repo.as_str(),
+        }),
+        _ => None,
+    };
+    let work = a
+        .work_dir
+        .unwrap_or_else(std::env::temp_dir)
+        .join(format!("lanka-text-split-{}", std::process::id()));
+    let o = SplitOptions {
+        collection: a.collection.clone(),
+        months: a.month,
+        work: work.clone(),
+        dry_run: a.dry_run,
+    };
+    let out = match step {
+        TextSplitStep::Stage => {
+            let rep = textsplit::stage(&pool, &st, &public_gh, &a.github_repo, private, &o).await;
+            let _ = std::fs::remove_dir_all(&work);
+            let rep = rep?;
+            if a.json {
+                print_json(&rep)?;
+            } else {
+                let t = &rep.totals;
+                println!(
+                    "text-split --stage{}: {} months; to stage {}, staged {}, already staged {}, clean {}, \
+                     without public archive {}, failed {}; {} title-only text files to the private \
+                     archive, {} stay public",
+                    if rep.dry_run { " (dry run)" } else { "" },
+                    t.months,
+                    t.months_to_stage,
+                    t.months_staged,
+                    t.months_already_staged,
+                    t.months_clean,
+                    t.months_without_public_archive,
+                    t.months_failed,
+                    t.private_members,
+                    t.public_members
+                );
+                for m in rep.months.iter().filter(|m| m.outcome == "failed") {
+                    println!(
+                        "  {} failed: {}",
+                        m.month,
+                        m.detail.as_deref().unwrap_or("")
+                    );
+                }
+            }
+            anyhow::ensure!(
+                rep.totals.months_failed == 0,
+                "{} months failed",
+                rep.totals.months_failed
+            );
+            return Ok(());
+        }
+        TextSplitStep::Promote => {
+            let rep = textsplit::promote(&pool, &public_gh, &a.github_repo, private, &o).await?;
+            let promoted = rep.promoted_months();
+            let refresh = match (&a.repo_dir, rep.dry_run || promoted.is_empty()) {
+                (Some(repo_dir), false) => {
+                    let mut mo = MirrorOptions::new(repo_dir.clone());
+                    mo.months.clone_from(&promoted);
+                    mo.github_repo.clone_from(&a.github_repo);
+                    mo.gh_bin.clone_from(&a.gh_bin);
+                    mo.token.clone_from(&token);
+                    mo.private_repo.clone_from(&private_repo);
+                    mo.work_dir = Some(work.clone());
+                    Some(mirror::run(&pool, &st, &a.collection, &mo).await)
+                }
+                _ => None,
+            };
+            let _ = std::fs::remove_dir_all(&work);
+            if a.json {
+                print_json(&rep)?;
+            } else {
+                println!(
+                    "text-split --promote{}: {} months promoted, {} failed",
+                    if rep.dry_run { " (dry run)" } else { "" },
+                    rep.promoted,
+                    rep.failed
+                );
+                for m in &rep.months {
+                    println!(
+                        "  {} {} {}{}",
+                        m.month,
+                        m.outcome,
+                        if m.deleted.is_empty() {
+                            String::new()
+                        } else {
+                            format!("deleted {}", m.deleted.join(", "))
+                        },
+                        m.detail
+                            .as_deref()
+                            .map(|d| format!(" {d}"))
+                            .unwrap_or_default()
+                    );
+                }
+            }
+            match refresh {
+                Some(Ok(m)) => {
+                    eprintln!("text-split: months refreshed: {}", m.message);
+                    anyhow::ensure!(m.failed == 0, "refreshing months/: {} failed", m.failed);
+                }
+                Some(Err(e)) => return Err(e.context("refreshing months/ after the promote")),
+                None if !rep.dry_run && !promoted.is_empty() => eprintln!(
+                    "text-split: no --repo-dir: run `lanka docs mirror --month M` for the promoted \
+                     months so months/<M>.json carries the new digests"
+                ),
+                None => {}
+            }
+            anyhow::ensure!(rep.failed == 0, "{} months failed", rep.failed);
+            return Ok(());
+        }
+        TextSplitStep::Check => {
+            textsplit::check(
+                &pool,
+                Some((&public_gh, a.github_repo.as_str())),
+                private,
+                &o,
+                CheckScope {
+                    public: true,
+                    github: !a.no_github,
+                },
+            )
+            .await?
+        }
+    };
+    if a.json {
+        print_json(&out)?;
+    } else {
+        println!(
+            "text-split --check: {}: {} title-only text files, {} without a verified private copy, \
+             {} in a public tarball, {} months not promoted; {} private and {} public tarballs \
+             compared with GitHub",
+            if out.ok { "OK" } else { "FAIL" },
+            out.title_only_files,
+            out.title_only_not_private,
+            out.title_only_in_public,
+            out.months_not_promoted.len(),
+            out.private_archives_checked,
+            out.public_archives_checked
+        );
+        for p in &out.problems {
+            println!("  {p}");
+        }
+    }
+    anyhow::ensure!(
+        out.ok,
+        "text-split --check failed: {} problems",
+        out.problem_count
+    );
+    Ok(())
 }
 
 fn fmt_counts(v: &[(String, i64)]) -> String {

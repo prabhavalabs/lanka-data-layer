@@ -33,10 +33,18 @@ pub struct FakeState {
     pub download_override: BTreeMap<u64, Vec<u8>>,
     pub uploads: Vec<(String, String)>,
     pub deleted_assets: Vec<String>,
+    /// (old name, new name) of every rename.
+    pub renamed_assets: Vec<(String, String)>,
     pub deleted_releases: Vec<String>,
     pub created_releases: Vec<String>,
     /// the first upload of these names is reported with a wrong digest
     pub corrupt_once: HashSet<String>,
+    /// uploads of these names fail (HTTP 500), every time
+    pub fail_uploads: HashSet<String>,
+    /// `repo_is_private` fails (HTTP 502) instead of answering
+    pub private_check_fails: bool,
+    /// the next rename *to* one of these names fails (HTTP 500), once
+    pub fail_rename_once: HashSet<String>,
 }
 
 #[derive(Default)]
@@ -141,6 +149,12 @@ impl Gh for FakeGh {
     ) -> Result<Asset, GhError> {
         let data = std::fs::read(path).map_err(|e| GhError::Other(e.into()))?;
         let mut st = self.state();
+        if st.fail_uploads.contains(name) {
+            return Err(GhError::Http {
+                status: 500,
+                message: "upload failed".into(),
+            });
+        }
         st.next_id += 1;
         let id = st.next_id;
         let corrupt = st.corrupt_once.remove(name);
@@ -185,7 +199,37 @@ impl Gh for FakeGh {
             });
         }
         st.deleted_assets.extend(gone);
+        // a deleted asset is gone for downloads too: GitHub answers 404
+        st.blobs.remove(&asset_id);
+        st.download_override.remove(&asset_id);
         Ok(())
+    }
+
+    async fn rename_asset(&self, asset_id: u64, name: &str) -> Result<Asset, GhError> {
+        let mut st = self.state();
+        if st.fail_rename_once.remove(name) {
+            return Err(GhError::Http {
+                status: 500,
+                message: "rename failed".into(),
+            });
+        }
+        let rel = st
+            .releases
+            .values_mut()
+            .find(|r| r.1.iter().any(|a| a.id == asset_id))
+            .ok_or(GhError::NotFound)?;
+        if rel.1.iter().any(|a| a.name == name && a.id != asset_id) {
+            return Err(GhError::AlreadyExists);
+        }
+        let a = rel
+            .1
+            .iter_mut()
+            .find(|a| a.id == asset_id)
+            .ok_or(GhError::NotFound)?;
+        let old = std::mem::replace(&mut a.name, name.to_owned());
+        let out = a.clone();
+        st.renamed_assets.push((old, name.to_owned()));
+        Ok(out)
     }
 
     async fn delete_release(&self, release_id: u64, tag: &str) -> Result<(), GhError> {
@@ -198,6 +242,12 @@ impl Gh for FakeGh {
     async fn repo_is_private(&self) -> Result<bool, GhError> {
         let mut st = self.state();
         st.repo_is_private_calls += 1;
+        if st.private_check_fails {
+            return Err(GhError::Http {
+                status: 502,
+                message: "bad gateway".into(),
+            });
+        }
         if let Some(limit) = st.flip_public_after_calls
             && st.repo_is_private_calls > limit
         {
@@ -290,8 +340,8 @@ pub fn git(dir: &Path, args: &[&str]) -> String {
 pub async fn seed_doc(pool: &PgPool, doc_id: &str, number: &str, issued: &str) {
     sqlx::query(
         "INSERT INTO docs.documents (doc_id, collection, number, sub_number, issued_on, title,
-                                    upstream_id, meta_hash)
-         VALUES ($1, $2, $3, '01', $4::date, '{\"en\": \"A title\"}', $5, 'h')",
+                                    upstream_id, meta_hash, kind)
+         VALUES ($1, $2, $3, '01', $4::date, '{\"en\": \"A title\"}', $5, 'h', 'appointments')",
     )
     .bind(doc_id)
     .bind(COLLECTION)
