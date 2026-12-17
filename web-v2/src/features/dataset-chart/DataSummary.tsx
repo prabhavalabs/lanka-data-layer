@@ -31,7 +31,8 @@ const kindsQuery = (id: string, rows: number, enabled: boolean, exact: ExactGeom
   queryFn: async (): Promise<Kinds> => {
     if (exact) {
       const counted = Object.entries(exact.byKind).map(([kind, c]) => ({ kind, n: totalOf(c) }))
-      return { counted: true, rows: counted.filter((r) => r.n > 0).sort((a, b) => b.n - a.n) }
+      // features with no kind (an empty `kind`) have no bar to name, as below
+      return { counted: true, rows: counted.filter((r) => r.kind && r.n > 0).sort((a, b) => b.n - a.n) }
     }
     if (rows <= GEOJSON_MAX) {
       const p = await getJson<{ fields: { kind?: (string | null)[] } }>(`/v2/features/${encodeURIComponent(id)}/points`, { format: 'json', fields: 'kind' })
