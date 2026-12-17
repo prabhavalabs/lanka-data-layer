@@ -636,8 +636,9 @@ async fn geometry_counts(pool: &PgPool, reg: &Registry, profile: &Profile) {
     assert_eq!(l["features"], 1000);
     assert_eq!(l["geometry_types"], want_types);
     assert_eq!(l["geometry_types_by_kind"], want_kinds);
-    // the layer index parses as the documented `TileLayer`
-    let typed: lanka_core::features::TileLayer = serde_json::from_value(l).expect("a TileLayer");
+    // the layer index parses as the documented vector `TileLayer`
+    let typed: lanka_core::features::VectorTileLayer =
+        serde_json::from_value(l).expect("a VectorTileLayer");
     assert_eq!(typed.geometry_types, Some(gt(334, 333, 333)));
     // a build without the counts (made before they were recorded) gets them
     // from a rebuild, even when the file comes out byte-identical

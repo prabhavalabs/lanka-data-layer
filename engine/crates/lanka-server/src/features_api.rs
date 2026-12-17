@@ -1184,6 +1184,14 @@ mod tests {
                     }]),
                     ..tileset("wd-other", &["wd-other"])
                 },
+                // the terrain tileset's raster layer, as `lanka tiles build` writes it
+                Tileset {
+                    layers: serde_json::json!([{
+                        "id": "wd-dem", "dataset": "wd-other", "encoding": "terrarium",
+                        "grid_layer": "terrain.elevation", "period": "2021", "tiles": 1365
+                    }]),
+                    ..tileset("wd-dem", &["wd-other"])
+                },
             ]),
         });
         for uri in [
@@ -1219,7 +1227,25 @@ mod tests {
             .iter()
             .filter_map(|t| t["id"].as_str())
             .collect();
-        assert_eq!(ids, vec!["wd-other"], "{v}");
+        assert_eq!(ids, vec!["wd-other", "wd-dem"], "{v}");
+        // Each listed tileset, raster or vector, is the documented `TilesetEntry`.
+        let (_, doc) = get("/v2/openapi.json").await;
+        let schema = serde_json::json!({
+            "$ref": "#/components/schemas/TilesetEntry",
+            "components": doc["components"],
+        });
+        let valid = jsonschema::draft202012::new(&schema).expect("the schema compiles");
+        for t in v["data"].as_array().expect("data") {
+            let errors: Vec<String> = valid
+                .iter_errors(t)
+                .map(|e| format!("{e} at {}", e.instance_path()))
+                .collect();
+            assert!(errors.is_empty(), "{}: {errors:?}", t["id"]);
+        }
+        // ...and the schema bites: a layer that is neither kind is not one.
+        let mut odd = v["data"][1].clone();
+        odd["layers"] = serde_json::json!([{"id": "wd-dem", "dataset": "wd-other"}]);
+        assert!(!valid.is_valid(&odd), "{odd}");
         // Each layer carries the counts the build wrote.
         let water = v["data"][0]["layers"][0].clone();
         assert_eq!(water["geometry_types"]["polygon"], 748, "{v}");
@@ -1229,7 +1255,7 @@ mod tests {
         );
         // Restored (not in the withdrawn map): its tileset is listed again.
         let (_, v) = get("/v2/tiles").await;
-        assert_eq!(v["data"].as_array().map(Vec::len), Some(3), "{v}");
+        assert_eq!(v["data"].as_array().map(Vec::len), Some(4), "{v}");
         // Not withdrawn, not known: still 404.
         let (status, _) = get_with("/v2/datasets/wd-unknown", withdraw).await;
         assert_eq!(status, StatusCode::NOT_FOUND);

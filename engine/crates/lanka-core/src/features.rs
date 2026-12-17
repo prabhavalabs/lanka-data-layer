@@ -485,10 +485,40 @@ pub async fn geometry_counts(
     Ok(out)
 }
 
-/// One layer of a tileset (`layers[]` of `/v2/tiles`). The index stores what
-/// the build wrote; this is its documented shape.
+/// One layer of a tileset (`layers[]` of `/v2/tiles`), as the build wrote it
+/// to the index: a vector layer (every tippecanoe tileset), or the raster
+/// layer of the terrain tileset (`dem`).
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct TileLayer {
+#[serde(untagged)]
+pub enum TileLayer {
+    /// A layer of a vector tileset.
+    Vector(VectorTileLayer),
+    /// The layer of a raster tileset.
+    Raster(RasterTileLayer),
+}
+
+/// The raster layer of the terrain tileset (`dem`): Terrarium-encoded
+/// elevation PNG tiles of one grid layer.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct RasterTileLayer {
+    /// Layer id (the tileset's).
+    pub id: String,
+    /// The dataset whose grid the tiles encode.
+    pub dataset: String,
+    /// Pixel encoding of the values (`terrarium`).
+    pub encoding: String,
+    /// The grid layer encoded (`terrain.elevation`).
+    pub grid_layer: String,
+    /// The grid layer's period.
+    pub period: String,
+    /// Tiles written.
+    pub tiles: u64,
+}
+
+/// A layer of a vector tileset. The index stores what the build wrote; this
+/// is its documented shape.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct VectorTileLayer {
     /// Source-layer id in the tiles.
     pub id: String,
     /// The dataset whose features the layer holds.
@@ -523,7 +553,8 @@ pub struct Tileset {
     pub minzoom: i16,
     pub maxzoom: i16,
     pub bounds: Option<Vec<f64>>,
-    /// The layers, each with the dataset it draws and its features' geometry types.
+    /// The layers: each vector layer with the dataset it draws and its features' geometry types;
+    /// the terrain tileset's raster layer with its grid layer and encoding.
     #[schema(value_type = Vec<TileLayer>)]
     pub layers: serde_json::Value,
     pub dataset_ids: Vec<String>,

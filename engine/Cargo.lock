@@ -2073,6 +2073,7 @@ dependencies = [
  "futures",
  "hex",
  "http-body-util",
+ "jsonschema",
  "lanka-analysis",
  "lanka-app",
  "lanka-core",

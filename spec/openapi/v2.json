@@ -12867,6 +12867,46 @@
         ],
         "type": "object"
       },
+      "RasterTileLayer": {
+        "description": "The raster layer of the terrain tileset (`dem`): Terrarium-encoded\nelevation PNG tiles of one grid layer.",
+        "properties": {
+          "dataset": {
+            "description": "The dataset whose grid the tiles encode.",
+            "type": "string"
+          },
+          "encoding": {
+            "description": "Pixel encoding of the values (`terrarium`).",
+            "type": "string"
+          },
+          "grid_layer": {
+            "description": "The grid layer encoded (`terrain.elevation`).",
+            "type": "string"
+          },
+          "id": {
+            "description": "Layer id (the tileset's).",
+            "type": "string"
+          },
+          "period": {
+            "description": "The grid layer's period.",
+            "type": "string"
+          },
+          "tiles": {
+            "description": "Tiles written.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "dataset",
+          "encoding",
+          "grid_layer",
+          "period",
+          "tiles"
+        ],
+        "type": "object"
+      },
       "Reason": {
         "description": "One rule that fired.",
         "properties": {
@@ -14042,71 +14082,17 @@
         "type": "object"
       },
       "TileLayer": {
-        "description": "One layer of a tileset (`layers[]` of `/v2/tiles`). The index stores what\nthe build wrote; this is its documented shape.",
-        "properties": {
-          "dataset": {
-            "description": "The dataset whose features the layer holds.",
-            "type": "string"
+        "description": "One layer of a tileset (`layers[]` of `/v2/tiles`), as the build wrote it\nto the index: a vector layer (every tippecanoe tileset), or the raster\nlayer of the terrain tileset (`dem`).",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/VectorTileLayer",
+            "description": "A layer of a vector tileset."
           },
-          "features": {
-            "description": "Features written to the layer.",
-            "format": "int64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "fields": {
-            "description": "tippecanoe's field types (`{\"name\": \"String\", \"beds\": \"Number\"}`).",
-            "type": "object"
-          },
-          "geometry_types": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/GeometryTypes",
-                "description": "The layer's features by geometry type (`Multi*` folded into its base type), exact. Absent\nfrom tilesets built before it was recorded; the next `lanka tiles build` adds it."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "geometry_types_by_kind": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/GeometryTypes"
-            },
-            "description": "The same by feature `kind`: `{\"reservoir\": {\"point\": 0, \"line\": 0, \"polygon\": 748}}`.\nEmpty for the admin layers (no kinds); absent like `geometry_types`.",
-            "propertyNames": {
-              "type": "string"
-            },
-            "type": [
-              "object",
-              "null"
-            ]
-          },
-          "id": {
-            "description": "Source-layer id in the tiles.",
-            "type": "string"
-          },
-          "maxzoom": {
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "minzoom": {
-            "description": "Lowest zoom with any feature of the layer.",
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
+          {
+            "$ref": "#/components/schemas/RasterTileLayer",
+            "description": "The layer of a raster tileset."
           }
-        },
-        "required": [
-          "id",
-          "dataset",
-          "fields",
-          "minzoom",
-          "maxzoom",
-          "features"
-        ],
-        "type": "object"
+        ]
       },
       "Tileset": {
         "description": "A built tileset (newest build of each id).",
@@ -14145,7 +14131,7 @@
             "type": "string"
           },
           "layers": {
-            "description": "The layers, each with the dataset it draws and its features' geometry types.",
+            "description": "The layers: each vector layer with the dataset it draws and its features' geometry types;\nthe terrain tileset's raster layer with its grid layer and encoding.",
             "items": {
               "$ref": "#/components/schemas/TileLayer"
             },
@@ -14500,6 +14486,73 @@
           "reducer",
           "unit",
           "sha16"
+        ],
+        "type": "object"
+      },
+      "VectorTileLayer": {
+        "description": "A layer of a vector tileset. The index stores what the build wrote; this\nis its documented shape.",
+        "properties": {
+          "dataset": {
+            "description": "The dataset whose features the layer holds.",
+            "type": "string"
+          },
+          "features": {
+            "description": "Features written to the layer.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "fields": {
+            "description": "tippecanoe's field types (`{\"name\": \"String\", \"beds\": \"Number\"}`).",
+            "type": "object"
+          },
+          "geometry_types": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GeometryTypes",
+                "description": "The layer's features by geometry type (`Multi*` folded into its base type), exact. Absent\nfrom tilesets built before it was recorded; the next `lanka tiles build` adds it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "geometry_types_by_kind": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/GeometryTypes"
+            },
+            "description": "The same by feature `kind`: `{\"reservoir\": {\"point\": 0, \"line\": 0, \"polygon\": 748}}`.\nEmpty for the admin layers (no kinds); absent like `geometry_types`.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "Source-layer id in the tiles.",
+            "type": "string"
+          },
+          "maxzoom": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "minzoom": {
+            "description": "Lowest zoom with any feature of the layer.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "dataset",
+          "fields",
+          "minzoom",
+          "maxzoom",
+          "features"
         ],
         "type": "object"
       },
