@@ -4,12 +4,14 @@
 import { useQuery } from '@tanstack/react-query'
 import type { PaddingOptions } from 'maplibre-gl'
 import { useEffect, useMemo, useRef } from 'react'
+import { previewTiles } from '@/api/real/layers'
 import { catalogueQuery, datasetMapQuery } from '@/api/workspace'
 import { MapCanvas } from '@/features/workspace/MapCanvas'
 import { useBasemap, useLayerData } from '@/features/workspace/context'
 import type { MapEngine } from '@/features/workspace/engine/MapEngine'
 import { useTheme } from '@/lib/hooks'
 import { isGroup, type LayerNode, type MapDocument } from '@/lib/map-spec'
+import { previewView } from './previewView'
 
 const NO_PADDING: PaddingOptions = { top: 0, right: 0, bottom: 0, left: 0 }
 const noop = () => {}
@@ -32,35 +34,14 @@ function atLevel(doc: MapDocument, level: number): MapDocument {
   return { ...doc, layers: walk(doc.layers, false), view: level === 4 ? GN_VIEW : doc.view }
 }
 
-/** Where a close view of a dense dataset opens when its data covers the island: the densest city. */
-const COLOMBO: [number, number] = [79.87, 6.92]
-/**
- * A dense point set's zoomed-out view is a cluster (or heatmap) of every point that hands over to the tiles' own
- * points at some zoom (`zoom: [0, z]`). It would load every point, megabytes, for a picture: the preview leaves
- * it off and opens where the tiles' points start instead, on the data's own extent when it is local, else on
- * Colombo. The map ("View on the map") keeps it on.
- */
-function closeUp(doc: MapDocument): MapDocument {
-  let from = 0
-  const walk = (nodes: LayerNode[]): LayerNode[] =>
-    nodes.map((n) => {
-      if (isGroup(n)) return { ...n, children: walk(n.children) }
-      if (!n.visible || (n.type !== 'cluster' && n.type !== 'heatmap') || !n.zoom || n.zoom[1] >= 22) return n
-      from = Math.max(from, n.zoom[1])
-      return { ...n, visible: false }
-    })
-  const layers = walk(doc.layers)
-  if (!from) return doc
-  const b = doc.view.bounds
-  const local = b && b[2] - b[0] < 1.6 && b[3] - b[1] < 2.6
-  return { ...doc, layers, view: { center: local ? [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] : COLOMBO, zoom: from + 0.5 } }
-}
-
 export default function DatasetMapPreview({ id, boundaryLevel }: { id: string; boundaryLevel?: number }) {
   const [theme] = useTheme()
   const catalogue = useQuery(catalogueQuery(theme))
   const { data: base } = useQuery(datasetMapQuery(id, theme, catalogue.data))
-  const doc = useMemo(() => (base && boundaryLevel !== undefined ? atLevel(base, boundaryLevel) : base && closeUp(base)), [base, boundaryLevel])
+  // where the dataset's tiles start: a preview opens no further out (a failure opens it as the map would)
+  const tiles = useQuery({ queryKey: ['preview-tiles', id], queryFn: () => previewTiles(id), enabled: boundaryLevel === undefined, staleTime: Infinity })
+  const settled = boundaryLevel !== undefined || !tiles.isPending
+  const doc = useMemo(() => (!base || !settled ? null : boundaryLevel !== undefined ? atLevel(base, boundaryLevel) : previewView(base, tiles.data)), [base, boundaryLevel, settled, tiles.data])
   // the frame keeps its size while the document loads; the parent's skeleton shows through until then.
   // GN divisions open on another view, which a mounted map does not take: the canvas starts again for it
   return doc ? <Canvas key={boundaryLevel === 4 ? 'gn' : 'island'} doc={doc} /> : null

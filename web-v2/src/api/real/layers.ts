@@ -5,7 +5,7 @@
 import type { Feature, FeatureCollection } from 'geojson'
 import { absoluteApiUrl, ApiProblem, apiAvailable, getAll, getAllFeatures, getBytes, getEnvelope, postJson, type Attribution } from '@/api/http'
 import { featureMeta, GEOMS, geometriesOf, gridMeta, indicatorMeta, type AdminTiles, type DataClass, type FeaturesPayload, type Geom, type FieldMeta, type FrameColumn, type FramePayload, type LayerData } from '@/mocks/layers'
-import { allLayers, type LayerNode, type MapDocument, type Source } from '@/lib/map-spec'
+import { allLayers, LK_VIEW, type LayerNode, type MapDocument, type Source } from '@/lib/map-spec'
 import { countsFor, exactOf, GEOJSON_MAX, geometrySetOf, geomsIn, routeOf, totalOf, type Counted, type ExactGeometry } from './geometry'
 import { POINT_KINDS, REAL_GRIDS } from './registry'
 import { datasetMeta, withdrawnReason, type DatasetMeta } from './series'
@@ -129,6 +129,25 @@ export async function tilesetOf(dataset: string): Promise<{ tileset: TilesetInfo
     if (layers.length) return { tileset: t, layers }
   }
   return null
+}
+/**
+ * Where a dataset's tiles start, for its page's preview (`previewView`): the lowest minzoom of its layers and, when
+ * that is past the island view, the centre of the densest tile from the TileJSON. Null for a dataset with no
+ * tileset or one small enough to come whole as GeoJSON, which draws at every zoom.
+ */
+export async function previewTiles(dataset: string): Promise<{ minzoom: number; center?: [number, number] } | null> {
+  const hit = await tilesetOf(dataset)
+  if (!hit) return null
+  const count = hit.layers.reduce((n, l) => n + (l.features ?? 0), 0)
+  if (count && count <= GEOJSON_MAX) return null
+  const minzoom = Math.min(...hit.layers.map((l) => l.minzoom ?? hit.tileset.minzoom))
+  // tiles that start by the island view (`LK_VIEW`, where a dataset map opens) need no closer look, nor a centre
+  if (minzoom <= LK_VIEW.zoom) return { minzoom }
+  const tj = await getBytes(`/v2/tiles/${encodeURIComponent(hit.tileset.id)}.json`)
+    .then((r) => r.json() as Promise<{ center?: number[] }>)
+    .catch(() => null)
+  const c = tj?.center
+  return c && c.length >= 2 && Number.isFinite(c[0]) && Number.isFinite(c[1]) ? { minzoom, center: [c[0], c[1]] } : { minzoom }
 }
 /* ---------------- what geometries a dataset holds ---------------- */
 /**

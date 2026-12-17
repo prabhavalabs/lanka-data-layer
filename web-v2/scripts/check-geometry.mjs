@@ -17,6 +17,7 @@ const load = async (path) => {
   return import('data:text/javascript;base64,' + Buffer.from(out).toString('base64'))
 }
 const registry = await load('../src/api/real/registry.ts')
+const preview = await load('../src/features/dataset-map/previewView.ts')
 
 const c = (point, line, polygon) => ({ point, line, polygon })
 // the waterways: rivers, streams and canals are lines; tanks, lakes and lagoons are areas; split over two layers
@@ -85,5 +86,43 @@ for (const cl of handOvers) {
   assert.ok(plain.length, `${cl.id}: a plain point layer takes over`)
   for (const p of plain) assert.deepEqual(p.zoom, [cl.zoom[1], 22], `${p.id} starts where ${cl.id} stops`)
 }
+
+// the dataset page's preview: it opens where the data starts, never on an empty view
+const island = { center: [80.72, 7.87], zoom: 6.7, bounds: [79.35, 5.75, 82.15, 10.0] }
+const layer = (id, type, extra = {}) => ({ id, type, name: id, source: 's', visible: true, style: {}, ...extra })
+const docOf = (layers, view = island) => ({ spec: 'ldl-map/1', title: 't', view, sources: {}, layers })
+const close = (z, ll) => (v) => Math.abs(v.zoom - z) < 1e-9 && (!ll || (v.center[0] === ll[0] && v.center[1] === ll[1]))
+// tiles from the island's zoom or lower (roads from 5, schools from 6), or none: the view stays as it is
+const roads = docOf([layer('l', 'line')])
+assert.equal(preview.previewView(roads, { minzoom: 5 }), roads)
+assert.equal(preview.previewView(roads, null), roads)
+assert.equal(preview.previewView(roads, { minzoom: 6.7 }), roads)
+// parks and green space, areas from zoom 9 across the island: on their densest tile, a little past 9
+const parks = preview.previewView(docOf([layer('l', 'polygon')]), { minzoom: 9, center: [79.837646, 6.937333] })
+assert.ok(close(9 + preview.PAST_START, [79.837646, 6.937333])(parks.view))
+assert.equal(parks.view.bounds, undefined)
+// no centre from the TileJSON: Colombo
+assert.ok(close(9.5, preview.COLOMBO)(preview.previewView(docOf([layer('l', 'polygon')]), { minzoom: 9 }).view))
+// a local extent framed closer than the tiles start (the metro lines, tiles from 7): left as it is
+const metro = docOf([layer('l', 'line')], { ...island, bounds: [79.846923, 6.712456, 79.999458, 7.101316] })
+assert.ok(preview.fitZoom(metro.view.bounds) > 7)
+assert.equal(preview.previewView(metro, { minzoom: 7 }), metro)
+// a local extent framed further out than the tiles start: on the extent's centre
+const town = docOf([layer('l', 'polygon')], { ...island, bounds: [80, 7, 81, 8] })
+assert.ok(close(11.5, [80.5, 7.5])(preview.previewView(town, { minzoom: 11 }).view))
+// the Overture places: the hand-over cluster is left off (no download of every point), the view opens at the
+// tiles' points; a cluster with no hand-over (all zooms) stays as it is
+const places = docOf([layer('pts', 'point', { zoom: [10, 22] }), layer('cl', 'cluster', { zoom: [0, 10] })])
+const opened = preview.previewView(places, { minzoom: 10, center: [79.859619, 6.91552] })
+assert.ok(close(10.5, [79.859619, 6.91552])(opened.view))
+assert.deepEqual(opened.layers.map((l) => l.visible), [true, false])
+assert.ok(close(10.5, preview.COLOMBO)(preview.previewView(places, null).view), 'no tileset: the hand-over alone opens it closer')
+const always = docOf([layer('cl', 'cluster')])
+assert.equal(preview.previewView(always, null), always)
+// hand-over and tiles disagree: the later of the two
+assert.ok(close(11.5)(preview.previewView(places, { minzoom: 11 }).view))
+// inside a group too
+const grouped = preview.previewView(docOf([{ id: 'g', type: 'group', name: 'g', visible: true, opacity: 1, collapsed: false, children: places.layers }]), null)
+assert.equal(grouped.layers[0].children[1].visible, false)
 
 console.log('check-geometry: ok')
