@@ -405,7 +405,7 @@ function bivariate(layer: Layer, source: Source | undefined, data: FramePayload,
 }
 
 /* ---------------- features: polygons, lines, points, clusters, heat ---------------- */
-type Vector = { collection: FeatureCollection; fields: FieldMeta[]; title?: string; tiles?: FeaturesPayload['tiles']; details?: FeaturesPayload['details'] }
+type Vector = { collection: FeatureCollection; fields: FieldMeta[]; title?: string; tiles?: FeaturesPayload['tiles']; details?: FeaturesPayload['details']; minzoom?: number }
 const adminVector = (t: AdminTiles, collection: FeatureCollection): Vector => ({ collection, fields: [], title: 'name_en', tiles: { tiles: t.tiles, minzoom: t.minzoom, maxzoom: t.maxzoom, sourceLayer: t.sourceLayer, filter: parentFilter(t) } })
 const vectorOf = (data: LayerData): Vector | null =>
   data.kind === 'features' ? data : data.kind === 'boundaries' ? (data.tiles ? adminVector(data.tiles, data.collection) : { collection: data.collection, fields: [], title: 'name' }) : data.kind === 'frame' ? (data.tiles ? adminVector(data.tiles, data.geometry) : { collection: data.geometry, fields: [], title: 'name' }) : null
@@ -602,6 +602,8 @@ function point(layer: Layer, source: Source | undefined, v: Vector, env: Env): C
     },
     ...labelLayer(layer, src, env, 'rank', 0.5).map((l) => ({ ...l, sourceLayer: s.sourceLayer, filter })),
   ]
+  // points loaded whole for a tiled dataset start where its tiles do: nothing shows that the tiles would hide
+  if (v.minzoom && !v.tiles) for (const l of layers) l.minzoom = Math.max(l.minzoom ?? 0, v.minzoom)
   const legend = boundLegend(v, fill, 'dot', layer.name)
   const scale = fill.scale
   return {

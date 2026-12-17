@@ -556,7 +556,7 @@ The decision is made from the engine, never from a list kept in the web client (
 | Dataset | Drawn as | Otherwise |
 |---|---|---|
 | Hand-tuned presets in the client registry (`registry.ts`) | those presets: features, boundaries, a grid layer or a choropleth, whichever comes first | — |
-| `features` with a tileset in `/v2/tiles` | vector tiles; GeoJSON when ≤ 2,000 features; columnar points when points only and ≤ 250,000 | — |
+| `features` with a tileset in `/v2/tiles` | vector tiles; GeoJSON when ≤ 2,000 features; columnar points when points only and light (≤ 25,000, tiles from zoom 8 or lower), or for a cluster or heatmap layer (≤ 250,000) | — |
 | `features` without a tileset, ≤ 2,000 released features | GeoJSON from `GET /v2/features/{id}` | — |
 | `features` without a tileset, > 2,000 features, points only, ≤ 250,000 | columnar points from `GET /v2/features/{id}/points` | — |
 | `features` without a tileset, > 2,000 features with lines or polygons (or > 250,000 points) | — | "Map tiles not built yet": declare `tiles:` in the registry entry and run `lanka tiles build --tileset {id}` |
@@ -577,7 +577,7 @@ A dataset without hand-tuned presets is styled from its own data. Hand-tuned pre
 - **Lines** are strokes, cased when the set is small. **Polygons** are a fill at half opacity with a stroke in the same colour.
 - **Colour** comes from the features' own `color` when every feature carries one (a route's livery), else from a categorical scale on `kind` when there are 2–10 kinds, else from one tone per geometry.
 - **Mixed geometries** (stops and routes) are split into one layer per `kind` and geometry, so each loads as the geometry it is; points are drawn over lines over areas, and stops beside routes are ink dots. Which geometries a dataset and each kind hold, and how many, come from the engine's exact counts; a sample of the features gives colours and names. An engine or a tileset build without the counts falls back on a sample of 500 features.
-- **Clusters.** A point set of more than 400 and at most 250,000 points, served whole, also gets a clustered layer, hidden at first.
+- **Clusters.** A point set of more than 400 and at most 250,000 points also gets a clustered layer. When its plain layer draws from tiles (more than 25,000 points, or tiles that start past zoom 8), the clusters are on and stop at the tiles' minzoom (`zoom: [0, minzoom]`), where the tiles' own points take over: the dense set is visible zoomed out and scatters into single points as you zoom in. Otherwise the clusters are hidden at first, one click away. A dataset page's preview leaves such a hand-over cluster off and opens at the tiles' minzoom (on the data's extent when it is local, else on Colombo), so the preview never loads every point.
 - **Choropleths** use five quantile classes on a sequential ramp chosen by unit (shares blue, people violet, money orange, otherwise teal). An indicator with dimensions is drawn at its total, else at its first combination.
 - Tooltips use `name`. The map is framed on the tileset's bounds, or on the features' extent when it is small.
 
@@ -585,7 +585,9 @@ A dataset without hand-tuned presets is styled from its own data. Hand-tuned pre
 
 Up to 2,000 features are served whole as GeoJSON, which is the engine's own threshold (`GEOJSON_MAX`). A larger dataset that the record's exact counts show to be points only comes whole as columnar points, up to the engine's cap of 250,000 a response. Any other larger dataset is not approximated by a sample. It needs a `tiles:` block in its registry entry and a tile build (`lanka tiles build --tileset {id}`). Until then its page says "Map tiles not built yet".
 
-The same counts route each feature source of a map on the public plane (`resolvePublic` in `web-v2/src/api/real/layers.ts`), as the app plane's resolver does: whole as GeoJSON when the dataset or the kinds the source asks for number at most 2,000, columnar points when they are points only and at most 250,000, else the dataset's tiles. Columnar points can be clustered; tiles cannot.
+The same counts route each feature source of a map on the public plane (`resolvePublic` in `web-v2/src/api/real/layers.ts`, `routeOf` in `geometry.ts`): whole as GeoJSON when the dataset or the kinds the source asks for number at most 2,000; columnar points when they are points only and at most 250,000 and either the dataset has no tileset, a cluster or heatmap layer draws the source, or the set is light (at most 25,000 points whose tiles start by zoom 8); else the dataset's tiles. Columnar points can be clustered; tiles cannot. A light set loaded whole keeps its tiles' minzoom on a plain point layer, so nothing appears that the tiles would hide.
+
+This differs from the app plane's resolver (`lanka-mapdoc` `feature_shape`), which serves points before tiles for any points-only set up to 250,000 and does not see the layers. Production runs with the app plane off, so the public plane's rule is the one readers get: a dataset page or a plain point layer of a large tiled set (the Overture places, 89,124 points, tiles from zoom 10) no longer downloads megabytes of points it would hide; only a cluster or heatmap of it does.
 
 ### 8.4 Where an indicator has values
 

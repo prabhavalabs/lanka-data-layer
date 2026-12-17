@@ -62,16 +62,34 @@ export function geometrySetOf(g: ExactGeometry): { geometries: Geom[]; byKind: R
   return { geometries: geomsIn(g.all), byKind }
 }
 
+/**
+ * The most points a tiled dataset loads whole when no layer needs it whole: past this, or when its tiles start
+ * zoomed in (`EAGER_MINZOOM`), its points come from the tiles and only a cluster or heatmap layer loads them all.
+ */
+export const POINTS_EAGER_MAX = 25_000
+/** The deepest tile minzoom at which a tiled point set still loads whole unasked: its tiles show it at the island's zoom. */
+export const EAGER_MINZOOM = 8
+
 /** How the public plane serves a feature query it has exact counts for. */
 export type FeatureRoute = 'geojson' | 'points' | 'tiles' | 'none'
+/** What else decides a route: whether a layer draws the source whole (a cluster, a heatmap), and the zoom its tiles start at. */
+export type RouteOptions = { whole?: boolean; minzoom?: number }
 /**
  * Whole as GeoJSON when it is small; as columnar points when it is points only and within what one response
  * serves; else from the dataset's tileset, or not at all while it has none (lines and polygons need tiles).
+ *
+ * A points-only dataset that has a tileset loads whole only when a cluster or heatmap layer draws it (they need
+ * every point, zoomed out too) or when it is light: no more than `POINTS_EAGER_MAX` points whose tiles start by
+ * `EAGER_MINZOOM`. Otherwise its points come from the tiles, so a dataset page or a plain point layer never pulls
+ * megabytes of points it would hide below the tiles' minzoom. This differs from the engine's resolver
+ * (lanka-mapdoc `feature_shape`, which serves points before tiles and does not see the layers): the public plane is
+ * what production runs, with the app plane off.
+ *
  * The counts may be an upper bound (a source within one unit): every route stays safe.
  */
-export function routeOf(c: GeomCounts, tiled: boolean): FeatureRoute {
+export function routeOf(c: GeomCounts, tiled: boolean, opts: RouteOptions = {}): FeatureRoute {
   const n = totalOf(c)
   if (n <= GEOJSON_MAX) return 'geojson'
-  if (pointsOnly(c) && n <= POINTS_MAX) return 'points'
+  if (pointsOnly(c) && n <= POINTS_MAX && (!tiled || opts.whole || (n <= POINTS_EAGER_MAX && (opts.minzoom ?? 0) <= EAGER_MINZOOM))) return 'points'
   return tiled ? 'tiles' : 'none'
 }

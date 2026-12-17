@@ -142,7 +142,7 @@ function colourOf(features: Feature[], kinds: string[], tone: string): string | 
   return tone
 }
 
-function featurePreset(id: string, title: string, g: Geom, features: Feature[], kinds: string[], opts: { split: boolean; tone: string; count: number }): Preset[] {
+function featurePreset(id: string, title: string, g: Geom, features: Feature[], kinds: string[], opts: { split: boolean; tone: string; count: number; minzoom?: number }): Preset[] {
   const source: Source = { kind: 'features', dataset: id, ...(opts.split && kinds.length === 1 ? { featureKind: kinds[0] } : {}) }
   const colour = colourOf(features, opts.split ? [] : kinds, opts.tone)
   const name = opts.split ? `${title}: ${humanize(kinds[0])}` : title
@@ -150,7 +150,7 @@ function featurePreset(id: string, title: string, g: Geom, features: Feature[], 
   const n = opts.count
   if (g === 'point') {
     const size = n > 20_000 ? 1.8 : n > 2_000 ? 2.4 : n > 300 ? 3 : 4
-    const out: Preset[] = [{ ...base, hint: `${plural(n, 'point')}${typeof colour === 'string' ? '' : ', coloured by kind'}`, type: 'point', style: { size, fill: colour, stroke: { color: 'ldl.tone.paper', width: n > 2_000 ? 0.5 : 1 } }, opacity: 0.95 }]
+    const out: Preset[] = [{ ...base, hint: `${plural(n, 'point')}${opts.minzoom ? ` from zoom ${opts.minzoom}` : ''}${typeof colour === 'string' ? '' : ', coloured by kind'}`, type: 'point', style: { size, fill: colour, stroke: { color: 'ldl.tone.paper', width: n > 2_000 ? 0.5 : 1 } }, opacity: 0.95 }]
     // a few hundred named points read better named: from the zoom they stop crowding each other
     if (n <= 400 && features.some((f) => typeof f.properties?.name === 'string'))
       out.push({ ...base, id: `${base.id}:label`, label: 'Names', hint: 'Names, as you zoom in', type: 'label', name: `${name} (names)`, style: { label: { text: '{name}', size: 11 } }, zoom: [n <= 60 ? 7.5 : 10, 22] })
@@ -223,13 +223,20 @@ export async function featurePresets(id: string, title: string, count: number, t
     const pieces = groups.filter((v) => v.k).sort((x, y) => RANK[x.g] - RANK[y.g] || x.k.localeCompare(y.k)).slice(0, 8)
     // stops beside their routes read as ink dots; the other pieces take a colour each
     pieces.forEach((v, i) => presets.push(...featurePreset(id, title, v.g, v.features, [v.k], { split: true, tone: v.g === 'point' && geoms.includes('line') ? 'ldl.tone.ink' : TONES[i % TONES.length], count: v.n })))
-  } else if (geoms[0]) {
-    presets.push(...featurePreset(id, title, geoms[0], features, kinds, { split: false, tone: DEFAULT_TONE[geoms[0]], count: exact ? totalOf(exact.all) : count }))
   }
-  const out = presets.map((p) => ({ ...p, visible: true }))
-  // a point set the engine serves whole (as GeoJSON or columnar points, never as tiles) also clusters: one click away, off at first
+  // a large point set whose plain layer draws from its tiles (`routeOf`) shows nothing below the tiles' minzoom:
+  // there a cluster layer of all its points stands in, and hands over to the tiles' points at that zoom
   const n = exact ? totalOf(exact.all) : 0
-  if (exact && pointsOnly(exact.all) && n > 400 && n <= POINTS_MAX)
+  const clusters = !!exact && pointsOnly(exact.all) && n > 400 && n <= POINTS_MAX
+  const minzoom = tileset ? Math.min(...tileset.layers.filter((l) => (l.dataset ?? tileset.id) === id).map((l) => l.minzoom ?? tileset.minzoom)) : 0
+  const handOver = clusters && !!tileset && routeOf(exact!.all, true, { minzoom }) === 'tiles' ? minzoom : 0
+  if (!split && geoms[0]) presets.push(...featurePreset(id, title, geoms[0], features, kinds, { split: false, tone: DEFAULT_TONE[geoms[0]], count: exact ? totalOf(exact.all) : count, minzoom: handOver || undefined }))
+  const out = presets.map((p) => ({ ...p, visible: true }))
+  if (handOver)
+    // on at first: the zoomed-out view of a dense set (a dataset page's preview leaves it off; see DatasetMapPreview)
+    out.push({ id: `auto:${id}:cluster`, label: 'Clustered', hint: `${plural(n, 'point')} in counts that split as you zoom, until zoom ${handOver}`, type: 'cluster', name: `${title} (clustered)`, source: { kind: 'features', dataset: id }, style: { radius: 44, fill: DEFAULT_TONE.point, aggregate: 'count' }, opacity: 0.95, zoom: [0, handOver], visible: true })
+  else if (clusters)
+    // a point set loaded whole anyway also clusters: one click away, off at first
     out.push({ id: `auto:${id}:cluster`, label: 'Clustered', hint: `${plural(n, 'point')}, counted as you zoom`, type: 'cluster', name: `${title} (clustered)`, source: { kind: 'features', dataset: id }, style: { radius: 44, fill: DEFAULT_TONE.point, aggregate: 'count' }, opacity: 0.95, visible: false })
   // framed on the tileset's extent, else on the features when they are all of them
   return { presets: out, bounds: tileset?.bounds ?? (whole ? boundsOf(features) : null) }
