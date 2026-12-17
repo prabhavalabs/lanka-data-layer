@@ -19,6 +19,7 @@ import { Picker, Seg } from '@/features/workspace/inspector/controls'
 import { MiniTable, ViewToggle, type View } from '@/features/area/SectionCard'
 import type { PreviewLook } from '@/api/real/mappable'
 import { NATIONAL } from '@/api/real/series'
+import { ApiProblem } from '@/api/http'
 import { useLang } from '@/i18n'
 import { fmtInt, fmtList, fmtPct } from '@/lib/format'
 import { useTheme } from '@/lib/hooks'
@@ -152,8 +153,14 @@ export function DatasetChart({
   let tableRows: (string | number)[][] = []
   let body: ReactNode = null
   let empty: string | null = null
+  // a request the engine refused (a 4xx problem: too many columns, a combination it does not hold) fails the same way
+  // on a reload, so the reader gets its reason and the summary's ways to something that draws, not a retry button
+  const refused = s.error instanceof ApiProblem && !s.error.bare && s.error.status >= 400 && s.error.status < 500 && s.error.status !== 429
+  const error = refused ? null : s.error
 
-  if (s.noValues) {
+  if (refused) {
+    empty = s.error instanceof Error ? s.error.message : t('chart.error.noAnswer')
+  } else if (s.noValues) {
     // the indicator is declared at admin levels but this release holds no value for it at any of them
     empty = t('chart.empty.noValues', { label })
   } else if (view === 'ranking' || view === 'spread') {
@@ -355,9 +362,9 @@ export function DatasetChart({
           </p>
         )}
         <div className={cn('transition-opacity duration-150', s.fetching && 'opacity-60')}>
-          {s.error ? (
+          {error ? (
             <Message icon={<CircleAlert className="size-5 text-bad" />} title={t('chart.error.title')} action={<Button variant="inline" type="button" onClick={() => window.location.reload()} className="pressable inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-line2 px-3 text-[13px] text-ink hover:bg-bg3 max-md:min-h-10"><RotateCcw className="size-3.5" />{t('chart.error.retry')}</Button>}>
-              {s.error instanceof Error ? s.error.message : t('chart.error.noAnswer')}
+              {error instanceof Error ? error.message : t('chart.error.noAnswer')}
             </Message>
           ) : s.loading && !body && !empty ? (
             <ChartSkeleton />

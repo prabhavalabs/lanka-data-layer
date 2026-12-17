@@ -17,13 +17,18 @@ export type Makeup = { id: string; name: string; segments: Segment[]; total: num
 
 const ADDITIVE = new Set(['count', 'sum', 'share'])
 
-/** The combination to start on: the one with the most "total" values, then the first listed. */
-function startDims(c: DimCombos): Record<string, string> {
+/**
+ * The combination to start on: the one with the most "total" values, then the one with the longest record (a market
+ * price series that runs 20 years before one that started last year), then the first listed.
+ */
+function startDims(c: DimCombos, periods: Record<string, string[]> = {}): Record<string, string> {
   let best = c.combos[0] ?? {}
   let score = -1
+  let length = -1
   for (const combo of c.combos) {
     const s = Object.values(combo).filter((v) => TOTALS.has(v)).length
-    if (s > score) (best = combo), (score = s)
+    const n = periods[dimsKey(combo)]?.length ?? 0
+    if (s > score || (s === score && n > length)) (best = combo), (score = s), (length = n)
   }
   return best
 }
@@ -58,7 +63,7 @@ export function useDatasetSeries(datasetId: string, initial: { indicator?: strin
   const combos = useMemo(() => dimensionChoices(available ?? {}), [available])
   const [dimPick, setDimPick] = useState<{ ind: string; dims: Record<string, string> } | null>(null)
   const dimsReady = !!available
-  const dims = dimPick?.ind === ind?.id && dimPick && available?.[dimsKey(dimPick.dims)] ? dimPick.dims : startDims(combos)
+  const dims = dimPick?.ind === ind?.id && dimPick && available?.[dimsKey(dimPick.dims)] ? dimPick.dims : startDims(combos, available)
   const setDim = (key: string, value: string) => {
     if (!ind) return
     // keep the other choices where the combination exists, otherwise take the closest one that does
