@@ -241,7 +241,7 @@ async fn published_finance_series_resume_without_loss() {
                 },
             )
             .await
-            .unwrap();
+            .expect("series");
             let coverage = query::indicator_coverage(&pool, &cat, id)
                 .await
                 .expect("coverage");
@@ -282,7 +282,7 @@ async fn published_finance_series_resume_without_loss() {
                 let result = &content["result"];
                 assert_eq!(result["row_count"], expected.len());
                 assert_eq!(result["offset"], offset);
-                let page = result["rows"].as_array().unwrap();
+                let page = result["rows"].as_array().expect("rows");
                 assert!((1..=400).contains(&page.len()));
                 for row in page {
                     assert_eq!(*row, expected[offset], "{id} at {offset}");
@@ -297,7 +297,7 @@ async fn published_finance_series_resume_without_loss() {
                 assert!(
                     content["next"]
                         .as_array()
-                        .unwrap()
+                        .expect("next")
                         .iter()
                         .any(|next| next["tool"] == "query_indicator" && next["arguments"] == args),
                     "{id} missing continuation at {offset}"
