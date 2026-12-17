@@ -551,14 +551,15 @@ What the reader sees first: GN divisions in a 3×3 palette (dark = high exposure
 
 ### 8.1 How the client decides a dataset is mappable
 
-The decision is made from the engine, never from a list kept in the web client (`web-v2/src/api/real/mappable.ts`). Its inputs are the dataset's record, `GET /v2/datasets/{id}` (kind, released row count, the indicators' `geo_levels`, or 410 Gone), the tiles catalogue, `GET /v2/tiles`, which is small and read once per page, and, for indicators, where they actually have values (§8.4). The requests run in parallel and are cached. The page shows its skeleton until all of them have answered, so the block is laid out once, as a map or as a chart, and never swaps one for the other after paint.
+The decision is made from the engine, never from a list kept in the web client (`web-v2/src/api/real/mappable.ts`). Its inputs are the dataset's record, `GET /v2/datasets/{id}` (kind, released row count, the indicators' `geo_levels`, for features the exact geometry counts `geometry_types` and `geometry_types_by_kind`, or 410 Gone), the tiles catalogue, `GET /v2/tiles`, which is small and read once per page and counts each layer's features the same way, and, for indicators, where they actually have values (§8.4). The requests run in parallel and are cached. The page shows its skeleton until all of them have answered, so the block is laid out once, as a map or as a chart, and never swaps one for the other after paint.
 
 | Dataset | Drawn as | Otherwise |
 |---|---|---|
 | Hand-tuned presets in the client registry (`registry.ts`) | those presets: features, boundaries, a grid layer or a choropleth, whichever comes first | — |
-| `features` with a tileset in `/v2/tiles` | vector tiles; GeoJSON when ≤ 2,000 features | — |
+| `features` with a tileset in `/v2/tiles` | vector tiles; GeoJSON when ≤ 2,000 features; columnar points when points only and ≤ 250,000 | — |
 | `features` without a tileset, ≤ 2,000 released features | GeoJSON from `GET /v2/features/{id}` | — |
-| `features` without a tileset, > 2,000 features | — | "Map tiles not built yet": declare `tiles:` in the registry entry and run `lanka tiles build --tileset {id}` |
+| `features` without a tileset, > 2,000 features, points only, ≤ 250,000 | columnar points from `GET /v2/features/{id}/points` | — |
+| `features` without a tileset, > 2,000 features with lines or polygons (or > 250,000 points) | — | "Map tiles not built yet": declare `tiles:` in the registry entry and run `lanka tiles build --tileset {id}` |
 | `boundaries` whose levels are layers (`adm1`–`adm4`) of a tileset | outlines and names from the boundary tiles, districts first | "Map tiles not built yet" |
 | `indicators` with values on an admin level (`adm1`–`adm4`) in this release | choropleth on the admin tiles, at DS divisions where there are values, else the finest level that has them | — |
 | `indicators` declared at admin levels that hold no values in this release | — | "No mapped values yet" |
@@ -575,13 +576,16 @@ A dataset without hand-tuned presets is styled from its own data. Hand-tuned pre
 - **Points** are circles with a paper-coloured outline, sized down as the count grows. Sets of up to 400 named points also get a label layer, from zoom 7.5 for small sets and zoom 10 otherwise.
 - **Lines** are strokes, cased when the set is small. **Polygons** are a fill at half opacity with a stroke in the same colour.
 - **Colour** comes from the features' own `color` when every feature carries one (a route's livery), else from a categorical scale on `kind` when there are 2–10 kinds, else from one tone per geometry.
-- **Mixed geometries** (stops and routes) are split into one layer per `kind`, so each loads as the geometry it is; points are drawn over lines over areas, and stops beside routes are ink dots.
+- **Mixed geometries** (stops and routes) are split into one layer per `kind` and geometry, so each loads as the geometry it is; points are drawn over lines over areas, and stops beside routes are ink dots. Which geometries a dataset and each kind hold, and how many, come from the engine's exact counts; a sample of the features gives colours and names. An engine or a tileset build without the counts falls back on a sample of 500 features.
+- **Clusters.** A point set of more than 400 and at most 250,000 points, served whole, also gets a clustered layer, hidden at first.
 - **Choropleths** use five quantile classes on a sequential ramp chosen by unit (shares blue, people violet, money orange, otherwise teal). An indicator with dimensions is drawn at its total, else at its first combination.
 - Tooltips use `name`. The map is framed on the tileset's bounds, or on the features' extent when it is small.
 
 ### 8.3 A dataset without a tileset
 
-Up to 2,000 features are served whole as GeoJSON, which is the engine's own threshold (`GEOJSON_MAX`). A larger dataset is not approximated by a sample. It needs a `tiles:` block in its registry entry and a tile build (`lanka tiles build --tileset {id}`). Until then its page says "Map tiles not built yet".
+Up to 2,000 features are served whole as GeoJSON, which is the engine's own threshold (`GEOJSON_MAX`). A larger dataset that the record's exact counts show to be points only comes whole as columnar points, up to the engine's cap of 250,000 a response. Any other larger dataset is not approximated by a sample. It needs a `tiles:` block in its registry entry and a tile build (`lanka tiles build --tileset {id}`). Until then its page says "Map tiles not built yet".
+
+The same counts route each feature source of a map on the public plane (`resolvePublic` in `web-v2/src/api/real/layers.ts`), as the app plane's resolver does: whole as GeoJSON when the dataset or the kinds the source asks for number at most 2,000, columnar points when they are points only and at most 250,000, else the dataset's tiles. Columnar points can be clustered; tiles cannot.
 
 ### 8.4 Where an indicator has values
 
@@ -598,6 +602,6 @@ The chart never ends on a bare "nothing to draw". In its place, the block shows 
 
 - **Why.** One sentence on why the selection has nothing to draw.
 - **Key facts.** The feature, unit or row count of the current version; the extent of its tileset; the release date and vintage; the levels that have values; the latest period held.
-- **Features by kind.** For a dataset of up to 2,000 features, counts per `kind` from `GET /v2/features/{id}/points?format=json&fields=kind`, drawn as bars. For a larger one, the kinds seen in a sample of 500, without counts, since the engine serves no per-kind totals.
+- **Features by kind.** Counts per `kind` from the record's `geometry_types_by_kind`, drawn as bars. An engine without them: for a dataset of up to 2,000 features, counts from `GET /v2/features/{id}/points?format=json&fields=kind`; for a larger one, the kinds seen in a sample of 500, without counts.
 - **Ways forward.** One-click switches to a level that has values, to another indicator that has values, or to the map.
 

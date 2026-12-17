@@ -9,7 +9,8 @@ import type { Feature, FeatureCollection } from 'geojson'
 import { queryOptions } from '@tanstack/react-query'
 import type { FieldBinding, Source } from '@/lib/map-spec'
 import type { RampName } from '@/lib/palettes'
-import { describeFeatureSet, describeIndicator, geomOf as geomOfType, type CatalogueItem, type Geom, type Preset } from '@/mocks/layers'
+import { describeFeatureSet, describeIndicator, GEOMS, geomOf as geomOfType, type CatalogueItem, type Geom, type Preset } from '@/mocks/layers'
+import { exactOf, geomsIn, pointsOnly, POINTS_MAX, routeOf, totalOf, type ExactGeometry } from './geometry'
 import { featureSample, GEOJSON_MAX, tilesetOf, tilesets, type TilesetInfo } from './layers'
 import { POINT_KINDS, REAL_PRESET, realCatalogue, realChoropleth, REAL_INDICATORS } from './registry'
 import { indicatorCoverage, mappedLevels, type IndicatorCoverage } from './coverage'
@@ -27,6 +28,8 @@ export type MapPlan =
   | { mode: 'tiles'; count: number }
   /** features whole as GeoJSON: no tileset, and no more than `GEOJSON_MAX` of them */
   | { mode: 'geojson'; count: number }
+  /** columnar points: no tileset, more than `GEOJSON_MAX`, points only (by the record's exact counts) and no more than one response serves */
+  | { mode: 'points'; count: number }
   /** indicator values joined to the admin boundaries */
   | { mode: 'choropleth'; indicators: RawIndicator[] }
   | { mode: 'none'; reason: NoMapReason; detail?: string }
@@ -76,7 +79,10 @@ export function planOf(id: string, meta: DatasetMeta | undefined, error: unknown
     if (!tiles) return undefined
     const layers = tiles.flatMap((t) => t.layers.filter((l) => (l.dataset ?? t.id) === id))
     if (layers.length) return { mode: 'tiles', count: layers.reduce((s, l) => s + (l.features ?? 0), 0) || n }
-    return n <= GEOJSON_MAX ? { mode: 'geojson', count: n } : { mode: 'none', reason: 'needs-tiles' }
+    if (n <= GEOJSON_MAX) return { mode: 'geojson', count: n }
+    // a large dataset with no tileset: drawable as columnar points when its exact counts say it is points only
+    const exact = exactOf([meta])
+    return exact && routeOf(exact.all, false) === 'points' ? { mode: 'points', count: totalOf(exact.all) } : { mode: 'none', reason: 'needs-tiles' }
   }
   if (meta.kind === 'indicators') {
     const candidates = choroplethCandidates(meta)
@@ -172,40 +178,61 @@ function boundsOf(features: Feature[]): [number, number, number, number] | null 
 }
 
 /**
- * Default presets for a feature dataset the registry does not describe, from a sample of its features: one
- * layer per geometry (points over lines over areas), split by `kind` where a dataset mixes geometries (stops
- * and routes), coloured by kind or by the features' own colour, points named when there are few.
+ * Default presets for a feature dataset the registry does not describe: one layer per geometry (points over lines
+ * over areas), split by `kind` where a dataset mixes geometries (stops and routes), coloured by kind or by the
+ * features' own colour, points named when there are few. The engine's exact counts (`exact`) decide the
+ * geometries, the kinds and each layer's count; a sample of the features gives the colours and names, and stands in
+ * for the counts when an engine or a tileset build does not publish them.
  */
-export async function featurePresets(id: string, title: string, count: number, tileset: TilesetInfo | null): Promise<{ presets: Preset[]; bounds: [number, number, number, number] | null }> {
-  // a tileset's dataset can be large: a sample shows its geometries and kinds; a small one comes whole
-  const limit = tileset ? 500 : GEOJSON_MAX
-  const fc: FeatureCollection = await featureSample(id, limit)
+export async function featurePresets(id: string, title: string, count: number, tileset: TilesetInfo | null, exact: ExactGeometry | null = null): Promise<{ presets: Preset[]; bounds: [number, number, number, number] | null }> {
+  // a dataset with no tileset and no more than GEOJSON_MAX features comes whole; otherwise a sample
+  const whole = !tileset && count <= GEOJSON_MAX
+  const fc: FeatureCollection = await featureSample(id, whole ? GEOJSON_MAX : 500).catch((e: unknown) => {
+    // with exact counts the layers are known without it: only the colours and names are lost
+    if (exact) return { type: 'FeatureCollection', features: [] }
+    throw e
+  })
   const features = fc.features ?? []
-  const byKind = new Map<string, { g: Geom; features: Feature[] }>()
+  // the sample's features by kind and geometry
+  const seen = new Map<string, Feature[]>()
+  const at = (k: string, g: Geom) => `${g}\u0000${k}`
   for (const f of features) {
     const g = geomOf(f)
     if (!g) continue
-    const k = String(f.properties?.kind ?? '')
-    const e = byKind.get(k) ?? byKind.set(k, { g, features: [] }).get(k)!
-    e.features.push(f)
+    const k = at(String(f.properties?.kind ?? ''), g)
+    ;(seen.get(k) ?? seen.set(k, []).get(k)!).push(f)
   }
-  const geoms = [...new Set([...byKind.values()].map((v) => v.g))].sort((a, b) => RANK[a] - RANK[b])
+  // one group per kind and geometry it holds (a kind can hold two: a protected area drawn as a point and as areas)
+  type Group = { k: string; g: Geom; n: number; features: Feature[] }
+  const scale = (n: number) => (features.length ? Math.round((n / features.length) * count) : n)
+  const groups: Group[] = exact
+    ? Object.entries(exact.byKind).flatMap(([k, c]) => GEOMS.filter((g) => c[g] > 0).map((g) => ({ k, g, n: c[g], features: seen.get(at(k, g)) ?? [] })))
+    : [...seen].map(([key, fs]) => {
+        const [g, k] = key.split('\u0000') as [Geom, string]
+        return { k, g, n: scale(fs.length), features: fs }
+      })
+  const geoms = (exact ? geomsIn(exact.all) : [...new Set(groups.map((v) => v.g))]).sort((a, b) => RANK[a] - RANK[b])
   const split = geoms.length > 1
   // the loaders' fallback when the engine's features cannot be read: a stop is a point even in a dataset of routes
-  for (const [k, v] of byKind) if (split && v.g === 'point' && k) POINT_KINDS.add(k)
-  const kinds = [...byKind.keys()].filter(Boolean).sort()
+  if (split) for (const v of groups) if (v.k && groups.every((w) => w.k !== v.k || w.g === 'point')) POINT_KINDS.add(v.k)
+  const kinds = [...new Set(groups.map((v) => v.k))].filter(Boolean).sort()
   describeFeatureSet({ id, label: title, geometries: geoms, title: 'name', class: 'official', real: true, fields: [{ id: 'kind', label: 'Kind', kind: 'category', categories: kinds }] })
-  const scale = (n: number) => (features.length ? Math.round((n / features.length) * count) : n)
   const presets: Preset[] = []
   if (split) {
     // one layer per kind, each its own source, so each loads as the geometry it is
-    const groups = [...byKind].filter(([k]) => k).sort(([a, x], [b, y]) => RANK[x.g] - RANK[y.g] || a.localeCompare(b)).slice(0, 8)
+    const pieces = groups.filter((v) => v.k).sort((x, y) => RANK[x.g] - RANK[y.g] || x.k.localeCompare(y.k)).slice(0, 8)
     // stops beside their routes read as ink dots; the other pieces take a colour each
-    groups.forEach(([k, v], i) => presets.push(...featurePreset(id, title, v.g, v.features, [k], { split: true, tone: v.g === 'point' && geoms.includes('line') ? 'ldl.tone.ink' : TONES[i % TONES.length], count: scale(v.features.length) })))
+    pieces.forEach((v, i) => presets.push(...featurePreset(id, title, v.g, v.features, [v.k], { split: true, tone: v.g === 'point' && geoms.includes('line') ? 'ldl.tone.ink' : TONES[i % TONES.length], count: v.n })))
   } else if (geoms[0]) {
-    presets.push(...featurePreset(id, title, geoms[0], features, kinds, { split: false, tone: DEFAULT_TONE[geoms[0]], count }))
+    presets.push(...featurePreset(id, title, geoms[0], features, kinds, { split: false, tone: DEFAULT_TONE[geoms[0]], count: exact ? totalOf(exact.all) : count }))
   }
-  return { presets: presets.map((p) => ({ ...p, visible: true })), bounds: tileset?.bounds ?? boundsOf(features) }
+  const out = presets.map((p) => ({ ...p, visible: true }))
+  // a point set the engine serves whole (as GeoJSON or columnar points, never as tiles) also clusters: one click away, off at first
+  const n = exact ? totalOf(exact.all) : 0
+  if (exact && pointsOnly(exact.all) && n > 400 && n <= POINTS_MAX)
+    out.push({ id: `auto:${id}:cluster`, label: 'Clustered', hint: `${plural(n, 'point')}, counted as you zoom`, type: 'cluster', name: `${title} (clustered)`, source: { kind: 'features', dataset: id }, style: { radius: 44, fill: DEFAULT_TONE.point, aggregate: 'count' }, opacity: 0.95, visible: false })
+  // framed on the tileset's extent, else on the features when they are all of them
+  return { presets: out, bounds: tileset?.bounds ?? (whole ? boundsOf(features) : null) }
 }
 
 /* ---------------- default styles: indicators ---------------- */
@@ -264,8 +291,10 @@ export async function datasetMapItem(id: string, catalogue: CatalogueItem[]): Pr
   if (item) return { item, bounds: hit?.tileset.bounds ?? null }
   const meta = await datasetMeta(id)
   const head = { title: meta.title ?? id, summary: meta.description ?? '' }
-  if (plan.mode === 'tiles' || plan.mode === 'geojson') {
-    const { presets, bounds } = await featurePresets(id, head.title, plan.count, hit?.tileset ?? null)
+  if (plan.mode === 'tiles' || plan.mode === 'geojson' || plan.mode === 'points') {
+    // the exact counts: what the tiles hold, else the record's
+    const exact = (hit ? exactOf(hit.layers) : null) ?? exactOf([meta])
+    const { presets, bounds } = await featurePresets(id, head.title, plan.count, hit?.tileset ?? null, exact)
     return presets.length ? { item: { ...head, presets }, bounds } : null
   }
   if (plan.mode === 'boundaries') {

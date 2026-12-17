@@ -6,8 +6,9 @@ import type { Feature, FeatureCollection } from 'geojson'
 import { absoluteApiUrl, ApiProblem, apiAvailable, getAll, getAllFeatures, getBytes, getEnvelope, postJson, type Attribution } from '@/api/http'
 import { featureMeta, GEOMS, geometriesOf, gridMeta, indicatorMeta, type AdminTiles, type DataClass, type FeaturesPayload, type Geom, type FieldMeta, type FrameColumn, type FramePayload, type LayerData } from '@/mocks/layers'
 import type { MapDocument, Source } from '@/lib/map-spec'
+import { countsFor, exactOf, GEOJSON_MAX, geometrySetOf, geomsIn, routeOf, totalOf, type Counted, type ExactGeometry } from './geometry'
 import { POINT_KINDS, REAL_GRIDS } from './registry'
-import { datasetMeta, withdrawnReason } from './series'
+import { datasetMeta, withdrawnReason, type DatasetMeta } from './series'
 import { overviewSample } from './valueTiles'
 
 export type FieldInfo = { id: string; label: string | { en: string }; type: 'number' | 'category' | 'string' | 'date'; unit?: string; measure_type?: string }
@@ -110,7 +111,8 @@ export type TilesetInfo = {
   minzoom: number
   maxzoom: number
   bounds?: [number, number, number, number]
-  layers: { id: string; dataset?: string; features?: number; fields?: Record<string, string>; minzoom?: number; maxzoom?: number }[]
+  /** each layer with the dataset it draws and its features counted exactly by geometry type (`Counted`), when the build recorded them */
+  layers: ({ id: string; dataset?: string; features?: number; fields?: Record<string, string>; minzoom?: number; maxzoom?: number } & Counted)[]
 }
 let tilesetList: Promise<TilesetInfo[]> | null = null
 /** `GET /v2/tiles` (every page of the collection), once per page load. */
@@ -129,6 +131,19 @@ export async function tilesetOf(dataset: string): Promise<{ tileset: TilesetInfo
   return null
 }
 /* ---------------- what geometries a dataset holds ---------------- */
+/**
+ * A dataset's exact geometry counts: from the layers of its tileset (what its tiles hold), else from its record
+ * (the current version's features). Null when neither carries them; the sample below then stands in.
+ */
+export async function exactGeometry(dataset: string): Promise<ExactGeometry | null> {
+  const hit = await tilesetOf(dataset)
+  const tiled = hit ? exactOf(hit.layers) : null
+  if (tiled) return tiled
+  return exactOf([await datasetMeta(dataset).catch(() => null)])
+}
+/** The exact counts for routing a query: the record's (the current version, which `/features` and `/points` serve), else the tiles'. */
+const routingCounts = (record: DatasetMeta | null, layers: TilesetInfo['layers']): ExactGeometry | null => exactOf([record]) ?? exactOf(layers)
+
 const pages = new Map<string, Promise<FeatureCollection>>()
 /** One page of `/v2/features` as GeoJSON, read once per page (by its URL): a failed read is tried again next time. */
 function featurePage(url: string): Promise<FeatureCollection> {
@@ -142,18 +157,18 @@ function featurePage(url: string): Promise<FeatureCollection> {
 }
 const featuresUrl = (dataset: string, q: string[]) => `/v2/features/${encodeURIComponent(dataset)}?${[...q, 'format=geojson'].join('&')}`
 /**
- * The first features of a dataset (`/v2/features/{id}?limit=…&format=geojson`). The engine pages them by
- * feature id, that is in the order they were loaded, so which kinds and geometries the first 500 show depends
- * on that order: today they show every geometry and kind of each mixed dataset of the release (rail lines and
- * stations, rivers and tanks), but nothing guarantees it. A kind missing from them is asked for on its own.
+ * The first features of a dataset (`/v2/features/{id}?limit=…&format=geojson`): what default styles read colours
+ * and names from. The engine pages them by feature id, that is in the order they were loaded, so which kinds and
+ * geometries they show depends on that order; the exact counts (`exactGeometry`) decide those, and the sample
+ * does only where an engine or a tileset build does not carry them.
  */
 export const featureSample = (dataset: string, limit = 500): Promise<FeatureCollection> => featurePage(featuresUrl(dataset, [`limit=${limit}`]))
 export type GeometrySet = { geometries: Geom[]; byKind: Record<string, Geom[]> }
 /**
- * What geometries a dataset holds, in all and by `kind`, read from the engine's own features: neither the tiles
- * catalogue nor the dataset record says. `kinds` the caller needs to know about: each one the sample does not
- * show is read on its own (one feature of it), so a filter on a rare kind is checked against that kind's own
- * geometry. Null when the features cannot be read (the registry's declaration stands in).
+ * The fallback when no exact counts are published: what geometries a dataset holds, in all and by `kind`, read
+ * from a sample of its features. `kinds` the caller needs to know about: each one the sample does not show is
+ * read on its own (one feature of it), so a filter on a rare kind is checked against that kind's own geometry.
+ * Null when the features cannot be read (the registry's declaration stands in).
  */
 export async function geometryProbe(dataset: string, kinds: string[] = []): Promise<GeometrySet | null> {
   const fc = await featureSample(dataset).catch(() => null)
@@ -181,8 +196,7 @@ export function kindGeometries(set: GeometrySet, featureKind: string | undefined
   return GEOMS.filter((g) => out.has(g))
 }
 
-/** The engine's own threshold (lanka-mapdoc `GEOJSON_MAX`): a dataset this small comes whole as GeoJSON. */
-export const GEOJSON_MAX = 2000
+export { GEOJSON_MAX }
 const enc = encodeURIComponent
 const sizes = new Map<string, Promise<boolean>>()
 /**
@@ -209,11 +223,12 @@ function smallQuery(dataset: string, q: string[]): Promise<boolean> {
 /**
  * The resolver's answer built from the public `/v2` plane, for an engine whose app plane (`/app/v1`, behind
  * `LANKA_APP_PLANE`) is off. It covers what `/v2` describes on its own: boundaries, indicator frames and
- * feature datasets, written as the app plane would write them. A feature source comes whole as GeoJSON when
- * what it asks for is small: the dataset (by its tileset's or its record's count), or else the kinds it names,
- * counted on their own (the hospitals of a dataset of 24,888 amenities). Otherwise it comes from the dataset's
- * tileset, or not at all while it has none. A withdrawn dataset resolves to `unavailable` with the engine's
- * reason. A source it cannot describe (a grid, a large dataset with no tileset), or whose description fails,
+ * feature datasets, written as the app plane would write them. A feature source is routed by the engine's exact
+ * counts of what it asks for (the dataset, or the kinds it names: the hospitals of a dataset of 24,888 amenities):
+ * whole as GeoJSON when small, as columnar points when it is points only and within one response of them,
+ * otherwise from the dataset's tileset, or not at all while it has none. Without the counts (an older engine) the
+ * size decides alone and only tiles serve a large dataset. A withdrawn dataset resolves to `unavailable` with
+ * the engine's reason. A source it cannot describe (a grid, a large dataset with no tileset), or whose description fails,
  * has no entry, and only that source falls back to the sample data.
  */
 async function resolvePublic(sources: Record<string, Source>): Promise<Resolved> {
@@ -240,12 +255,26 @@ async function resolvePublic(sources: Record<string, Source>): Promise<Resolved>
       if (gone) {
         return { access: 'public', shape: 'unavailable', problem: gone }
       }
+      const q: string[] = []
+      if (s.featureKind) q.push(`kind=${enc(s.featureKind)}`)
+      if (s.within) q.push(`within=${enc(s.within)}`)
+      const asGeojson = (fields?: FieldInfo[], count?: number): ResolvedSource => ({ access: 'public', shape: 'geojson', url: `/v2/features/${enc(s.dataset)}?${[...q, `limit=${GEOJSON_MAX}`, 'format=geojson'].join('&')}`, ...(count !== undefined ? { count } : {}), ...(fields ? { fields } : {}) })
+      // `kind` and `name` always; the declared fields the tiles carry (the points refuse any other)
+      const asPoints = (fields: FieldInfo[], count: number): ResolvedSource => ({ access: 'public', shape: 'points', points: `/v2/features/${enc(s.dataset)}/points?${[`fields=${enc(['kind', 'name', ...fields.map((f) => f.id)].join(','))}`, ...q, 'format=arrow'].join('&')}`, ...(s.within ? {} : { count }), fields })
+      const exact = routingCounts(record.m, hit?.layers ?? [])
+      const want = exact ? countsFor(exact, s.featureKind) : null
       if (!hit) {
-        // no tileset: a small dataset still comes whole as GeoJSON; a large one waits for its tiles to be built
         const n = record.m?.current?.row_count ?? 0
-        const q = [...(s.featureKind ? [`kind=${enc(s.featureKind)}`] : []), ...(s.within ? [`within=${enc(s.within)}`] : [])]
+        if (want && n > 0) {
+          // exact counts: small → GeoJSON, points only → columnar points, lines or polygons wait for tiles
+          const route = routeOf(want, false)
+          // within one unit the counts are an upper bound: the unit's own query may still be small
+          if (route === 'none' && s.featureKind && s.within) return (await smallQuery(s.dataset, q)) ? asGeojson() : undefined
+          return route === 'geojson' ? asGeojson(undefined, s.featureKind || s.within ? undefined : n) : route === 'points' ? asPoints([], totalOf(want)) : undefined
+        }
+        // no tileset: a small dataset still comes whole as GeoJSON; a large one waits for its tiles to be built
         const small = n > 0 && (n <= GEOJSON_MAX || (!!s.featureKind && (await smallQuery(s.dataset, q))))
-        return small ? { access: 'public', shape: 'geojson', url: `/v2/features/${enc(s.dataset)}?${[...q, `limit=${GEOJSON_MAX}`, 'format=geojson'].join('&')}`, ...(s.featureKind ? {} : { count: n }) } : undefined
+        return small ? asGeojson(undefined, s.featureKind ? undefined : n) : undefined
       }
       const { tileset: t, layers } = hit
       const count = layers.reduce((n, l) => n + (l.features ?? 0), 0)
@@ -253,15 +282,21 @@ async function resolvePublic(sources: Record<string, Source>): Promise<Resolved>
       const fields: FieldInfo[] = Object.entries(types)
         .filter(([f]) => !['key', 'kind', 'name', 'feed'].includes(f) && (!s.fields || s.fields.includes(f)))
         .map(([f, type]) => ({ id: f, label: featureMeta(s.dataset)?.fields.find((x) => x.id === f)?.label ?? f.replace(/_/g, ' '), type: type === 'Number' ? 'number' : 'string' }))
-      const q: string[] = []
-      if (s.featureKind) q.push(`kind=${enc(s.featureKind)}`)
-      if (s.within) q.push(`within=${enc(s.within)}`)
+      const tiles: ResolvedSource = { access: 'public', shape: 'tiles', tiles: `/v2/tiles/${t.id}/{z}/{x}/{y}.mvt`, tilejson: `/v2/tiles/${t.id}.json`, source_layers: layers.map((l) => l.id), minzoom: t.minzoom, maxzoom: t.maxzoom, count: s.featureKind ? undefined : count, fields }
+      if (want) {
+        // exact counts: small → GeoJSON (its own categories, nothing waits on a zoom level); points only →
+        // columnar points, which cluster and filter whole; else the tiles
+        const route = routeOf(want, true)
+        if (route === 'geojson') return asGeojson(fields)
+        // within one unit the counts are an upper bound: a kind's query there may still be small
+        if (route === 'tiles' && s.featureKind && s.within && (await smallQuery(s.dataset, q))) return asGeojson(fields)
+        return route === 'points' ? asPoints(fields.filter((f) => !STANDARD.has(f.id)), totalOf(want)) : tiles
+      }
       // small enough to come whole: its own count, its own categories, and nothing waits on a zoom level
-      if (count && count <= GEOJSON_MAX) return { access: 'public', shape: 'geojson', url: `/v2/features/${enc(s.dataset)}?${[...q, `limit=${GEOJSON_MAX}`, 'format=geojson'].join('&')}`, fields }
+      if (count && count <= GEOJSON_MAX) return asGeojson(fields)
       // a kind of a large dataset (its hospitals) comes whole too when it is small, as the engine decides by the kind's own count
-      if (s.featureKind && (await smallQuery(s.dataset, q)))
-        return { access: 'public', shape: 'geojson', url: `/v2/features/${enc(s.dataset)}?${[...q, `limit=${GEOJSON_MAX}`, 'format=geojson'].join('&')}`, fields }
-      return { access: 'public', shape: 'tiles', tiles: `/v2/tiles/${t.id}/{z}/{x}/{y}.mvt`, tilejson: `/v2/tiles/${t.id}.json`, source_layers: layers.map((l) => l.id), minzoom: t.minzoom, maxzoom: t.maxzoom, count: s.featureKind ? undefined : count, fields }
+      if (s.featureKind && (await smallQuery(s.dataset, q))) return asGeojson(fields)
+      return tiles
     }
     return undefined
   }
@@ -391,9 +426,17 @@ function geometriesIn(source: Extract<Source, { kind: 'features' }>, collection:
   const g = geometriesOf(collection.features)
   return g.geometries.length ? g : { geometries: declared(source.dataset, source.featureKind) }
 }
-/** The geometries of a tiled source, which has no collection to read them from: the engine's sample of the dataset. */
+/**
+ * The geometries of a tiled source, which has no collection to read them from: the engine's exact counts (those of
+ * the kinds the source asks for, and each kind's for the filters of its layers), else a sample of the dataset.
+ */
 async function geometriesTiled(source: Extract<Source, { kind: 'features' }>): Promise<Pick<FeaturesPayload, 'geometries' | 'byKind'>> {
-  // the kinds its filters can name: those the registry declares, and those the source asks for
+  const exact = await exactGeometry(source.dataset)
+  if (exact) {
+    const own = geomsIn(countsFor(exact, source.featureKind))
+    return { geometries: own.length ? own : declared(source.dataset, source.featureKind), byKind: geometrySetOf(exact).byKind }
+  }
+  // no counts published: the kinds its filters can name, those the registry declares and those the source asks for
   const declaredKinds = featureMeta(source.dataset)?.fields.find((f) => f.id === 'kind')?.categories ?? []
   const probe = await geometryProbe(source.dataset, [...declaredKinds, ...kindsOf(source.featureKind)])
   const own = probe ? kindGeometries(probe, source.featureKind) : undefined

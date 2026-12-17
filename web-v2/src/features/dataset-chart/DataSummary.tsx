@@ -7,6 +7,7 @@ import { CircleAlert, Map as MapIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { getJson } from '@/api/http'
+import { exactOf, totalOf, type ExactGeometry } from '@/api/real/geometry'
 import { GEOJSON_MAX } from '@/api/real/layers'
 import { tilesQuery } from '@/api/real/mappable'
 import { datasetMetaQuery } from '@/api/real/series'
@@ -20,11 +21,18 @@ import type { LevelState } from './useDatasetSeries'
 const HOUR = 60 * 60 * 1000
 const humanize = (k: string) => k.replace(/_/g, ' ')
 
-/** Features by kind: counted whole for a small dataset, else the kinds seen in a sample (no counts). */
+/**
+ * Features by kind: the record's exact counts; without them (an older engine) counted whole for a small dataset,
+ * else the kinds seen in a sample (no counts).
+ */
 type Kinds = { counted: true; rows: { kind: string; n: number }[] } | { counted: false; kinds: string[]; sample: number }
-const kindsQuery = (id: string, rows: number, enabled: boolean) => ({
-  queryKey: ['summary', 'kinds', id, rows],
+const kindsQuery = (id: string, rows: number, enabled: boolean, exact: ExactGeometry | null) => ({
+  queryKey: ['summary', 'kinds', id, rows, !!exact],
   queryFn: async (): Promise<Kinds> => {
+    if (exact) {
+      const counted = Object.entries(exact.byKind).map(([kind, c]) => ({ kind, n: totalOf(c) }))
+      return { counted: true, rows: counted.filter((r) => r.n > 0).sort((a, b) => b.n - a.n) }
+    }
     if (rows <= GEOJSON_MAX) {
       const p = await getJson<{ fields: { kind?: (string | null)[] } }>(`/v2/features/${encodeURIComponent(id)}/points`, { format: 'json', fields: 'kind' })
       const by = new Map<string, number>()
@@ -73,7 +81,7 @@ export function DataSummary({
   const { data: tiles } = useQuery(tilesQuery())
   const rows = meta?.current?.row_count ?? 0
   const features = meta?.kind === 'features'
-  const kinds = useQuery(kindsQuery(datasetId, rows, features && rows > 0))
+  const kinds = useQuery(kindsQuery(datasetId, rows, features && rows > 0, exactOf([meta])))
   const layers = (tiles ?? []).flatMap((ts) => ts.layers.filter((l) => (l.dataset ?? ts.id) === datasetId).map((l) => ({ l, bounds: ts.bounds })))
   const bounds = layers[0]?.bounds
   const withValues = levels.filter((l) => l.has)

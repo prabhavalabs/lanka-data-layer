@@ -1,0 +1,50 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import ts from 'typescript'
+
+// Exercise how the map reads the engine's exact geometry counts (`geometry_types`, `geometry_types_by_kind` on
+// the tiles catalogue's layers and the dataset record) and routes a feature query by them, without a browser or
+// an engine.
+const file = new URL('../src/api/real/geometry.ts', import.meta.url)
+const js = ts.transpileModule(readFileSync(file, 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+}).outputText
+const g = await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'))
+
+const c = (point, line, polygon) => ({ point, line, polygon })
+// the waterways: rivers, streams and canals are lines; tanks, lakes and lagoons are areas; split over two layers
+const lines = { geometry_types: c(0, 13674, 0), geometry_types_by_kind: { river: c(0, 1849, 0), stream: c(0, 5380, 0), canal: c(0, 6445, 0) } }
+const areas = { geometry_types: c(0, 0, 1937), geometry_types_by_kind: { reservoir: c(0, 0, 748), lake: c(0, 0, 885), lagoon: c(0, 0, 177), river_area: c(0, 0, 127) } }
+const water = g.exactOf([lines, areas])
+assert.deepEqual(water.all, c(0, 13674, 1937))
+assert.deepEqual(g.geomsIn(water.all), ['polygon', 'line'])
+assert.deepEqual(g.countsFor(water, 'reservoir'), c(0, 0, 748))
+assert.deepEqual(g.countsFor(water, 'reservoir, river'), c(0, 1849, 748))
+// exact: a kind the dataset does not hold counts nothing, so the query is small
+assert.deepEqual(g.countsFor(water, 'glacier'), c(0, 0, 0))
+assert.equal(g.routeOf(g.countsFor(water, 'glacier'), true), 'geojson')
+assert.deepEqual(g.geometrySetOf(water), { geometries: ['polygon', 'line'], byKind: { river: ['line'], stream: ['line'], canal: ['line'], reservoir: ['polygon'], lake: ['polygon'], lagoon: ['polygon'], river_area: ['polygon'] } })
+
+// absent counts (a tileset built before they were recorded, an older engine): no answer, the sample stands in
+assert.equal(g.exactOf([]), null)
+assert.equal(g.exactOf([null]), null)
+assert.equal(g.exactOf([lines, { geometry_types: null }]), null)
+assert.equal(g.exactOf([{}]), null)
+
+// routing: small → GeoJSON; points only up to one response of columnar points; else tiles, or nothing untiled
+const rail = g.exactOf([{ geometry_types: c(293, 1308, 0), geometry_types_by_kind: { rail: c(0, 1308, 0), station: c(261, 0, 0), halt: c(32, 0, 0) } }])
+assert.equal(g.routeOf(rail.all, true), 'geojson')
+assert.equal(g.routeOf(g.countsFor(rail, 'station,halt'), true), 'geojson')
+assert.equal(g.routeOf(c(88_000, 0, 0), true), 'points')
+assert.equal(g.routeOf(c(88_000, 0, 0), false), 'points')
+assert.equal(g.routeOf(c(g.POINTS_MAX, 0, 0), false), 'points')
+assert.equal(g.routeOf(c(g.POINTS_MAX + 1, 0, 0), true), 'tiles')
+assert.equal(g.routeOf(c(g.POINTS_MAX + 1, 0, 0), false), 'none')
+assert.equal(g.routeOf(c(3000, 1, 0), true), 'tiles')
+assert.equal(g.routeOf(c(3000, 1, 0), false), 'none')
+assert.equal(g.routeOf(c(0, 237_000, 0), true), 'tiles')
+assert.equal(g.routeOf(c(g.GEOJSON_MAX, 0, 0), false), 'geojson')
+assert.equal(g.routeOf(c(0, g.GEOJSON_MAX + 1, 0), false), 'none')
+assert.equal(g.pointsOnly(c(0, 0, 0)), false)
+
+console.log('check-geometry: ok')

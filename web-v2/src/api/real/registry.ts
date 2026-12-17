@@ -57,8 +57,9 @@ const METRO_COLOURS: Record<string, string> = { CM01: '#0070a8', CM02: '#ffd400'
 const METRO_ROUTES = Object.keys(METRO_COLOURS)
 
 /* ---------------- OpenStreetMap feature sets ---------------- */
-// `geometries` is a fallback: the map reads what a dataset holds from the engine's own features (api/real/layers.ts
-// `geometryProbe`) and uses these only when they cannot be read. A dataset can hold several: rail lines and stations.
+// `geometries` is a fallback: the map reads what a dataset holds from the engine's exact counts (api/real/geometry.ts,
+// a sample of its features where an engine does not publish them) and uses these only when neither can be read. A
+// dataset can hold several: rail lines and stations.
 const cats = (...k: string[]) => ({ id: 'kind', label: 'Kind', kind: 'category' as const, categories: k })
 export const REAL_FEATURES: FeatureSetMeta[] = [
   { id: 'osm-pois-amenities', label: 'Facilities and amenities', geometries: ['point'], title: 'name', class: 'official', real: true, fields: [cats('hospital', 'clinic', 'school', 'college', 'university', 'place_of_worship', 'bank', 'government_office', 'aerodrome'), { id: 'beds', label: 'Beds', kind: 'number', unit: 'beds', domain: [0, 2000] }] },
