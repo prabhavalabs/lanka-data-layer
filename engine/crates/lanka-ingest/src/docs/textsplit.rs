@@ -521,7 +521,17 @@ async fn stage_month(
     // is the `.next` one, so the guard in `put_verified_text_tar` (which only
     // runs when the recorded asset is replaced) never saw those rows: put
     // their text in the store now, while the old tarball still exists, or
-    // `--promote` would delete its only copy
+    // `--promote` would delete its only copy. A row that is a member of
+    // either new tarball is marked again by the transaction below (a
+    // title-only text leaving the old public tarball is a member of the
+    // private one): only the rows of neither need their text in the store,
+    // or a first stage would write every title-only text of the month there
+    let staying: Vec<tm::Member> = public_built
+        .members
+        .iter()
+        .chain(&private_built.members)
+        .cloned()
+        .collect();
     tm::keep_scope_texts(
         ctx.pool,
         ctx.store,
@@ -529,7 +539,7 @@ async fn stage_month(
         Scope::Public,
         None,
         Some(&have),
-        Some(&public_built.members),
+        Some(&staying),
     )
     .await?;
     tm::keep_scope_texts(
@@ -539,7 +549,7 @@ async fn stage_month(
         Scope::Private,
         Some(&src),
         Some(&have),
-        Some(&private_built.members),
+        Some(&staying),
     )
     .await?;
     let mut tx = ctx.pool.begin().await?;

@@ -2764,3 +2764,116 @@ async fn run_unok(url: String) {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+// ── what a first stage leaves in the store ─────────────────────────────────
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_first_stage_writes_to_the_store_only_text_that_leaves_both_tarballs() {
+    with_database("split_store", run_stage_store).await;
+}
+
+async fn text_local(pool: &PgPool, doc: &str) -> bool {
+    sqlx::query_scalar("SELECT text_local FROM docs.files WHERE doc_id = $1 AND lang = 'en'")
+        .bind(doc)
+        .fetch_one(pool)
+        .await
+        .expect("text_local")
+}
+
+async fn run_stage_store(url: String) {
+    let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+    db::migrate(&pool).await.expect("migrate");
+    let root = scratch("stage-store");
+    let store = FsStore::new(root.join("store"));
+    // the pre-S1 state on the server: one full public tarball, every text
+    // evicted by the sweep before the gazettes were classified
+    let f = five(&pool, &store, true).await;
+    let (_bare, work) = make_repo(&root);
+    let pub_gh = FakeGh::default();
+    let priv_gh = FakeGh::private();
+    let rep = mirror::run_with(
+        &pool,
+        &store,
+        COLLECTION,
+        &mirror_opts(&work, &root, None),
+        &pub_gh,
+    )
+    .await
+    .expect("legacy mirror");
+    assert_eq!(rep.failed, 0, "{rep:?}");
+    let pruned = textmirror::prune(&pool, &store, COLLECTION, &[], None, false)
+        .await
+        .expect("prune");
+    assert_eq!(pruned.pruned, 5);
+    classify(&pool).await;
+    // a public file that is no longer ok leaves both new tarballs
+    sqlx::query("UPDATE docs.files SET status = 'corrupt' WHERE doc_id = 'gze-3001-01'")
+        .execute(&pool)
+        .await
+        .expect("corrupt");
+
+    let st = textsplit::stage(
+        &pool,
+        &store,
+        &pub_gh,
+        REPO,
+        Some(priv_target(&priv_gh)),
+        &split_opts(&root, false),
+    )
+    .await
+    .expect("stage");
+    assert_eq!(st.totals.months_staged, 1, "{st:?}");
+    assert_eq!(names(&blob(&priv_gh, TAG, "text-2026-11.tar.gz")).len(), 4);
+
+    // a title-only text moved to the private tarball: verified there, not
+    // written to the store
+    for (doc, sha) in [
+        ("gze-3002-01", &f.land),
+        ("gze-3003-01", &f.designation),
+        ("gze-3004-01", &f.weekly),
+        ("gze-3005-01", &f.unknown),
+    ] {
+        assert_eq!(
+            verified_scope(&pool, doc).await.as_deref(),
+            Some("private"),
+            "{doc}"
+        );
+        assert!(!has_text(&store, sha).await, "{doc}: not written locally");
+    }
+    // the text that leaves both tarballs is kept, and marked local so the
+    // sweep can evict it once it is verified again
+    assert_eq!(verified_scope(&pool, "gze-3001-01").await, None);
+    assert!(has_text(&store, &f.app).await, "kept in the store");
+    assert!(text_local(&pool, "gze-3001-01").await, "marked local");
+
+    // ok again: the re-stage archives it in the `.next` tarball and the
+    // sweep evicts the kept copy
+    sqlx::query("UPDATE docs.files SET status = 'ok' WHERE doc_id = 'gze-3001-01'")
+        .execute(&pool)
+        .await
+        .expect("ok again");
+    let again = textsplit::stage(
+        &pool,
+        &store,
+        &pub_gh,
+        REPO,
+        Some(priv_target(&priv_gh)),
+        &split_opts(&root, false),
+    )
+    .await
+    .expect("re-stage");
+    assert_eq!(again.totals.months_staged, 1, "{again:?}");
+    assert_eq!(
+        names(&blob(&pub_gh, TAG, "text-2026-11.next.tar.gz")),
+        ["gze-3001-01_en.txt"]
+    );
+    assert_eq!(
+        verified_scope(&pool, "gze-3001-01").await.as_deref(),
+        Some("public")
+    );
+    textmirror::prune(&pool, &store, COLLECTION, &[], None, false)
+        .await
+        .expect("prune again");
+    assert!(!has_text(&store, &f.app).await, "evicted once verified");
+    let _ = std::fs::remove_dir_all(&root);
+}
