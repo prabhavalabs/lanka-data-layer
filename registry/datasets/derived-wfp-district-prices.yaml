@@ -28,9 +28,10 @@ method: >-
   count) of the prices wfp-food-prices holds for the markets of a district, and, for Sri Lanka, of every market in the
   country. A market without a price that month is left out. Each value lists the market prices it is the median of.
 limits:
-- 'Most districts have one WFP market, so their median is that market''s price; Colombo, Gampaha, Anuradhapura and
-  Badulla have up to five in some years (city markets, dedicated economic centres and fish markets), so a district''s
-  value can move when a market joins or leaves the series.'
+- 'Most districts have one WFP market, so their median is that market''s price. Colombo, Gampaha, Anuradhapura and
+  Badulla have had up to five over the years (city markets, dedicated economic centres and fish markets), but no more
+  than three price the same commodity in the same month, so a district''s value is at most a median of three and can
+  move when a market joins or leaves the series.'
 - 'The national value is the median of the markets reporting that month, not WFP''s own "National Average" series and not
   weighted by population or trade.'
 - Per-kg series only, as in wfp-food-prices. Market coverage changes over time; Colombo and the northern and eastern
