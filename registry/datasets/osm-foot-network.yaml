@@ -52,7 +52,9 @@ fields:
 - {name: bridge, type: string, label: Bridge}
 - {name: tunnel, type: string, label: Tunnel}
 # Its own tileset, so the network draws as it is (the road and trail tilesets
-# hold other selections). Major roads from z5 like osm-road-network, paths
+# hold other selections). Trunk roads from z5 and each major class a zoom
+# after (osm-road-network starts motorways at z5 and trunk at z6; motorways
+# carry no foot traffic, so they are not here), paths
 # (the hiking network this layer adds) from z9, footways and residential
 # streets from z11, service ways and steps last. Every kind is listed: an
 # unlisted one would come in at z5. tippecanoe simplifies each zoom and drops
