@@ -10,6 +10,13 @@ const js = ts.transpileModule(readFileSync(file, 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 }).outputText
 const g = await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'))
+// the other pure modules: type imports only, so they transpile and load alone
+const load = async (path) => {
+  const src = readFileSync(new URL(path, import.meta.url), 'utf8')
+  const out = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
+  return import('data:text/javascript;base64,' + Buffer.from(out).toString('base64'))
+}
+const registry = await load('../src/api/real/registry.ts')
 
 const c = (point, line, polygon) => ({ point, line, polygon })
 // the waterways: rivers, streams and canals are lines; tanks, lakes and lagoons are areas; split over two layers
@@ -59,5 +66,24 @@ assert.equal(g.routeOf(c(0, 237_000, 0), true), 'tiles')
 assert.equal(g.routeOf(c(g.GEOJSON_MAX, 0, 0), false), 'geojson')
 assert.equal(g.routeOf(c(0, g.GEOJSON_MAX + 1, 0), false), 'none')
 assert.equal(g.pointsOnly(c(0, 0, 0)), false)
+
+// a hand-over cluster (`zoom: [0, z]`) stops where its dataset's plain points start: with no tileset (none built, or
+// `/v2/tiles` unreachable) both load every point, and only the layers' own zooms keep them from drawing twice
+// every preset that takes no argument but the theme (the others are boundary and indicator presets, not features)
+const presets = Object.values(registry.REAL_PRESET).flatMap((make) => {
+  try {
+    return [make()]
+  } catch {
+    return []
+  }
+})
+const handOvers = presets.filter((p) => p.type === 'cluster' && p.zoom && p.zoom[1] < 22)
+assert.ok(handOvers.length >= 2, 'the Overture places and workplaces hand over')
+for (const cl of handOvers) {
+  const same = (p) => p.source.kind === 'features' && p.source.dataset === cl.source.dataset && p.source.featureKind === cl.source.featureKind
+  const plain = presets.filter((p) => p.type === 'point' && same(p))
+  assert.ok(plain.length, `${cl.id}: a plain point layer takes over`)
+  for (const p of plain) assert.deepEqual(p.zoom, [cl.zoom[1], 22], `${p.id} starts where ${cl.id} stops`)
+}
 
 console.log('check-geometry: ok')

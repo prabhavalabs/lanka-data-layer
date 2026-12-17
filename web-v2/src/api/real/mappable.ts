@@ -150,7 +150,7 @@ function featurePreset(id: string, title: string, g: Geom, features: Feature[], 
   const n = opts.count
   if (g === 'point') {
     const size = n > 20_000 ? 1.8 : n > 2_000 ? 2.4 : n > 300 ? 3 : 4
-    const out: Preset[] = [{ ...base, hint: `${plural(n, 'point')}${opts.minzoom ? ` from zoom ${opts.minzoom}` : ''}${typeof colour === 'string' ? '' : ', coloured by kind'}`, type: 'point', style: { size, fill: colour, stroke: { color: 'ldl.tone.paper', width: n > 2_000 ? 0.5 : 1 } }, opacity: 0.95 }]
+    const out: Preset[] = [{ ...base, hint: `${plural(n, 'point')}${opts.minzoom ? ` from zoom ${opts.minzoom}` : ''}${typeof colour === 'string' ? '' : ', coloured by kind'}`, type: 'point', style: { size, fill: colour, stroke: { color: 'ldl.tone.paper', width: n > 2_000 ? 0.5 : 1 } }, opacity: 0.95, ...(opts.minzoom ? { zoom: [opts.minzoom, 22] as [number, number] } : {}) }]
     // a few hundred named points read better named: from the zoom they stop crowding each other
     if (n <= 400 && features.some((f) => typeof f.properties?.name === 'string'))
       out.push({ ...base, id: `${base.id}:label`, label: 'Names', hint: 'Names, as you zoom in', type: 'label', name: `${name} (names)`, style: { label: { text: '{name}', size: 11 } }, zoom: [n <= 60 ? 7.5 : 10, 22] })
