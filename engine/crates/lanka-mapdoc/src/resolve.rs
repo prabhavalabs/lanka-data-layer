@@ -115,6 +115,13 @@ pub const POINTS_MAX: u64 = 250_000;
 /// The delivery shape of a features source by the size rules of 10 §3.3:
 /// `geojson` (≤ 2,000), `points` (points only, ≤ 250,000), else `tiles`
 /// (`None` when there is no tileset for it either).
+///
+/// The web's public-plane resolver (web-v2 `src/api/real/geometry.ts`
+/// `routeOf`, what production runs with the app plane off) follows these
+/// rules with one difference: a points-only set that has a tileset loads
+/// as columnar points only for a cluster or heatmap layer, or when it is
+/// light (no more than 25,000 points, tiles from zoom 8 or lower); its
+/// other layers draw from the tiles. This resolver does not see the layers.
 #[must_use]
 pub fn feature_shape(count: u64, points_only: bool, has_tiles: bool) -> Option<&'static str> {
     if count <= GEOJSON_MAX {
@@ -284,8 +291,13 @@ async fn load_layers(pool: &PgPool, doc: &MapDocument, ctx: &mut ResolveContext)
             .as_deref()
             .map(|k| k.split(',').map(|x| x.trim().to_owned()).collect())
             .unwrap_or_default();
+        // Points only: every feature a point or multipoint, a geometry collection counting as neither (as in
+        // `GeometryTypes::add`, the counts `/v2/tiles` and `/v2/datasets/{id}` publish and the web routes by), so
+        // a set of nothing but collections is not points only.
         let row: Option<(i64, bool)> = sqlx::query_as(
-            "SELECT count(*), coalesce(bool_and(GeometryType(f.geom) IN ('POINT', 'MULTIPOINT')), true)
+            "SELECT count(*),
+                    coalesce(bool_and(GeometryType(f.geom) IN ('POINT', 'MULTIPOINT'))
+                             FILTER (WHERE GeometryType(f.geom) <> 'GEOMETRYCOLLECTION'), false)
              FROM geo.features f JOIN catalog.datasets d ON d.key = f.dataset_key
              JOIN data.current_versions c ON c.dataset_id = d.id
              LEFT JOIN geo.units u ON u.key = f.unit_key
