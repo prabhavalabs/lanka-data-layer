@@ -322,12 +322,28 @@ fn path_and_query(uri: &Uri) -> String {
         .map_or_else(|| uri.path().to_owned(), |p| p.as_str().to_owned())
 }
 
+/// The revision of the response representations within a contract version.
+/// Bump it when responses gain or change fields with no contract bump and no
+/// data change (2: the exact geometry counts on `/v2/tiles` layers and
+/// `/v2/datasets/{id}`), so a deploy does not revalidate (304) bodies cached
+/// before it.
+const REPRESENTATION: u32 = 2;
+
 /// `"<data_version>-<hash(path, query, dsvs touched)>"`.
 fn etag_of(uri: &Uri, meta: &Meta) -> String {
+    etag_with(uri, meta, None)
+}
+
+/// [`etag_of`] with a hash of what else the body is built from (`extra`):
+/// the tilesets of `/v2/tiles`, which a rebuild changes with the same dsvs.
+fn etag_with(uri: &Uri, meta: &Meta, extra: Option<u64>) -> String {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     // the response shape is part of the representation: a body cached under
-    // an earlier contract must not be revalidated (304) as this one
+    // an earlier contract, or an earlier revision of it, must not be
+    // revalidated (304) as this one
     lanka_core::envelope::CONTRACT_VERSION.hash(&mut h);
+    REPRESENTATION.hash(&mut h);
+    extra.hash(&mut h);
     uri.path().hash(&mut h);
     uri.query().unwrap_or_default().hash(&mut h);
     meta.dataset_versions
@@ -425,7 +441,21 @@ pub(crate) fn respond_page<T: Serialize>(
     page: PageMeta,
     cache: &'static str,
 ) -> ApiResult {
-    let etag = etag_of(uri, &meta);
+    respond_page_with(headers, uri, items, meta, page, cache, None)
+}
+
+/// [`respond_page`] whose ETag also covers `extra`, a hash of what else the
+/// page is built from (see [`etag_with`]).
+pub(crate) fn respond_page_with<T: Serialize>(
+    headers: &HeaderMap,
+    uri: &Uri,
+    items: Vec<T>,
+    meta: Meta,
+    page: PageMeta,
+    cache: &'static str,
+    extra: Option<u64>,
+) -> ApiResult {
+    let etag = etag_with(uri, &meta, extra);
     if let Some(r) = not_modified(headers, &etag, cache) {
         return Ok(r);
     }

@@ -714,7 +714,22 @@ async fn tiles_index(
             .flat_map(|t| t.tileset.dataset_ids.iter().map(String::as_str)),
         Vec::new(),
     );
-    crate::respond_page(&headers, &uri, out, meta, pm, crate::CACHE_FLOATING)
+    // a tile build changes the listing (a new file, or the layer index of a byte-identical one)
+    // without changing a dsv: the ETag covers every listed build and its layers
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for t in &sets {
+        std::hash::Hash::hash(&(&t.id, &t.sha16, t.layers.to_string()), &mut h);
+    }
+    let built = std::hash::Hasher::finish(&h);
+    crate::respond_page_with(
+        &headers,
+        &uri,
+        out,
+        meta,
+        pm,
+        crate::CACHE_FLOATING,
+        Some(built),
+    )
 }
 
 /// The tilesets `/v2/tiles` lists: those with no withdrawn dataset (a
