@@ -357,8 +357,16 @@ async fn dataset(
         Link::new("versions", format!("/v2/datasets/{id}/versions")),
         Link::new("attribution", format!("/v2/datasets/{id}/attribution")),
     ]);
-    let geometry = crate::features_api::geometry_of(&st, &cat, &id).await?;
     let meta = cat.meta_for([id.as_str()], related);
+    // a revalidation that matches answers before the geometry counts are read (or counted)
+    if let Some(r) = crate::not_modified(
+        &headers,
+        &crate::etag_of(&uri, &meta),
+        crate::CACHE_FLOATING,
+    ) {
+        return Ok(r);
+    }
+    let geometry = crate::features_api::geometry_of(&st, &cat, &id).await?;
     let detail = DatasetDetail {
         card,
         citation,

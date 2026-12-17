@@ -487,15 +487,18 @@ async fn nearest(
 
 // ─────────────────────────── geometry counts ───────────────────────────────
 
-/// Geometry counts by dataset id: the version (dsv) they were counted on and
-/// the counts. A version's features never change, so an entry is right until
-/// the dataset's next version replaces it.
-type GeometryCache = HashMap<String, (String, Arc<GeometryCounts>)>;
+/// Geometry counts by dataset id: the version (dsv) they are counted on and
+/// a cell that holds them once counted. A version's features never change, so
+/// an entry is right until the dataset's next version replaces it.
+type GeometryCell = Arc<tokio::sync::OnceCell<Arc<GeometryCounts>>>;
+type GeometryCache = HashMap<String, (String, GeometryCell)>;
 static GEOMETRY: LazyLock<Mutex<GeometryCache>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// The exact geometry counts of a features dataset's current version, counted
 /// once per version and process; `None` for other datasets and for a dataset
-/// with no released version.
+/// with no released version. Single-flight: requests that arrive while a
+/// version is being counted wait for that count instead of starting their
+/// own scan. A failed count is not kept; the next request counts again.
 pub(crate) async fn geometry_of(
     st: &AppState,
     cat: &lanka_core::Catalog,
@@ -507,28 +510,28 @@ pub(crate) async fn geometry_of(
     let Some(cur) = &d.current else {
         return Ok(None);
     };
-    let cached = |g: &GeometryCache| {
-        g.get(id)
-            .filter(|(dsv, _)| *dsv == cur.dsv)
-            .map(|(_, c)| Arc::clone(c))
-    };
-    if let Some(c) = cached(
-        &GEOMETRY
+    let cell = {
+        let mut g = GEOMETRY
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner),
-    ) {
-        return Ok(Some(c));
-    }
-    let c = Arc::new(
-        features::geometry_counts(&st.pool, d.key, cur.seq)
-            .await
-            .map_err(|e| err(st, e))?,
-    );
-    GEOMETRY
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(id.to_owned(), (cur.dsv.clone(), Arc::clone(&c)));
-    Ok(Some(c))
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match g.get(id).filter(|(dsv, _)| *dsv == cur.dsv) {
+            Some((_, c)) => Arc::clone(c),
+            None => {
+                let c = GeometryCell::default();
+                g.insert(id.to_owned(), (cur.dsv.clone(), Arc::clone(&c)));
+                c
+            }
+        }
+    };
+    let c = cell
+        .get_or_try_init(|| async {
+            features::geometry_counts(&st.pool, d.key, cur.seq)
+                .await
+                .map(Arc::new)
+                .map_err(|e| err(st, e))
+        })
+        .await?;
+    Ok(Some(Arc::clone(c)))
 }
 
 // ───────────────────────────── tiles ───────────────────────────────────────
