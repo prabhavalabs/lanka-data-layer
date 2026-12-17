@@ -480,6 +480,13 @@ pub(crate) async fn keep_scope_texts(
                 r.doc_id,
                 r.lang
             );
+            // local again, like a read-through: once its rows are verified
+            // again the cache sweep may evict it (it considers only rows
+            // marked local, so an unmarked blob would stay on disk for good)
+            sqlx::query("UPDATE docs.files SET text_local = true WHERE text_sha256 = $1")
+                .bind(&r.text_sha256)
+                .execute(pool)
+                .await?;
             read += 1;
             continue;
         }
