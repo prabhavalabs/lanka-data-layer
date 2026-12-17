@@ -29,7 +29,9 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use lanka_core::envelope::{Link, PageMeta};
-use lanka_core::features::{self, FeatureQuery, GeoFeature, NearestHit, NearestQuery, Tileset};
+use lanka_core::features::{
+    self, FeatureQuery, GeoFeature, GeometryCounts, NearestHit, NearestQuery, Tileset,
+};
 use lanka_core::http::page_limit;
 use lanka_core::{Envelope, ProblemCode, ProblemItem};
 use lanka_export::pmtiles::PmTiles;
@@ -483,6 +485,52 @@ async fn nearest(
     crate::respond_page(&headers, &uri, hits, meta, pm, crate::CACHE_FLOATING)
 }
 
+// ─────────────────────────── geometry counts ───────────────────────────────
+
+/// Geometry counts by dataset id: the version (dsv) they were counted on and
+/// the counts. A version's features never change, so an entry is right until
+/// the dataset's next version replaces it.
+type GeometryCache = HashMap<String, (String, Arc<GeometryCounts>)>;
+static GEOMETRY: LazyLock<Mutex<GeometryCache>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// The exact geometry counts of a features dataset's current version, counted
+/// once per version and process; `None` for other datasets and for a dataset
+/// with no released version.
+pub(crate) async fn geometry_of(
+    st: &AppState,
+    cat: &lanka_core::Catalog,
+    id: &str,
+) -> Result<Option<Arc<GeometryCounts>>, ApiError> {
+    let Some(d) = cat.datasets.get(id).filter(|d| d.kind == "features") else {
+        return Ok(None);
+    };
+    let Some(cur) = &d.current else {
+        return Ok(None);
+    };
+    let cached = |g: &GeometryCache| {
+        g.get(id)
+            .filter(|(dsv, _)| *dsv == cur.dsv)
+            .map(|(_, c)| Arc::clone(c))
+    };
+    if let Some(c) = cached(
+        &GEOMETRY
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    ) {
+        return Ok(Some(c));
+    }
+    let c = Arc::new(
+        features::geometry_counts(&st.pool, d.key, cur.seq)
+            .await
+            .map_err(|e| err(st, e))?,
+    );
+    GEOMETRY
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(id.to_owned(), (cur.dsv.clone(), Arc::clone(&c)));
+    Ok(Some(c))
+}
+
 // ───────────────────────────── tiles ───────────────────────────────────────
 
 struct Index {
@@ -618,7 +666,10 @@ pub struct TilesParams {
 ///
 /// The built tilesets (the newest build of each), ordered by id, as a cursor-paged collection
 /// (`meta.page.total` is the number of tilesets): id, content hash (`sha16`), zoom range, bounds,
-/// layers, the datasets drawn, and the TileJSON, tile template and PMTiles file URLs.
+/// layers, the datasets drawn, and the TileJSON, tile template and PMTiles file URLs. Each layer
+/// names its dataset and counts its features exactly by geometry type (`geometry_types`, with
+/// `Multi*` folded into point, line or polygon) and by `kind` (`geometry_types_by_kind`), as the
+/// build wrote them.
 #[utoipa::path(get, path = "/v2/tiles", tag = "features", operation_id = "tiles", params(TilesParams),
     responses((status = 200, description = "A page of tilesets", body = Envelope<Vec<TilesetEntry>>),
               (status = 304, description = "Not modified (`If-None-Match`)"),
@@ -1121,7 +1172,18 @@ mod tests {
             sets: Arc::new(vec![
                 tileset("wd-feat", &["wd-feat"]),
                 tileset("wd-shared", &["wd-other", "wd-feat"]),
-                tileset("wd-other", &["wd-other"]),
+                Tileset {
+                    layers: serde_json::json!([{
+                        "id": "water", "dataset": "wd-other", "fields": {}, "minzoom": 6, "maxzoom": 14,
+                        "features": 750,
+                        "geometry_types": {"point": 0, "line": 2, "polygon": 748},
+                        "geometry_types_by_kind": {
+                            "reservoir": {"point": 0, "line": 0, "polygon": 748},
+                            "river": {"point": 0, "line": 2, "polygon": 0}
+                        }
+                    }]),
+                    ..tileset("wd-other", &["wd-other"])
+                },
             ]),
         });
         for uri in [
@@ -1158,6 +1220,13 @@ mod tests {
             .filter_map(|t| t["id"].as_str())
             .collect();
         assert_eq!(ids, vec!["wd-other"], "{v}");
+        // Each layer carries the counts the build wrote.
+        let water = v["data"][0]["layers"][0].clone();
+        assert_eq!(water["geometry_types"]["polygon"], 748, "{v}");
+        assert_eq!(
+            water["geometry_types_by_kind"]["reservoir"]["polygon"], 748,
+            "{v}"
+        );
         // Restored (not in the withdrawn map): its tileset is listed again.
         let (_, v) = get("/v2/tiles").await;
         assert_eq!(v["data"].as_array().map(Vec::len), Some(3), "{v}");
@@ -1292,6 +1361,23 @@ mod db_tests {
             ] {
                 let (s, _, b) = get(&app, &uri).await;
                 assert_eq!((s, json(&b)["code"].as_str()), (status, Some(code)), "{uri}");
+            }
+
+            // the dataset record counts the current features exactly by
+            // geometry type, in all and by kind (counted once per version)
+            for _ in 0..2 {
+                let (s, _, b) = get(&app, &format!("/v2/datasets/{FEATURES}")).await;
+                let v = json(&b);
+                assert_eq!(s, StatusCode::OK, "{v}");
+                assert_eq!(v["data"]["geometry_types"], serde_json::json!({"point": 7, "line": 0, "polygon": 0}));
+                assert_eq!(
+                    v["data"]["geometry_types_by_kind"],
+                    serde_json::json!({
+                        "clinic": {"point": 2, "line": 0, "polygon": 0},
+                        "hospital": {"point": 2, "line": 0, "polygon": 0},
+                        "school": {"point": 3, "line": 0, "polygon": 0}
+                    })
+                );
             }
 
             // the tileset index is a collection (its process-wide cache may

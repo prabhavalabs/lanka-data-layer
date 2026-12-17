@@ -29,6 +29,7 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail, ensure};
 use futures::TryStreamExt;
 use lanka_core::Profile;
+use lanka_core::features::GeometryCounts;
 use lanka_ingest::Registry;
 use lanka_store::{BlobStore, Ns};
 use serde::Serialize;
@@ -43,7 +44,10 @@ use crate::tippecanoe;
 /// Bumped when the exported properties or layout change.
 /// v2: per-layer `minzoom`/`maxzoom` in the layer index, source attribution,
 /// `flags` as names.
-const EXPORT_FORMAT: &str = "lanka-tiles-v2";
+/// v3: per-layer `geometry_types` and `geometry_types_by_kind` in the layer
+/// index (the tiles themselves are unchanged; the bump makes the next build
+/// record them for every tileset).
+const EXPORT_FORMAT: &str = "lanka-tiles-v3";
 pub const ADMIN: &str = "admin";
 const ADMIN_MAXZOOM: u8 = 12;
 /// Minimum zoom of each admin level's polygons and of its centroids. The
@@ -253,15 +257,25 @@ fn input_hash(plan: &Plan, tool: &str) -> Result<[u8; 32]> {
     Ok(h.finalize().into())
 }
 
-/// Writes one layer as a GeoJSON text sequence; returns the feature count.
-async fn export_layer(pool: &PgPool, profile: &Profile, l: &LayerPlan, path: &Path) -> Result<u64> {
+/// One exported feature: its GeoJSON line, PostGIS geometry type and kind.
+type ExportRow = (String, Option<String>, Option<String>);
+
+/// Writes one layer as a GeoJSON text sequence; returns the feature count
+/// and the exact geometry counts of what was written (by kind for features).
+async fn export_layer(
+    pool: &PgPool,
+    profile: &Profile,
+    l: &LayerPlan,
+    path: &Path,
+) -> Result<(u64, GeometryCounts)> {
     let set = profile.reference_boundary_set();
     let mut rows = match &l.source {
-        LayerSource::Admin { level, minzoom } => sqlx::query_scalar::<_, String>(
+        LayerSource::Admin { level, minzoom } => sqlx::query_as::<_, ExportRow>(
             "SELECT json_build_object('type', 'Feature', 'tippecanoe', json_build_object('minzoom', $3::int),
                 'properties', json_strip_nulls(json_build_object('pcode', u.code, 'level', u.level,
                     'name_en', u.name_en, 'name_si', u.name_si, 'name_ta', u.name_ta)),
-                'geometry', ST_AsGeoJSON(g.geom, 6)::json)::text
+                'geometry', ST_AsGeoJSON(g.geom, 6)::json)::text,
+                GeometryType(g.geom), NULL::text
              FROM geo.unit_geoms g JOIN geo.units u ON u.key = g.unit_key
              WHERE g.boundary_set = $1 AND u.level = $2 ORDER BY u.code",
         )
@@ -269,12 +283,13 @@ async fn export_layer(pool: &PgPool, profile: &Profile, l: &LayerPlan, path: &Pa
         .bind(*level)
         .bind(i32::from(*minzoom))
         .fetch(pool),
-        LayerSource::AdminCentroids => sqlx::query_scalar::<_, String>(
+        LayerSource::AdminCentroids => sqlx::query_as::<_, ExportRow>(
             "SELECT json_build_object('type', 'Feature',
                 'tippecanoe', json_build_object('minzoom', (($2::int[])[u.level + 1])),
                 'properties', json_strip_nulls(json_build_object('pcode', u.code, 'level', u.level,
                     'name_en', u.name_en, 'name_si', u.name_si, 'name_ta', u.name_ta)),
-                'geometry', ST_AsGeoJSON(g.centroid, 6)::json)::text
+                'geometry', ST_AsGeoJSON(g.centroid, 6)::json)::text,
+                GeometryType(g.centroid), NULL::text
              FROM geo.unit_geoms g JOIN geo.units u ON u.key = g.unit_key
              WHERE g.boundary_set = $1 AND u.level >= 1 AND g.centroid IS NOT NULL ORDER BY u.level, u.code",
         )
@@ -293,7 +308,7 @@ async fn export_layer(pool: &PgPool, profile: &Profile, l: &LayerPlan, path: &Pa
             minzoom_by_kind,
             attrs,
             ..
-        } => sqlx::query_scalar::<_, String>(
+        } => sqlx::query_as::<_, ExportRow>(
             "SELECT json_build_object('type', 'Feature',
                 'tippecanoe', json_build_object('minzoom', coalesce(($3::jsonb ->> f.kind)::int, $4::int)),
                 'properties', jsonb_strip_nulls(
@@ -305,7 +320,8 @@ async fn export_layer(pool: &PgPool, profile: &Profile, l: &LayerPlan, path: &Pa
                     || CASE WHEN 'name_ta' = ANY($5) THEN jsonb_build_object('name_ta', f.name_ta) ELSE '{}' END
                     || coalesce((SELECT jsonb_object_agg(a.key, a.value) FROM jsonb_each(f.attrs) a
                                  WHERE a.key = ANY($5) AND NOT a.key = ANY($8)), '{}')),
-                'geometry', ST_AsGeoJSON(f.geom, 6)::json)::text
+                'geometry', ST_AsGeoJSON(f.geom, 6)::json)::text,
+                GeometryType(f.geom), f.kind
              FROM geo.features f
              WHERE f.dataset_key = $1 AND f.vto = 2147483647 AND f.vfrom <= $2
              ORDER BY f.feature_id",
@@ -340,13 +356,17 @@ async fn export_layer(pool: &PgPool, profile: &Profile, l: &LayerPlan, path: &Pa
         .with_context(|| format!("creating {}", path.display()))?;
     let mut w = tokio::io::BufWriter::with_capacity(1 << 20, f);
     let mut n = 0u64;
-    while let Some(line) = rows.try_next().await? {
+    let mut geometry = GeometryCounts::default();
+    while let Some((line, g, kind)) = rows.try_next().await? {
         w.write_all(line.as_bytes()).await?;
         w.write_all(b"\n").await?;
         n += 1;
+        if let Some(g) = g {
+            geometry.add(kind.as_deref(), &g, 1);
+        }
     }
     w.flush().await?;
-    Ok(n)
+    Ok((n, geometry))
 }
 
 /// The tileset's attribution: each input dataset's sources, as
@@ -406,10 +426,12 @@ pub async fn build(
     let t0 = Instant::now();
     let mut layers = Vec::new();
     let mut features = BTreeMap::new();
+    let mut geometry: BTreeMap<String, GeometryCounts> = BTreeMap::new();
     for l in &plan.layers {
         let p = work.join(format!("{}.geojsonl", l.id));
-        let n = export_layer(pool, profile, l, &p).await?;
+        let (n, g) = export_layer(pool, profile, l, &p).await?;
         features.insert(l.id.clone(), n);
+        geometry.insert(l.id.clone(), g);
         layers.push(tippecanoe::Layer {
             name: l.id.clone(),
             file: p,
@@ -463,9 +485,12 @@ pub async fn build(
                 LayerSource::Features { dataset_id, .. } => json!(dataset_id),
                 _ => json!(profile.boundary_dataset()),
             };
+            let g = geometry.get(&l.id).cloned().unwrap_or_default();
             json!({ "id": l.id, "dataset": dataset, "fields": fields,
                     "minzoom": minzoom, "maxzoom": plan.maxzoom,
-                    "features": features.get(&l.id).copied().unwrap_or(0) })
+                    "features": features.get(&l.id).copied().unwrap_or(0),
+                    "geometry_types": g.geometry_types,
+                    "geometry_types_by_kind": g.geometry_types_by_kind })
         })
         .collect();
     ensure!(
@@ -479,7 +504,8 @@ pub async fn build(
             version_ids, input_hash, tool, attribution, build_ms)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
          ON CONFLICT (id, sha16) DO UPDATE SET built_at = now(), input_hash = EXCLUDED.input_hash,
-            version_ids = EXCLUDED.version_ids, tool = EXCLUDED.tool, build_ms = EXCLUDED.build_ms",
+            version_ids = EXCLUDED.version_ids, tool = EXCLUDED.tool, build_ms = EXCLUDED.build_ms,
+            layers = EXCLUDED.layers",
     )
     .bind(&plan.id)
     .bind(&sha16)

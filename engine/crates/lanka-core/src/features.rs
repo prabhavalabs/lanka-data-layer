@@ -5,7 +5,9 @@
 //! "Current" is the range-versioned read of 05 §2: `vfrom <= released seq
 //! AND vto = open`, on the partial indexes of the dataset's partition.
 
-use serde::Serialize;
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use sqlx::PgPool;
 use utoipa::ToSchema;
@@ -392,6 +394,123 @@ pub async fn nearest(
     Ok(hits)
 }
 
+/// Features by geometry type, each `Multi*` counted with its base type.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct GeometryTypes {
+    /// Points and multipoints.
+    pub point: u64,
+    /// Lines and multilines.
+    pub line: u64,
+    /// Polygons and multipolygons.
+    pub polygon: u64,
+}
+
+impl GeometryTypes {
+    /// Adds `n` features of a PostGIS `GeometryType()` name (`POINT`,
+    /// `MULTILINESTRING`, …); false for a type none of the three holds
+    /// (a geometry collection), which is not counted.
+    pub fn add(&mut self, geometry_type: &str, n: u64) -> bool {
+        let base = geometry_type
+            .trim()
+            .to_ascii_uppercase()
+            .trim_start_matches("MULTI")
+            .to_owned();
+        let slot = match base.as_str() {
+            "POINT" => &mut self.point,
+            "LINESTRING" => &mut self.line,
+            "POLYGON" => &mut self.polygon,
+            _ => return false,
+        };
+        *slot += n;
+        true
+    }
+
+    /// The features counted.
+    #[must_use]
+    pub fn total(&self) -> u64 {
+        self.point + self.line + self.polygon
+    }
+}
+
+/// Exact geometry counts of a set of features: in all and by `kind`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct GeometryCounts {
+    /// Features by geometry type.
+    pub geometry_types: GeometryTypes,
+    /// The same by feature `kind` (empty for layers whose features have none, such as the admin
+    /// boundaries).
+    pub geometry_types_by_kind: BTreeMap<String, GeometryTypes>,
+}
+
+impl GeometryCounts {
+    /// Adds `n` features of one kind (`None`: no kind) and geometry type.
+    pub fn add(&mut self, kind: Option<&str>, geometry_type: &str, n: u64) {
+        if !self.geometry_types.add(geometry_type, n) {
+            return;
+        }
+        if let Some(k) = kind {
+            self.geometry_types_by_kind
+                .entry(k.to_owned())
+                .or_default()
+                .add(geometry_type, n);
+        }
+    }
+}
+
+/// The exact geometry counts of a features dataset's version `seq` (its
+/// current features: `vto` open, `vfrom <= seq`), one grouped scan of the
+/// dataset's partition. Callers cache it by version: a version's features
+/// never change.
+pub async fn geometry_counts(
+    pool: &PgPool,
+    dataset_key: i32,
+    seq: i32,
+) -> CoreResult<GeometryCounts> {
+    let rows: Vec<(String, Option<String>, i64)> = sqlx::query_as(
+        "SELECT f.kind, GeometryType(f.geom), count(*)
+         FROM geo.features f
+         WHERE f.dataset_key = $1 AND f.vto = 2147483647 AND f.vfrom <= $2
+         GROUP BY 1, 2",
+    )
+    .bind(dataset_key)
+    .bind(seq)
+    .fetch_all(pool)
+    .await?;
+    let mut out = GeometryCounts::default();
+    for (kind, g, n) in rows {
+        if let Some(g) = g {
+            out.add(Some(&kind), &g, u64::try_from(n).unwrap_or(0));
+        }
+    }
+    Ok(out)
+}
+
+/// One layer of a tileset (`layers[]` of `/v2/tiles`). The index stores what
+/// the build wrote; this is its documented shape.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TileLayer {
+    /// Source-layer id in the tiles.
+    pub id: String,
+    /// The dataset whose features the layer holds.
+    pub dataset: String,
+    /// tippecanoe's field types (`{"name": "String", "beds": "Number"}`).
+    #[schema(value_type = Object)]
+    pub fields: serde_json::Value,
+    /// Lowest zoom with any feature of the layer.
+    pub minzoom: u8,
+    pub maxzoom: u8,
+    /// Features written to the layer.
+    pub features: u64,
+    /// The layer's features by geometry type (`Multi*` folded into its base type), exact. Absent
+    /// from tilesets built before it was recorded; the next `lanka tiles build` adds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub geometry_types: Option<GeometryTypes>,
+    /// The same by feature `kind`: `{"reservoir": {"point": 0, "line": 0, "polygon": 748}}`.
+    /// Empty for the admin layers (no kinds); absent like `geometry_types`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub geometry_types_by_kind: Option<BTreeMap<String, GeometryTypes>>,
+}
+
 /// A built tileset (newest build of each id).
 #[derive(Debug, Clone, Serialize, ToSchema, sqlx::FromRow)]
 pub struct Tileset {
@@ -404,7 +523,8 @@ pub struct Tileset {
     pub minzoom: i16,
     pub maxzoom: i16,
     pub bounds: Option<Vec<f64>>,
-    #[schema(value_type = Object)]
+    /// The layers, each with the dataset it draws and its features' geometry types.
+    #[schema(value_type = Vec<TileLayer>)]
     pub layers: serde_json::Value,
     pub dataset_ids: Vec<String>,
     pub attribution: Option<String>,
@@ -423,6 +543,44 @@ pub async fn tilesets(pool: &PgPool) -> CoreResult<Vec<Tileset>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn geometry_types_fold_multi_into_their_base_type() {
+        let mut c = GeometryCounts::default();
+        c.add(Some("reservoir"), "POLYGON", 747);
+        c.add(Some("reservoir"), "MULTIPOLYGON", 1);
+        c.add(Some("river"), "LINESTRING", 3);
+        c.add(Some("river"), "MultiLineString", 2);
+        c.add(None, "POINT", 4);
+        c.add(Some("odd"), "GEOMETRYCOLLECTION", 9);
+        assert_eq!(
+            c.geometry_types,
+            GeometryTypes {
+                point: 4,
+                line: 5,
+                polygon: 748
+            }
+        );
+        assert_eq!(c.geometry_types.total(), 757);
+        assert_eq!(
+            c.geometry_types_by_kind.len(),
+            2,
+            "no entry for a kind never counted"
+        );
+        assert_eq!(c.geometry_types_by_kind["reservoir"].polygon, 748);
+        assert_eq!(c.geometry_types_by_kind["river"].line, 5);
+        let v = serde_json::to_value(&c).expect("json");
+        assert_eq!(
+            v,
+            serde_json::json!({
+                "geometry_types": {"point": 4, "line": 5, "polygon": 748},
+                "geometry_types_by_kind": {
+                    "reservoir": {"point": 0, "line": 0, "polygon": 748},
+                    "river": {"point": 0, "line": 5, "polygon": 0}
+                }
+            })
+        );
+    }
 
     #[test]
     fn like_patterns_are_escaped() {

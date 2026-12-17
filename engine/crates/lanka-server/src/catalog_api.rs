@@ -18,6 +18,7 @@
 //! The pure logic lives in `lanka_core::catalogue` and `lanka_core::releases`
 //! (shared with MCP, the CLI and the bulk-download exporter).
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use axum::Router;
@@ -32,6 +33,7 @@ use lanka_core::catalogue::{
 };
 use lanka_core::changelog::{self, ReleaseChangelog};
 use lanka_core::envelope::{Link, PageMeta};
+use lanka_core::features::GeometryTypes;
 use lanka_core::query::{self, DatasetCard};
 use lanka_core::releases::{
     self, ChangePosition, DatasetChange, DatasetVersion, ReleaseDetail, ReleaseSummary,
@@ -306,15 +308,21 @@ pub struct DatasetDetail {
     pub card: DatasetCard,
     /// A ready-made citation of the current version.
     pub citation: Citation,
+    /// Features datasets: the current version's features by geometry type, exact (`Multi*` folded
+    /// into point, line or polygon). Null for other datasets and before the first release.
+    pub geometry_types: Option<GeometryTypes>,
+    /// Features datasets: the same by feature `kind`. Null like `geometry_types`.
+    pub geometry_types_by_kind: Option<BTreeMap<String, GeometryTypes>>,
 }
 
 /// Dataset card
 ///
 /// Description, method, limits, sources, licences (with `terms_url` and `checked_on`, the date
 /// the registry last verified the terms), indicators, current version, freshness and a
-/// ready-made `citation` of one dataset. `links.related` points at its data (`/v2/data`), bulk
-/// downloads (`/dl/datasets/{id}/latest/`), versions and attribution. 404 `unknown_dataset` for
-/// an unknown id.
+/// ready-made `citation` of one dataset; for a features dataset, its features counted by geometry
+/// type, in all and by `kind` (`geometry_types`, `geometry_types_by_kind`). `links.related`
+/// points at its data (`/v2/data`), bulk downloads (`/dl/datasets/{id}/latest/`), versions and
+/// attribution. 404 `unknown_dataset` for an unknown id.
 #[utoipa::path(get, path = "/v2/datasets/{id}", tag = "catalog", operation_id = "dataset",
     params(("id" = String, Path, description = "Dataset id", example = "wdi-lka"), NoParams),
     responses((status = 200, description = "The dataset card", body = Envelope<DatasetDetail>),
@@ -349,8 +357,15 @@ async fn dataset(
         Link::new("versions", format!("/v2/datasets/{id}/versions")),
         Link::new("attribution", format!("/v2/datasets/{id}/attribution")),
     ]);
+    let geometry = crate::features_api::geometry_of(&st, &cat, &id).await?;
     let meta = cat.meta_for([id.as_str()], related);
-    respond(&headers, &uri, DatasetDetail { card, citation }, meta)
+    let detail = DatasetDetail {
+        card,
+        citation,
+        geometry_types: geometry.as_ref().map(|g| g.geometry_types),
+        geometry_types_by_kind: geometry.map(|g| g.geometry_types_by_kind.clone()),
+    };
+    respond(&headers, &uri, detail, meta)
 }
 
 // ───────────────────────────── attribution ─────────────────────────────────
