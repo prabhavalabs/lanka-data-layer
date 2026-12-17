@@ -531,9 +531,11 @@ async function pointCollection(url: string): Promise<FeatureCollection> {
   return { type: 'FeatureCollection', features }
 }
 /**
- * The points of a URL, read and built once while in use: a plain point layer (which hides below the tiles'
- * minzoom) and a cluster of the same query load as two layer-data entries but share one fetch and one collection.
- * The last few are kept; a failure is read again next time.
+ * The points of a URL, read and built once: a plain point layer (which hides below the tiles' minzoom) and a
+ * cluster of the same query load as two layer-data entries but share one fetch and one collection. The last four
+ * URLs read are kept, first in first out, whether or not a layer still draws them: an entry is dropped only when a
+ * fifth URL is read, so up to four sets of points (the largest about 89,000) stay in memory. A failure is read again
+ * next time.
  */
 const pointSets = new Map<string, Promise<FeatureCollection>>()
 function pointsOnce(url: string): Promise<FeatureCollection> {
