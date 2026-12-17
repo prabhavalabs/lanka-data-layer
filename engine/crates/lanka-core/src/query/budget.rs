@@ -113,7 +113,7 @@ mod tests {
             geo_key: 1,
             dims_key: key,
             freq: 1,
-            time_start: chrono::NaiveDate::from_ymd_opt(year, 1, 1).unwrap(),
+            time_start: chrono::NaiveDate::from_ymd_opt(year, 1, 1).expect("valid test date"),
             value: Some(key.into()),
             lo: None,
             hi: None,
