@@ -472,7 +472,7 @@ pub async fn get_map(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> AppResult {
-    let etag = format!("\"{id}\"");
+    let etag = format!("\"{id}-c{}\"", lanka_core::envelope::CONTRACT_VERSION);
     if is_snapshot_id(&id)
         && let Some(r) = not_modified(&headers, &etag, CACHE_DOC)
     {
@@ -502,7 +502,11 @@ pub async fn get_resolved(
     let (_, doc) = app.readable(&id).await?;
     let (v, pinned, dv) = app.resolved_value(&doc).await?;
     let cache = if pinned { CACHE_PINNED } else { CACHE_FLOATING };
-    let etag = format!("\"{id}-{}\"", dv.as_deref().unwrap_or("0"));
+    let etag = format!(
+        "\"{id}-{}-c{}\"",
+        dv.as_deref().unwrap_or("0"),
+        lanka_core::envelope::CONTRACT_VERSION
+    );
     if let Some(r) = not_modified(&headers, &etag, cache) {
         return Ok(r);
     }

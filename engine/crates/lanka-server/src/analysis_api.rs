@@ -455,7 +455,9 @@ async fn result(
     if let Err(err) = e.check_withdrawn(&id).await {
         return engine_error(err);
     }
-    let etag = format!("\"{id}\"");
+    // with the contract version: a result stored in a cache under the old
+    // envelope is a different representation
+    let etag = format!("\"{id}-c{}\"", lanka_core::envelope::CONTRACT_VERSION);
     if headers
         .get(header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok())
@@ -865,7 +867,10 @@ mod tests {
             async move {
                 let mut req = axum::http::Request::get(uri);
                 if etag {
-                    req = req.header(header::IF_NONE_MATCH, format!("\"{id}\""));
+                    req = req.header(
+                        header::IF_NONE_MATCH,
+                        format!("\"{id}-c{}\"", lanka_core::envelope::CONTRACT_VERSION),
+                    );
                 }
                 let res = crate::router(state)
                     .oneshot(req.body(Body::empty()).expect("req"))

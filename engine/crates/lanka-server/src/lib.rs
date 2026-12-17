@@ -325,6 +325,9 @@ fn path_and_query(uri: &Uri) -> String {
 /// `"<data_version>-<hash(path, query, dsvs touched)>"`.
 fn etag_of(uri: &Uri, meta: &Meta) -> String {
     let mut h = std::collections::hash_map::DefaultHasher::new();
+    // the response shape is part of the representation: a body cached under
+    // an earlier contract must not be revalidated (304) as this one
+    lanka_core::envelope::CONTRACT_VERSION.hash(&mut h);
     uri.path().hash(&mut h);
     uri.query().unwrap_or_default().hash(&mut h);
     meta.dataset_versions
