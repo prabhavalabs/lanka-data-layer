@@ -6,7 +6,7 @@
 #
 # Memory ceilings (hard limits; typical use is a fraction of them):
 #   db 3 GB  +  serve 768 MB (x2 for the minute a blue/green switch overlaps)
-#   +  worker 3 GB  +  tools 1.5 GB  =  8.3 GB worst case, ~2.5 GB typical.
+#   +  worker 2 GB  +  tools 1.5 GB  =  7.3 GB worst case, ~2.5 GB typical.
 # PostgreSQL inside the db limit: shared_buffers 1 GB, effective_cache_size
 # 3 GB, maintenance_work_mem 256 MB (postgres/postgresql.prod.conf).
 #
@@ -52,6 +52,4 @@ services:
       LANKA_TIPPECANOE_THREADS: ${LANKA_TIPPECANOE_THREADS:-2}
     deploy:
       resources:
-        # 3g: the worker idles at about 1.5 GB and a tile build adds tippecanoe (up to about 0.5 GB
-        # measured, admin and road network) in the same container
-        limits: { memory: 3g, cpus: "3" }
+        limits: { memory: 2g, cpus: "3" }
