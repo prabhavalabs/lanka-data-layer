@@ -38,6 +38,7 @@ nix.workspace = true
 hex.workspace = true
 
 [dev-dependencies]
+jsonschema.workspace = true
 flate2.workspace = true
 bytes.workspace = true
 tower = { version = "=0.5.3", features = ["util"] }

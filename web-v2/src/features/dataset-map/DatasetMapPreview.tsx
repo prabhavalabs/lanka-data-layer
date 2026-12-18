@@ -4,12 +4,14 @@
 import { useQuery } from '@tanstack/react-query'
 import type { PaddingOptions } from 'maplibre-gl'
 import { useEffect, useMemo, useRef } from 'react'
+import { previewTiles } from '@/api/real/layers'
 import { catalogueQuery, datasetMapQuery } from '@/api/workspace'
 import { MapCanvas } from '@/features/workspace/MapCanvas'
 import { useBasemap, useLayerData } from '@/features/workspace/context'
 import type { MapEngine } from '@/features/workspace/engine/MapEngine'
 import { useTheme } from '@/lib/hooks'
 import { isGroup, type LayerNode, type MapDocument } from '@/lib/map-spec'
+import { previewView } from './previewView'
 
 const NO_PADDING: PaddingOptions = { top: 0, right: 0, bottom: 0, left: 0 }
 const noop = () => {}
@@ -36,7 +38,10 @@ export default function DatasetMapPreview({ id, boundaryLevel }: { id: string; b
   const [theme] = useTheme()
   const catalogue = useQuery(catalogueQuery(theme))
   const { data: base } = useQuery(datasetMapQuery(id, theme, catalogue.data))
-  const doc = useMemo(() => (base && boundaryLevel !== undefined ? atLevel(base, boundaryLevel) : base), [base, boundaryLevel])
+  // where the dataset's tiles start: a preview opens no further out (a failure opens it as the map would)
+  const tiles = useQuery({ queryKey: ['preview-tiles', id], queryFn: () => previewTiles(id), enabled: boundaryLevel === undefined, staleTime: Infinity })
+  const settled = boundaryLevel !== undefined || !tiles.isPending
+  const doc = useMemo(() => (!base || !settled ? null : boundaryLevel !== undefined ? atLevel(base, boundaryLevel) : previewView(base, tiles.data)), [base, boundaryLevel, settled, tiles.data])
   // the frame keeps its size while the document loads; the parent's skeleton shows through until then.
   // GN divisions open on another view, which a mounted map does not take: the canvas starts again for it
   return doc ? <Canvas key={boundaryLevel === 4 ? 'gn' : 'island'} doc={doc} /> : null

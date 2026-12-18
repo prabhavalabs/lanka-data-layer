@@ -551,14 +551,15 @@ What the reader sees first: GN divisions in a 3×3 palette (dark = high exposure
 
 ### 8.1 How the client decides a dataset is mappable
 
-The decision is made from the engine, never from a list kept in the web client (`web-v2/src/api/real/mappable.ts`). Its inputs are the dataset's record, `GET /v2/datasets/{id}` (kind, released row count, the indicators' `geo_levels`, or 410 Gone), the tiles catalogue, `GET /v2/tiles`, which is small and read once per page, and, for indicators, where they actually have values (§8.4). The requests run in parallel and are cached. The page shows its skeleton until all of them have answered, so the block is laid out once, as a map or as a chart, and never swaps one for the other after paint.
+The decision is made from the engine, never from a list kept in the web client (`web-v2/src/api/real/mappable.ts`). Its inputs are the dataset's record, `GET /v2/datasets/{id}` (kind, released row count, the indicators' `geo_levels`, for features the exact geometry counts `geometry_types` and `geometry_types_by_kind`, or 410 Gone), the tiles catalogue, `GET /v2/tiles`, which is small and read once per page and counts each layer's features the same way, and, for indicators, where they actually have values (§8.4). The requests run in parallel and are cached. The page shows its skeleton until all of them have answered, so the block is laid out once, as a map or as a chart, and never swaps one for the other after paint.
 
 | Dataset | Drawn as | Otherwise |
 |---|---|---|
 | Hand-tuned presets in the client registry (`registry.ts`) | those presets: features, boundaries, a grid layer or a choropleth, whichever comes first | — |
-| `features` with a tileset in `/v2/tiles` | vector tiles; GeoJSON when ≤ 2,000 features | — |
+| `features` with a tileset in `/v2/tiles` | vector tiles; GeoJSON when ≤ 2,000 features; columnar points when points only and light (≤ 25,000, tiles from zoom 8 or lower), or for a cluster or heatmap layer (≤ 250,000) | — |
 | `features` without a tileset, ≤ 2,000 released features | GeoJSON from `GET /v2/features/{id}` | — |
-| `features` without a tileset, > 2,000 features | — | "Map tiles not built yet": declare `tiles:` in the registry entry and run `lanka tiles build --tileset {id}` |
+| `features` without a tileset, > 2,000 features, points only, ≤ 250,000 | columnar points from `GET /v2/features/{id}/points` | — |
+| `features` without a tileset, > 2,000 features with lines or polygons (or > 250,000 points) | — | "Map tiles not built yet": declare `tiles:` in the registry entry and run `lanka tiles build --tileset {id}` |
 | `boundaries` whose levels are layers (`adm1`–`adm4`) of a tileset | outlines and names from the boundary tiles, districts first | "Map tiles not built yet" |
 | `indicators` with values on an admin level (`adm1`–`adm4`) in this release | choropleth on the admin tiles, at DS divisions where there are values, else the finest level that has them | — |
 | `indicators` declared at admin levels that hold no values in this release | — | "No mapped values yet" |
@@ -568,6 +569,8 @@ The decision is made from the engine, never from a list kept in the web client (
 
 A boundaries preview has a level switch (province, district, DS division, GN division). GN divisions are tiled from zoom 9, so at that level the preview opens on Colombo rather than the whole island.
 
+A preview never opens on an empty view. When a dataset's tiles start past the zoom the preview opens at (the island view, about zoom 6.7, or the zoom its local extent is framed at), the preview opens half a zoom past where they start: on the data's extent when it is local, else on the centre of the tiles' densest tile from the TileJSON, else on Colombo. A dataset small enough to come whole as GeoJSON draws at every zoom and keeps its view. With the tilesets built today this changes only `osm-parks-greenspace` (areas from zoom 9, which opened empty) and the two Overture point sets, which already opened at their hand-over zoom and now centre on their densest tile.
+
 ### 8.2 Default styling
 
 A dataset without hand-tuned presets is styled from its own data. Hand-tuned presets in `registry.ts` override these defaults and are added for datasets that merit them.
@@ -575,13 +578,18 @@ A dataset without hand-tuned presets is styled from its own data. Hand-tuned pre
 - **Points** are circles with a paper-coloured outline, sized down as the count grows. Sets of up to 400 named points also get a label layer, from zoom 7.5 for small sets and zoom 10 otherwise.
 - **Lines** are strokes, cased when the set is small. **Polygons** are a fill at half opacity with a stroke in the same colour.
 - **Colour** comes from the features' own `color` when every feature carries one (a route's livery), else from a categorical scale on `kind` when there are 2–10 kinds, else from one tone per geometry.
-- **Mixed geometries** (stops and routes) are split into one layer per `kind`, so each loads as the geometry it is; points are drawn over lines over areas, and stops beside routes are ink dots.
+- **Mixed geometries** (stops and routes) are split into one layer per `kind` and geometry, so each loads as the geometry it is; points are drawn over lines over areas, and stops beside routes are ink dots. Which geometries a dataset and each kind hold, and how many, come from the engine's exact counts; a sample of the features gives colours and names. An engine or a tileset build without the counts falls back on a sample of 500 features.
+- **Clusters.** A point set of more than 400 and at most 250,000 points also gets a clustered layer. When its plain layer draws from tiles (more than 25,000 points, or tiles that start past zoom 8), the clusters are on and stop at the tiles' minzoom (`zoom: [0, minzoom]`), where the tiles' own points take over: the dense set is visible zoomed out and scatters into single points as you zoom in. The plain point layer declares the same zoom (`zoom: [minzoom, 22]`), so where both load every point (no tileset built, or `/v2/tiles` unreachable) they still never draw together. Otherwise the clusters are hidden at first, one click away. A dataset page's preview leaves such a hand-over cluster off and opens just past the tiles' minzoom (see 8.1), so the preview never loads every point.
 - **Choropleths** use five quantile classes on a sequential ramp chosen by unit (shares blue, people violet, money orange, otherwise teal). An indicator with dimensions is drawn at its total, else at its first combination.
 - Tooltips use `name`. The map is framed on the tileset's bounds, or on the features' extent when it is small.
 
 ### 8.3 A dataset without a tileset
 
-Up to 2,000 features are served whole as GeoJSON, which is the engine's own threshold (`GEOJSON_MAX`). A larger dataset is not approximated by a sample. It needs a `tiles:` block in its registry entry and a tile build (`lanka tiles build --tileset {id}`). Until then its page says "Map tiles not built yet".
+Up to 2,000 features are served whole as GeoJSON, which is the engine's own threshold (`GEOJSON_MAX`). A larger dataset that the record's exact counts show to be points only comes whole as columnar points, up to the engine's cap of 250,000 a response. Any other larger dataset is not approximated by a sample. It needs a `tiles:` block in its registry entry and a tile build (`lanka tiles build --tileset {id}`). Until then its page says "Map tiles not built yet".
+
+The same counts route each feature source of a map on the public plane (`resolvePublic` in `web-v2/src/api/real/layers.ts`, `routeOf` in `geometry.ts`): whole as GeoJSON when the dataset or the kinds the source asks for number at most 2,000; columnar points when they are points only and at most 250,000 and either the dataset has no tileset, a cluster or heatmap layer draws the source, or the set is light (at most 25,000 points whose tiles start by zoom 8); else the dataset's tiles. Columnar points can be clustered; tiles cannot. A light set loaded whole keeps its tiles' minzoom on a plain point layer, so nothing appears that the tiles would hide.
+
+This differs from the app plane's resolver (`lanka-mapdoc` `feature_shape`), which serves points before tiles for any points-only set up to 250,000 and does not see the layers. Production runs with the app plane off, so the public plane's rule is the one readers get: a dataset page or a plain point layer of a large tiled set (the Overture places, 89,124 points, tiles from zoom 10) no longer downloads megabytes of points it would hide; only a cluster or heatmap of it does.
 
 ### 8.4 Where an indicator has values
 
@@ -598,6 +606,6 @@ The chart never ends on a bare "nothing to draw". In its place, the block shows 
 
 - **Why.** One sentence on why the selection has nothing to draw.
 - **Key facts.** The feature, unit or row count of the current version; the extent of its tileset; the release date and vintage; the levels that have values; the latest period held.
-- **Features by kind.** For a dataset of up to 2,000 features, counts per `kind` from `GET /v2/features/{id}/points?format=json&fields=kind`, drawn as bars. For a larger one, the kinds seen in a sample of 500, without counts, since the engine serves no per-kind totals.
+- **Features by kind.** Counts per `kind` from the record's `geometry_types_by_kind`, drawn as bars. An engine without them: for a dataset of up to 2,000 features, counts from `GET /v2/features/{id}/points?format=json&fields=kind`; for a larger one, the kinds seen in a sample of 500, without counts.
 - **Ways forward.** One-click switches to a level that has values, to another indicator that has values, or to the map.
 

@@ -8,7 +8,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useParams } from 'react-router'
-import { resolveKey } from '@/api/real/layers'
+import { resolveKey, wholeSources } from '@/api/real/layers'
 import { fetchShared } from '@/api/real/share'
 import { MapCanvas } from '@/features/workspace/MapCanvas'
 import { LegendCard } from '@/features/workspace/LegendCard'
@@ -26,7 +26,7 @@ function useShared(id: string | undefined) {
     queryKey: ['shared', id],
     queryFn: async () => {
       const out = await fetchShared(id!)
-      client.setQueryData(['resolve', resolveKey(out.doc.sources, out.doc.pin)], out.resolved)
+      client.setQueryData(['resolve', resolveKey(out.doc.sources, out.doc.pin, wholeSources(out.doc.layers))], out.resolved)
       return out
     },
     enabled: !!id,

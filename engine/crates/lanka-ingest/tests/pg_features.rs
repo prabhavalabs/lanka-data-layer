@@ -467,6 +467,8 @@ async fn run(url: &str) {
     .expect("page");
     assert_eq!(back.number_returned, 1000);
 
+    geometry_counts(&pool, &reg, &profile).await;
+
     // ── immutability: only vto may change ──
     assert!(
         sqlx::query("UPDATE geo.features SET kind = 'x' WHERE feature_id = (SELECT min(feature_id) FROM geo.features)")
@@ -573,6 +575,84 @@ async fn run(url: &str) {
         .await
         .is_err()
     );
+}
+
+/// Exact geometry counts of the released version (1,000 features: kinds
+/// `point`, `line` and `area` by `i % 3`; the 12 closed rows of earlier
+/// versions are not counted), and the same counts in the layer index of a
+/// tile build, kept when a forced rebuild writes the same file again.
+async fn geometry_counts(pool: &PgPool, reg: &Registry, profile: &Profile) {
+    use lanka_core::features::GeometryTypes;
+    let gt = |point, line, polygon| GeometryTypes {
+        point,
+        line,
+        polygon,
+    };
+    let cat = Catalog::load(pool).await.expect("catalog");
+    let d = &cat.datasets["ft-feat"];
+    let seq = d.current.as_ref().expect("released").seq;
+    let g = lanka_core::features::geometry_counts(pool, d.key, seq)
+        .await
+        .expect("geometry counts");
+    assert_eq!(g.geometry_types, gt(334, 333, 333));
+    assert_eq!(g.geometry_types_by_kind.len(), 3);
+    assert_eq!(g.geometry_types_by_kind["point"], gt(334, 0, 0));
+    assert_eq!(g.geometry_types_by_kind["line"], gt(0, 333, 0));
+    assert_eq!(g.geometry_types_by_kind["area"], gt(0, 0, 333));
+
+    if lanka_export::tippecanoe::version().is_err() {
+        eprintln!("skipping the tile layer counts: no tippecanoe");
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("lanka-ft-geom-store-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let fs = lanka_store::FsStore::new(&root);
+    let plan = lanka_export::tiles::plans(pool, reg, profile)
+        .await
+        .expect("plans")
+        .into_iter()
+        .find(|p| p.id == "ft-feat")
+        .expect("ft-feat plan");
+    let layer = || async {
+        let layers: serde_json::Value =
+            sqlx::query_scalar("SELECT layers FROM geo.current_tilesets WHERE id = 'ft-feat'")
+                .fetch_one(pool)
+                .await
+                .expect("tileset");
+        layers[0].clone()
+    };
+    let built = lanka_export::tiles::build(pool, &fs, profile, &plan, true)
+        .await
+        .expect("tile build");
+    assert!(built.built);
+    let want_types = json!({"point": 334, "line": 333, "polygon": 333});
+    let want_kinds = json!({
+        "area": {"point": 0, "line": 0, "polygon": 333},
+        "line": {"point": 0, "line": 333, "polygon": 0},
+        "point": {"point": 334, "line": 0, "polygon": 0}
+    });
+    let l = layer().await;
+    assert_eq!(l["dataset"], "ft-feat");
+    assert_eq!(l["features"], 1000);
+    assert_eq!(l["geometry_types"], want_types);
+    assert_eq!(l["geometry_types_by_kind"], want_kinds);
+    // the layer index parses as the documented vector `TileLayer`
+    let typed: lanka_core::features::VectorTileLayer =
+        serde_json::from_value(l).expect("a VectorTileLayer");
+    assert_eq!(typed.geometry_types, Some(gt(334, 333, 333)));
+    // a build without the counts (made before they were recorded) gets them
+    // from a rebuild, even when the file comes out byte-identical
+    sqlx::query("UPDATE geo.tilesets SET layers = '[{\"id\": \"ft-feat\"}]' WHERE id = 'ft-feat'")
+        .execute(pool)
+        .await
+        .expect("strip the counts");
+    lanka_export::tiles::build(pool, &fs, profile, &plan, true)
+        .await
+        .expect("rebuild");
+    let l = layer().await;
+    assert_eq!(l["geometry_types"], want_types);
+    assert_eq!(l["geometry_types_by_kind"], want_kinds);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// The daily-refresh cost at OSM road-network scale: 240,000 features, then

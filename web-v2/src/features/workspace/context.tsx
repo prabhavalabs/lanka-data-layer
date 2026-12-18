@@ -1,6 +1,7 @@
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { StyleSpecification } from 'maplibre-gl'
 import { createContext, useContext, useEffect, useMemo, useRef, type RefObject } from 'react'
+import { wholeSources } from '@/api/real/layers'
 import { layerDataQuery, reliefQuery, resolveQuery, type LayerData, type Resolved } from '@/api/workspace'
 import type { Theme } from '@/lib/hooks'
 import { allLayers, isGroup, type LayerNode, type MapDocument } from '@/lib/map-spec'
@@ -77,8 +78,10 @@ export function shownLayers(nodes: LayerNode[], solo: string | null): Set<string
  * histogram). A hidden layer issues no request; its data is fetched on first reveal.
  */
 /** The document's sources as the engine resolved them; `fresh` is false while a newer resolution is on its way. */
-export function useResolved(doc: Pick<MapDocument, 'sources' | 'pin'>): { resolved: Resolved | null | undefined; fresh: boolean } {
-  const q = useQuery(resolveQuery(doc.sources, doc.pin))
+export function useResolved(doc: Pick<MapDocument, 'sources' | 'pin'> & { layers?: MapDocument['layers'] }): { resolved: Resolved | null | undefined; fresh: boolean } {
+  // the sources a cluster or heatmap draws load whole; the key changes only when that set does
+  const whole = useMemo(() => wholeSources(doc.layers), [doc.layers])
+  const q = useQuery(resolveQuery(doc.sources, doc.pin, whole))
   return { resolved: q.isError ? null : q.data, fresh: !q.isPlaceholderData && !q.isFetching }
 }
 /** A source's entry: undefined = not known yet (wait), null = not served. */

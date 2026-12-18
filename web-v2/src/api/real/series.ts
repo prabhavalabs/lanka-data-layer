@@ -8,6 +8,7 @@
 //   GET /v2/indicators/{id}/series?geo&dims&from&to
 import { queryOptions } from '@tanstack/react-query'
 import { ApiProblem, getEnvelope, type Doc } from '@/api/http'
+import type { Counted } from './geometry'
 import { units, type Unit } from './names'
 
 const HOUR = 60 * 60 * 1000
@@ -39,7 +40,7 @@ export type DatasetMeta = {
   licences: { id: string; status: string }[]
   indicators: RawIndicator[]
   dataVersion: string | null
-}
+} & Counted
 
 const records = new Map<string, Promise<Doc<unknown>>>()
 /**

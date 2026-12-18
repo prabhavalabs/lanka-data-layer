@@ -839,6 +839,9 @@ curl -s -H 'Range: bytes=0-126' localhost:8601/dl/tiles/admin/<sha16>.pmtiles   
   sequences streamed from Postgres → `tippecanoe` (`lanka-export::tippecanoe`: one typed op, fixed flags, runs in
   the work directory so no path enters the file) → `tiles/<id>/<sha16>.pmtiles` (named, immutable). A build is
   skipped when the input hash (spec + every input dsv + tippecanoe version + export format) is the newest build's.
+  The layer index (`geo.tilesets.layers`, listed by `/v2/tiles`) records each layer's dataset, fields, zooms,
+  feature count and exact geometry counts (`geometry_types`, `geometry_types_by_kind`; `Multi*` folded into point,
+  line or polygon), tallied while the layer is exported.
 - **Serving** (`lanka-server/src/features_api.rs`): `/v2/features/{dataset}` (bbox, within, kind, q, cursor, ≤ 2,000),
   `/v2/features/{dataset}/{key}`, `/v2/nearest` (GiST KNN then geodesic distance, ≤ 50, ≤ 50 km, ≤ 8 datasets),
   `/v2/tiles`, `/v2/tiles/{id}.json`, `/v2/tiles/{id}/{z}/{x}/{y}.mvt` (PMTiles read in process by

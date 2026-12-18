@@ -59,11 +59,14 @@ export async function datasetMapDoc(id: string, catalogue: CatalogueItem[]): Pro
 export const datasetMapQuery = (id: string | null, scheme: Theme, catalogue: CatalogueItem[] | undefined) =>
   queryOptions({ queryKey: ['dataset-map', id, scheme], queryFn: () => datasetMapDoc(id!, catalogue!), enabled: !!id && !!catalogue, staleTime: Infinity, gcTime: 60_000 })
 
-/** `POST /app/v1/maps/resolve` for the document's sources; null = the engine is unreachable. */
-export const resolveQuery = (sources: Record<string, Source>, pin: MapDocument['pin']) =>
+/**
+ * `POST /app/v1/maps/resolve` for the document's sources; null = the engine is unreachable. `whole`: the sources a
+ * cluster or heatmap layer draws (`wholeSources`), which the public plane loads whole.
+ */
+export const resolveQuery = (sources: Record<string, Source>, pin: MapDocument['pin'], whole: string[] = []) =>
   queryOptions({
-    queryKey: ['resolve', resolveKey(sources, pin)],
-    queryFn: () => resolveSources(sources, pin),
+    queryKey: ['resolve', resolveKey(sources, pin, whole)],
+    queryFn: () => resolveSources(sources, pin, whole),
     staleTime: 5 * 60 * 1000,
     retry: false,
     placeholderData: keepPreviousData,
