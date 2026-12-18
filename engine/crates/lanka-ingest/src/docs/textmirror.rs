@@ -51,9 +51,8 @@ use sqlx::PgPool;
 use super::gh::Gh;
 use super::harvest::load_collection;
 use super::mirror::{
-    Ctx, DocRec, asset_url, human_bytes, manifest_lines, month_name, month_range, mtime_of,
-    put_verified, sha_file, sha_hex, text_name, text_release_notes, text_tag, to_jsonl,
-    write_tar_gz,
+    Ctx, DocRec, TarGzWriter, asset_url, human_bytes, manifest_lines, month_name, month_range,
+    mtime_of, put_verified, sha_file, sha_hex, text_name, text_release_notes, text_tag, to_jsonl,
 };
 use super::readthrough::download_verified;
 use crate::srcarchive::private::{PrivateSource, download_blob_from_env, download_blob_verified};
@@ -261,27 +260,37 @@ pub(crate) async fn build_from(
     if members.is_empty() && !allow_empty {
         return Ok(None);
     }
-    let mut entries: Vec<(String, u64, Vec<u8>)> = Vec::with_capacity(members.len());
-    for (m, issued) in &members {
-        let text = if let Some(t) = have.get(&m.text_sha256) {
-            t.clone()
-        } else {
-            text_bytes_with(pool, store, &m.text_sha256, private)
-                .await
-                .with_context(|| {
-                    format!(
-                        "{} {}: reading text blob {}",
-                        m.doc_id, m.lang, m.text_sha256
-                    )
-                })?
-                .to_vec()
-        };
-        entries.push((m.name.clone(), mtime_of(*issued), text));
-    }
     let dir = work.join(scope.as_str());
     std::fs::create_dir_all(&dir)?;
     let path = dir.join(tar_name(month));
-    write_tar_gz(&path, &entries)?;
+    // Each text goes into the tarball as it is read: one member in memory,
+    // not the month (the bytes are those of `write_tar_gz` over the same list).
+    let mut tar = TarGzWriter::create(&path)?;
+    let written: Result<()> = async {
+        for (m, issued) in &members {
+            if let Some(t) = have.get(&m.text_sha256) {
+                tar.append(&m.name, mtime_of(*issued), t)?;
+            } else {
+                let text = text_bytes_with(pool, store, &m.text_sha256, private)
+                    .await
+                    .with_context(|| {
+                        format!(
+                            "{} {}: reading text blob {}",
+                            m.doc_id, m.lang, m.text_sha256
+                        )
+                    })?;
+                tar.append(&m.name, mtime_of(*issued), &text)?;
+            }
+        }
+        Ok(())
+    }
+    .await;
+    if let Err(e) = written {
+        drop(tar);
+        let _ = std::fs::remove_file(&path);
+        return Err(e);
+    }
+    tar.finish()?;
     let (sha256, bytes) = sha_file(&path)?;
     Ok(Some(Built {
         path,
@@ -1094,24 +1103,39 @@ async fn hydrate(
         .iter()
         .map(|r| (text_name(&r.doc_id, &r.lang), r.text_sha256.clone()))
         .collect();
+    // The members stream from the reader to the store through a small
+    // channel: a few texts in memory at a time, not the month.
     let tmp2 = tmp.clone();
-    let members = tokio::task::spawn_blocking(move || read_members(&tmp2, &wanted)).await?;
-    let _ = std::fs::remove_file(&tmp);
-    let members = members?;
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<(String, Vec<u8>)>(4);
+    let reader = tokio::task::spawn_blocking(move || {
+        read_members(&tmp2, &wanted, &mut |sha, data| {
+            tx.blocking_send((sha, data))
+                .map_err(|_| anyhow!("the text store stopped reading"))
+        })
+    });
     let mut got_target = false;
-    for (sha, data) in members {
-        let (blob, _) = store.put_cas(Ns::Text, Bytes::from(data)).await?;
-        if blob.hex() == sha_hex {
-            got_target = true;
+    let stored: Result<()> = async {
+        while let Some((sha, data)) = rx.recv().await {
+            let (blob, _) = store.put_cas(Ns::Text, Bytes::from(data)).await?;
+            if blob.hex() == sha_hex {
+                got_target = true;
+            }
+            sqlx::query(
+                "UPDATE docs.files SET text_local = true
+                  WHERE text_sha256 = $1 AND text_mirror_sha256 = $1 AND text_mirror_verified_at IS NOT NULL",
+            )
+            .bind(&sha)
+            .execute(pool)
+            .await?;
         }
-        sqlx::query(
-            "UPDATE docs.files SET text_local = true
-              WHERE text_sha256 = $1 AND text_mirror_sha256 = $1 AND text_mirror_verified_at IS NOT NULL",
-        )
-        .bind(&sha)
-        .execute(pool)
-        .await?;
+        Ok(())
     }
+    .await;
+    drop(rx);
+    let read = reader.await;
+    let _ = std::fs::remove_file(&tmp);
+    stored?;
+    read??;
     ensure!(
         got_target,
         "{}: the verified tarball has no member with text sha256 {sha_hex}",
@@ -1134,15 +1158,16 @@ pub(crate) fn read_all_members(path: &Path) -> Result<HashMap<String, Vec<u8>>> 
     Ok(out)
 }
 
-/// Reads the tarball: the members named in `wanted` whose content hashes to
-/// the expected text sha256 (a member that does not is an error).
+/// Reads the tarball: hands `each` the members named in `wanted` whose
+/// content hashes to the expected text sha256, one at a time and in archive
+/// order (a member that does not hash as expected is an error).
 fn read_members(
     path: &Path,
     wanted: &std::collections::HashMap<String, String>,
-) -> Result<Vec<(String, Vec<u8>)>> {
+    each: &mut dyn FnMut(String, Vec<u8>) -> Result<()>,
+) -> Result<()> {
     let f = std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
     let mut ar = tar::Archive::new(flate2::read::GzDecoder::new(std::io::BufReader::new(f)));
-    let mut out = Vec::new();
     for e in ar.entries()? {
         let mut e = e?;
         let name = e.path()?.to_string_lossy().into_owned();
@@ -1156,9 +1181,9 @@ fn read_members(
             got == *want,
             "tarball member {name} has text sha256 {got}, the database says {want}"
         );
-        out.push((got, data));
+        each(got, data)?;
     }
-    Ok(out)
+    Ok(())
 }
 
 // ── prune ──────────────────────────────────────────────────────────────────

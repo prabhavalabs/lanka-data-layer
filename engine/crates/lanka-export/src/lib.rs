@@ -9,5 +9,6 @@ pub mod dem;
 /// Evidence sheets live in `lanka_ingest::evidence` (the worker builds them too).
 pub use lanka_ingest::evidence;
 pub mod pmtiles;
+pub mod tile_retention;
 pub mod tiles;
 pub mod tippecanoe;

@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use lanka_core::Profile;
 use lanka_export::dem::{ELEVATION_LAYER, missing_grid};
-use lanka_export::tiles::build_all;
+use lanka_export::tiles::{BuildOptions, build_all, build_all_with};
 use lanka_ingest::Registry;
 use lanka_store::FsStore;
 use sqlx::{Connection, Executor, PgConnection, PgPool};
@@ -72,10 +72,17 @@ async fn run(pool: &PgPool) {
 
     // no elevation layer: nothing to say, nothing built
     assert_eq!(missing_grid(pool, &store).await.expect("missing"), None);
-    let built = build_all(pool, &store, &reg, &profile, &[], false, false)
+    let report = build_all(pool, &store, &reg, &profile, &[], false)
         .await
         .expect("an empty database builds nothing");
-    assert!(built.is_empty());
+    assert!(
+        report.tilesets.is_empty() && report.failed.is_empty(),
+        "{report:?}"
+    );
+    let skip = BuildOptions {
+        skip_missing_dem: true,
+        ..BuildOptions::default()
+    };
 
     // the restored database records the layer; the new store has no file
     sqlx::raw_sql(
@@ -104,16 +111,20 @@ async fn run(pool: &PgPool) {
     );
 
     for only in [&only[..], &[][..]] {
-        let e = build_all(pool, &store, &reg, &profile, only, false, false)
+        let e = build_all(pool, &store, &reg, &profile, only, false)
             .await
             .expect_err("dem without its grid fails");
         let msg = format!("{e:#}");
         assert!(msg.contains("--skip-missing-dem"), "{msg}");
         assert!(msg.contains("terrain.elevation/2024.bin"), "{msg}");
-        let built = build_all(pool, &store, &reg, &profile, only, false, true)
+        let report = build_all_with(pool, &store, &reg, &profile, only, false, &skip)
             .await
             .expect("skipped with --skip-missing-dem");
-        assert!(built.iter().all(|b| b.id != "dem"), "{built:?}");
+        assert!(
+            report.tilesets.iter().all(|b| b.id != "dem")
+                && report.failed.iter().all(|f| f.id != "dem"),
+            "{report:?}"
+        );
     }
 
     // the file is there: no longer missing

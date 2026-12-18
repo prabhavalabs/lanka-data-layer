@@ -477,6 +477,19 @@ pub trait Connector: Send + Sync {
         extracts: &[ExtractRef],
         sink: &mut dyn OutputSink,
     ) -> Result<()>;
+    /// [`Connector::standardise`] over extracts the caller no longer needs:
+    /// a connector with large extracts may free their rows as it reads them,
+    /// so the extract and its standardised rows are never both held in full
+    /// (`osm_pbf`). The outputs must be those of `standardise`; the default
+    /// is `standardise` itself.
+    fn standardise_owned(
+        &self,
+        ctx: &StdCtx<'_>,
+        extracts: Vec<ExtractRef>,
+        sink: &mut dyn OutputSink,
+    ) -> Result<()> {
+        self.standardise(ctx, &extracts, sink)
+    }
 }
 
 /// Code connectors, by source id (the registry's `connectors/` specs take

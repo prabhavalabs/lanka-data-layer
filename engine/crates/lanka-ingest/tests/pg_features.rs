@@ -468,6 +468,7 @@ async fn run(url: &str) {
     assert_eq!(back.number_returned, 1000);
 
     geometry_counts(&pool, &reg, &profile).await;
+    tile_builds(&pool, &reg, &profile).await;
 
     // ── immutability: only vto may change ──
     assert!(
@@ -652,6 +653,188 @@ async fn geometry_counts(pool: &PgPool, reg: &Registry, profile: &Profile) {
     let l = layer().await;
     assert_eq!(l["geometry_types"], want_types);
     assert_eq!(l["geometry_types_by_kind"], want_kinds);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Server-side tile builds: the staleness check (`lanka tiles status`), a
+/// build only of what is stale, the one-build-at-a-time lock, and a failed
+/// build that leaves the previous build current, its file in place and no
+/// scratch directory behind.
+async fn tile_builds(pool: &PgPool, reg: &Registry, profile: &Profile) {
+    use lanka_export::tiles::{self, Staleness};
+    if lanka_export::tippecanoe::version().is_err() {
+        eprintln!("skipping the tile build checks: no tippecanoe");
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("lanka-ft-tiles-store-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let fs = lanka_store::FsStore::new(&root);
+    let only = vec!["ft-feat".to_owned()];
+    let state = || async {
+        tiles::status(pool, &fs, reg, profile)
+            .await
+            .expect("status")
+            .into_iter()
+            .find(|t| t.id == "ft-feat")
+            .expect("ft-feat status")
+    };
+    let current = || async {
+        sqlx::query_as::<_, (String, String)>(
+            "SELECT sha16, path FROM geo.current_tilesets WHERE id = 'ft-feat'",
+        )
+        .fetch_one(pool)
+        .await
+        .expect("current build")
+    };
+    let scratch = || {
+        std::fs::read_dir(root.join("tmp"))
+            .map(|d| {
+                d.filter_map(Result::ok)
+                    .filter(|e| e.file_name().to_string_lossy().contains("tiles_"))
+                    .count()
+            })
+            .unwrap_or(0)
+    };
+
+    // built earlier in this store's database by `geometry_counts` (another
+    // store root): the row matches, the file is not here
+    assert_eq!(state().await.state, Staleness::FileMissing);
+    let r = tiles::build_all(pool, &fs, reg, profile, &only, false)
+        .await
+        .expect("build the missing file");
+    assert!(r.failed.is_empty(), "{:?}", r.failed);
+    assert_eq!(r.built(), vec!["ft-feat"]);
+    let s = state().await;
+    assert_eq!(s.state, Staleness::Fresh);
+    assert!(s.changed.is_empty());
+    // fresh: a second run builds nothing
+    let r = tiles::build_all(pool, &fs, reg, profile, &only, false)
+        .await
+        .expect("no-op build");
+    assert!(r.built().is_empty() && r.failed.is_empty(), "{r:?}");
+    assert_eq!(r.tilesets.len(), 1);
+
+    // other inputs recorded (a new dataset version, spec or tool) → stale,
+    // and the next build rebuilds it
+    sqlx::query(
+        "UPDATE geo.tilesets SET input_hash = '\\x00', version_ids = '{0}'
+          WHERE (id, sha16) = (SELECT id, sha16 FROM geo.current_tilesets WHERE id = 'ft-feat')",
+    )
+    .execute(pool)
+    .await
+    .expect("age the build");
+    let s = state().await;
+    assert_eq!(s.state, Staleness::InputsChanged);
+    assert_eq!(s.changed, vec!["ft-feat"]);
+    let r = tiles::build_all(pool, &fs, reg, profile, &only, false)
+        .await
+        .expect("stale build");
+    assert!(r.built().contains(&"ft-feat"), "{r:?}");
+    assert_eq!(state().await.state, Staleness::Fresh);
+    let (sha16, path) = current().await;
+    assert!(root.join(&path).is_file());
+
+    // one build at a time: refused while another holds the lock
+    let mut other = pool.acquire().await.expect("conn").detach();
+    sqlx::query("SELECT pg_advisory_lock(hashtext('lanka-tiles-build'))")
+        .execute(&mut other)
+        .await
+        .expect("hold the build lock");
+    let e = tiles::build_all(pool, &fs, reg, profile, &only, true)
+        .await
+        .expect_err("a second build is refused");
+    assert!(
+        format!("{e:#}").contains("another tile build is running"),
+        "{e:#}"
+    );
+    other.close().await.expect("release the lock");
+
+    // a run first removes tile builds' scratch directories older than a day
+    // (and nothing else); then, with too little free space, the tileset is
+    // not built: `insufficient_disk`, an error event, the current build stays
+    let tmp = root.join("tmp");
+    let left = tmp.join(".1-1-tiles_ft_feat");
+    let young = tmp.join(".1-2-tiles_ft_feat");
+    let copy = tmp.join(".1-3-copy");
+    for d in [&left, &young, &copy] {
+        std::fs::create_dir_all(d.join("sub")).expect("scratch");
+    }
+    let two_days = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 86_400);
+    for d in [&left, &copy] {
+        std::fs::File::open(d)
+            .and_then(|f| f.set_modified(two_days))
+            .expect("age it");
+    }
+    let tight = tiles::BuildOptions {
+        guard: tiles::DiskGuard {
+            min_free: u64::MAX,
+            factor: 3,
+        },
+        ..tiles::BuildOptions::default()
+    };
+    let r = tiles::build_all_with(pool, &fs, reg, profile, &only, true, &tight)
+        .await
+        .expect("a guarded run");
+    assert_eq!(r.scratch_removed, vec![".1-1-tiles_ft_feat".to_owned()]);
+    assert!(!left.exists() && young.is_dir() && copy.is_dir());
+    std::fs::remove_dir_all(&young).expect("young");
+    std::fs::remove_dir_all(&copy).expect("copy");
+    assert!(r.tilesets.is_empty(), "{r:?}");
+    assert_eq!(r.failed.len(), 1, "{r:?}");
+    assert_eq!(r.failed[0].reason, tiles::FailReason::InsufficientDisk);
+    assert!(
+        r.failed[0].error.starts_with("insufficient_disk: "),
+        "{}",
+        r.failed[0].error
+    );
+    assert_eq!(current().await, (sha16.clone(), path.clone()));
+    assert!(root.join(&path).is_file());
+    assert_eq!(scratch(), 0, "nothing was started");
+    let ev: (String, serde_json::Value) = sqlx::query_as(
+        "SELECT level::text, data FROM ops.run_events WHERE kind = 'tiles_insufficient_disk' ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(pool)
+    .await
+    .expect("the error event");
+    assert_eq!(ev.0, "error");
+    assert_eq!(ev.1["tileset"], "ft-feat");
+    assert_eq!(ev.1["need_bytes"], u64::MAX);
+    // the default guard (2 GiB, 3 × the previous build) lets it build (the
+    // same inputs give the same file: the current build stays this one)
+    assert!(
+        tiles::build_all(pool, &fs, reg, profile, &only, true)
+            .await
+            .expect("unguarded run")
+            .failed
+            .is_empty()
+    );
+
+    // a build that fails after its export (here: tippecanoe refuses the
+    // layer name) publishes nothing: the previous build stays current, its
+    // file stays, and the scratch directory is gone
+    let mut plan = tiles::plans(pool, reg, profile)
+        .await
+        .expect("plans")
+        .into_iter()
+        .find(|p| p.id == "ft-feat")
+        .expect("ft-feat plan");
+    plan.layers[0].id = "bad layer".into();
+    let builds: i64 = sqlx::query_scalar("SELECT count(*) FROM geo.tilesets WHERE id = 'ft-feat'")
+        .fetch_one(pool)
+        .await
+        .expect("count");
+    tiles::build(pool, &fs, profile, &plan, true)
+        .await
+        .expect_err("the broken build fails");
+    assert_eq!(current().await, (sha16.clone(), path.clone()));
+    assert!(root.join(&path).is_file(), "the served file is untouched");
+    let after: i64 = sqlx::query_scalar("SELECT count(*) FROM geo.tilesets WHERE id = 'ft-feat'")
+        .fetch_one(pool)
+        .await
+        .expect("count");
+    assert_eq!(after, builds, "no tileset row");
+    assert_eq!(scratch(), 0, "scratch directories removed");
+    assert_eq!(state().await.state, Staleness::Fresh);
     let _ = std::fs::remove_dir_all(&root);
 }
 

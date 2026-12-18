@@ -50,6 +50,10 @@ unreviewed**; the footer and the language menu say so and link to the correction
 4. `pnpm test` fails if a key is missing in `si` or `ta`, exists only there, has different `{{placeholders}}`, or is unused in `src/`.
    Keys built dynamically (`` t(`nav.${key}`) ``) count as used by their static prefix; for anything else write
    `// i18n-used: ns:prefix.` in a comment next to the code.
+5. Legal text (Terms, `/privacy`): the privacy address is `PRIVACY_EMAIL` in `src/lib/legal.ts`, the only place it may be written.
+   `pnpm test` (`scripts/check-legal.mjs`) fails if it is missing or a placeholder (`.invalid`, `example.*`), if any other email address
+   appears in `src/`, or if the old "21 working days" deadline comes back. The `si` and `ta` legal files are full translations marked
+   `// TRANSLATION REVIEW PENDING (native speaker): legal text`; the pages show `<LegalLanguageNotice>` (English prevails).
 
 ### Numbers, dates, plurals
 

@@ -48,6 +48,7 @@ pub mod request;
 pub mod rows;
 pub mod status;
 pub mod units;
+pub mod yaml;
 
 pub use basis::{Basis, IndicatorClass, Method, Review, Status};
 pub use catalog::Catalog;

@@ -12,7 +12,9 @@
 # GitHub has not listed yet); a retired source's never-mirrored files are
 # listed but do not block, unless a source that is not retired also uses them
 # (one row per sha256); a title-only text (migration 0031) counts as verified
-# only through a private tarball recorded in archive-private; no run that
+# only through a private tarball recorded in archive-private; a restricted
+# PDF archived only in archive-private is sampled through the API, never by
+# its public URL; no run that
 # reaches a verdict prints the ERR trap's "unexpected failure" message.
 #
 #   infra/v2/test/verify-archive-test.sh
@@ -84,13 +86,15 @@ printf 'artifact one' >"$work/blobs/a1";          A1=$(sha <"$work/blobs/a1")
 printf 'artifact two' >"$work/blobs/asset-77";    A2=$(sha <"$work/blobs/asset-77")
 printf 'extract two' >"$work/blobs/asset-78";     X2=$(sha <"$work/blobs/asset-78")
 printf 'extract one' >"$work/blobs/x1";           X1=$(sha <"$work/blobs/x1")
+printf 'pdf restricted' >"$work/blobs/asset-79";  PDF2=$(sha <"$work/blobs/asset-79")
 printf 'an input' >"$work/inputs/source.xlsx";    IN1=$(sha <"$work/inputs/source.xlsx")
 printf '{"path":"source.xlsx","sha256":"%s"}\n' "$IN1" >"$work/blobs/inputs.jsonl"
 
 # A fully verified archive: one PDF with text in the public tarball, one
 # land-acquisition PDF whose text is in the private tarball (migration 0031),
 # artifact 1 public, artifact 2 private, extract 1 proven by a rebuild on
-# artifact 1, extract 2 (OCR, never rebuildable) mirrored privately.
+# artifact 1, extract 2 (OCR, never rebuildable) mirrored privately, and one
+# designation-list PDF archived only in the private archive (asset 79).
 reset() {
   P <<SQL
 SET client_min_messages = warning;
@@ -103,7 +107,7 @@ CREATE TABLE docs.text_archives (month text, scope text, repo text, PRIMARY KEY 
 CREATE TABLE docs.files (doc_id text, lang text, status text, sha256 text,
   mirror_url text, mirror_sha256 text, mirror_verified_at timestamptz,
   text_sha256 text, text_mirror_sha256 text, text_mirror_verified_at timestamptz,
-  text_mirror_month text, text_mirror_scope text);
+  text_mirror_month text, text_mirror_scope text, mirror_repo text, mirror_asset_id bigint);
 CREATE TABLE ops.artifacts (id bigint PRIMARY KEY, source_id text, sha256 bytea, purged_at timestamptz,
   mirror_repo text, mirror_sha256 text, mirror_asset_id bigint, mirror_verified_at timestamptz);
 CREATE TABLE ops.extracts (id bigint PRIMARY KEY, source_id text, sha256 bytea, extractor_ver text,
@@ -113,13 +117,16 @@ CREATE TABLE ops.extract_artifacts (extract_id bigint, idx int, artifact_id bigi
 CREATE TABLE ops.ingestion_runs (id bigint PRIMARY KEY, source_id text);
 CREATE TABLE ops.run_artifacts (run_id bigint, artifact_id bigint);
 CREATE TABLE ops.run_extracts (run_id bigint, extract_id bigint);
-INSERT INTO docs.documents VALUES ('d1', 'appointments'), ('d2', 'appointments'), ('d3', 'land_acquisition');
+INSERT INTO docs.documents VALUES ('d1', 'appointments'), ('d2', 'appointments'), ('d3', 'land_acquisition'),
+  ('d4', 'designation_lists');
 INSERT INTO docs.text_archives VALUES ('2026-11', 'public', '$GAZ'), ('2026-11', 'private', '$PRIVATE');
 INSERT INTO docs.files VALUES ('d1', 'en', 'ok', '$PDF1', 'https://example.invalid/d1-en.pdf', '$PDF1', now(),
-  'tt', 'tt', now(), '2026-11', 'public'),
-  ('d2', 'si', 'missing', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+  'tt', 'tt', now(), '2026-11', 'public', '$GAZ', 5),
+  ('d2', 'si', 'missing', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
   ('d3', 'en', 'ok', '$PDF1', 'https://example.invalid/d1-en.pdf', '$PDF1', now(),
-  'uu', 'uu', now(), '2026-11', 'private');
+  'uu', 'uu', now(), '2026-11', 'private', '$GAZ', 6),
+  ('d4', 'en', 'ok', '$PDF2', 'https://example.invalid/not-public/d4_en.pdf', '$PDF2', now(),
+  'vv', 'vv', now(), '2026-11', 'private', '$PRIVATE', 79);
 INSERT INTO ops.artifacts VALUES
   (1, 'cbsl', decode('$A1', 'hex'), NULL, '$SRC', '$A1', 11, now()),
   (2, 'cbsl', decode('$A2', 'hex'), NULL, '$PRIVATE', '$A2', 77, now());
@@ -168,6 +175,8 @@ expect 1 "sample: verified PDFs exist but none checkable" \
   "UPDATE docs.files SET mirror_url = NULL" -- "${FULL[@]}"
 expect 1 "sample: downloaded PDF does not match" \
   "UPDATE docs.files SET sha256 = repeat('0', 64), mirror_sha256 = repeat('0', 64)" -- "${FULL[@]}"
+expect 1 "sample: a private (restricted) PDF does not match" \
+  "UPDATE docs.files SET sha256 = repeat('1', 64), mirror_sha256 = repeat('1', 64) WHERE doc_id = 'd4'" -- "${FULL[@]}"
 expect 2 "count query SQL error (status renamed)" \
   "ALTER TABLE docs.files RENAME status TO status_x" -- "${FULL[@]}"
 
@@ -267,7 +276,7 @@ expect 0 "a public kind verified in the public tarball, the land text private" "
 expect 1 "pre-0031 with title-only text: it has no private copy" \
   "ALTER TABLE docs.files DROP COLUMN text_mirror_scope" -- "${FULL[@]}"
 expect 0 "pre-0031 without title-only text" \
-  "ALTER TABLE docs.files DROP COLUMN text_mirror_scope; DELETE FROM docs.files WHERE doc_id = 'd3'" -- "${FULL[@]}"
+  "ALTER TABLE docs.files DROP COLUMN text_mirror_scope; DELETE FROM docs.files WHERE doc_id IN ('d3', 'd4')" -- "${FULL[@]}"
 
 # other checks
 mkdir -p "$work/empty-inputs"

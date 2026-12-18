@@ -33,8 +33,9 @@ pub enum KindArg {
 #[derive(Subcommand)]
 pub enum ArchiveCmd {
     /// Write the archive verification state of this database (gazette PDF and
-    /// text mirror, source file mirror, extract proofs, with each row's hash)
-    /// as JSON lines; gzip when `--out` ends in `.gz`. Read-only.
+    /// text mirror, source file mirror, extract proofs and the private extract
+    /// mirror, with each row's hash) as JSON lines; gzip when `--out` ends in
+    /// `.gz`. Read-only.
     ExportState {
         #[arg(long)]
         out: PathBuf,

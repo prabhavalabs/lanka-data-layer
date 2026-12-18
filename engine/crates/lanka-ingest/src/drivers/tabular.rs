@@ -990,12 +990,12 @@ fn csv_records(
 
 /// Calls `f` with a streaming reader over the zip member matching `pattern`.
 fn with_member<T>(
-    bytes: &[u8],
+    archive: impl Read + std::io::Seek,
     pattern: &str,
     f: impl FnOnce(&str, &mut dyn Read) -> Result<T>,
 ) -> Result<T> {
     let rx = Regex::new(pattern)?;
-    let mut z = zip::ZipArchive::new(Cursor::new(bytes)).context("not a zip archive")?;
+    let mut z = zip::ZipArchive::new(archive).context("not a zip archive")?;
     let names: Vec<String> = z
         .file_names()
         .map(|n| n.map(|n| n.into_owned()))
@@ -1344,7 +1344,6 @@ impl Connector for Tabular {
         let mut records = Vec::new();
         for (ai, f) in fetched.iter().enumerate() {
             let ai = u32::try_from(ai)?;
-            let raw = f.read()?;
             let format = self
                 .formats
                 .get(f.key.as_str())
@@ -1364,15 +1363,19 @@ impl Connector for Tabular {
                     (None, Format::Tsv) => '\t',
                     _ => ',',
                 };
+                // Streamed from the file: memory is one record, not the file.
+                let file = std::fs::File::open(&f.path)
+                    .with_context(|| format!("reading {}", f.path.display()))?;
                 match member {
-                    Some(z) => with_member(&raw, z, |name, r| {
+                    Some(z) => with_member(file, z, |name, r| {
                         csv_records(x, r, &format!("{}/{name}", f.key), delim, ai, &mut records)
                     }),
-                    None => csv_records(x, Cursor::new(&raw), &f.key, delim, ai, &mut records),
+                    None => csv_records(x, file, &f.key, delim, ai, &mut records),
                 }
                 .with_context(|| f.key.clone())?;
                 continue;
             }
+            let raw = f.read()?;
             let (table_id, bytes) = match member {
                 Some(z) => {
                     let (name, b) = unzip(&raw, z).with_context(|| f.key.clone())?;

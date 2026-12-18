@@ -70,6 +70,22 @@ pub const TITLE_ONLY_KINDS: &[&str] = &[
     "weekly_other",
 ];
 
+/// The kinds whose PDFs we never publish ourselves (PDPA interim safeguard,
+/// 13 §1.5): designation and freezing-order lists name individuals in
+/// connection with offences. A gazette of such a kind is shown by its title
+/// and metadata with the publisher's link (documents.gov.lk); its PDFs are
+/// archived only in the private archive, never uploaded to the public one,
+/// and the API never serves them from the store or GitHub. Every restricted
+/// kind is also title-only ([`TITLE_ONLY_KINDS`]). Not to be confused with
+/// the search API's `restricted` flag, which marks every title-only gazette.
+pub const RESTRICTED_KINDS: &[&str] = &["designation_lists"];
+
+/// Whether the PDFs of gazettes of this kind are restricted ([`RESTRICTED_KINDS`]).
+#[must_use]
+pub fn is_pdf_restricted(kind: &str) -> bool {
+    RESTRICTED_KINDS.contains(&kind)
+}
+
 /// Whether documents of this kind may be searched by body text. The kinds in
 /// [`TITLE_ONLY_KINDS`] are title, number, date and place only; acts and bills
 /// are public law and searchable.
@@ -2015,6 +2031,23 @@ mod tests {
         }
         for k in KINDS {
             assert_eq!(is_body_searchable(k), !TITLE_ONLY_KINDS.contains(k), "{k}");
+        }
+    }
+
+    #[test]
+    fn every_restricted_kind_is_a_known_title_only_kind() {
+        assert!(!RESTRICTED_KINDS.is_empty());
+        for k in RESTRICTED_KINDS {
+            assert!(KINDS.contains(k), "{k}");
+            assert!(
+                TITLE_ONLY_KINDS.contains(k),
+                "{k} is restricted but searchable"
+            );
+            assert!(is_pdf_restricted(k) && !is_body_searchable(k), "{k}");
+        }
+        assert!(is_pdf_restricted("designation_lists"));
+        for k in ["land_acquisition", "appointments", "weekly_legal", "act"] {
+            assert!(!is_pdf_restricted(k), "{k}");
         }
     }
 

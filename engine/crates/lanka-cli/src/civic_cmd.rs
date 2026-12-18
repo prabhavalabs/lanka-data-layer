@@ -776,7 +776,7 @@ pub async fn run(g: &Global, cmd: CivicCmd) -> Result<()> {
         CivicCmd::Appointments(AppointCmd::Review { out }) => {
             let pool = pool(g, PoolRole::Api).await?;
             let r = appoint_review::review(&pool).await?;
-            let yaml = serde_yaml_ng::to_string(&r)?;
+            let yaml = lanka_core::yaml::to_string(&r)?;
             match out {
                 Some(p) => {
                     std::fs::write(&p, yaml)?;

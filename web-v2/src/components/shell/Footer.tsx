@@ -11,7 +11,7 @@ const COLS = [
   { h: 'product', links: [['exploreMap', '/explore'], ['areaProfiles', '/area/LK11'], ['dataCatalogue', '/data'], ['indicators', '/explore']] },
   { h: 'developers', links: [['restApi', '/developers#rest'], ['mcpServer', '/developers#mcp'], ['cli', '/developers#cli'], ['bulkDownloads', '/data']] },
   { h: 'project', links: [['method', '/developers'], ['credits', '/credits'], ['archive', ARCHIVE_URL], ['status', '/status'], ['glossary', '/glossary']] },
-  { h: 'legal', links: [['terms', '/terms'], ['privacy', '/terms#privacy'], ['licensing', '/terms#licensing'], ['takedown', '/terms#takedown']] },
+  { h: 'legal', links: [['terms', '/terms'], ['privacy', '/privacy'], ['licensing', '/terms#licensing'], ['takedown', '/terms#takedown']] },
 ] as const
 
 export function Footer() {

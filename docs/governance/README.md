@@ -1,6 +1,6 @@
 # Governance: personal data in the gazette archive
 
-Version 1 · 8 December 2026 · Prepared without legal advice; under review by counsel. These documents are not a legal opinion.
+Version 1.1 · 18 December 2026 · Prepared without legal advice; under review by counsel. These documents are not a legal opinion.
 
 Lanka Data Layer republishes the Government Gazette of Sri Lanka. Many gazettes name private individuals, chiefly in land acquisition and title-settlement notices. From **1 January 2027** Parts I and III of the Personal Data Protection Act, No. 9 of 2022 (PDPA), as amended by Act No. 22 of 2025, come into operation (Order in Gazette Extraordinary No. 2498/16 of 22 July 2026 [3]). The documents in this folder record how the project processes that personal data, on what basis, and with which safeguards.
 
@@ -9,6 +9,7 @@ Lanka Data Layer republishes the Government Gazette of Sri Lanka. Many gazettes 
 | [Legitimate interest assessment](legitimate-interest-assessment.md) | The lawful basis (Schedule I(f)), with the purpose, necessity and balancing tests | s.5, Schedule I(f) and (h)(ii) |
 | [Record of processing](record-of-processing.md) | Controller, purposes, data, sources, recipients, processors, transfers, retention, security, requests | s.12 |
 | [Data protection impact assessment](dpia.md) | The risks to the people named, the measures and the residual risk, with the owner's sign-off | s.24 (voluntary, see the document) |
+| [Privacy request replies](privacy-request-replies.md) | The emails the operator sends from the privacy address: acknowledgement, proof of identity, extension, the completed answers, and refusal | ss.13 to 17, 19 |
 
 The architectural decision is [ADR 0032](../architecture-v2/adr/0032-pdpa-interim-safeguards.md). The governance rule and its reasoned exception are in [08 §6.1](../architecture-v2/08-openness-and-governance.md#61-personal-data-in-the-gazette-archive), and the technical rules in [13 §1.4 and §1.5](../architecture-v2/13-civic-record.md#15-search-and-alerts-migration-0024).
 
@@ -28,9 +29,9 @@ The assessments rely on these measures. Each document refers to them by number.
 | M2 | **No public text of title-only kinds.** Their extracted text leaves the public monthly text tarballs on GitHub and is kept in a private archive. The checksums of that text are no longer published. | In progress; due before 1 January 2027 |
 | M3 | **Designation and freezing-order lists by title and official link only.** The 59 gazettes of this kind are shown as metadata with a link to the copy on documents.gov.lk. Their PDFs leave the public archive. | In progress; due before 1 January 2027 |
 | M4 | **Search engines.** The API, app and download routes are excluded by `robots.txt` and `X-Robots-Tag: noindex`. The gazette pages of the website carry `noindex, nofollow`. | API routes: in place. Gazette pages: in progress |
-| M5 | **A private request channel.** Requests about personal data go to the privacy email address (to be published), not to public issue forms. The public GitHub forms are kept for corrections only. | In progress; due before 1 January 2027 |
-| M6 | **Answers within one month**, extendable by two further months with notice, free of charge, with the reasons for any refusal recorded (s.17 as amended by Act No. 22 of 2025 [2]). | In progress (the Terms still say 21 working days) |
-| M7 | **A privacy notice** covering the items of Schedule V. | In progress; due before 1 January 2027 |
+| M5 | **A private request channel.** Requests about personal data go to the privacy email address, privacy-lanka-data-layer@prabhavalabs.com, not to public issue forms. The public GitHub forms are kept for corrections only. | In progress; due before 1 January 2027 |
+| M6 | **Answers within one month**, extendable by two further months with notice, free of charge, with the reasons for any refusal recorded (s.17 as amended by Act No. 22 of 2025 [2]). | In progress (the updated Terms and the privacy notice are in review) |
+| M7 | **A privacy notice** covering the items of Schedule V, at `/privacy` on the website. | In progress (in review); due before 1 January 2027 |
 | M8 | **Person pages for public office holders only**, acting in their official role. | In place |
 | M9 | **Withdrawn gazettes are marked** when documents.gov.lk stops listing them. | In place |
 | M10 | **Processor terms** with Hetzner and GitHub reviewed, or their adequacy recorded. | Open: owner action |

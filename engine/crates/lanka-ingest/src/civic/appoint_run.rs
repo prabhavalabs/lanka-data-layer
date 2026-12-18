@@ -57,7 +57,7 @@ impl OfficeAliases {
             return Ok(Self::default());
         }
         let s = std::fs::read_to_string(&p).with_context(|| format!("reading {}", p.display()))?;
-        let v: Vec<OfficeAlias> = serde_yaml_ng::from_str(&s).context("offices.yaml")?;
+        let v: Vec<OfficeAlias> = lanka_core::yaml::from_str(&s).context("offices.yaml")?;
         Ok(Self(v))
     }
 
@@ -123,7 +123,7 @@ impl Suggestions {
             return Ok(Self::default());
         }
         let s = std::fs::read_to_string(&p).with_context(|| format!("reading {}", p.display()))?;
-        let v: Vec<Suggestion> = serde_yaml_ng::from_str(&s).context(SUGGESTIONS_FILE)?;
+        let v: Vec<Suggestion> = lanka_core::yaml::from_str(&s).context(SUGGESTIONS_FILE)?;
         Ok(Self(v))
     }
 
@@ -133,7 +133,7 @@ impl Suggestions {
         let header = "# Names read in appointment gazettes that matched nobody in persons.yaml (13 §2.4),\n# and members of Parliament on parliament.lk we hold no person for (their `note` says so).\n#\n# `lanka civic persons suggest` and `lanka civic portraits parliament-review --apply`\n# write this file; a person decides each entry, nothing is applied automatically.\n# Public office holders only.\n#\n#   decision: approve   a new person: `key` and `name` become a person, `aliases` their other printed forms\n#             alias     the same person as `alias_of` (a person_key): name and aliases are added to them\n#             reject    not a public office holder, or not a name: rows with it are set aside\n#             pending   not decided yet; the rows stay in review\n#   candidates: existing persons the name could also be (check them first)\n";
         std::fs::write(
             &p,
-            format!("{header}{}", serde_yaml_ng::to_string(&self.0)?),
+            format!("{header}{}", lanka_core::yaml::to_string(&self.0)?),
         )
         .with_context(|| format!("writing {}", p.display()))
     }

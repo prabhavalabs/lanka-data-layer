@@ -359,7 +359,7 @@ mod tests {
 
     #[test]
     fn standardises_with_rules() {
-        let spec: Spec = serde_yaml_ng::from_str(
+        let spec: Spec = lanka_core::yaml::from_str(
             r#"
 source: rda
 driver: geo_file

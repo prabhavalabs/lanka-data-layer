@@ -544,7 +544,7 @@ pub async fn template_propose(g: &Global, a: TemplateProposeArgs) -> Result<()> 
             ocr: None,
         }],
     };
-    let yaml = serde_yaml_ng::to_string(&tpl)?;
+    let yaml = lanka_core::yaml::to_string(&tpl)?;
     println!("{yaml}");
     match Template::from_yaml(&yaml)
         .and_then(|t| t.read(&words, a.edition.as_deref().or(Some("2024"))))

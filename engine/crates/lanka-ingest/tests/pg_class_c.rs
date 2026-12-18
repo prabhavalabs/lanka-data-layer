@@ -466,6 +466,7 @@ async fn run(url: String) {
             live_trains: false,
             ..lanka_ingest::scheduler::TickConfig::default()
         },
+        tiles: None,
     };
     tokio::time::timeout(
         std::time::Duration::from_secs(120),

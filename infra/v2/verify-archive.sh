@@ -321,7 +321,10 @@ fi
 # 7 spot check: download from GitHub and compare sha256 with the database
 if [[ $SAMPLE -gt 0 ]]; then
   bad=0 checked=0 bads=''
-  PDF_OK="status = 'ok' AND mirror_verified_at IS NOT NULL AND mirror_sha256 = sha256"
+  # restricted PDFs (designation lists) live only in the private archive: they
+  # are sampled with the private assets below, through the API
+  PDF_OK="status = 'ok' AND mirror_verified_at IS NOT NULL AND mirror_sha256 = sha256
+     AND coalesce(mirror_repo, '') <> '$PRIVATE_REPO'"
   verified=$(qn "verified PDFs" "SELECT count(*) FROM docs.files WHERE $PDF_OK")
   qf "$tmp/pdfs" "sample PDFs" "SELECT coalesce(mirror_url, '') || '|' || coalesce(mirror_sha256, '')
      FROM docs.files WHERE $PDF_OK ORDER BY random() LIMIT $SAMPLE"
@@ -338,6 +341,8 @@ if [[ $SAMPLE -gt 0 ]]; then
   if [[ $HAS_XMIRROR == 1 ]]; then
     private_sql+=" UNION ALL SELECT mirror_asset_id::text, encode(sha256, 'hex') FROM ops.extracts WHERE $private_where"
   fi
+  private_sql+=" UNION ALL SELECT mirror_asset_id::text, sha256 FROM docs.files
+     WHERE $private_where AND status = 'ok' AND mirror_sha256 = sha256"
   private_n=$(qn "private assets" "SELECT count(*) FROM ($private_sql) s")
   qf "$tmp/private" "sample private assets" \
     "SELECT asset || '|' || sha FROM ($private_sql) s ORDER BY random() LIMIT 20"

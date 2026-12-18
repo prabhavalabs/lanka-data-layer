@@ -1600,7 +1600,7 @@ mod tests {
     #[test]
     fn the_connector_attributes_the_2027_ocr_rows_to_one_block_per_head() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
-        let connector: serde_json::Value = serde_yaml_ng::from_str(
+        let connector: serde_json::Value = lanka_core::yaml::from_str(
             &std::fs::read_to_string(format!(
                 "{root}/registry/connectors/treasury-budget-estimates.yaml"
             ))

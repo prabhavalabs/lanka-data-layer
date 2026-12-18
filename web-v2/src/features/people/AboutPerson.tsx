@@ -1,11 +1,12 @@
 // What this page is and is not, and where to correct it or ask for it to change. Shown on every person page.
 import { ExternalLink } from 'lucide-react'
 import { Trans, useTranslation } from 'react-i18next'
+import { Link } from 'react-router'
 import type { Person } from '@/api/civic'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { creditLine, isOfficialPortrait } from '@/features/government/shared'
-import { CORRECTION_URL, PRIVACY_REQUEST_URL } from '@/lib/legal'
+import { CORRECTION_URL } from '@/lib/legal'
 
 export function AboutPerson({ person }: { person: Person }) {
   const { t } = useTranslation('people')
@@ -34,9 +35,7 @@ export function AboutPerson({ person }: { person: Person }) {
           </a>
         </Button>
         <Button variant="outline" size="sm" asChild>
-          <a href={PRIVACY_REQUEST_URL} target="_blank" rel="noreferrer">
-            {t('about.request')} <ExternalLink aria-hidden />
-          </a>
+          <Link to="/privacy#rights">{t('about.request')}</Link>
         </Button>
       </div>
     </Card>
