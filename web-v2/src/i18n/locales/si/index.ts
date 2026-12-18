@@ -11,6 +11,7 @@ import govdetail from './govdetail'
 import gazettes from './gazettes'
 import credits from './credits'
 import terms from './terms'
+import privacy from './privacy'
 import developers from './developers'
 import shared from './shared'
 import inspector from './inspector'
@@ -19,4 +20,4 @@ import i18n from './i18n'
 import people from './people'
 import finances from './finances'
 
-export default { common, shell, landing, explore, workspace, catalogue, dataset, area, government, govdetail, gazettes, credits, terms, developers, shared, inspector, status, i18n, people, finances }
+export default { common, shell, landing, explore, workspace, catalogue, dataset, area, government, govdetail, gazettes, credits, terms, privacy, developers, shared, inspector, status, i18n, people, finances }
