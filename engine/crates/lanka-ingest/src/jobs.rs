@@ -150,6 +150,26 @@ impl NewJob {
         }
     }
 
+    /// A vector tile build of every stale tileset (`lanka tiles build` in
+    /// the worker, `LANKA_TILES_BUILD=1`): priority 160, after recipes;
+    /// weight 2, so on the server's two slots it runs alone (tippecanoe
+    /// takes the CPU and a few hundred MB). One dedupe key for every
+    /// trigger: at most one tile job is queued or running.
+    #[must_use]
+    pub fn tiles(trigger: &str, only: &[String], force: bool) -> Self {
+        Self {
+            kind: "tiles".into(),
+            lane: "batch".into(),
+            dedupe_key: "tiles:build".into(),
+            payload: json!({ "only": only, "force": force }),
+            priority: 160,
+            weight: 2,
+            max_attempts: 2,
+            trigger: trigger.into(),
+            run_after: None,
+        }
+    }
+
     /// A recipe run outside the train (priority 150, weight 4: the heavy
     /// slot is exclusive). `recipe = None` recomputes every stale recipe.
     #[must_use]

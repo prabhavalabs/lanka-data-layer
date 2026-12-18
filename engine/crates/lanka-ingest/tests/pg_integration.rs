@@ -1909,7 +1909,22 @@ async fn run_operations(url: String) {
     .await
     .expect("drop ingest");
 
-    // ── the worker runs the queued train and stops (--once) ──
+    // ── the worker runs the queued train, then the tile build it enqueues,
+    //    and stops (--once) ──
+    let tile_runs = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = tile_runs.clone();
+    let tiles: worker::TilesBuilder = std::sync::Arc::new(move |r: worker::TilesRequest| {
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async move {
+            assert!(
+                r.only.is_empty() && !r.force,
+                "a train builds every stale tileset"
+            );
+            Ok(
+                serde_json::json!({ "tool": "fake", "tilesets": [{ "id": "t1", "built": true }], "failed": [] }),
+            )
+        })
+    });
     let wcfg = WorkerConfig {
         lane: "batch".into(),
         slots: 4,
@@ -1920,6 +1935,7 @@ async fn run_operations(url: String) {
         grace: std::time::Duration::from_secs(5),
         once: true,
         tick_cfg: cfg.clone(),
+        tiles: Some(tiles),
     };
     tokio::time::timeout(
         std::time::Duration::from_secs(60),
@@ -1939,6 +1955,38 @@ async fn run_operations(url: String) {
         (state.as_str(), outcome.as_str()),
         ("succeeded", "no_change")
     );
+    // a finished train (even one that released nothing) is followed by one
+    // tile build, deduplicated, run by the same worker
+    let tile_jobs: Vec<(String, String, String, Option<serde_json::Value>)> = sqlx::query_as(
+        "SELECT state, trigger, dedupe_key, result FROM ops.jobs WHERE kind = 'tiles' ORDER BY id",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("tiles jobs");
+    assert_eq!(tile_jobs.len(), 1, "{tile_jobs:?}");
+    assert_eq!(
+        (
+            tile_jobs[0].0.as_str(),
+            tile_jobs[0].1.as_str(),
+            tile_jobs[0].2.as_str()
+        ),
+        ("succeeded", "train", "tiles:build")
+    );
+    assert_eq!(
+        tile_jobs[0]
+            .3
+            .as_ref()
+            .map(|r| r["tilesets"][0]["id"].clone()),
+        Some(serde_json::json!("t1"))
+    );
+    assert_eq!(tile_runs.load(std::sync::atomic::Ordering::SeqCst), 1);
+    let feed: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM ops.run_events WHERE kind = 'tiles_built' AND message = 'tiles: built t1'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("tiles event");
+    assert_eq!(feed, 1);
 
     // ── a forced failure shows in /v2/status within one tick ──
     for _ in 0..3 {

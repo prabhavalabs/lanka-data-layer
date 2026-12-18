@@ -20,7 +20,19 @@
 //!
 //! A build is skipped when its input hash (spec, every input dataset
 //! version, tippecanoe version, export format) equals the newest build's,
-//! so `lanka tiles build` after a release rebuilds only changed tilesets.
+//! so `lanka tiles build` after a release rebuilds only changed tilesets
+//! ([`staleness`]; `lanka tiles status` reports it without building).
+//!
+//! A build never replaces anything in place: it exports and runs tippecanoe
+//! in a scratch directory under the store's `tmp/` (the store disk), copies
+//! the result to its content name `tiles/<id>/<sha16>.pmtiles` (written to a
+//! temporary file and renamed), and only then, under the `lanka-release`
+//! lock, inserts the `geo.tilesets` row that makes it current. A build that
+//! fails at any step leaves the previous build current and its file served,
+//! and removes its scratch directory. [`build_all`] holds a session lock
+//! (`lanka-tiles-build`) for its whole run, so one build runs at a time
+//! (the worker's `tiles` job or `lanka tiles build`), and keeps going past a
+//! tileset that fails, reporting it in [`Report::failed`].
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -103,6 +115,167 @@ pub struct Built {
     pub export_ms: u128,
     pub tippecanoe_ms: u128,
     pub warnings: Vec<String>,
+}
+
+/// A tileset that failed to build; its previous build stays current.
+#[derive(Debug, Clone, Serialize)]
+pub struct Failed {
+    pub id: String,
+    pub error: String,
+}
+
+/// What [`build_all`] did: every tileset built or found unchanged, and the
+/// ones that failed.
+#[derive(Debug, Clone, Serialize)]
+pub struct Report {
+    /// `tippecanoe v2.79.0`.
+    pub tool: String,
+    pub tilesets: Vec<Built>,
+    pub failed: Vec<Failed>,
+}
+
+impl Report {
+    /// Tilesets written by this run (not skipped as unchanged).
+    #[must_use]
+    pub fn built(&self) -> Vec<&str> {
+        self.tilesets
+            .iter()
+            .filter(|b| b.built)
+            .map(|b| b.id.as_str())
+            .collect()
+    }
+}
+
+/// Whether a tileset needs a build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Staleness {
+    /// The newest build has this input hash and its file is in the store.
+    Fresh,
+    /// No build at all (a new `tiles:` block, a first deploy).
+    NeverBuilt,
+    /// The newest build was made from other inputs: a dataset version, the
+    /// tileset's spec, the tippecanoe version or the export format changed.
+    InputsChanged,
+    /// The newest build matches but its file is missing from the store.
+    FileMissing,
+}
+
+/// Compares the newest build of a tileset (its input hash, `None` when it
+/// has none, and whether its file exists) with the input hash it would be
+/// built from now.
+#[must_use]
+pub fn staleness(newest: Option<&[u8]>, want: &[u8; 32], file_exists: bool) -> Staleness {
+    match newest {
+        None => Staleness::NeverBuilt,
+        Some(h) if h != want.as_slice() => Staleness::InputsChanged,
+        Some(_) if !file_exists => Staleness::FileMissing,
+        Some(_) => Staleness::Fresh,
+    }
+}
+
+/// The input datasets whose released version is not the one the newest
+/// build recorded (`recorded`: its `dataset_ids` and `version_ids`); a
+/// dataset new to the tileset counts as changed. Empty while the input hash
+/// still differs means the spec, the tool or the export format changed.
+#[must_use]
+pub fn changed_inputs(plan: &Plan, recorded: &[(String, i64)]) -> Vec<String> {
+    plan.inputs
+        .iter()
+        .filter(|(id, vid, _)| !recorded.iter().any(|(r, rv)| r == id && rv == vid))
+        .map(|(id, _, _)| id.clone())
+        .collect()
+}
+
+/// The newest build of a tileset.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct Newest {
+    sha16: String,
+    path: String,
+    bytes: i64,
+    input_hash: Option<Vec<u8>>,
+    dataset_ids: Vec<String>,
+    version_ids: Vec<i64>,
+    built_at: chrono::DateTime<chrono::Utc>,
+}
+
+async fn newest(pool: &PgPool, id: &str) -> Result<Option<Newest>> {
+    Ok(sqlx::query_as(
+        "SELECT sha16, path, bytes, input_hash, dataset_ids, version_ids, built_at
+           FROM geo.current_tilesets WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?)
+}
+
+async fn newest_state(
+    store: &dyn BlobStore,
+    newest: Option<&Newest>,
+    hash: &[u8; 32],
+) -> Result<Staleness> {
+    let exists = match newest {
+        Some(n) => {
+            store
+                .exists(Ns::Tile, n.path.trim_start_matches("tiles/"))
+                .await?
+        }
+        None => false,
+    };
+    Ok(staleness(
+        newest.and_then(|n| n.input_hash.as_deref()),
+        hash,
+        exists,
+    ))
+}
+
+/// One tileset in `lanka tiles status`.
+#[derive(Debug, Clone, Serialize)]
+pub struct TilesetState {
+    pub id: String,
+    pub state: Staleness,
+    /// The current build (what is served), if any.
+    pub sha16: Option<String>,
+    pub built_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// Input datasets released since the current build.
+    pub changed: Vec<String>,
+}
+
+/// Every plannable vector tileset and whether it needs a build (the `dem`
+/// raster tileset is not listed). Reads only; needs tippecanoe for its version.
+pub async fn status(
+    pool: &PgPool,
+    store: &dyn BlobStore,
+    registry: &Registry,
+    profile: &Profile,
+) -> Result<Vec<TilesetState>> {
+    let tool = tippecanoe::version()?;
+    let mut out = Vec::new();
+    for plan in plans(pool, registry, profile).await? {
+        let hash = input_hash(&plan, &tool)?;
+        let n = newest(pool, &plan.id).await?;
+        let state = newest_state(store, n.as_ref(), &hash).await?;
+        let changed = n.as_ref().map_or_else(
+            || plan.inputs.iter().map(|i| i.0.clone()).collect(),
+            |n| {
+                let rec: Vec<(String, i64)> = n
+                    .dataset_ids
+                    .iter()
+                    .cloned()
+                    .zip(n.version_ids.iter().copied())
+                    .collect();
+                changed_inputs(&plan, &rec)
+            },
+        );
+        out.push(TilesetState {
+            id: plan.id.clone(),
+            state,
+            sha16: n.as_ref().map(|n| n.sha16.clone()),
+            built_at: n.as_ref().map(|n| n.built_at),
+            changed,
+        });
+    }
+    Ok(out)
 }
 
 /// `(version id, seq, dsv)` of a dataset's released version; `None` when it
@@ -396,24 +569,16 @@ pub async fn build(
 ) -> Result<Built> {
     let tool = tippecanoe::version()?;
     let hash = input_hash(plan, &tool)?;
-    let prev: Option<(String, String, i64)> = sqlx::query_as(
-        "SELECT sha16, path, bytes FROM geo.current_tilesets WHERE id = $1 AND input_hash = $2",
-    )
-    .bind(&plan.id)
-    .bind(hash.as_slice())
-    .fetch_optional(pool)
-    .await?;
-    if let Some((sha16, path, bytes)) = prev
+    let prev = newest(pool, &plan.id).await?;
+    if let Some(p) = &prev
         && !force
-        && store
-            .exists(Ns::Tile, path.trim_start_matches("tiles/"))
-            .await?
+        && newest_state(store, Some(p), &hash).await? == Staleness::Fresh
     {
         return Ok(Built {
             id: plan.id.clone(),
-            sha16,
-            path,
-            bytes: u64::try_from(bytes)?,
+            sha16: p.sha16.clone(),
+            path: p.path.clone(),
+            bytes: u64::try_from(p.bytes)?,
             built: false,
             features: BTreeMap::new(),
             export_ms: 0,
@@ -423,6 +588,23 @@ pub async fn build(
     }
     let work: PathBuf = store.tmp_file(&format!("tiles-{}", plan.id))?;
     tokio::fs::create_dir_all(&work).await?;
+    // The scratch directory goes whether the build is published or not.
+    let r = build_in(pool, store, profile, plan, &work, &tool, &hash).await;
+    let _ = tokio::fs::remove_dir_all(&work).await;
+    r
+}
+
+/// Exports, runs tippecanoe and publishes one build from `work`.
+#[allow(clippy::too_many_lines)]
+async fn build_in(
+    pool: &PgPool,
+    store: &dyn BlobStore,
+    profile: &Profile,
+    plan: &Plan,
+    work: &Path,
+    tool: &str,
+    hash: &[u8; 32],
+) -> Result<Built> {
     let t0 = Instant::now();
     let mut layers = Vec::new();
     let mut features = BTreeMap::new();
@@ -456,13 +638,7 @@ pub async fn build(
     let (sha, bytes) = lanka_store::FsStore::hash_file(&out).await?;
     let sha16 = hex::encode(&sha[..8]);
     let key = format!("{}/{sha16}.pmtiles", plan.id);
-    let mut tx = match publish_lock(pool, &datasets).await {
-        Ok(tx) => tx,
-        Err(e) => {
-            let _ = tokio::fs::remove_dir_all(&work).await;
-            return Err(e);
-        }
-    };
+    let mut tx = publish_lock(pool, &datasets).await?;
     let blob = store.put_named(Ns::Tile, &key, &out).await?;
     let local = store
         .local_path(Ns::Tile, &key)
@@ -518,13 +694,12 @@ pub async fn build(
     .bind(&datasets)
     .bind(plan.inputs.iter().map(|i| i.1).collect::<Vec<i64>>())
     .bind(hash.as_slice())
-    .bind(&tool)
+    .bind(tool)
     .bind(meta.get("attribution").and_then(|a| a.as_str()))
     .bind(i64::try_from(export_ms + tippecanoe_ms)?)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    let _ = tokio::fs::remove_dir_all(&work).await;
     Ok(Built {
         id: plan.id.clone(),
         sha16,
@@ -538,7 +713,29 @@ pub async fn build(
     })
 }
 
-/// Builds every plannable tileset (or the named ones).
+/// The session lock that keeps tile builds one at a time.
+const BUILD_LOCK: &str = "lanka-tiles-build";
+
+/// Takes [`BUILD_LOCK`] on a connection of its own (detached from the pool,
+/// so the lock goes when the connection is closed or dropped).
+async fn build_lock(pool: &PgPool) -> Result<sqlx::PgConnection> {
+    let mut conn = pool.acquire().await?.detach();
+    let got: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock(hashtext($1))")
+        .bind(BUILD_LOCK)
+        .fetch_one(&mut conn)
+        .await?;
+    ensure!(
+        got,
+        "another tile build is running (the worker's `tiles` job or `lanka tiles build`); \
+         run this again when it has finished"
+    );
+    Ok(conn)
+}
+
+/// Builds every plannable tileset (or the named ones) whose inputs changed,
+/// one at a time (`force` rebuilds them all). A tileset that fails is
+/// reported in [`Report::failed`] and keeps its previous build; the others
+/// are still built. Refused while another build runs.
 pub async fn build_all(
     pool: &PgPool,
     store: &dyn BlobStore,
@@ -546,7 +743,8 @@ pub async fn build_all(
     profile: &Profile,
     only: &[String],
     force: bool,
-) -> Result<Vec<Built>> {
+) -> Result<Report> {
+    let tool = tippecanoe::version()?;
     let plans = plans(pool, registry, profile).await?;
     // The raster-dem tileset (WP-27) is built from the elevation grid layer,
     // when there is one.
@@ -573,23 +771,139 @@ pub async fn build_all(
             );
         }
     }
-    let mut out = Vec::new();
+    let lock = build_lock(pool).await?;
+    let mut report = Report {
+        tool,
+        tilesets: Vec::new(),
+        failed: Vec::new(),
+    };
     for p in plans
         .iter()
         .filter(|p| only.is_empty() || only.contains(&p.id))
     {
-        let b = build(pool, store, profile, p, force)
-            .await
-            .with_context(|| format!("tileset {}", p.id))?;
-        tracing::info!(tileset = %b.id, sha16 = %b.sha16, bytes = b.bytes, built = b.built, "tileset");
-        out.push(b);
+        match build(pool, store, profile, p, force).await {
+            Ok(b) => {
+                tracing::info!(tileset = %b.id, sha16 = %b.sha16, bytes = b.bytes, built = b.built,
+                    export_ms = b.export_ms as u64, tippecanoe_ms = b.tippecanoe_ms as u64, "tileset");
+                report.tilesets.push(b);
+            }
+            Err(e) => {
+                let error = format!("{e:#}");
+                tracing::error!(tileset = %p.id, error = %error, "tileset not built; the previous build stays current");
+                report.failed.push(Failed {
+                    id: p.id.clone(),
+                    error,
+                });
+            }
+        }
     }
     if has_dem && (only.is_empty() || only.iter().any(|o| o == crate::dem::DEM)) {
-        let b = crate::dem::build(pool, store, force)
-            .await
-            .context("tileset dem")?;
-        tracing::info!(tileset = %b.id, sha16 = %b.sha16, bytes = b.bytes, built = b.built, "tileset");
-        out.push(b);
+        match crate::dem::build(pool, store, force).await {
+            Ok(b) => {
+                tracing::info!(tileset = %b.id, sha16 = %b.sha16, bytes = b.bytes, built = b.built, "tileset");
+                report.tilesets.push(b);
+            }
+            Err(e) => report.failed.push(Failed {
+                id: crate::dem::DEM.to_owned(),
+                error: format!("{e:#}"),
+            }),
+        }
     }
-    Ok(out)
+    let _ = sqlx::Connection::close(lock).await;
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plan(inputs: &[(&str, i64)]) -> Plan {
+        Plan {
+            id: "t".into(),
+            layers: Vec::new(),
+            minzoom: 0,
+            maxzoom: 12,
+            drop_densest: false,
+            inputs: inputs
+                .iter()
+                .map(|(d, v)| ((*d).to_owned(), *v, format!("{d}@{v}")))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn staleness_compares_the_newest_build() {
+        let want = [7u8; 32];
+        assert_eq!(staleness(None, &want, false), Staleness::NeverBuilt);
+        // no build: never built, whatever the store holds
+        assert_eq!(staleness(None, &want, true), Staleness::NeverBuilt);
+        assert_eq!(
+            staleness(Some(&[1u8; 32]), &want, true),
+            Staleness::InputsChanged
+        );
+        assert_eq!(
+            staleness(Some(&[1u8; 32]), &want, false),
+            Staleness::InputsChanged
+        );
+        assert_eq!(staleness(Some(&want), &want, false), Staleness::FileMissing);
+        assert_eq!(staleness(Some(&want), &want, true), Staleness::Fresh);
+        assert_eq!(staleness(Some(&[]), &want, true), Staleness::InputsChanged);
+    }
+
+    #[test]
+    fn the_input_hash_follows_versions_spec_and_tool() {
+        let a = plan(&[("roads", 10)]);
+        let h = input_hash(&a, "tippecanoe v2.79.0").expect("hash");
+        assert_eq!(h, input_hash(&a, "tippecanoe v2.79.0").expect("hash"));
+        // a new dataset version
+        assert_ne!(
+            h,
+            input_hash(&plan(&[("roads", 11)]), "tippecanoe v2.79.0").expect("hash")
+        );
+        // another tool version (a Linux build of another release would rebuild everything)
+        assert_ne!(h, input_hash(&a, "tippecanoe v2.80.0").expect("hash"));
+        // the spec
+        let mut z = a.clone();
+        z.maxzoom = 14;
+        assert_ne!(h, input_hash(&z, "tippecanoe v2.79.0").expect("hash"));
+    }
+
+    #[test]
+    fn changed_inputs_names_the_new_versions() {
+        let p = plan(&[("roads", 11), ("rail", 5), ("new", 1)]);
+        let recorded = vec![("roads".to_owned(), 10), ("rail".to_owned(), 5)];
+        assert_eq!(changed_inputs(&p, &recorded), vec!["roads", "new"]);
+        let same = vec![
+            ("roads".to_owned(), 11),
+            ("rail".to_owned(), 5),
+            ("new".to_owned(), 1),
+        ];
+        assert!(changed_inputs(&p, &same).is_empty());
+    }
+
+    #[test]
+    fn report_lists_what_was_built() {
+        let b = |id: &str, built| Built {
+            id: id.into(),
+            sha16: "0".repeat(16),
+            path: String::new(),
+            bytes: 0,
+            built,
+            features: BTreeMap::new(),
+            export_ms: 0,
+            tippecanoe_ms: 0,
+            warnings: Vec::new(),
+        };
+        let r = Report {
+            tool: "tippecanoe v2.79.0".into(),
+            tilesets: vec![b("admin", false), b("roads", true)],
+            failed: vec![Failed {
+                id: "rail".into(),
+                error: "boom".into(),
+            }],
+        };
+        assert_eq!(r.built(), vec!["roads"]);
+        let v = serde_json::to_value(&r).expect("json");
+        assert_eq!(v["failed"][0]["id"], "rail");
+    }
 }
