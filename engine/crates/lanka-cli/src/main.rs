@@ -375,7 +375,8 @@ enum EnqueueCmd {
     /// Run the documents archive job now (harvest, mirror, prune).
     Archive,
     /// Build the stale vector tilesets now (the worker must run with
-    /// `LANKA_TILES_BUILD=1`).
+    /// `LANKA_TILES_BUILD=1`). Refused, naming it, while another tile job
+    /// that does not already cover these options is queued or running.
     Tiles {
         /// Only these tilesets (repeatable).
         #[arg(long = "tileset")]
@@ -1086,7 +1087,11 @@ async fn run(cli: Cli) -> Result<()> {
                             NewJob::tiles("manual", &tilesets, force)
                         }
                     };
-                    let (id, created) = jobs::enqueue(&pool, &job).await?;
+                    let (id, created) = if job.kind == "tiles" {
+                        jobs::enqueue_tiles(&pool, &job).await?
+                    } else {
+                        jobs::enqueue(&pool, &job).await?
+                    };
                     println!(
                         "job {id} {} ({})",
                         if created { "queued" } else { "already live" },
