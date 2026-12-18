@@ -192,6 +192,11 @@ services:
       LANKA_TILES_BUILD: ${LANKA_TILES_BUILD:-0}
       # threads one tippecanoe run may use; empty = every core of the host
       LANKA_TIPPECANOE_THREADS: ${LANKA_TIPPECANOE_THREADS:-}
+      # retention of old tile builds after a tiles job (and `lanka tiles prune`): the current build, the
+      # previous N and every build superseded less than N days ago (the days never under a day)
+      LANKA_TILES_PRUNE: ${LANKA_TILES_PRUNE:-1}
+      LANKA_TILES_KEEP_PREVIOUS: ${LANKA_TILES_KEEP_PREVIOUS:-1}
+      LANKA_TILES_KEEP_DAYS: ${LANKA_TILES_KEEP_DAYS:-7}
       # hosts fetched over IPv6 only (CBSL's WAF refuses this server's IPv4 address); needs the egress6 network
       LANKA_FETCH_IPV6_HOSTS: ${LANKA_FETCH_IPV6_HOSTS:-www.cbsl.gov.lk}
       # Documents go through the tools sidecar only (ADR 0009).

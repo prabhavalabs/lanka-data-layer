@@ -28,7 +28,7 @@
 //! lanka geocode-csv <in.csv> --lat <col> --lon <col> [--levels 1,2,3,4] [--lang en|si|ta] [-o out.csv]
 //!
 //! lanka map validate <file>… | hash <file> | refs <file> | resolve <file> [--freeze] | types
-//! lanka tiles build [--tileset ID]… [--force] | status [--stale] | list
+//! lanka tiles build [--tileset ID]… [--force] | status [--stale] | list | prune [--dry-run] [--json]
 //! lanka docs harvest <collection> [--mode incremental|sweep|files|text|gaps] [--limit N] [--since YYYY-MM-DD] [--max-pages N] [--skip-files]
 //! lanka docs mirror [<collection>] --repo-dir DIR [--month YYYY-MM]... [--limit N] [--dry-run] [--concurrency 3] [--per-minute 80] [--per-hour 500]
 //! lanka docs prune-local [<collection>] [--month YYYY-MM]... [--limit N] [--dry-run]

@@ -705,11 +705,22 @@ async fn execute(sh: &Shared, job: &Job) -> Result<serde_json::Value> {
                                 .collect()
                         })
                         .unwrap_or_default();
-                    let msg = if built.is_empty() {
+                    let mut msg = if built.is_empty() {
                         "tiles: every tileset is current".to_owned()
                     } else {
                         format!("tiles: built {}", built.join(", "))
                     };
+                    if let Some(p) = v.get("prune") {
+                        let n = p["pruned"].as_array().map_or(0, Vec::len);
+                        if n > 0 {
+                            #[allow(clippy::cast_precision_loss)]
+                            let mb = p["bytes_freed"].as_u64().unwrap_or(0) as f64 / 1e6;
+                            msg.push_str(&format!("; pruned {n} old build(s), {mb:.1} MB freed"));
+                        }
+                    }
+                    if let Some(e) = v.get("prune_error").and_then(|e| e.as_str()) {
+                        msg.push_str(&format!("; old builds not pruned: {e}"));
+                    }
                     emit(
                         &sh.pool,
                         Level::Info,
