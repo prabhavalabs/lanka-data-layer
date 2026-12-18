@@ -199,6 +199,7 @@ export function GazetteDetail({ docId, known, onClose, onOpen }: { docId: string
               {t('detail.restricted')} <WhyButton />
             </p>
           )}
+          {g.files.some((f) => f.host === 'publisher') && <p className="text-[13px] leading-relaxed text-ink2">{t('privacy.designation')}</p>}
           {full && <Related g={full} onOpen={onOpen} />}
           <section aria-labelledby="gz-detail-files">
             <h3 id="gz-detail-files" className="t-label mb-2">

@@ -1014,7 +1014,9 @@ pub struct DocumentFile {
     pub bytes: Option<i64>,
     pub sha256: Option<String>,
     /// The stable GitHub URL of the PDF (13 §1.4): present once GitHub's own
-    /// digest matched `sha256`. Redirects to a time-limited download.
+    /// digest matched `sha256`. Redirects to a time-limited download. For a
+    /// designation or freezing-order list (its PDF is not published here) the
+    /// publisher's URL of the file instead, or null when it is not known.
     pub url: Option<String>,
 }
 
@@ -1056,6 +1058,7 @@ struct DocRow {
     issued_on: NaiveDate,
     title: serde_json::Value,
     proxy: Option<String>,
+    kind: Option<String>,
 }
 
 #[derive(FromRow)]
@@ -1089,7 +1092,7 @@ async fn doc_row(pool: &PgPool, doc_id: &str) -> CoreResult<DocRow> {
     sqlx::query_as::<_, DocRow>(
         "SELECT d.doc_id,
                 CASE WHEN d.number IS NULL THEN NULL ELSE d.number || COALESCE('/' || d.sub_number, '') END AS number,
-                d.issued_on, d.title, c.harvest ->> 'fileProxy' AS proxy
+                d.issued_on, d.title, c.harvest ->> 'fileProxy' AS proxy, d.kind
          FROM docs.documents d JOIN docs.collections c ON c.id = d.collection
          WHERE d.doc_id = $1",
     )
@@ -1111,6 +1114,10 @@ pub async fn document(pool: &PgPool, doc_id: &str) -> CoreResult<Document> {
     let src = files
         .first()
         .and_then(|f| source_url(d.proxy.as_deref(), &f.upstream_path));
+    let restricted = d
+        .kind
+        .as_deref()
+        .is_some_and(crate::docs_search::is_pdf_restricted);
     Ok(Document {
         doc_id: d.doc_id,
         number: d.number,
@@ -1124,7 +1131,12 @@ pub async fn document(pool: &PgPool, doc_id: &str) -> CoreResult<Document> {
                 pages: f.pages,
                 bytes: f.bytes,
                 sha256: f.sha256,
-                url: f.mirror_url,
+                // a restricted PDF is not ours to publish: the publisher's copy
+                url: if restricted {
+                    source_url(d.proxy.as_deref(), &f.upstream_path)
+                } else {
+                    f.mirror_url
+                },
             })
             .collect(),
         source_url: src,
@@ -1141,6 +1153,10 @@ pub struct PdfFile {
     pub mirror_url: Option<String>,
     /// The database's view of whether the blob is in the store.
     pub local: bool,
+    /// A designation or freezing-order list ([`crate::docs_search::RESTRICTED_KINDS`]):
+    /// served only as a redirect to `source_url`, never from the store or
+    /// GitHub (`mirror_url` is then always `None`).
+    pub restricted: bool,
 }
 
 pub async fn pdf_file(pool: &PgPool, doc_id: &str, lang: &str) -> CoreResult<PdfFile> {
@@ -1160,12 +1176,17 @@ pub async fn pdf_file(pool: &PgPool, doc_id: &str, lang: &str) -> CoreResult<Pdf
             )));
         }
     };
+    let restricted = d
+        .kind
+        .as_deref()
+        .is_some_and(crate::docs_search::is_pdf_restricted);
     Ok(PdfFile {
         sha256: sha,
         bytes: f.bytes,
         source_url: source_url(d.proxy.as_deref(), &f.upstream_path),
-        mirror_url: f.mirror_url,
+        mirror_url: if restricted { None } else { f.mirror_url },
         local: f.local,
+        restricted,
     })
 }
 

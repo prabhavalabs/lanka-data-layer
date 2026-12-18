@@ -977,6 +977,25 @@ async fn document(
     respond_payload(&headers, &uri, d, meta(&st, next))
 }
 
+/// `302` to the publisher's copy of a restricted PDF, with the same caching
+/// and `Link: rel="via"` as the GitHub redirect; `None` without a source URL.
+fn publisher_redirect(f: &civic::PdfFile) -> Option<Response> {
+    let src = f.source_url.as_deref()?;
+    let loc = HeaderValue::from_str(src).ok()?;
+    let mut res = Response::new(Body::empty());
+    *res.status_mut() = StatusCode::FOUND;
+    let h = res.headers_mut();
+    h.insert(header::LOCATION, loc);
+    h.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=3600"),
+    );
+    if let Ok(v) = HeaderValue::from_str(&format!("<{src}>; rel=\"via\"")) {
+        h.insert(header::LINK, v);
+    }
+    Some(res)
+}
+
 /// `<store>/raw/ab/cd/<sha>` for a hex sha256.
 fn blob_path(root: &std::path::Path, sha: &str) -> PathBuf {
     root.join("raw").join(&sha[0..2]).join(&sha[2..4]).join(sha)
@@ -987,13 +1006,15 @@ fn blob_path(root: &std::path::Path, sha: &str) -> PathBuf {
 /// The archived PDF of one language: streamed from the blob store while the
 /// store has it, otherwise a `302` to the file's stable GitHub URL, where the
 /// public PDFs live (13 §1.4). 404 `not_found` when the file is neither in the store
-/// nor mirrored.
+/// nor mirrored. A designation or freezing-order list is never served from the
+/// store or GitHub: it is always a `302` to the publisher's copy at
+/// documents.gov.lk, or 404 `not_found` when that URL is not known.
 #[utoipa::path(get, path = "/v2/documents/{doc_id}/{lang}.pdf", tag = "documents", operation_id = "document_pdf",
     params(("doc_id" = String, Path, description = "Document id.", example = "gze-2412-08"),
            ("lang" = String, Path, description = "`en`, `si` or `ta` (the path segment is `en.pdf`).", example = "en"),
            NoParams),
     responses((status = 200, description = "The PDF, from the store; `Link: <publisher URL>; rel=\"via\"`", content_type = "application/pdf", body = Vec<u8>),
-              (status = 302, description = "The PDF is not in the store: redirect to its stable GitHub release-asset URL (`Location`)"),
+              (status = 302, description = "The PDF is not in the store: redirect to its stable GitHub release-asset URL (`Location`). A designation or freezing-order list: always a redirect to the publisher's copy at documents.gov.lk (`Cache-Control: public, max-age=3600`)"),
               (status = 304, description = "Not modified (`If-None-Match`)"),
               (status = 400, response = BadRequest), (status = 404, response = NotFound),
               (status = 405, response = MethodNotAllowed), (status = 500, response = InternalError),
@@ -1018,6 +1039,17 @@ async fn document_pdf(
     let f = civic::pdf_file(&st.pool, &doc_id, lang)
         .await
         .map_err(|e| fail(&st, e))?;
+    // a designation or freezing-order list: only the publisher's copy, never
+    // the store or GitHub (PDPA safeguard, 13 §1.5)
+    if f.restricted {
+        return publisher_redirect(&f).ok_or_else(|| {
+            ApiError::code(
+                ProblemCode::NotFound,
+                "This document is available only from the publisher.",
+            )
+            .with_version(st.catalog().data_version.clone())
+        });
+    }
     let redirect = |f: &civic::PdfFile| -> Option<Response> {
         let url = f.mirror_url.as_deref()?;
         let mut res = Response::new(Body::empty());
@@ -1691,6 +1723,92 @@ mod tests {
             StatusCode::NOT_FOUND
         );
         std::fs::rename(&hidden, &blob).expect("restore blob");
+        // ── a designation list: only the publisher's copy (PDPA safeguard) ──
+        let publisher = "https://documents.gov.lk/api/content-file-proxy?file=extra-gazette-content%2FG%201%20%28E%29.pdf";
+        let kind_before: Option<String> =
+            sqlx::query_scalar("SELECT kind FROM docs.documents WHERE doc_id = 'gze-2000-01'")
+                .fetch_one(&app_pool(&url).await)
+                .await
+                .expect("kind");
+        sql("UPDATE docs.files SET mirror_verified_at = now() WHERE doc_id = 'gze-2000-01' AND lang = 'en'")
+            .execute(&app_pool(&url).await)
+            .await
+            .expect("verify again");
+        sql("UPDATE docs.documents SET kind = 'designation_lists' WHERE doc_id = 'gze-2000-01'")
+            .execute(&app_pool(&url).await)
+            .await
+            .expect("designation");
+        // in the store and verified on GitHub, still a 302 to documents.gov.lk
+        let (status, h, body) = get(&app, "/v2/documents/gze-2000-01/en.pdf").await;
+        assert_eq!(status, StatusCode::FOUND);
+        assert_eq!(h.get(header::LOCATION).expect("location"), publisher);
+        assert_eq!(
+            h.get(header::CACHE_CONTROL).expect("cache"),
+            "public, max-age=3600"
+        );
+        assert_eq!(
+            h.get(header::LINK).expect("link").to_str().expect("link"),
+            format!("<{publisher}>; rel=\"via\"")
+        );
+        assert!(h.get(header::ETAG).is_none() && body.is_empty());
+        // no store configured: the same
+        let (status, h, _) = get(&bare, "/v2/documents/gze-2000-01/en.pdf").await;
+        assert_eq!(
+            (
+                status,
+                h.get(header::LOCATION)
+                    .expect("location")
+                    .to_str()
+                    .expect("str")
+            ),
+            (StatusCode::FOUND, publisher)
+        );
+        // the record links the publisher, never GitHub
+        let (_, _, body) = get(&app, "/v2/documents/gze-2000-01").await;
+        assert_eq!(json(&body)["data"]["files"][0]["url"], publisher);
+        assert!(!String::from_utf8_lossy(&body).contains("github.com"));
+        // not archived is still not archived
+        assert_eq!(
+            get(&app, "/v2/documents/gze-2000-01/si.pdf").await.0,
+            StatusCode::NOT_FOUND
+        );
+        // no publisher URL known: 404, not the store and not GitHub
+        let harvest_before: serde_json::Value = sqlx::query_scalar(
+            "SELECT harvest FROM docs.collections
+              WHERE id = (SELECT collection FROM docs.documents WHERE doc_id = 'gze-2000-01')",
+        )
+        .fetch_one(&app_pool(&url).await)
+        .await
+        .expect("harvest");
+        sql("UPDATE docs.collections SET harvest = harvest - 'fileProxy'
+              WHERE id = (SELECT collection FROM docs.documents WHERE doc_id = 'gze-2000-01')")
+        .execute(&app_pool(&url).await)
+        .await
+        .expect("no proxy");
+        let (status, _, body) = get(&app, "/v2/documents/gze-2000-01/en.pdf").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert!(
+            String::from_utf8_lossy(&body).contains("available only from the publisher"),
+            "{}",
+            String::from_utf8_lossy(&body)
+        );
+        let (_, _, body) = get(&app, "/v2/documents/gze-2000-01").await;
+        assert!(json(&body)["data"]["files"][0]["url"].is_null());
+        sql("UPDATE docs.collections SET harvest = $1
+              WHERE id = (SELECT collection FROM docs.documents WHERE doc_id = 'gze-2000-01')")
+        .bind(&harvest_before)
+        .execute(&app_pool(&url).await)
+        .await
+        .expect("proxy back");
+        sql("UPDATE docs.documents SET kind = $1 WHERE doc_id = 'gze-2000-01'")
+            .bind(&kind_before)
+            .execute(&app_pool(&url).await)
+            .await
+            .expect("kind back");
+        sql("UPDATE docs.files SET mirror_verified_at = NULL WHERE doc_id = 'gze-2000-01' AND lang = 'en'")
+            .execute(&app_pool(&url).await)
+            .await
+            .expect("unverify again");
         // ── persons, presidents, eras, portraits (13 §2.3) ──
         let pic = "cd34".to_owned() + &"1".repeat(60);
         let pic96 = "ef56".to_owned() + &"2".repeat(60);

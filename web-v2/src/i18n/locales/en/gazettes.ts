@@ -105,6 +105,7 @@ const gazettes = {
       'Land notices and designation lists print the names of private people: land owners, claimants and staff. A search box that finds a person by name in thousands of notices would be a tool for looking people up, and we promised not to build one.',
     weekly: 'The weekly gazette is treated the same way: its court and probate, advertising, trade marks, lands and local-government sections are found by their date and section, not by the words inside them. Its general notifications and provincial council sections are searchable.',
     way: 'You can still find these gazettes by number, by date, by place, or by their title. The PDF itself is unchanged and you can read it in full.',
+    designation: 'Designation and freezing-order lists are shown by title only; read the official copy at documents.gov.lk.',
     rules: 'Read our privacy rules',
     findLand: 'Find a land notice by place',
     line_one: '{{n}} land or designation gazette was checked by title only.',
