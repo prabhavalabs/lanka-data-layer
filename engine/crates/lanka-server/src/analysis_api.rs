@@ -113,6 +113,7 @@ pub async fn connect(fallback: &sqlx::postgres::PgConnectOptions) -> anyhow::Res
         .max_connections(6)
         .min_connections(0)
         .acquire_timeout(std::time::Duration::from_secs(5))
+        .idle_timeout(lanka_core::db::IDLE_TIMEOUT)
         .after_connect(move |conn, _| {
             Box::pin(async move {
                 if set_role {

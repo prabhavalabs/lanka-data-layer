@@ -246,12 +246,51 @@ Hard container limits (`infra/v2/docker-compose.prod.yml`); typical use is far b
 
 | Container | Limit | Notes |
 |---|---|---|
-| `db` | 3 GB, 4 CPUs | `shared_buffers` 1 GB, `effective_cache_size` 3 GB, `maintenance_work_mem` 256 MB, `work_mem` 16 MB, 60 connections (`postgres/postgresql.prod.conf`, loaded last through `include_if_exists`) |
+| `db` | 3 GB, 4 CPUs | `shared_buffers` 1 GB, `effective_cache_size` 3 GB, `maintenance_work_mem` 256 MB, `work_mem` 16 MB, 60 connections (`postgres/postgresql.prod.conf`, loaded last through `include_if_exists`; see 9.2a) |
 | `serve` / `serve-green` | 768 MB, 2 CPUs each | two run for the minute a switch overlaps |
 | `worker` | 2 GB, 3 CPUs | `LANKA_WORKER_SLOTS=2` |
 | `tools` | 1.5 GB, 2 CPUs | no network |
 
 Worst case 7.3 GB (8.1 GB during a switch); typically 2 to 3 GB resident plus page cache. Nothing is compiled on the host: GitHub Actions builds the images (9.5). Only the emergency fallback `LANKA_BUILD_LOCAL=1` compiles there (`CARGO_BUILD_JOBS=3`, a few GB of RAM for the final link).
+
+### 9.2a Database connections
+
+Each process sizes its own pool (`lanka_core::db`); compose sets the size per service, and the variables in `/etc/lanka/v2.env` override it.
+
+| Pool | Default | Setting | Notes |
+|---|---|---|---|
+| `serve` API (`lanka-api`) | 16 | `LANKA_API_POOL_MAX` | one connection is held for the catalog `LISTEN`; request queries borrow one per statement (5 s `statement_timeout`) |
+| `serve` analysis (`lanka-analysis`) | 6 | — | only when the analysis engine starts |
+| `serve` app plane (`lanka-app`) | 8 | — | only with `LANKA_APP_PLANE=on` (off in production) |
+| `worker` (`lanka-worker`) | 16 | `LANKA_WORKER_POOL_MAX` | leader, job listener and two sessions per running job: at least 2 + 2 × `LANKA_WORKER_SLOTS` |
+| CLI ingest (`lanka-ingest`) | 8 | `LANKA_INGEST_POOL_MAX` | `compose.sh run --rm worker lanka …`, the migrate service |
+| archive snapshot | 1 + `pg_dump` 1 | — | weekly, when `LANKA_ARCHIVE_SNAPSHOT_EVERY` is set |
+
+Idle connections go back to Postgres after 120 s (`min_connections` 2 for the API pool stay open). sqlx hands idle connections out oldest-first, so a steady trickle of requests keeps a burst's connections warm until `max_lifetime` (30 min) recycles them; the pool maximum, not the idle timeout, is what bounds the total.
+
+`max_connections` is 60 in production, 3 of them reserved for superusers, so 57 for the application roles. The worst case today, with the analysis engine off:
+
+```
+serve 16 x 2 (blue and green overlap)  32
+worker                                 16
+CLI ingest                              8
+snapshot pool + pg_dump                 2
+                                       --
+                                       58  > 57 usable
+```
+
+That needs every pool full at the same moment during a switch, so it is unlikely, but with the analysis engine on (16 + 6 per `serve`) it is 70. **Recommendation: raise `max_connections` to 100 at the next planned database restart** (2 × 22 + 16 + 8 + 2 = 70, plus 3 reserved, plus room for `psql`, the migrate service and the app plane if it is switched on). Changing it restarts Postgres, so it is not done by a routine deploy: edit `postgres/postgresql.prod.conf`, then restart `db` in a maintenance window. At 100 connections the worst-case `work_mem` (16 MB each) still fits the 3 GB limit beside `shared_buffers` 1 GB, since the pools, not `max_connections`, cap how many are open.
+
+Check usage (read-only):
+
+```bash
+docker exec lanka-v2-db psql -U lanka -d lanka -Atc "show max_connections"
+docker exec lanka-v2-db psql -U lanka -d lanka -c \
+  "select usename, application_name, state, count(*) from pg_stat_activity
+   where backend_type = 'client backend' group by 1, 2, 3 order by 4 desc"
+```
+
+`lanka-api` should stay at or under 16 per `serve` container (32 during a switch) and `lanka-worker` at or under 16. A connection that is `idle` for days is the API's `LISTEN` session, which is expected. `remaining connection slots are reserved` in the `serve` or worker logs means the sum was hit.
 
 ### 9.3 First deploy
 
