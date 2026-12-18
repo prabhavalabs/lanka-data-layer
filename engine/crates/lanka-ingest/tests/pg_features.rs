@@ -749,6 +749,65 @@ async fn tile_builds(pool: &PgPool, reg: &Registry, profile: &Profile) {
     );
     other.close().await.expect("release the lock");
 
+    // a run first removes tile builds' scratch directories older than a day
+    // (and nothing else); then, with too little free space, the tileset is
+    // not built: `insufficient_disk`, an error event, the current build stays
+    let tmp = root.join("tmp");
+    let left = tmp.join(".1-1-tiles_ft_feat");
+    let young = tmp.join(".1-2-tiles_ft_feat");
+    let copy = tmp.join(".1-3-copy");
+    for d in [&left, &young, &copy] {
+        std::fs::create_dir_all(d.join("sub")).expect("scratch");
+    }
+    let two_days = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 86_400);
+    for d in [&left, &copy] {
+        std::fs::File::open(d)
+            .and_then(|f| f.set_modified(two_days))
+            .expect("age it");
+    }
+    let tight = tiles::BuildOptions {
+        guard: tiles::DiskGuard {
+            min_free: u64::MAX,
+            factor: 3,
+        },
+    };
+    let r = tiles::build_all_with(pool, &fs, reg, profile, &only, true, &tight)
+        .await
+        .expect("a guarded run");
+    assert_eq!(r.scratch_removed, vec![".1-1-tiles_ft_feat".to_owned()]);
+    assert!(!left.exists() && young.is_dir() && copy.is_dir());
+    std::fs::remove_dir_all(&young).expect("young");
+    std::fs::remove_dir_all(&copy).expect("copy");
+    assert!(r.tilesets.is_empty(), "{r:?}");
+    assert_eq!(r.failed.len(), 1, "{r:?}");
+    assert_eq!(r.failed[0].reason, tiles::FailReason::InsufficientDisk);
+    assert!(
+        r.failed[0].error.starts_with("insufficient_disk: "),
+        "{}",
+        r.failed[0].error
+    );
+    assert_eq!(current().await, (sha16.clone(), path.clone()));
+    assert!(root.join(&path).is_file());
+    assert_eq!(scratch(), 0, "nothing was started");
+    let ev: (String, serde_json::Value) = sqlx::query_as(
+        "SELECT level::text, data FROM ops.run_events WHERE kind = 'tiles_insufficient_disk' ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(pool)
+    .await
+    .expect("the error event");
+    assert_eq!(ev.0, "error");
+    assert_eq!(ev.1["tileset"], "ft-feat");
+    assert_eq!(ev.1["need_bytes"], u64::MAX);
+    // the default guard (2 GiB, 3 × the previous build) lets it build (the
+    // same inputs give the same file: the current build stays this one)
+    assert!(
+        tiles::build_all(pool, &fs, reg, profile, &only, true)
+            .await
+            .expect("unguarded run")
+            .failed
+            .is_empty()
+    );
+
     // a build that fails after its export (here: tippecanoe refuses the
     // layer name) publishes nothing: the previous build stays current, its
     // file stays, and the scratch directory is gone
