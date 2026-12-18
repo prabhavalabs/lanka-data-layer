@@ -13,6 +13,7 @@
 //! | [`gh`] | the GitHub side: releases, assets, pacing and rate-limit handling |
 //! | [`mirror`] | publishes the PDFs to GitHub (one asset each), text and metadata too (13 §1.4) |
 //! | [`readthrough`] | fetches a PDF that is no longer in the store back from GitHub, verified |
+//! | [`restrict`] | moves the PDFs of the restricted kinds (designation lists) to the private archive, then deletes the public copies by plan |
 //! | [`textmirror`] | the month's text tarball on GitHub: record, recognise, read-through, prune (ADR 0029) |
 //! | [`excerpts`] | search excerpts and gazette kinds, kept in the database (13 §1.5) |
 //! | [`gazette_places`] | the districts and divisions a gazette title names, as p-codes |
@@ -32,6 +33,7 @@ pub mod mirror;
 pub mod prune;
 pub mod readthrough;
 pub mod record;
+pub mod restrict;
 pub mod rsc;
 pub mod textmirror;
 pub mod textsplit;

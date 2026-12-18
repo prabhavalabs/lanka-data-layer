@@ -160,13 +160,20 @@ pub struct FileRec {
     #[serde(skip)]
     pub text_sha256: Option<String>,
     pub source_url: String,
-    /// The stable GitHub URL; present once the asset is verified.
+    /// The stable GitHub URL; present once the asset is verified in the
+    /// public archive. Never set for a gazette of a restricted kind
+    /// ([`lanka_core::docs_search::RESTRICTED_KINDS`]): its PDF is archived
+    /// only privately, and the public line carries the source URL alone.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub release: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub asset: Option<String>,
+    /// Verified on GitHub (public or private archive) against the current
+    /// checksum. Not published: it only feeds the month's counts.
+    #[serde(skip)]
+    pub mirrored: bool,
 }
 
 /// One document, as published in `metadata/documents`.
@@ -231,6 +238,62 @@ pub fn pdf_tag(month: &str, lang: &str, n: usize) -> String {
         format!("gazettes-{month}-{lang}")
     } else {
         format!("gazettes-{month}-{lang}-{n}")
+    }
+}
+
+/// Prefix of the release tags of the restricted PDFs in the private archive.
+pub const RESTRICTED_TAG_PREFIX: &str = "gazettes-restricted-";
+
+/// Release tag of the restricted PDFs ([`lanka_core::docs_search::RESTRICTED_KINDS`])
+/// of a year in the **private** archive, `n` = 1 for the first chunk:
+/// `gazettes-restricted-2024`, then `gazettes-restricted-2024-2`, ….
+#[must_use]
+pub fn restricted_tag(year: i32, n: usize) -> String {
+    if n <= 1 {
+        format!("{RESTRICTED_TAG_PREFIX}{year}")
+    } else {
+        format!("{RESTRICTED_TAG_PREFIX}{year}-{n}")
+    }
+}
+
+/// The first chunk of `year`'s restricted release whose count in `counts` is
+/// below `cap` (the count is taken).
+pub fn assign_restricted_tag(
+    year: i32,
+    counts: &mut BTreeMap<String, usize>,
+    cap: usize,
+) -> String {
+    for n in 1.. {
+        let tag = restricted_tag(year, n);
+        let c = counts.entry(tag.clone()).or_default();
+        if *c < cap {
+            *c += 1;
+            return tag;
+        }
+    }
+    unreachable!("an unbounded range always yields a tag")
+}
+
+/// Where a gazette's PDF is archived, by its kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PdfRoute {
+    /// The public gazette archive.
+    Public,
+    /// The private archive only ([`lanka_core::docs_search::RESTRICTED_KINDS`]).
+    Restricted,
+    /// Not classified yet: uploaded nowhere until the kind is known, since
+    /// it may turn out to be restricted.
+    Unclassified,
+}
+
+/// The route of a PDF of a gazette of `kind`.
+#[must_use]
+pub fn pdf_route(kind: Option<&str>) -> PdfRoute {
+    match kind {
+        None => PdfRoute::Unclassified,
+        Some(k) if lanka_core::docs_search::is_pdf_restricted(k) => PdfRoute::Restricted,
+        Some(_) => PdfRoute::Public,
     }
 }
 
@@ -459,7 +522,7 @@ pub fn month_stats(docs: &[DocRec]) -> MonthStats {
         match f.status.as_str() {
             "ok" => {
                 s.files_ok += 1;
-                s.files_mirrored += usize::from(f.url.is_some());
+                s.files_mirrored += usize::from(f.mirrored);
                 *s.languages.entry(f.lang.clone()).or_default() += 1;
                 s.pdf_bytes += u64::try_from(f.bytes.unwrap_or(0)).unwrap_or(0);
             }
@@ -469,6 +532,16 @@ pub fn month_stats(docs: &[DocRec]) -> MonthStats {
         }
     }
     s
+}
+
+/// Release notes of a `gazettes-restricted-YYYY` release (private archive).
+#[must_use]
+pub fn restricted_release_notes(year: i32) -> String {
+    format!(
+        "Private: the PDFs of the designation and freezing-order gazettes issued in {year}, kept for the \
+         archive and never published (PDPA interim safeguard). One asset per PDF, named \
+         `<doc_id>_<lang>.pdf`; the official copies are at documents.gov.lk."
+    )
 }
 
 /// Release notes of a `gazettes-…` release.
@@ -682,6 +755,7 @@ struct FileRow {
     pages: Option<i32>,
     text_status: Option<String>,
     text_sha256: Option<String>,
+    mirrored: bool,
     mirror_url: Option<String>,
     mirror_tag: Option<String>,
     mirror_asset: Option<String>,
@@ -689,7 +763,8 @@ struct FileRow {
 
 /// Documents issued in `[from, to)` with their files, sorted by `doc_id`. A
 /// file carries `url`, `release` and `asset` only when its asset is verified
-/// against the current checksum.
+/// against the current checksum, and never when its gazette is of a
+/// restricted kind (its PDF is not public).
 pub async fn load_docs(
     pool: &PgPool,
     col: &Collection,
@@ -720,11 +795,19 @@ async fn load_docs_sqlx(
     let files: Vec<FileRow> = sqlx::query_as(
         "SELECT f.doc_id, f.lang, f.upstream_path, f.status, f.sha256, f.bytes, f.pages,
                 f.text_status, f.text_sha256,
+                coalesce(f.mirror_verified_at IS NOT NULL AND f.mirror_sha256 = f.sha256, false)
+                  AS mirrored,
                 CASE WHEN f.mirror_verified_at IS NOT NULL AND f.mirror_sha256 = f.sha256
+                          AND NOT coalesce(d.kind = ANY($4), false)
+                          AND coalesce(f.mirror_tag, '') NOT LIKE 'gazettes-restricted-%'
                      THEN f.mirror_url END AS mirror_url,
                 CASE WHEN f.mirror_verified_at IS NOT NULL AND f.mirror_sha256 = f.sha256
+                          AND NOT coalesce(d.kind = ANY($4), false)
+                          AND coalesce(f.mirror_tag, '') NOT LIKE 'gazettes-restricted-%'
                      THEN f.mirror_tag END AS mirror_tag,
                 CASE WHEN f.mirror_verified_at IS NOT NULL AND f.mirror_sha256 = f.sha256
+                          AND NOT coalesce(d.kind = ANY($4), false)
+                          AND coalesce(f.mirror_tag, '') NOT LIKE 'gazettes-restricted-%'
                      THEN f.mirror_asset END AS mirror_asset
            FROM docs.files f JOIN docs.documents d USING (doc_id)
           WHERE d.collection = $1 AND d.issued_on >= $2 AND d.issued_on < $3
@@ -733,10 +816,22 @@ async fn load_docs_sqlx(
     .bind(&col.id)
     .bind(from)
     .bind(to)
+    .bind(lanka_core::docs_search::RESTRICTED_KINDS)
     .fetch_all(pool)
     .await?;
     let mut by_doc: BTreeMap<String, Vec<FileRec>> = BTreeMap::new();
+    let restricted: std::collections::HashSet<&str> = docs
+        .iter()
+        .filter(|d| {
+            d.kind
+                .as_deref()
+                .is_some_and(lanka_core::docs_search::is_pdf_restricted)
+        })
+        .map(|d| d.doc_id.as_str())
+        .collect();
     for f in files {
+        // the SQL already withholds them; this is the second lock
+        let public_link = !restricted.contains(f.doc_id.as_str());
         by_doc.entry(f.doc_id).or_default().push(FileRec {
             lang: f.lang,
             status: f.status,
@@ -746,9 +841,10 @@ async fn load_docs_sqlx(
             text_status: f.text_status,
             text_sha256: f.text_sha256,
             source_url: source_url(&col.cfg.file_proxy, &f.upstream_path),
-            url: f.mirror_url,
-            release: f.mirror_tag,
-            asset: f.mirror_asset,
+            url: f.mirror_url.filter(|_| public_link),
+            release: f.mirror_tag.filter(|_| public_link),
+            asset: f.mirror_asset.filter(|_| public_link),
+            mirrored: f.mirrored,
         });
     }
     Ok(docs
@@ -861,11 +957,16 @@ struct Todo {
     bytes: i64,
     issued_on: NaiveDate,
     mirror_tag: Option<String>,
+    kind: Option<String>,
 }
 
 impl Todo {
     fn month(&self) -> String {
         self.issued_on.format("%Y-%m").to_string()
+    }
+
+    fn route(&self) -> PdfRoute {
+        pdf_route(self.kind.as_deref())
     }
 }
 
@@ -876,10 +977,13 @@ async fn load_todo(
     limit: Option<usize>,
 ) -> Result<Vec<Todo>> {
     Ok(sqlx::query_as(
-        "SELECT f.doc_id, f.lang, f.sha256, f.bytes, d.issued_on, f.mirror_tag
+        "SELECT f.doc_id, f.lang, f.sha256, f.bytes, d.issued_on, f.mirror_tag, d.kind
            FROM docs.files f JOIN docs.documents d USING (doc_id)
           WHERE d.collection = $1 AND f.status = 'ok' AND f.sha256 IS NOT NULL AND f.bytes IS NOT NULL
-            AND (f.mirror_verified_at IS NULL OR f.mirror_sha256 IS DISTINCT FROM f.sha256)
+            AND (f.mirror_verified_at IS NULL OR f.mirror_sha256 IS DISTINCT FROM f.sha256
+                 -- reclassified out of a restricted kind: archived only privately so far
+                 OR (coalesce(f.mirror_tag, '') LIKE 'gazettes-restricted-%'
+                     AND d.kind IS NOT NULL AND d.kind <> ALL($4)))
             AND (cardinality($2::text[]) = 0 OR to_char(d.issued_on, 'YYYY-MM') = ANY($2))
           ORDER BY d.issued_on, f.doc_id, f.lang
           LIMIT $3",
@@ -887,12 +991,13 @@ async fn load_todo(
     .bind(&col.id)
     .bind(months)
     .bind(limit.map_or(i64::MAX, |l| i64::try_from(l).unwrap_or(i64::MAX)))
+    .bind(lanka_core::docs_search::RESTRICTED_KINDS)
     .fetch_all(pool)
     .await?)
 }
 
 /// Assets per release already recorded as verified.
-async fn tag_counts(pool: &PgPool) -> Result<BTreeMap<String, usize>> {
+pub(crate) async fn tag_counts(pool: &PgPool) -> Result<BTreeMap<String, usize>> {
     let rows: Vec<(String, i64)> = sqlx::query_as(
         "SELECT mirror_tag, count(*) FROM docs.files
           WHERE mirror_tag IS NOT NULL AND mirror_verified_at IS NOT NULL GROUP BY 1",
@@ -1393,8 +1498,27 @@ pub struct MonthReport {
     /// Title-only texts of the month held in the store: not in the private
     /// archive (none configured, or it is not private). Never public.
     pub text_held: usize,
+    /// PDFs of the month not uploaded anywhere this run (restricted without
+    /// a usable private archive, or not classified yet).
+    pub pdfs_held: usize,
     pub committed: bool,
     pub legacy_retired: bool,
+}
+
+/// The restricted PDFs of the run (`restricted` of the job result): the
+/// designation and freezing-order lists, archived only privately.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct RestrictedReport {
+    /// The private archive used, if any.
+    pub repo: Option<String>,
+    /// Uploaded to (or adopted in) the private archive this run.
+    pub archived: usize,
+    /// Restricted PDFs held in the store: no usable private archive. Never public.
+    pub held: usize,
+    /// PDFs whose gazette has no kind yet: held until classified (they may be restricted).
+    pub unclassified: usize,
+    /// Why restricted PDFs are held.
+    pub reason: Option<String>,
 }
 
 /// The title-only text of the run (`text_private` of the job result).
@@ -1424,6 +1548,11 @@ pub struct MirrorReport {
     pub files_per_minute: f64,
     pub github: GhStats,
     pub text_private: TextPrivateReport,
+    pub restricted: RestrictedReport,
+    /// Restricted PDFs still verified in the public archive (from before the
+    /// safeguard). `lanka docs restrict --stage` copies them to the private
+    /// archive; they are never deleted automatically.
+    pub restricted_public: usize,
     pub months: Vec<MonthReport>,
     pub errors: Vec<String>,
     pub message: String,
@@ -1511,6 +1640,9 @@ pub(crate) struct Ctx<'a> {
     pub(crate) private: Option<super::textmirror::PrivateTarget<'a>>,
     /// Why there is no usable private archive (reported with held texts).
     pub(crate) private_off: Option<String>,
+    /// This context uploads restricted PDFs to the private archive (and
+    /// nothing else); a public context never takes one.
+    pub(crate) pdf_private: bool,
     unrecorded: AtomicUsize,
     releases: Mutex<HashMap<String, Arc<Mutex<RelState>>>>,
     /// Dry run: tags known not to exist yet.
@@ -1534,6 +1666,7 @@ impl<'a> Ctx<'a> {
             db_retry_waits: DEFAULT_DB_RETRY_WAITS,
             private: None,
             private_off: Some(PRIVATE_NOT_CONFIGURED.to_owned()),
+            pdf_private: false,
             unrecorded: AtomicUsize::new(0),
             releases: Mutex::new(HashMap::new()),
             absent: Mutex::new(std::collections::HashSet::new()),
@@ -1550,6 +1683,13 @@ impl<'a> Ctx<'a> {
             self.private_off = None;
         }
         self.private = p;
+        self
+    }
+
+    /// The context of the restricted PDFs: `self` must be built on the
+    /// private archive's client and repository, confirmed private.
+    pub(crate) fn for_restricted_pdfs(mut self) -> Self {
+        self.pdf_private = true;
         self
     }
 
@@ -1850,19 +1990,43 @@ pub(crate) async fn put_verified_text_tar(
     put_verified(gh, rel, name, path, sha, bytes).await
 }
 
-/// Mirrors one PDF.
+/// Mirrors one PDF: a public one with the public context, a restricted one
+/// with the private context ([`Ctx::for_restricted_pdfs`]); anything else is
+/// refused before GitHub is asked.
 async fn mirror_one(ctx: &Ctx<'_>, t: &Todo, tag: &str) -> Result<Outcome> {
     let name = pdf_name(&t.doc_id, &t.lang);
     let month = t.month();
     let bytes = u64::try_from(t.bytes).context("negative byte count")?;
-    let Some(rel) = ctx
-        .release(
-            tag,
-            &format!("Gazettes {}, {}", month_name(&month)?, lang_name(&t.lang)),
-            &pdf_release_notes(&month, &t.lang),
+    match t.route() {
+        PdfRoute::Unclassified => {
+            bail!(
+                "{name}: the gazette has no kind yet; its PDF is not uploaded until it is classified"
+            )
+        }
+        PdfRoute::Restricted => ensure!(
+            ctx.pdf_private && tag.starts_with(RESTRICTED_TAG_PREFIX),
+            "{name}: refusing to upload the PDF of a restricted gazette to {} ({tag})",
+            ctx.repo
+        ),
+        PdfRoute::Public => ensure!(
+            !ctx.pdf_private && !tag.starts_with(RESTRICTED_TAG_PREFIX),
+            "{name}: a public gazette's PDF does not go to the private archive {}",
+            ctx.repo
+        ),
+    }
+    let (title, notes) = if ctx.pdf_private {
+        let year = t.issued_on.year();
+        (
+            format!("Restricted gazettes, {year} (private)"),
+            restricted_release_notes(year),
         )
-        .await?
-    else {
+    } else {
+        (
+            format!("Gazettes {}, {}", month_name(&month)?, lang_name(&t.lang)),
+            pdf_release_notes(&month, &t.lang),
+        )
+    };
+    let Some(rel) = ctx.release(tag, &title, &notes).await? else {
         return Ok(Outcome::WouldUpload);
     };
     if ctx.dry_run {
@@ -1934,11 +2098,20 @@ async fn mirror_one(ctx: &Ctx<'_>, t: &Todo, tag: &str) -> Result<Outcome> {
 
 async fn mirror_task<'a>(
     ctx: &Ctx<'_>,
+    restricted: Option<&Ctx<'_>>,
     progress: &Progress,
     t: &'a Todo,
 ) -> (&'a Todo, Result<Outcome>) {
     let tag = t.mirror_tag.clone().unwrap_or_default();
-    let r = mirror_one(ctx, t, &tag).await;
+    let r = match (t.route(), restricted) {
+        (PdfRoute::Restricted, Some(p)) => mirror_one(p, t, &tag).await,
+        (PdfRoute::Restricted, None) => Err(anyhow!(
+            "{} {}: restricted PDF and no usable private archive",
+            t.doc_id,
+            t.lang
+        )),
+        _ => mirror_one(ctx, t, &tag).await,
+    };
     progress.tick(u64::try_from(t.bytes).unwrap_or(0));
     (t, r)
 }
@@ -2060,18 +2233,104 @@ pub async fn run_with_private(
 
     // ── plan ──
     let mut todo = load_todo(pool, &col, &opts.months, opts.limit).await?;
-    let mut slots: Vec<Slot> = todo
-        .iter()
-        .map(|t| Slot {
-            month: t.month(),
-            lang: t.lang.clone(),
-            tag: t.mirror_tag.clone(),
-        })
-        .collect();
+
+    // ── route: restricted PDFs to the private archive only, unclassified
+    // ones nowhere yet (PDPA safeguard, 13 §1.5) ──
+    report.restricted.repo = private_repo.map(str::to_owned);
+    let restricted_target = if todo.iter().any(|t| t.route() == PdfRoute::Restricted) {
+        match (private_repo, private_gh) {
+            (Some(repo), Some(pgh)) => match pgh.repo_is_private().await {
+                Ok(true) => Ok(Some(super::textmirror::PrivateTarget { gh: pgh, repo })),
+                Ok(false) => {
+                    report.restricted.reason = Some(format!(
+                        "refusing to use {repo} as a private archive: GitHub reports it is public (not private)"
+                    ));
+                    Ok(None)
+                }
+                // not a definite answer: those PDFs fail this run, nothing is uploaded
+                Err(e) => Err(format!(
+                    "could not confirm that the private archive {repo} is private ({e}); \
+                     restricted PDFs not uploaded"
+                )),
+            },
+            _ => {
+                report.restricted.reason = Some(PRIVATE_NOT_CONFIGURED.to_owned());
+                Ok(None)
+            }
+        }
+    } else {
+        Ok(None)
+    };
+    let mut held_by_month: BTreeMap<String, usize> = BTreeMap::new();
+    let mut restricted_failed = 0usize;
+    todo.retain(|t| match (t.route(), &restricted_target) {
+        (PdfRoute::Public, _) | (PdfRoute::Restricted, Ok(Some(_))) => true,
+        (PdfRoute::Restricted, Ok(None)) => {
+            report.restricted.held += 1;
+            *held_by_month.entry(t.month()).or_default() += 1;
+            false
+        }
+        (PdfRoute::Restricted, Err(_)) => {
+            restricted_failed += 1;
+            false
+        }
+        (PdfRoute::Unclassified, _) => {
+            report.restricted.unclassified += 1;
+            *held_by_month.entry(t.month()).or_default() += 1;
+            false
+        }
+    });
+    if let Err(msg) = &restricted_target {
+        eprintln!("mirror: {restricted_failed} restricted PDFs FAILED: {msg}");
+        tracing::error!("{msg}");
+        report.failed += restricted_failed;
+        report.errors.push(msg.clone());
+    }
+    if report.restricted.held + report.restricted.unclassified > 0 {
+        eprintln!(
+            "mirror: {} restricted PDFs held ({}), {} PDFs of unclassified gazettes held",
+            report.restricted.held,
+            report.restricted.reason.as_deref().unwrap_or("-"),
+            report.restricted.unclassified
+        );
+    }
+    let restricted_target = restricted_target.ok().flatten();
+
+    // tags: public PDFs by month and language, restricted ones by year in
+    // the private archive (a stale tag of the other side is dropped)
     let mut counts = tag_counts(pool).await?;
+    let mut slots: Vec<Slot> = Vec::new();
+    for t in &mut todo {
+        let in_private = t
+            .mirror_tag
+            .as_deref()
+            .is_some_and(|g| g.starts_with(RESTRICTED_TAG_PREFIX));
+        if t.route() == PdfRoute::Restricted {
+            if !in_private {
+                t.mirror_tag = Some(assign_restricted_tag(
+                    t.issued_on.year(),
+                    &mut counts,
+                    opts.max_assets,
+                ));
+            }
+        } else {
+            if in_private {
+                t.mirror_tag = None;
+            }
+            slots.push(Slot {
+                month: t.month(),
+                lang: t.lang.clone(),
+                tag: t.mirror_tag.clone(),
+            });
+        }
+    }
     assign_tags(&mut slots, &mut counts, opts.max_assets);
-    for (t, s) in todo.iter_mut().zip(&slots) {
-        t.mirror_tag.clone_from(&s.tag);
+    let mut slots = slots.into_iter();
+    for t in todo
+        .iter_mut()
+        .filter(|t| t.route() != PdfRoute::Restricted)
+    {
+        t.mirror_tag = slots.next().and_then(|s| s.tag);
     }
     report.files_selected = todo.len();
     let mut months: Vec<String> = todo.iter().map(Todo::month).collect();
@@ -2101,6 +2360,20 @@ pub async fn run_with_private(
             }
         }
     }
+    // a month whose published metadata or manifest may still link the PDF of
+    // a restricted gazette: revisited, so the public lines lose the link. A
+    // month that is here only for that, and whose text is not split yet, has
+    // its metadata rewritten but its text left to `lanka docs text-split`:
+    // replacing its public tarball would take the owner's promote step.
+    let mut unlink_only: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for m in months_to_unlink(pool, &col, &opts.repo_dir).await? {
+        if !months.contains(&m) {
+            if !text_split_done(pool, &m).await? {
+                unlink_only.insert(m.clone());
+            }
+            months.push(m);
+        }
+    }
     months.sort();
     let total_bytes = todo
         .iter()
@@ -2126,6 +2399,12 @@ pub async fn run_with_private(
         ctx
     };
     report.text_private.repo = private.map(|p| p.repo.to_owned());
+    let rctx = restricted_target.map(|p| {
+        Ctx::new(record_pool, store, p.gh, p.repo, opts.dry_run)
+            .with_db_retry_waits(&opts.db_retry_waits)
+            .for_restricted_pdfs()
+    });
+    let unrecorded = || ctx.unrecorded() + rctx.as_ref().map_or(0, Ctx::unrecorded);
     let progress = Progress::new(todo.len(), total_bytes);
     let work = opts
         .work_dir
@@ -2137,6 +2416,7 @@ pub async fn run_with_private(
     for month in &months {
         let mut mr = MonthReport {
             month: month.clone(),
+            pdfs_held: held_by_month.get(month).copied().unwrap_or(0),
             ..MonthReport::default()
         };
         let items: Vec<&Todo> = todo.iter().filter(|t| &t.month() == month).collect();
@@ -2158,11 +2438,16 @@ pub async fn run_with_private(
         loop {
             while inflight.len() < width {
                 let Some(t) = queue.next() else { break };
-                inflight.push(mirror_task(&ctx, &progress, t));
+                inflight.push(mirror_task(&ctx, rctx.as_ref(), &progress, t));
             }
             let Some((t, r)) = inflight.next().await else {
                 break;
             };
+            if t.route() == PdfRoute::Restricted
+                && matches!(r, Ok(Outcome::Uploaded | Outcome::Adopted))
+            {
+                report.restricted.archived += 1;
+            }
             match r {
                 Ok(Outcome::Uploaded) => {
                     mr.uploaded += 1;
@@ -2183,7 +2468,7 @@ pub async fn run_with_private(
                         if !opts.dry_run {
                             let _ = std::fs::remove_dir_all(&work);
                         }
-                        return Err(db_unavailable_err(&u.source, ctx.unrecorded()));
+                        return Err(db_unavailable_err(&u.source, unrecorded()));
                     }
                     mr.failed += 1;
                     let msg = format!("{} {}: {e:#}", t.doc_id, t.lang);
@@ -2203,7 +2488,19 @@ pub async fn run_with_private(
 
         if !opts.dry_run {
             std::fs::create_dir_all(&work)?;
-            match checkpoint(record_pool, &col, &ctx, opts, month, &work, mr.failed == 0).await {
+            let leave_text = unlink_only.contains(month);
+            match checkpoint(
+                record_pool,
+                &col,
+                &ctx,
+                opts,
+                month,
+                &work,
+                mr.failed == 0,
+                leave_text,
+            )
+            .await
+            {
                 Ok(cp) => {
                     mr.text_published = cp.text_published;
                     mr.text_private = cp.text_private;
@@ -2223,7 +2520,7 @@ pub async fn run_with_private(
                     }
                     if let Some(u) = db_unavailable(&e) {
                         let _ = std::fs::remove_dir_all(&work);
-                        return Err(db_unavailable_err(&u.source, ctx.unrecorded()));
+                        return Err(db_unavailable_err(&u.source, unrecorded()));
                     }
                     let msg = format!("{month}: checkpoint failed: {e:#}");
                     eprintln!("mirror: {msg}");
@@ -2236,6 +2533,13 @@ pub async fn run_with_private(
     }
     if !opts.dry_run {
         let _ = std::fs::remove_dir_all(&work);
+    }
+    report.restricted_public = restricted_public(pool, &col, &opts.github_repo).await?;
+    if report.restricted_public > 0 {
+        tracing::warn!(
+            files = report.restricted_public,
+            "restricted PDFs are still in the public archive: run `lanka docs restrict --stage`"
+        );
     }
     report.github = gh.stats();
     report.elapsed_secs = started.elapsed().as_secs();
@@ -2645,6 +2949,116 @@ async fn recorded_public_text(
     )))
 }
 
+/// Whether the month's text is split already: the private archive holds a
+/// tarball of it, and the public one is not staged (`.next`).
+async fn text_split_done(pool: &PgPool, month: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM docs.text_archives WHERE month = $1 AND scope = 'private')
+            AND NOT EXISTS (SELECT 1 FROM docs.text_archives
+                             WHERE month = $1 AND scope = 'public' AND asset LIKE '%.next.tar.gz')",
+    )
+    .bind(month)
+    .fetch_one(pool)
+    .await?)
+}
+
+/// Restricted PDFs of the collection still verified in the public archive `repo`.
+async fn restricted_public(pool: &PgPool, col: &Collection, repo: &str) -> Result<usize> {
+    let n: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM docs.files f JOIN docs.documents d USING (doc_id)
+          WHERE d.collection = $1 AND d.kind = ANY($2) AND f.mirror_repo = $3
+            AND f.mirror_verified_at IS NOT NULL AND f.mirror_sha256 = f.sha256",
+    )
+    .bind(&col.id)
+    .bind(lanka_core::docs_search::RESTRICTED_KINDS)
+    .bind(repo)
+    .fetch_one(pool)
+    .await?;
+    Ok(usize::try_from(n).unwrap_or(0))
+}
+
+/// The months holding a gazette of a restricted kind whose published state
+/// in the archive clone `repo_dir` may still link its PDFs: the line of the
+/// year's `metadata/documents` carries a `url`, `release` or `asset` for it,
+/// or `months/<m>.json` records a manifest other than the one the database
+/// gives now (the public manifest carries the same links). A month never
+/// published is not listed: its first checkpoint writes it without links.
+async fn months_to_unlink(pool: &PgPool, col: &Collection, repo_dir: &Path) -> Result<Vec<String>> {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT DISTINCT d.doc_id, to_char(d.issued_on, 'YYYY-MM')
+           FROM docs.documents d JOIN docs.files f USING (doc_id)
+          WHERE d.collection = $1 AND d.kind = ANY($2)
+          ORDER BY 2, 1",
+    )
+    .bind(&col.id)
+    .bind(lanka_core::docs_search::RESTRICTED_KINDS)
+    .fetch_all(pool)
+    .await?;
+    let mut out: Vec<String> = Vec::new();
+    // the year files: a restricted gazette's line with a link
+    let mut by_year: BTreeMap<&str, HashMap<&str, &str>> = BTreeMap::new();
+    for (doc, month) in &rows {
+        by_year
+            .entry(&month[..4])
+            .or_default()
+            .insert(doc.as_str(), month.as_str());
+    }
+    for (year, docs) in &by_year {
+        let path = repo_dir
+            .join("metadata/documents")
+            .join(format!("{year}.jsonl"));
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        for line in text.lines() {
+            let Ok(v) = serde_json::from_str::<Value>(line) else {
+                continue;
+            };
+            let Some(month) = v
+                .get("doc_id")
+                .and_then(Value::as_str)
+                .and_then(|d| docs.get(d))
+            else {
+                continue;
+            };
+            let linked = v.get("files").and_then(Value::as_array).is_some_and(|fs| {
+                fs.iter().any(|f| {
+                    ["url", "release", "asset"]
+                        .iter()
+                        .any(|k| f.get(*k).is_some_and(|x| !x.is_null()))
+                })
+            });
+            if linked && !out.iter().any(|m| m == month) {
+                out.push((*month).to_owned());
+            }
+        }
+    }
+    // the month files: a manifest that is no longer the database's
+    let mut months: Vec<&str> = rows.iter().map(|(_, m)| m.as_str()).collect();
+    months.dedup();
+    for month in months {
+        if out.iter().any(|m| m == month) {
+            continue;
+        }
+        let Some(published) = read_json(&repo_dir.join("months").join(format!("{month}.json")))
+        else {
+            continue;
+        };
+        let (from, to) = month_range(month)?;
+        let docs = load_docs(pool, col, from, to).await?;
+        let sha = sha_hex(&to_jsonl(&manifest_lines(&docs))?);
+        let recorded = published
+            .get("manifest")
+            .and_then(|m| m.get("sha256"))
+            .and_then(Value::as_str);
+        if recorded != Some(sha.as_str()) {
+            out.push(month.to_owned());
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
 /// Whether GitHub holds the month's recorded public tarball and manifest with
 /// the recorded digests (true when nothing is recorded).
 async fn recorded_public_on_github(pool: &PgPool, gh: &dyn Gh, month: &str) -> Result<bool> {
@@ -2672,6 +3086,8 @@ async fn recorded_public_on_github(pool: &PgPool, gh: &dyn Gh, month: &str) -> R
 
 /// After a month's files: text and manifest, metadata, README, workflow,
 /// commit and push; then the old tar release of the month is retired.
+/// `leave_text`: the month's text is left as it is (see [`run_with_private`]).
+#[allow(clippy::too_many_arguments)]
 async fn checkpoint(
     pool: &PgPool,
     col: &Collection,
@@ -2680,6 +3096,7 @@ async fn checkpoint(
     month: &str,
     work: &Path,
     all_ok: bool,
+    leave_text: bool,
 ) -> Result<Checkpoint> {
     let repo = &opts.repo_dir;
     let token = opts.token.as_deref();
@@ -2716,7 +3133,7 @@ async fn checkpoint(
     // left to `--stage` and `--promote` entirely: replacing its stable public
     // tarball here would be an implicit promote. Its new text stays in the
     // store, unverified, so the sweep never evicts it.
-    let staged = super::textmirror::month_staged(pool, month).await?;
+    let staged = leave_text || super::textmirror::month_staged(pool, month).await?;
     // a recorded public asset that GitHub no longer holds as recorded (a
     // replace that failed after its delete) is published again
     let needs_record = super::textmirror::needs_record(pool, &col.id, month).await?
@@ -2733,7 +3150,8 @@ async fn checkpoint(
         if !unchanged {
             tracing::info!(
                 month,
-                "text staged by text-split and not promoted: left to --stage/--promote"
+                leave_text,
+                "text staged by text-split and not promoted, or not split yet: left to --stage/--promote"
             );
         }
     } else if let Some((t, m)) = recorded {
@@ -2900,6 +3318,7 @@ mod tests {
             url: None,
             release: None,
             asset: None,
+            mirrored: false,
         }
     }
 
@@ -3199,9 +3618,13 @@ mod tests {
     fn month_stats_count_mirrored_files() {
         let mut a = file("en", "ok", Some("aa"));
         a.url = Some("u".into());
-        let docs = vec![doc("a", vec![a, file("si", "ok", Some("bb"))])];
+        a.mirrored = true;
+        // a restricted file verified in the private archive: mirrored, no link
+        let mut r = file("ta", "ok", Some("cc"));
+        r.mirrored = true;
+        let docs = vec![doc("a", vec![a, file("si", "ok", Some("bb")), r])];
         let s = month_stats(&docs);
-        assert_eq!((s.files_ok, s.files_mirrored), (2, 1));
+        assert_eq!((s.files_ok, s.files_mirrored), (3, 2));
     }
 
     #[test]
