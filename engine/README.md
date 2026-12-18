@@ -941,7 +941,9 @@ bytes (`tests/pmtiles_reader.rs`).
   (23 of the BOI's zones); class B (reviewed), `UNOFFICIAL_GEOM` on every feature, licence ODbL (geometry is OSM).
 - *Tiles are built by the worker* when `LANKA_TILES_BUILD=1` (production): every finished release train enqueues
   one `tiles` job (dedupe key `tiles:build`, weight 2), which runs `lanka tiles build` of the stale tilesets
-  (07 §9.12). Without it, `lanka tiles build` by hand. tippecanoe runs as a subprocess with a fixed argument list;
+  (07 §9.12), then removes old builds past the retention (`lanka tiles prune`), and skips a tileset with
+  `insufficient_disk` when the store has less than max(2 GiB, 3 × its previous build) free. Without it,
+  `lanka tiles build` by hand. tippecanoe runs as a subprocess with a fixed argument list;
   WP-08 moves the same op into the sandbox. `--read-parallel` is off: it made builds non-deterministic. Without it
   the output is byte-identical across runs and thread counts on one host; across hosts of the same tippecanoe version
   every tile and the metadata are equal once decompressed, while the gzip bytes (and so the sha16) follow the host's
@@ -958,6 +960,9 @@ bytes (`tests/pmtiles_reader.rs`).
 | `LANKA_TIPPECANOE` | `tippecanoe` on PATH | tippecanoe binary for `lanka tiles build` (leave it unset: the binary's name is recorded in the file's metadata) |
 | `LANKA_TIPPECANOE_THREADS` | every core of the host | threads per tippecanoe run (`TIPPECANOE_MAX_THREADS`); the output does not depend on it |
 | `LANKA_TILES_BUILD` | `0` | `1`: the batch worker runs `tiles` jobs and enqueues one after every release train (`1` in production) |
+| `LANKA_TILES_PRUNE` | `1` | `0`: the worker's `tiles` job keeps every old build (`lanka tiles prune [--dry-run] [--json]` still removes them by hand) |
+| `LANKA_TILES_KEEP_PREVIOUS` | `1` | old builds kept before each tileset's current one, whatever their age |
+| `LANKA_TILES_KEEP_DAYS` | `7` | old builds superseded less than this many days ago are kept too; never under 1 day + 5 min (the TileJSON's cache lifetime, 07 §9.12) |
 | `LANKA_TEST_OSM_PBF`, `LANKA_TEST_V1_DIR` | — | the parity test (`--release -p lanka-ingest --test osm_parity`) and the extract smoke test |
 | `LANKA_TEST_PMTILES` | — | also compare a real archive with go-pmtiles in `tests/pmtiles_reader.rs` |
 
