@@ -25,6 +25,10 @@ struct Row {
     status: String,
     sha256: Option<String>,
     bytes: Option<i64>,
+    mirror_repo: Option<String>,
+    mirror_tag: Option<String>,
+    mirror_asset: Option<String>,
+    mirror_asset_id: Option<i64>,
     mirror_url: Option<String>,
     mirror_verified_at: Option<chrono::DateTime<chrono::Utc>>,
     mirror_sha256: Option<String>,
@@ -142,7 +146,8 @@ pub async fn ensure_local(
     lang: &str,
 ) -> Result<BlobRef> {
     let row: Row = sqlx::query_as(
-        "SELECT status, sha256, bytes, mirror_url, mirror_verified_at, mirror_sha256
+        "SELECT status, sha256, bytes, mirror_repo, mirror_tag, mirror_asset, mirror_asset_id,
+                mirror_url, mirror_verified_at, mirror_sha256
            FROM docs.files WHERE doc_id = $1 AND lang = $2",
     )
     .bind(doc_id)
@@ -171,6 +176,35 @@ pub async fn ensure_local(
         m.eq_ignore_ascii_case(sha),
         "{doc_id} {lang}: the mirrored copy is of an older version of the file"
     );
+    // a restricted PDF lives only in the private archive: its asset is read
+    // through the API with the token, never through the public URL
+    if let Some(repo) = row.mirror_repo.as_deref()
+        && crate::srcarchive::private::configured_private_repo().as_deref() == Some(repo)
+    {
+        tracing::info!(
+            doc = doc_id,
+            lang,
+            repo,
+            "PDF not in the store: reading it back from the private archive"
+        );
+        let (tmp, got, len) = crate::srcarchive::private::download_blob_from_env(
+            store,
+            repo,
+            row.mirror_tag.as_deref(),
+            row.mirror_asset.as_deref(),
+            row.mirror_asset_id.and_then(|i| u64::try_from(i).ok()),
+            sha,
+            row.bytes.unwrap_or(0),
+        )
+        .await?;
+        let (blob, _) = store.adopt_tmp(Ns::Raw, &tmp, got, len).await?;
+        sqlx::query("UPDATE docs.files SET local = true WHERE doc_id = $1 AND lang = $2")
+            .bind(doc_id)
+            .bind(lang)
+            .execute(pool)
+            .await?;
+        return Ok(blob);
+    }
     tracing::info!(
         doc = doc_id,
         lang,

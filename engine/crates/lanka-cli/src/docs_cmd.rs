@@ -253,6 +253,57 @@ pub enum DocsCmd {
         #[arg(long)]
         work_dir: Option<std::path::PathBuf>,
     },
+    /// Move the PDFs of the restricted kinds (designation and freezing-order
+    /// lists) out of the public gazette archive (PDPA safeguard, 13 §1.5).
+    /// The daily mirror already sends new ones to the private archive only.
+    ///
+    /// `--stage`: copy every restricted PDF still verified in the public
+    /// archive to the private archive (release `gazettes-restricted-YYYY`),
+    /// verified against GitHub's digest; write the deletion plan
+    /// `restricted-public-assets-YYYYMMDD.jsonl` to the private release
+    /// `restricted-plans`; only then re-point the rows to the private copies.
+    /// Deletes nothing. `--stage --dry-run` reads only the database.
+    ///
+    /// `--delete-public --plan <asset>` (IRREVERSIBLE): delete exactly the
+    /// public assets the plan lists, each only when its gazette is of a
+    /// restricted kind, no row points at it, its private copy is verified on
+    /// GitHub and its digest is still the planned one. Run it with
+    /// `--dry-run` first. Exits non-zero when any line is refused.
+    #[command(group(clap::ArgGroup::new("step").required(true).args(["stage", "delete_public"])))]
+    Restrict {
+        /// Collection id (default `lk-gazette-extraordinary`).
+        #[arg(default_value = "lk-gazette-extraordinary")]
+        collection: String,
+        #[arg(long)]
+        stage: bool,
+        #[arg(long, requires = "plan")]
+        delete_public: bool,
+        /// The deletion plan's asset name (`--delete-public`).
+        #[arg(long, value_name = "ASSET")]
+        plan: Option<String>,
+        /// `--stage`: report from the database only. `--delete-public`:
+        /// check every line against GitHub, delete nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Print the report as JSON.
+        #[arg(long)]
+        json: bool,
+        /// The public gazette archive, `owner/name`.
+        #[arg(long, env = "LANKA_ARCHIVE_REPO", default_value = mirror::DEFAULT_REPO)]
+        github_repo: String,
+        /// The private archive, `owner/name` (must be private on GitHub).
+        #[arg(long, env = "LANKA_ARCHIVE_PRIVATE_REPO")]
+        private_repo: Option<String>,
+        /// The GitHub CLI binary.
+        #[arg(long, env = "LANKA_GH_BIN", default_value = "gh")]
+        gh_bin: String,
+        /// Token for `gh` (default: the machine's login).
+        #[arg(long, env = "LANKA_ARCHIVE_GITHUB_TOKEN", hide_env_values = true)]
+        token: Option<String>,
+        /// Directory for downloads and the plan file.
+        #[arg(long)]
+        work_dir: Option<std::path::PathBuf>,
+    },
     /// Compute the search excerpts (about the first 1,500 cleaned characters
     /// of each file's text) and the kind of every gazette from the title, by
     /// the rules of `registry/docs/kinds.yaml` (13 §1.5). Reads the text
@@ -460,6 +511,37 @@ pub async fn run(g: &Global, cmd: DocsCmd) -> Result<()> {
             .await;
             let _ = std::fs::remove_dir_all(&work);
             print_json(&res?)
+        }
+        DocsCmd::Restrict {
+            collection,
+            stage,
+            delete_public,
+            plan,
+            dry_run,
+            json,
+            github_repo,
+            private_repo,
+            gh_bin,
+            token,
+            work_dir,
+        } => {
+            debug_assert!(stage != delete_public);
+            restrict(
+                g,
+                RestrictArgs {
+                    collection,
+                    stage,
+                    plan,
+                    dry_run,
+                    json,
+                    github_repo,
+                    private_repo,
+                    gh_bin,
+                    token,
+                    work_dir,
+                },
+            )
+            .await
         }
         DocsCmd::TextSplit {
             collection,
@@ -687,6 +769,80 @@ pub async fn run(g: &Global, cmd: DocsCmd) -> Result<()> {
             Ok(())
         }
     }
+}
+
+struct RestrictArgs {
+    collection: String,
+    stage: bool,
+    plan: Option<String>,
+    dry_run: bool,
+    json: bool,
+    github_repo: String,
+    private_repo: Option<String>,
+    gh_bin: String,
+    token: Option<String>,
+    work_dir: Option<std::path::PathBuf>,
+}
+
+async fn restrict(g: &Global, a: RestrictArgs) -> Result<()> {
+    use lanka_ingest::docs::gh::GhCli;
+    use lanka_ingest::docs::restrict::{self, RestrictOptions};
+
+    let private_repo = a
+        .private_repo
+        .map(|r| r.trim().to_owned())
+        .filter(|r| !r.is_empty())
+        .context(
+            "the private archive is not configured (--private-repo or LANKA_ARCHIVE_PRIVATE_REPO)",
+        )?;
+    let dir = find_registry(g.registry.as_deref())?;
+    let st = store(g, &dir);
+    let pool = pool(g, PoolRole::Ingest).await?;
+    let token = a.token.filter(|t| !t.trim().is_empty());
+    let public_gh = GhCli::new(&a.gh_bin, &a.github_repo, token.clone(), 80, 500);
+    let private_gh = GhCli::new(&a.gh_bin, &private_repo, token, 80, 500);
+    let o = RestrictOptions {
+        collection: a.collection,
+        public_repo: a.github_repo,
+        private_repo,
+        work: a
+            .work_dir
+            .unwrap_or_else(std::env::temp_dir)
+            .join(format!("lanka-restrict-{}", std::process::id())),
+        dry_run: a.dry_run,
+    };
+    if a.stage {
+        let rep = restrict::stage(&pool, &st, &public_gh, &private_gh, &o).await;
+        let _ = std::fs::remove_dir_all(&o.work);
+        let rep = rep?;
+        if a.json {
+            print_json(&rep)?;
+        } else {
+            println!("restrict --stage: {}", rep.message);
+            for f in &rep.failures {
+                println!(
+                    "  {} {} ({}) failed: {}",
+                    f.doc_id, f.lang, f.public_tag, f.error
+                );
+            }
+        }
+        anyhow::ensure!(rep.failed == 0, "{} files failed", rep.failed);
+        return Ok(());
+    }
+    let plan = a.plan.context("--delete-public needs --plan <asset>")?;
+    let rep = restrict::delete_public(&pool, &public_gh, &private_gh, &plan, &o).await;
+    let _ = std::fs::remove_dir_all(&o.work);
+    let rep = rep?;
+    if a.json {
+        print_json(&rep)?;
+    } else {
+        println!("restrict --delete-public: {}", rep.message);
+        for r in &rep.refusals {
+            println!("  refused {r}");
+        }
+    }
+    anyhow::ensure!(rep.refused == 0, "{} lines refused", rep.refused);
+    Ok(())
 }
 
 enum TextSplitStep {
