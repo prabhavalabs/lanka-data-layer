@@ -19,7 +19,7 @@ use lanka_ingest::docs::archive;
 use lanka_ingest::docs::gh::GhCli;
 use lanka_ingest::docs::mirror::human_bytes;
 use lanka_ingest::docs::prune::{self, SweepOptions, SweepReport};
-use lanka_ingest::srcarchive::snapshot::{self, RestoreOptions, SnapshotOptions};
+use lanka_ingest::srcarchive::snapshot::{self, RestoreOptions, RestoreReport, SnapshotOptions};
 use serde::Serialize;
 
 use crate::{Global, find_registry, pool, print_json, store};
@@ -106,13 +106,22 @@ pub enum ArchiveCmd {
     /// `LANKA_ARCHIVE_SNAPSHOT_DATABASE_URL` when set (the read-only role
     /// `lanka_snapshot`), else `DATABASE_URL`. Refuses a repository GitHub
     /// does not report as private.
+    ///
+    /// With `--to-dir DIR` the same dump (parts and `state.json`) is written
+    /// to DIR instead, which must be new or empty: GitHub is not contacted,
+    /// nothing is uploaded, deleted or recorded in `ops.backups`. Restore it
+    /// with `restore-snapshot --from-dir DIR`.
     Snapshot {
-        /// Check the repository, the disk and the plan; dump and upload nothing.
+        /// Check the repository (or the directory), the disk and the plan;
+        /// dump and upload nothing.
         #[arg(long)]
         dry_run: bool,
-        /// Private GitHub repository, `owner/name`.
+        /// Write the snapshot to this new or empty directory; no GitHub.
+        #[arg(long, value_name = "DIR")]
+        to_dir: Option<PathBuf>,
+        /// Private GitHub repository, `owner/name` (not used with `--to-dir`).
         #[arg(long, env = "LANKA_ARCHIVE_PRIVATE_REPO")]
-        github_repo: String,
+        github_repo: Option<String>,
         /// Complete `state-*` releases to keep.
         #[arg(long, env = "LANKA_ARCHIVE_SNAPSHOT_KEEP", default_value_t = snapshot::DEFAULT_KEEP)]
         keep: usize,
@@ -133,6 +142,10 @@ pub enum ArchiveCmd {
     /// database the snapshot was taken from, on any host, unless
     /// `--i-understand-this-drops` names it; a database that already has
     /// tables unless `--replace` is given.
+    ///
+    /// With `--from-dir DIR` the snapshot is read from DIR (`state.json` and
+    /// its parts, as `snapshot --to-dir` writes them) instead of GitHub, with
+    /// the same size and SHA-256 checks; DIR is left as it is.
     RestoreSnapshot {
         /// The database to restore into (`?dbname=`, `?user=`, `?password=`
         /// are read as libpq reads them).
@@ -143,13 +156,19 @@ pub enum ArchiveCmd {
         /// target database's exact name.
         #[arg(long, value_name = "DBNAME")]
         i_understand_this_drops: Option<String>,
-        /// Release tag (default: the newest complete `state-*`).
+        /// Release tag (default: the newest complete `state-*`). With
+        /// `--from-dir`, the snapshot in the directory must be this one.
         #[arg(long)]
         release: Option<String>,
-        /// Private GitHub repository, `owner/name`.
+        /// Read the snapshot from this directory (`state.json` and its
+        /// parts) instead of GitHub.
+        #[arg(long, value_name = "DIR")]
+        from_dir: Option<PathBuf>,
+        /// Private GitHub repository, `owner/name` (not used with `--from-dir`).
         #[arg(long, env = "LANKA_ARCHIVE_PRIVATE_REPO")]
-        github_repo: String,
-        /// Where the parts are downloaded (default `<store>/tmp`); removed afterwards.
+        github_repo: Option<String>,
+        /// Where the parts are downloaded (default `<store>/tmp`); removed
+        /// afterwards. Not used with `--from-dir`.
         #[arg(long)]
         work_dir: Option<PathBuf>,
         /// Restore over a database that has tables: after every part has
@@ -394,24 +413,40 @@ pub async fn run(g: &Global, cmd: ArchiveCmd) -> Result<()> {
         }
         ArchiveCmd::Snapshot {
             dry_run,
+            to_dir,
             github_repo,
             keep,
             json,
             gh_bin,
             token,
         } => {
-            let repo = github_repo.trim();
-            if repo.is_empty() {
-                bail!("--github-repo (or LANKA_ARCHIVE_PRIVATE_REPO) must not be empty");
-            }
-            let dir = find_registry(g.registry.as_deref())?;
-            let st = store(g, &dir);
-            let pool = pool(g, PoolRole::Ingest).await?;
             // the dump runs as the read-only role when it is configured, as the job does
             let db_url = std::env::var(snapshot::ENV_DATABASE_URL)
                 .ok()
                 .filter(|v| !v.trim().is_empty())
                 .unwrap_or_else(|| g.database_url.clone());
+            if let Some(out) = to_dir {
+                // no repository, no store, no ops.backups row: a local copy only
+                let mut opts = SnapshotOptions::new(&db_url, "", &out);
+                opts.dry_run = dry_run;
+                let rep = snapshot::snapshot_to_dir(&opts, &out).await?;
+                return if json {
+                    print_json(&rep)
+                } else {
+                    println!("{}", rep.message);
+                    Ok(())
+                };
+            }
+            let repo = github_repo.as_deref().unwrap_or_default().trim().to_owned();
+            if repo.is_empty() {
+                bail!(
+                    "--github-repo (or LANKA_ARCHIVE_PRIVATE_REPO) must not be empty (or pass --to-dir)"
+                );
+            }
+            let repo = repo.as_str();
+            let dir = find_registry(g.registry.as_deref())?;
+            let st = store(g, &dir);
+            let pool = pool(g, PoolRole::Ingest).await?;
             let mut opts = SnapshotOptions::new(&db_url, repo, st.root());
             opts.keep = keep.max(1);
             opts.dry_run = dry_run;
@@ -436,6 +471,7 @@ pub async fn run(g: &Global, cmd: ArchiveCmd) -> Result<()> {
         ArchiveCmd::RestoreSnapshot {
             db_url,
             release,
+            from_dir,
             github_repo,
             work_dir,
             replace,
@@ -444,10 +480,24 @@ pub async fn run(g: &Global, cmd: ArchiveCmd) -> Result<()> {
             gh_bin,
             token,
         } => {
-            let repo = github_repo.trim();
-            if repo.is_empty() {
-                bail!("--github-repo (or LANKA_ARCHIVE_PRIVATE_REPO) must not be empty");
+            let release = release.filter(|r| !r.trim().is_empty());
+            if let Some(src) = from_dir {
+                // no GitHub and no store: the directory is read in place
+                let mut opts = RestoreOptions::new(&db_url, "", &src);
+                opts.release = release;
+                opts.replace = replace;
+                opts.live_db_url = Some(g.database_url.clone());
+                opts.confirm_drop = i_understand_this_drops;
+                let rep = snapshot::restore_from_dir(&src, &opts).await?;
+                return print_restore(&rep, json);
             }
+            let repo = github_repo.as_deref().unwrap_or_default().trim().to_owned();
+            if repo.is_empty() {
+                bail!(
+                    "--github-repo (or LANKA_ARCHIVE_PRIVATE_REPO) must not be empty (or pass --from-dir)"
+                );
+            }
+            let repo = repo.as_str();
             let work_dir = match work_dir {
                 Some(d) => d,
                 None => {
@@ -456,22 +506,26 @@ pub async fn run(g: &Global, cmd: ArchiveCmd) -> Result<()> {
                 }
             };
             let mut opts = RestoreOptions::new(&db_url, repo, &work_dir);
-            opts.release = release.filter(|r| !r.trim().is_empty());
+            opts.release = release;
             opts.replace = replace;
             opts.live_db_url = Some(g.database_url.clone());
             opts.confirm_drop = i_understand_this_drops;
             let gh = GhCli::new(&gh_bin, repo, token.filter(|t| !t.trim().is_empty()), 0, 0);
             let rep = snapshot::restore_with(&gh, &opts).await?;
-            if json {
-                print_json(&rep)
-            } else {
-                for w in &rep.warnings {
-                    eprintln!("warning: {w}");
-                }
-                println!("{}", rep.message);
-                Ok(())
-            }
+            print_restore(&rep, json)
         }
+    }
+}
+
+fn print_restore(rep: &RestoreReport, json: bool) -> Result<()> {
+    if json {
+        print_json(rep)
+    } else {
+        for w in &rep.warnings {
+            eprintln!("warning: {w}");
+        }
+        println!("{}", rep.message);
+        Ok(())
     }
 }
 

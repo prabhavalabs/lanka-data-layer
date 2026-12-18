@@ -184,6 +184,7 @@ The data lives outside the repository, so a `git clean` or a fresh clone never t
 | `infra/v2/restore.sh pg --db NAME [--dump F] [--replace]` | Restores into a named database. An existing database is only dropped with `--replace`, so overwriting the live one takes its name and the flag. |
 | `infra/v2/restore.sh store --to DIR [--snapshot TS]` | Copies a snapshot into an empty directory and checks it against the manifest. |
 | `infra/v2/restore-drill.sh` | Restores the newest dump into `lanka_drill` and runs `lanka db migrate`, `release list` and `serve rebuild` against it. Compares every table's row count with the dump-time counts; drift fails the drill unless `LANKA_DRILL_TOLERATE_DRIFT=1`. Re-hashes the snapshot, then drops the scratch database. |
+| `infra/v2/restore-drill.sh --from-archive` | Rebuilds a whole server from the archive into `lanka_drill` and an empty `mktemp -d` store with `rebuild-from-archive.sh`, starts `lanka serve` on `127.0.0.1:8611` and checks health, reverse geocoding, a tile, a portrait and a gazette PDF redirect; then drops the database and removes the store, also on failure ([9.12](#912-rebuilding-a-server-from-the-archive)). |
 
 All three record their outcome with `lanka ops record-backup`. First run on this host: a 352 MB dump in 24 s and an 8.2 GB store snapshot in 83 s. The next snapshot took 1 s with 0 new files. The drill passed in 40 s, with all 658 tables matching and 1,452 files verified.
 
@@ -259,7 +260,7 @@ On the Mac, with the local database up:
 
 1. Finish the gazette mirror (`lanka docs mirror`) so the PDFs are on GitHub. Anything not verified there is not copied to the server (`sync-store.sh` prints how many).
 2. `infra/v2/backup.sh pg`, then copy the newest dump and its checksum: `rsync -avP /Volumes/externalSSD/lanka-data/backups/pg/<ts>.dump{,.sha256} vps:/root/`.
-3. `infra/v2/sync-store.sh --dry-run`, then `infra/v2/sync-store.sh` (about 7.4 GB; `--lean` about 5.7 GB).
+3. `infra/v2/sync-store.sh --dry-run`, then `infra/v2/sync-store.sh` (about 7.4 GB; `--lean` about 5.7 GB). This is how the first server was seeded; a new server is now rebuilt from the archive instead ([9.12](#912-rebuilding-a-server-from-the-archive)), with nothing copied from the Mac.
 
 On the server, as root, once this change is merged (the merge itself deploys v1 as before and publishes `web-v2-dist`; v2 is skipped while `/etc/lanka/v2.env` is missing):
 
@@ -378,7 +379,8 @@ The clone under `/store/archive-gazettes` is a cache and is reset (`git reset --
 | `.github/workflows/deploy.yml` | test, engine lint, `images` (build and push to GHCR), deploy |
 | `infra/v2/compose.sh` | `docker compose` with the right files and env file; `registry_auth` for a private package |
 | `infra/v2/bootstrap.sh` | one-time server preparation, with an optional dump restore |
-| `infra/v2/sync-store.sh` | Mac to server copy of the part of the store the server needs |
+| `infra/v2/rebuild-from-archive.sh` | rebuild a server's database and store from the GitHub archive alone (9.12) |
+| `infra/v2/sync-store.sh` | Mac to server copy of the part of the store the server needs; superseded for production by `rebuild-from-archive.sh`, kept for development |
 | `infra/v2/set-archive-token.sh` | archive job on or off |
 | `infra/v2/finish-archive.sh`, `infra/v2/prune-mac-archive.sh` | copy the verified-on-GitHub state to production and prune the server; free the Mac's copies (9.11) |
 | `infra/v2/docker-compose.prod.yml`, `postgres/postgresql.prod.conf` | memory and CPU limits, small PostgreSQL |
@@ -463,6 +465,32 @@ Production was restored from a dump taken while the gazette backfill was still r
 **Reading back private files needs the token.** Extracts evicted after mirroring to the private archive (`LANKA_ARCHIVE_PRIVATE_REPO`), and source artifacts the licence keeps out of the public archive (denied), can only be read back from that private repository, and only with `LANKA_ARCHIVE_GITHUB_TOKEN`; there is no public fallback. Host CLI paths that read such a file, for example `lanka extract propose` or `lanka review open`, fail without the token once the local copy is gone; run them in the worker container (which has the token) or export the token in the shell first.
 
 **Rollback and re-runs.** Everything here is repeatable: the import is idempotent (a second run writes nothing), and a pruned blob can be read back from GitHub at any time (`lanka docs text`, the PDF `302`, `sources` read-through). The export file on the server (`/srv/lanka/store/tmp/archive-state-*.jsonl.gz`) is removed by the script when it ends.
+
+### 9.12 Rebuilding a server from the archive
+
+The archive-first principle: no permanent data lives only on a Mac or the VPS. The database's state is in the weekly `state-*` releases of the private archive (`lanka archive snapshot`), and everything the store holds is either on GitHub (PDFs, text, source files, hand-placed inputs) or rebuilt from it. `infra/v2/rebuild-from-archive.sh` puts the two back together on a host that ran `bootstrap.sh`, and copies nothing from a Mac:
+
+```bash
+infra/v2/rebuild-from-archive.sh --db-url postgres://lanka:…@127.0.0.1:55432/lanka \
+  --store /srv/lanka/store-new [--release state-YYYYMMDD] [--replace]
+```
+
+| Step | Command | Gives |
+|---|---|---|
+| restore | `lanka archive restore-snapshot` | the newest (or `--release`) `state-*` release, every part verified, into `--db-url` |
+| migrate | `lanka db migrate` | migrations newer than the snapshot |
+| inputs | `lanka sources fetch-inputs <store>/inputs` | the hand-placed raster and OSM inputs (release `inputs` of the private archive) |
+| lookups | `lanka grid lookups` | `grid.gnd_idx` and `grid.land_mask` |
+| rasters | `lanka ingest run <source> --force` for every connector whose driver is `raster` (`lanka connector list`) | the grid layers under `grids/`; `--force` because the database already records these inputs, and an identical dataset publishes as `unchanged` |
+| tiles | `lanka tiles build` | the vector tilesets (tippecanoe) |
+| portraits | `lanka civic portraits fetch` | the portrait images |
+| serve | `lanka serve rebuild` | the serving projections |
+
+It stops at the first step that fails and prints a table of each step and its seconds. `--store` must be a new or empty directory. A database `bootstrap.sh` has just migrated already has tables, so restoring into it needs `--replace`, which passes `--replace --i-understand-this-drops <name>` to `restore-snapshot`. During step 1 the caller's `DATABASE_URL` (or lanka's default) stays the "live database" that `restore-snapshot` refuses to overwrite; steps 2 to 8 run with `DATABASE_URL` and `LANKA_STORE_DIR` set to `--db-url` and `--store`. It needs `LANKA_ARCHIVE_PRIVATE_REPO`, a token that can read it (`LANKA_ARCHIVE_GITHUB_TOKEN`, or gh's own login), `pg_restore` of the server's major version, tippecanoe, the network, and a `lanka` binary (`LANKA_BIN`, else `lanka` on `PATH`, else this checkout's build). The worker image carries all of these; the host of the shared VPS has none of them, so on the VPS the script has to run where they are (not yet done there).
+
+**A snapshot without GitHub.** `lanka archive snapshot --to-dir DIR` writes the same parts and `state.json` a release holds into a new or empty directory, contacts no repository, uploads and deletes nothing, and records nothing in `ops.backups` (a local copy is not an off-site backup). `lanka archive restore-snapshot --from-dir DIR` restores one with the same guards and the same size and SHA-256 checks of every part and of the whole dump, before anything is dropped; the directory is left as it is. `rebuild-from-archive.sh --snapshot-dir DIR` and `restore-drill.sh --from-archive --snapshot-dir DIR` pass it through, so a drill can run before any `state-*` release exists or on a machine that must not read the private archive.
+
+**The drill.** `infra/v2/restore-drill.sh --from-archive [--release T] [--snapshot-dir DIR] [--skip STEP,...]` runs the rebuild into the scratch database `lanka_drill` (refused when it already exists) and an empty `mktemp -d` store (under `LANKA_DRILL_TMP`, else `TMPDIR`), starts `lanka serve` on `127.0.0.1:8611` (`LANKA_DRILL_PORT`; refused when something already answers there), waits for `/v2/status` with curl's own `--retry --retry-connrefused --retry-delay` (at most 120 s), and checks `/v2/health` 200, `/v2/reverse?lat=6.9344&lon=79.8428` 200, one admin tile 200 (`LANKA_DRILL_TILE`), one served portrait 200 (`LANKA_DRILL_PORTRAIT`, default the first in the restored database) and `/v2/documents/gze-2656-86/si.pdf` 302 to `github.com`. A trap stops the server, drops `lanka_drill` and removes the scratch store on every exit, and the outcome is recorded with `lanka ops record-backup --kind drill`. `--skip inputs,lookups,rasters,tiles,portraits` leaves steps out on a host without the private archive or the network; the checks that depend on them then fail, which is the point of reporting them.
 
 ## 10. Monitoring and alerting
 
