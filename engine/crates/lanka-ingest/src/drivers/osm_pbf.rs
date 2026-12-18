@@ -195,16 +195,16 @@ pub fn edition_of(url: &str) -> Option<String> {
 
 // ───────────────────────────── extract ─────────────────────────────────────
 
-/// Decimicro-degree coordinates of the nodes ways need.
+/// Decimicro-degree coordinates of the nodes ways need, sorted by node id
+/// (the node pass's hits, kept as they are rather than copied).
 struct NodeIndex {
-    ids: Vec<i64>,
-    pos: Vec<[i32; 2]>,
+    hits: Vec<(i64, [i32; 2])>,
 }
 
 impl NodeIndex {
     fn get(&self, id: i64) -> Option<Coord> {
-        let i = self.ids.binary_search(&id).ok()?;
-        let [lat, lon] = self.pos[i];
+        let i = self.hits.binary_search_by_key(&id, |h| h.0).ok()?;
+        let [lat, lon] = self.hits[i].1;
         Some([f64::from(lon) * 1e-7, f64::from(lat) * 1e-7])
     }
 }
@@ -485,13 +485,11 @@ fn extract_inner(
             a
         },
     )?;
+    drop(needed);
     let mut hits = pass.hits;
     hits.sort_unstable_by_key(|h| h.0);
-    let idx = NodeIndex {
-        ids: hits.iter().map(|h| h.0).collect(),
-        pos: hits.iter().map(|h| h.1).collect(),
-    };
-    drop(hits);
+    hits.shrink_to_fit();
+    let idx = NodeIndex { hits };
 
     let mut stats = ExtractStats::default();
     let mut out: Vec<Feature> = Vec::new();
