@@ -23,7 +23,7 @@
 # ── --from-archive: rebuild a whole server from the archive ──────────────────
 #
 #   infra/v2/restore-drill.sh --from-archive [--release state-YYYYMMDD]
-#                             [--snapshot-dir DIR] [--skip STEP,...]
+#                             [--snapshot-dir DIR] [--skip STEP,...] [--plan]
 #
 # Proves that rebuild-from-archive.sh brings a server back from GitHub alone:
 # 1. creates the scratch database lanka_drill (refused when it already
@@ -33,7 +33,9 @@
 # 2. runs infra/v2/rebuild-from-archive.sh --db-url <lanka_drill> --store
 #    <that directory>, passing --release, --snapshot-dir (a directory from
 #    `lanka archive snapshot --to-dir`, when no state-* release may be used)
-#    and --skip through, and prints its table of steps and seconds;
+#    and --skip through (e.g. --skip rasters/<id> when one source's host is
+#    down; see rebuild-from-archive.sh --help for the steps), and prints its
+#    table of steps and seconds;
 # 3. starts `lanka serve` on 127.0.0.1:8611 (LANKA_DRILL_PORT) against them,
 #    waits for /v2/status with curl's own --retry/--retry-connrefused/--retry-delay,
 #    and checks: /v2/health 200; /v2/reverse?lat=6.9344&lon=79.8428 200; one
@@ -44,6 +46,8 @@
 # 4. always (trap, also on failure or Ctrl-C) stops the server, drops
 #    lanka_drill and removes the scratch store, then records the outcome
 #    (`lanka ops record-backup --kind drill`, in the live database).
+# --plan prints the steps the rebuild would run (rebuild-from-archive.sh
+# --plan) and exits: no database is created, nothing is started.
 # It needs what rebuild-from-archive.sh needs (LANKA_ARCHIVE_PRIVATE_REPO and
 # a token that can read it, tippecanoe, the network), plus curl and the
 # database container (LANKA_DB_CONTAINER) for creating and dropping
@@ -51,17 +55,19 @@
 set -euo pipefail
 
 FROM_ARCHIVE=0
+PLAN=0
 REBUILD_ARGS=()
 while [[ $# -gt 0 ]]; do
   case $1 in
     --from-archive) FROM_ARCHIVE=1; shift ;;
     --release|--snapshot-dir|--skip) REBUILD_ARGS+=("$1" "${2:?$1 needs a value}"); shift 2 ;;
-    -h|--help) sed -n '2,50p' "$0"; exit 0 ;;
+    --plan) PLAN=1; shift ;;
+    -h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 0 ;;
     *) printf '[drill] unknown option %s (see --help)\n' "$1" >&2; exit 1 ;;
   esac
 done
-if [[ $FROM_ARCHIVE -eq 0 && ${#REBUILD_ARGS[@]} -gt 0 ]]; then
-  printf '[drill] --release, --snapshot-dir and --skip go with --from-archive\n' >&2; exit 1
+if [[ $FROM_ARCHIVE -eq 0 && ( ${#REBUILD_ARGS[@]} -gt 0 || $PLAN -eq 1 ) ]]; then
+  printf '[drill] --release, --snapshot-dir, --skip and --plan go with --from-archive\n' >&2; exit 1
 fi
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -99,6 +105,12 @@ from_archive() {
   created_db=0 store="" serve_pid="" outcome=failed
   local rebuild_out
   t0=$(date +%s)
+  if [[ $PLAN -eq 1 ]]; then
+    # the scratch names the drill would use; nothing is created
+    LANKA_BIN=$LANKA "$HERE/rebuild-from-archive.sh" --plan --db-url "$DRILL_URL" \
+      --store "${LANKA_DRILL_TMP:-${TMPDIR:-/tmp}}/lanka-drill.XXXXXX" ${REBUILD_ARGS[@]+"${REBUILD_ARGS[@]}"}
+    exit $?
+  fi
   command -v curl >/dev/null || { log "curl is not installed"; exit 1; }
   dbadmin() { docker exec -i "$DB_CONTAINER" psql -v ON_ERROR_STOP=1 -U "$DB_USER" -d postgres -Atqc "$1"; }
   dbdrill() { docker exec -i "$DB_CONTAINER" psql -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DRILL_DB" -Atqc "$1"; }
