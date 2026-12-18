@@ -93,8 +93,11 @@ from_archive() {
   local port=${LANKA_DRILL_PORT:-8611}
   local base="http://127.0.0.1:$port"
   local tile=${LANKA_DRILL_TILE:-/v2/tiles/admin/8/184/123.mvt}
-  local created_db=0 store="" serve_pid="" outcome=failed
-  local t0 rebuild_out
+  # global, not local: bash 4+ unwinds a function's locals before the EXIT
+  # trap runs when `set -e` ends the script inside the function, and the
+  # trap reads these under `set -u`
+  created_db=0 store="" serve_pid="" outcome=failed
+  local rebuild_out
   t0=$(date +%s)
   command -v curl >/dev/null || { log "curl is not installed"; exit 1; }
   dbadmin() { docker exec -i "$DB_CONTAINER" psql -v ON_ERROR_STOP=1 -U "$DB_USER" -d postgres -Atqc "$1"; }
