@@ -1,6 +1,6 @@
 # Record of processing activities
 
-Version 1 · 8 December 2026 · Prepared without legal advice; under review by counsel. This is not a legal opinion.
+Version 1.1 · 18 December 2026 · Prepared without legal advice; under review by counsel. This is not a legal opinion.
 
 This record is part of the Data Protection Management Programme required by s.12 of the PDPA [1], which covers records of processing, a complaints mechanism and facilitation of the rights in ss.13 to 16 and 18. Numbers in square brackets refer to the sources in the [governance README](README.md#sources); M1 to M10 are the safeguards listed there.
 
@@ -10,7 +10,7 @@ This record is part of the Data Protection Management Programme required by s.12
 |---|---|
 | Operator | Prabhava Labs, Sri Lanka |
 | Controller | **Open question.** Whether the controller is Prabhava Labs or its owner as an individual, and whether that matters, is question 1 to counsel. Until counsel answers, Prabhava Labs acts as controller. |
-| Contact | The privacy email address (to be published) |
+| Contact | The privacy email address, privacy-lanka-data-layer@prabhavalabs.com |
 | Data protection officer | None appointed. Under s.20(1), as amended, a DPO is mandatory for a Ministry or Department, or where the core activities consist of systematic monitoring, of special categories of data at a scale to be prescribed, or of categories of processing that the Authority determines by guidelines (s.20(1)(b)(iii)). The project is not a Ministry or Department and monitors no one; whether its special-category gazettes could fall within a prescribed scale or future guidelines is open, and no such guidelines have been issued. The role may be outsourced (s.56). To be reviewed with counsel (memo question 13). |
 
 ## 2. Processing activities
@@ -36,7 +36,7 @@ This record is part of the Data Protection Management Programme required by s.12
 | Purpose | Answering requests for access, rectification, erasure and objection, and complaints. |
 | Lawful basis | Schedule I(f) (handling the request), and the s.12 duty to facilitate rights. |
 | Data | The requester's name, contact details, the record concerned, and the correspondence. |
-| Channel | The privacy email address (to be published). Requests are to be private and not posted in public issue forms (M5, in progress; due before 1 January 2027). |
+| Channel | The privacy email address, privacy-lanka-data-layer@prabhavalabs.com. The operator's replies follow the [privacy request replies](privacy-request-replies.md). Requests are to be private and not posted in public issue forms (M5, in progress; due before 1 January 2027). |
 | Recipients | The operator only. The public transparency log records the date, requester category and outcome, with no personal details. |
 | Retention | Not yet decided. Open owner action. |
 
@@ -84,8 +84,8 @@ This record is part of the Data Protection Management Programme required by s.12
 
 Part II (rights) is not yet in force, but s.12(1)(h) requires the management programme to facilitate the rights in ss.13 to 16 and 18 [1]. The project therefore handles requests now as if Part II applied.
 
-- **Channel:** the privacy email address (to be published) (M5).
-- **Deadline:** within one month of receipt, extendable by two further months with notice to the requester; free of charge (s.17(1), (1A) to (1C) and (6), as amended by Act No. 22 of 2025 [2]). This replaces the former "twenty-one working days" (M6); the Terms are still to be updated to say so (in progress).
+- **Channel:** the privacy email address, privacy-lanka-data-layer@prabhavalabs.com (M5); replies follow the [privacy request replies](privacy-request-replies.md).
+- **Deadline:** within one month of receipt, extendable by two further months with notice to the requester; free of charge (s.17(1), (1A) to (1C) and (6), as amended by Act No. 22 of 2025 [2]). This replaces the former "twenty-one working days" (M6); the updated Terms and the privacy notice say so (in review).
 - **Refusals:** the reasons are recorded (s.17(3)). Grounds for refusal under s.17(2) include "the rights and freedoms of other persons under any written law" [1].
 - **Erasure:** under s.16, only where processing contravenes ss.5 to 11, consent is withdrawn, or written law or a court requires it [1].
 - **Objection:** under s.14(2), available against processing on Schedule I(e) or (f) [1]. Because the project relies on Schedule I(f), objections are assessed case by case against the legitimate interest assessment.
@@ -97,4 +97,4 @@ Part II (rights) is not yet in force, but s.12(1)(h) requires the management pro
 - DPO (counsel, question 13).
 - Processor terms with Hetzner, GitHub and Cloudflare (owner, M10).
 - Retention periods for request correspondence and for server logs (owner).
-- The privacy email address (owner, M5).
+- The privacy email address: chosen (owner, 18 December 2026); the mailbox must exist before the privacy notice is deployed (M5).
