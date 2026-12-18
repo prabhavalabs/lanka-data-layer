@@ -334,6 +334,29 @@ pub async fn heartbeat(pool: &PgPool, id: i64) -> Result<bool> {
 
 /// Marks a job succeeded with its result.
 pub async fn succeed(pool: &PgPool, job: &Job, result: &serde_json::Value) -> Result<()> {
+    succeed_with_mem(pool, job, result, None).await
+}
+
+/// Adds the job's memory figures ([`crate::memstat`]) to an event's data.
+fn with_mem(data: serde_json::Value, mem: Option<&serde_json::Value>) -> serde_json::Value {
+    match (data, mem) {
+        (serde_json::Value::Object(mut o), Some(m)) => {
+            o.insert("mem".to_owned(), m.clone());
+            serde_json::Value::Object(o)
+        }
+        (other, Some(m)) => json!({ "result": other, "mem": m }),
+        (other, None) => other,
+    }
+}
+
+/// [`succeed`], with the job's memory figures in the `job_succeeded` event
+/// (`data.mem`; the job's stored result is unchanged).
+pub async fn succeed_with_mem(
+    pool: &PgPool,
+    job: &Job,
+    result: &serde_json::Value,
+    mem: Option<&serde_json::Value>,
+) -> Result<()> {
     sqlx::query(
         "UPDATE ops.jobs SET state = 'succeeded', finished_at = now(), result = $2, error = NULL,
             locked_by = NULL, lease_until = NULL WHERE id = $1",
@@ -357,7 +380,7 @@ pub async fn succeed(pool: &PgPool, job: &Job, result: &serde_json::Value) -> Re
             kind: Some("job_succeeded"),
             job_id: Some(job.id),
             source_id: job.payload.get("source").and_then(|s| s.as_str()),
-            data: Some(result.clone()),
+            data: Some(with_mem(result.clone(), mem)),
             ..Event::default()
         },
     )
@@ -378,6 +401,18 @@ pub fn backoff(attempt: i16) -> Duration {
 /// Records a failure: re-queued with backoff while attempts remain
 /// (`retryable`), else failed for good (and a `job_failed` incident).
 pub async fn fail(pool: &PgPool, job: &Job, error: &str, retryable: bool) -> Result<&'static str> {
+    fail_with_mem(pool, job, error, retryable, None).await
+}
+
+/// [`fail`], with the job's memory figures in the `job_retry` / `job_failed`
+/// event (`data.mem`).
+pub async fn fail_with_mem(
+    pool: &PgPool,
+    job: &Job,
+    error: &str,
+    retryable: bool,
+    mem: Option<&serde_json::Value>,
+) -> Result<&'static str> {
     let retry = retryable && job.attempts < job.max_attempts;
     if retry {
         let wait = backoff(job.attempts);
@@ -406,7 +441,10 @@ pub async fn fail(pool: &PgPool, job: &Job, error: &str, retryable: bool) -> Res
                 kind: Some("job_retry"),
                 job_id: Some(job.id),
                 source_id: job.payload.get("source").and_then(|s| s.as_str()),
-                data: Some(json!({ "attempt": job.attempts, "retry_in_s": wait.as_secs() })),
+                data: Some(with_mem(
+                    json!({ "attempt": job.attempts, "retry_in_s": wait.as_secs() }),
+                    mem,
+                )),
                 ..Event::default()
             },
         )
@@ -442,7 +480,7 @@ pub async fn fail(pool: &PgPool, job: &Job, error: &str, retryable: bool) -> Res
             kind: Some("job_failed"),
             job_id: Some(job.id),
             source_id: job.payload.get("source").and_then(|s| s.as_str()),
-            data: Some(json!({ "attempts": job.attempts })),
+            data: Some(with_mem(json!({ "attempts": job.attempts }), mem)),
             ..Event::default()
         },
     )

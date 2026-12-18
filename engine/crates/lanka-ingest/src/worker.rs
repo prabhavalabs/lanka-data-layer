@@ -334,6 +334,7 @@ pub async fn run(
 async fn execute_claimed(sh: Arc<Shared>, claimed: Claimed, mut stop: watch::Receiver<bool>) {
     let job = claimed.job.clone();
     let pool = sh.pool.clone();
+    let mem = crate::memstat::JobMem::start();
     let outcome = {
         let fut = execute(&sh, &job);
         tokio::pin!(fut);
@@ -351,11 +352,13 @@ async fn execute_claimed(sh: Arc<Shared>, claimed: Claimed, mut stop: watch::Rec
             }
         }
     };
+    let mem = mem.finish();
+    tracing::info!(job = job.id, key = %job.dedupe_key, mem = %mem, "job memory");
     let res = match outcome {
-        Outcome::Done(Ok(v)) => jobs::succeed(&pool, &job, &v).await,
+        Outcome::Done(Ok(v)) => jobs::succeed_with_mem(&pool, &job, &v, Some(&mem)).await,
         Outcome::Done(Err(e)) => {
             let retryable = !format!("{e:#}").contains("not executable");
-            jobs::fail(&pool, &job, &format!("{e:#}"), retryable)
+            jobs::fail_with_mem(&pool, &job, &format!("{e:#}"), retryable, Some(&mem))
                 .await
                 .map(|_| ())
         }

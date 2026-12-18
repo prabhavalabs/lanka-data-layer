@@ -22,6 +22,7 @@ pub mod geom;
 pub mod grid;
 pub mod http;
 pub mod jobs;
+pub mod memstat;
 pub mod pipeline;
 pub mod publish;
 pub mod registry;
