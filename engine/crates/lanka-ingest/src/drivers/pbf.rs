@@ -10,10 +10,14 @@
 //!   end of the file between two blobs ends the iteration, and the first
 //!   error ends it too;
 //! - a blob holds `raw` or `zlib_data` (other compressions are an error),
-//!   at most 32 MiB once inflated;
+//!   at most 32 MiB as stored and once inflated (larger is an error, refused
+//!   before it is read or inflated further);
 //! - each group yields its dense nodes, then nodes, then ways, then
 //!   relations; ids, coordinates, way refs and member ids are delta-decoded
 //!   where the format says so;
+//! - the delta sums and coordinate arithmetic wrap on overflow (as a
+//!   release build of `osmpbf` did), so a malformed block gives wrong
+//!   numbers, never a panic;
 //! - coordinates are `offset + granularity * value` nanodegrees (granularity
 //!   100 and offsets 0 unless the block says otherwise); degrees are
 //!   `1e-9 * nanodegrees`, decimicrodegrees `nanodegrees / 100`;
@@ -176,11 +180,17 @@ impl<R: Read> BlobReader<R> {
 
     fn read_blob(&mut self) -> Result<Option<Blob>> {
         let mut len = [0u8; 4];
-        match self.reader.read_exact(&mut len) {
-            Ok(()) => {}
-            // The end of the file between two blobs.
-            Err(e) if e.kind() == ErrorKind::UnexpectedEof => return Ok(None),
-            Err(e) => return Err(e).context("reading a PBF blob header size"),
+        // The end of the file between two blobs ends the read; a file cut
+        // inside the 4-byte size is truncated.
+        let mut got = 0;
+        while got < len.len() {
+            match self.reader.read(&mut len[got..]) {
+                Ok(0) if got == 0 => return Ok(None),
+                Ok(0) => bail!("PBF file is truncated"),
+                Ok(n) => got += n,
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(e) => return Err(e).context("reading a PBF blob header size"),
+            }
         }
         let header_size = u64::from(u32::from_be_bytes(len));
         ensure!(
@@ -192,6 +202,10 @@ impl<R: Read> BlobReader<R> {
                 .context("decoding a PBF blob header")?;
         let size = u64::try_from(header.datasize)
             .map_err(|_| anyhow!("PBF blob size is negative: {}", header.datasize))?;
+        ensure!(
+            size < MAX_BLOB_MESSAGE_SIZE,
+            "PBF blob too big: {size} bytes"
+        );
         let blob = proto::Blob::decode(read_exactly(&mut self.reader, size)?.as_slice())
             .context("decoding a PBF blob")?;
         Ok(Some(Blob {
@@ -264,9 +278,13 @@ impl Blob {
         } else if let Some(zlib) = &self.blob.zlib_data {
             let mut buf = Vec::new();
             ZlibDecoder::new(zlib.as_slice())
-                .take(MAX_BLOB_MESSAGE_SIZE)
+                .take(MAX_BLOB_MESSAGE_SIZE + 1)
                 .read_to_end(&mut buf)
                 .context("inflating PBF blob data")?;
+            ensure!(
+                (buf.len() as u64) <= MAX_BLOB_MESSAGE_SIZE,
+                "PBF blob inflates past {MAX_BLOB_MESSAGE_SIZE} bytes"
+            );
             T::decode(buf.as_slice()).context("decoding PBF blob zlib data")
         } else {
             bail!("PBF blob holds neither raw nor zlib data")
@@ -345,11 +363,13 @@ impl<'a> Ctx<'a> {
     }
 
     fn nano_lat(&self, lat: i64) -> i64 {
-        self.lat_offset + self.granularity * lat
+        self.lat_offset
+            .wrapping_add(self.granularity.wrapping_mul(lat))
     }
 
     fn nano_lon(&self, lon: i64) -> i64 {
-        self.lon_offset + self.granularity * lon
+        self.lon_offset
+            .wrapping_add(self.granularity.wrapping_mul(lon))
     }
 }
 
@@ -519,9 +539,9 @@ impl<'a> Iterator for DenseNodeIter<'a> {
         else {
             return None;
         };
-        self.id += did;
-        self.lat += dlat;
-        self.lon += dlon;
+        self.id = self.id.wrapping_add(*did);
+        self.lat = self.lat.wrapping_add(*dlat);
+        self.lon = self.lon.wrapping_add(*dlon);
         // `(key value)* 0` per node; a missing trailing 0 ends the list.
         let start = self.kv_index;
         let mut end = start;
@@ -566,7 +586,7 @@ impl<'a> Way<'a> {
     /// The node ids, in order.
     pub fn refs(&self) -> impl Iterator<Item = i64> + 'a {
         self.w.refs.iter().scan(0i64, |id, d| {
-            *id += d;
+            *id = id.wrapping_add(*d);
             Some(*id)
         })
     }
@@ -626,7 +646,7 @@ impl<'a> Relation<'a> {
             .zip(&self.r.memids)
             .zip(&self.r.types)
             .scan(0i64, move |id, ((role, did), t)| {
-                *id += did;
+                *id = id.wrapping_add(*did);
                 Some(RelMember {
                     ctx,
                     role_sid: *role,
@@ -851,6 +871,96 @@ mod tests {
         let r: Vec<Result<Blob>> = BlobReader::new(big.as_slice()).collect();
         assert_eq!(r.len(), 1);
         assert!(r[0].is_err());
+    }
+
+    #[test]
+    fn oversized_blobs_and_a_cut_size_are_errors() {
+        // a size past the blob limit is refused before the blob is read
+        let header = proto::BlobHeader {
+            r#type: "OSMData".to_owned(),
+            datasize: i32::try_from(MAX_BLOB_MESSAGE_SIZE).expect("n"),
+        }
+        .encode_to_vec();
+        let mut file = u32::try_from(header.len())
+            .expect("len")
+            .to_be_bytes()
+            .to_vec();
+        file.extend_from_slice(&header);
+        let err = BlobReader::new(file.as_slice())
+            .next()
+            .expect("one")
+            .err()
+            .expect("too big");
+        assert!(err.to_string().contains("too big"), "{err}");
+        // a blob that inflates past the limit is an error, not a cut message
+        let mut file = Vec::new();
+        frame(
+            &mut file,
+            "OSMData",
+            &proto::Blob {
+                zlib_data: Some(zlib(&vec![0; 32 * 1024 * 1024 + 1])),
+                ..Default::default()
+            },
+        );
+        let blob = BlobReader::new(file.as_slice())
+            .next()
+            .expect("one")
+            .expect("blob");
+        let err = blob.decode().err().expect("inflates past");
+        assert!(err.to_string().contains("inflates past"), "{err}");
+        // a file cut inside the size of the next blob is truncated
+        let mut file = sample();
+        file.extend_from_slice(&[0, 0]);
+        let r: Vec<Result<Blob>> = BlobReader::new(file.as_slice()).collect();
+        assert_eq!(r.len(), 4);
+        assert!(r[3].is_err());
+    }
+
+    #[test]
+    fn overflowing_deltas_wrap_without_a_panic() {
+        let block = PrimitiveBlock(proto::PrimitiveBlock {
+            stringtable: Some(strings(&[b""])),
+            primitivegroup: vec![proto::PrimitiveGroup {
+                dense: Some(proto::DenseNodes {
+                    id: vec![i64::MAX, 1],
+                    lat: vec![i64::MAX, 1],
+                    lon: vec![i64::MIN, -1],
+                    keys_vals: Vec::new(),
+                }),
+                ways: vec![proto::Way {
+                    id: 1,
+                    refs: vec![i64::MAX, 1],
+                    ..Default::default()
+                }],
+                relations: vec![proto::Relation {
+                    id: 2,
+                    roles_sid: vec![0, 0],
+                    memids: vec![i64::MIN, -1],
+                    types: vec![1, 9],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            granularity: Some(i32::MAX),
+            lat_offset: Some(i64::MAX),
+            lon_offset: Some(i64::MIN),
+        });
+        let mut ids = Vec::new();
+        for el in block.elements() {
+            match el {
+                Element::DenseNode(n) => {
+                    let _ = (n.lat(), n.lon(), n.decimicro_lat(), n.decimicro_lon());
+                    ids.push(n.id());
+                }
+                Element::Way(w) => ids.extend(w.refs()),
+                Element::Relation(r) => ids.extend(r.members().map(|m| m.member_id)),
+                Element::Node(_) => {}
+            }
+        }
+        assert_eq!(
+            ids,
+            [i64::MAX, i64::MIN, i64::MAX, i64::MIN, i64::MIN, i64::MAX]
+        );
     }
 
     #[test]
