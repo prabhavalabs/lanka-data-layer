@@ -539,6 +539,12 @@ pub async fn build(
 }
 
 /// Builds every plannable tileset (or the named ones).
+///
+/// The `dem` tileset needs the elevation grid file in the store. When the
+/// database records the layer but its file is missing (a rebuild that skipped
+/// the raster sources), this fails before building anything, unless
+/// `skip_missing_dem`: then `dem` is left out with a warning and the others
+/// are built.
 pub async fn build_all(
     pool: &PgPool,
     store: &dyn BlobStore,
@@ -546,6 +552,7 @@ pub async fn build_all(
     profile: &Profile,
     only: &[String],
     force: bool,
+    skip_missing_dem: bool,
 ) -> Result<Vec<Built>> {
     let plans = plans(pool, registry, profile).await?;
     // The raster-dem tileset (WP-27) is built from the elevation grid layer,
@@ -573,6 +580,22 @@ pub async fn build_all(
             );
         }
     }
+    let mut want_dem = has_dem && (only.is_empty() || only.iter().any(|o| o == crate::dem::DEM));
+    if want_dem && let Some(path) = crate::dem::missing_grid(pool, store).await? {
+        let why = format!(
+            "tileset dem: its elevation grid {} is not in the store (the raster sources were not \
+             ingested here)",
+            path.display()
+        );
+        if !skip_missing_dem {
+            bail!(
+                "{why}: run `lanka ingest run copernicus-dem --force` first, or pass \
+                 --skip-missing-dem to build the other tilesets without it"
+            );
+        }
+        tracing::warn!("{why}: skipped (--skip-missing-dem); the dem tileset is not built");
+        want_dem = false;
+    }
     let mut out = Vec::new();
     for p in plans
         .iter()
@@ -584,7 +607,7 @@ pub async fn build_all(
         tracing::info!(tileset = %b.id, sha16 = %b.sha16, bytes = b.bytes, built = b.built, "tileset");
         out.push(b);
     }
-    if has_dem && (only.is_empty() || only.iter().any(|o| o == crate::dem::DEM)) {
+    if want_dem {
         let b = crate::dem::build(pool, store, force)
             .await
             .context("tileset dem")?;

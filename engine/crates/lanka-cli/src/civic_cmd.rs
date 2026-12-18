@@ -218,6 +218,12 @@ pub enum PortraitsCmd {
         /// Download official photos again even when the original is held.
         #[arg(long)]
         refresh: bool,
+        /// Exit 0, with a warning and their count, when the only pins not
+        /// stored name a person the database does not hold (`no-person`:
+        /// after a restore from a snapshot older than `portraits.yaml`).
+        /// Any other failure still fails. Without it `no-person` fails too.
+        #[arg(long)]
+        allow_partial: bool,
         #[arg(long)]
         json: bool,
     },
@@ -859,6 +865,7 @@ pub async fn run(g: &Global, cmd: CivicCmd) -> Result<()> {
         CivicCmd::Portraits(PortraitsCmd::Fetch {
             only,
             refresh,
+            allow_partial,
             json,
         }) => {
             let dir = find_registry(g.registry.as_deref())?;
@@ -867,24 +874,28 @@ pub async fn run(g: &Global, cmd: CivicCmd) -> Result<()> {
             let reg = Registry::load(&dir)?;
             let out = portraits::fetch(&pool, &st, &reg, only.as_deref(), refresh).await?;
             if json {
-                return print_json(&out);
-            }
-            for o in &out {
-                println!("{:<26} {:<9} {}", o.person_key, o.result, o.detail);
+                print_json(&out)?;
+            } else {
+                for o in &out {
+                    println!("{:<26} {:<9} {}", o.person_key, o.result, o.detail);
+                }
             }
             let n = |r: &str| out.iter().filter(|o| o.result == r).count();
-            println!(
-                "{} stored, {} rejected, {} skipped, {} withdrawn, {} failed",
+            let summary = format!(
+                "{} stored, {} rejected, {} skipped, {} withdrawn, {} no person, {} failed",
                 n("stored"),
                 n("rejected"),
                 n("skipped"),
                 n("withdrawn"),
+                n(portraits::NO_PERSON),
                 n("failed")
             );
-            if n("failed") > 0 {
-                bail!("{} portrait(s) failed", n("failed"));
+            if json {
+                eprintln!("{summary}");
+            } else {
+                println!("{summary}");
             }
-            Ok(())
+            portraits_verdict(n("failed"), n(portraits::NO_PERSON), allow_partial)
         }
         CivicCmd::Show { at, institutions } => {
             let pool = pool(g, PoolRole::Api).await?;
@@ -954,4 +965,46 @@ async fn review(g: &Global, doc_id: &str, approve: bool, by: &str) -> Result<()>
         if approve { "approved" } else { "rejected" }
     );
     Ok(())
+}
+
+/// The exit of `civic portraits fetch`: any failure fails; a pin whose person
+/// the database does not hold fails unless `allow_partial`, which warns.
+fn portraits_verdict(failed: usize, no_person: usize, allow_partial: bool) -> Result<()> {
+    if failed > 0 {
+        bail!("{failed} portrait(s) failed");
+    }
+    if no_person > 0 {
+        if !allow_partial {
+            bail!(
+                "{no_person} portrait(s) name a person civic.persons does not hold \
+                 (--allow-partial stores the others and exits 0)"
+            );
+        }
+        eprintln!(
+            "warning: {no_person} portrait(s) not fetched: their person is not in civic.persons \
+             (a snapshot older than portraits.yaml); the next fetch after they arrive stores them"
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::portraits_verdict;
+
+    #[test]
+    fn a_failure_always_fails() {
+        assert!(portraits_verdict(1, 0, false).is_err());
+        assert!(portraits_verdict(1, 0, true).is_err());
+        assert!(portraits_verdict(1, 5, true).is_err());
+    }
+
+    #[test]
+    fn a_missing_person_fails_unless_partial_is_allowed() {
+        let e = portraits_verdict(0, 3, false).expect_err("no-person fails by default");
+        assert!(e.to_string().contains("3 portrait(s)"), "{e}");
+        assert!(e.to_string().contains("--allow-partial"), "{e}");
+        assert!(portraits_verdict(0, 3, true).is_ok());
+        assert!(portraits_verdict(0, 0, false).is_ok());
+    }
 }

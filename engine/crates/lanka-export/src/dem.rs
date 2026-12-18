@@ -92,6 +92,23 @@ pub fn render_tile<V: CellValues + ?Sized>(
     Ok(Some(values::encode_png(&out)?))
 }
 
+/// The grid file the `dem` tileset would be built from, when the database
+/// records an elevation layer whose file is not in the store (a rebuild from
+/// the archive that restored the database but skipped the raster sources).
+/// `None` when there is no such layer or its file is there.
+pub async fn missing_grid(pool: &PgPool, store: &dyn BlobStore) -> Result<Option<PathBuf>> {
+    let bin: Option<String> = sqlx::query_scalar(
+        "SELECT l.bin_path FROM geo.grid_layers l JOIN catalog.datasets d ON d.id = l.dataset_id
+         WHERE l.id = $1 AND d.withdrawn_at IS NULL ORDER BY l.period DESC LIMIT 1",
+    )
+    .bind(ELEVATION_LAYER)
+    .fetch_optional(pool)
+    .await?;
+    let Some(bin) = bin else { return Ok(None) };
+    let path = lanka_ingest::grid::local_root(store)?.join(&bin);
+    Ok((!tokio::fs::try_exists(&path).await.unwrap_or(false)).then_some(path))
+}
+
 /// Builds the `dem` tileset unless the elevation layer is unchanged.
 #[allow(clippy::too_many_lines)]
 pub async fn build(pool: &PgPool, store: &dyn BlobStore, force: bool) -> Result<Built> {

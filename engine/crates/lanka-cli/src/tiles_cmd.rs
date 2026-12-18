@@ -19,6 +19,11 @@ pub enum TilesCmd {
         /// Rebuild even when the inputs are unchanged.
         #[arg(long)]
         force: bool,
+        /// Leave the `dem` tileset out, with a warning, when the elevation
+        /// grid file it is built from is missing from the store (a rebuild
+        /// that skipped the raster sources). Without it that is an error.
+        #[arg(long)]
+        skip_missing_dem: bool,
     },
     /// The newest build of every tileset.
     List,
@@ -26,15 +31,26 @@ pub enum TilesCmd {
 
 pub async fn run(g: &Global, cmd: TilesCmd) -> Result<()> {
     match cmd {
-        TilesCmd::Build { tilesets, force } => {
+        TilesCmd::Build {
+            tilesets,
+            force,
+            skip_missing_dem,
+        } => {
             let dir = find_registry(g.registry.as_deref())?;
             let reg = Registry::load(&dir)?;
             let profile = load_profile(g, &dir)?;
             let pool = pool(g, PoolRole::Ingest).await?;
             let st = store(g, &dir);
-            let built =
-                lanka_export::tiles::build_all(&pool, &st, &reg, &profile, &tilesets, force)
-                    .await?;
+            let built = lanka_export::tiles::build_all(
+                &pool,
+                &st,
+                &reg,
+                &profile,
+                &tilesets,
+                force,
+                skip_missing_dem,
+            )
+            .await?;
             print_json(&built)
         }
         TilesCmd::List => {

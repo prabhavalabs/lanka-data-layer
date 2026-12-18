@@ -12,6 +12,7 @@ name = "lanka"
 path = "src/main.rs"
 
 [dependencies]
+lanka-analysis.workspace = true
 lanka-core.workspace = true
 lanka-enrich.workspace = true
 lanka-grid.workspace = true

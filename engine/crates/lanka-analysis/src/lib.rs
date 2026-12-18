@@ -18,6 +18,7 @@
 //!   `zonal`, `classify`). [`guards`]: the registry. [`result`]: guards,
 //!   fingerprint, the result document. [`engine`]: sync executor + store.
 //! - [`bundle`]: the result bundle (zip).
+//! - [`prune`]: stored results whose files are gone (after a rebuild).
 
 pub mod bundle;
 pub mod engine;
@@ -26,6 +27,7 @@ pub mod guards;
 pub mod method;
 pub mod methods;
 pub mod pipeline;
+pub mod prune;
 pub mod request;
 pub mod result;
 

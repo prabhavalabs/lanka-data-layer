@@ -392,6 +392,16 @@ enum OpsCmd {
         #[arg(long)]
         detail: Option<String>,
     },
+    /// Delete the stored analysis results whose files (`analysis/<id>/…` in
+    /// the store) are missing, as after a rebuild from the archive: the
+    /// database snapshot brings the rows back, not the files, and a row
+    /// without its file errors on every request. A deleted result is computed
+    /// again, under the same id, on the next request for it.
+    PruneAnalyses {
+        /// List them; delete nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1107,6 +1117,31 @@ async fn run(cli: Cli) -> Result<()> {
             println!(
                 "backup record {id}: {kind} {}",
                 if ok { "ok" } else { "failed" }
+            );
+        }
+        Cmd::Ops(OpsCmd::PruneAnalyses { dry_run }) => {
+            let dir = find_registry(g.registry.as_deref())?;
+            let root = store(g, &dir).root().to_path_buf();
+            let pool = pool(g, PoolRole::Ingest).await?;
+            let r = lanka_analysis::prune::prune_missing(&pool, &root, dry_run).await?;
+            for id in &r.missing {
+                println!("{id}\tfiles missing");
+            }
+            println!(
+                "{} stored analysis result(s), {} with files missing under {}, {} {}",
+                r.checked,
+                r.missing.len(),
+                root.join("analysis").display(),
+                if dry_run {
+                    r.missing.len() as u64
+                } else {
+                    r.deleted
+                },
+                if dry_run {
+                    "would be deleted (--dry-run)"
+                } else {
+                    "deleted (computed again on the next request)"
+                }
             );
         }
         Cmd::Reverse(a) => user_cmd::reverse(g, a).await?,
