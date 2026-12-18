@@ -520,6 +520,22 @@ LANKA_TEST_DATABASE_URL=postgres://lanka:<password>@127.0.0.1:55432/postgres car
 LANKA_TEST_CENSUS_DIR=$PWD/../../lanka-data-layer/foundry/data/raw/census-2024 cargo test -p lanka-ingest
 ```
 
+### Dependency audit
+
+```bash
+cargo install cargo-audit --locked   # once
+cd engine
+cargo audit                          # RustSec advisories against Cargo.lock
+```
+
+The audit must report no vulnerabilities. Its one remaining warning is RUSTSEC-2026-0543 (`chrono` is
+unmaintained): `arrow-array` and `parquet` require `chrono` in every release so far, and the move to
+`jiff` is open upstream ([apache/arrow-rs#9183](https://github.com/apache/arrow-rs/issues/9183)); the
+engine's own date handling moves with it. Other unmaintained or unsound crates are replaced at the source,
+not ignored: YAML goes through `lanka_core::yaml` (serde-saphyr, safe Rust, set to the `serde_yaml` rules
+the registry was written for; `tests/registry_yaml_parity.rs` reads every registry file), and OSM PBF
+through `lanka_ingest::drivers::pbf` (prost messages; `osmpbf` pinned an unsound `memmap2 0.5`).
+
 ## Declarative drivers and expectations (WP-07)
 
 Design: [03 §2.2, §5.2](../docs/architecture-v2/03-ingestion.md#22-declarative-drivers--the-default-path),
@@ -827,7 +843,7 @@ curl -s -H 'Range: bytes=0-126' localhost:8601/dl/tiles/admin/<sha16>.pmtiles   
 - **Registry**: `fields: [{name, type: string|integer|number|boolean, unit, measure_type, enum}]` (only declared
   attributes are stored and served), `tiles: {tileset?, layer?, minzoom, maxzoom, attrs[], minzoom_by_kind, drop_densest}`
   and `searchable` on `features` datasets (schema `registry/schema/dataset.schema.json`, checks in `registry.rs`).
-- **Drivers**: `osm_pbf` (`drivers/osm_pbf.rs`; pure Rust `osmpbf`, `LANKA_EXTRACT_THREADS` default ≤ 4;
+- **Drivers**: `osm_pbf` (`drivers/osm_pbf.rs`; PBF read by `drivers/pbf.rs` (prost), `LANKA_EXTRACT_THREADS` default ≤ 4;
   multipolygon/boundary relations assembled by node id into rings, inner rings to the smallest containing outer;
   route relations as multi-lines) and `geo_file` (`drivers/geo_file.rs`: GeoJSON FeatureCollections and text
   sequences, verbatim geometry in L1; shapefile/GPKG/KML need GDAL in the WP-08 sandbox). Both use one rule engine

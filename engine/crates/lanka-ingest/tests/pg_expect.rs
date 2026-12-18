@@ -110,7 +110,7 @@ fn square() -> Box<serde_json::value::RawValue> {
 }
 
 fn exp(yaml: &str) -> Expectation {
-    Expectation::parse(&serde_yaml_ng::from_str(yaml).expect("yaml")).expect("expectation")
+    Expectation::parse(&lanka_core::yaml::from_str(yaml).expect("yaml")).expect("expectation")
 }
 
 async fn stage(

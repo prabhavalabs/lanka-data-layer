@@ -17,7 +17,7 @@ use std::path::PathBuf;
 
 use crate::Registry;
 use crate::drivers::pdf_table::{PdfTable, table_from_cells};
-use crate::extract::{Cell, CellType, ExtractArtifact};
+use crate::extract::{Cell, CellType, ExtractArtifact, ExtractOut, Shape};
 use crate::review::{self, ExtractRow, Target};
 use crate::template::{CheckResult, Template};
 use anyhow::{Context, Result, bail};
@@ -285,10 +285,20 @@ pub async fn build(
     let review_id = review::open_review(pool, target, "evidence review").await?;
     let mut extracts = Vec::new();
     for id in &extract_ids {
-        let (row, data, artifacts) = review::load_extract(pool, store, *id).await?;
+        // Only a cells extract has cells to show: the rows of a records or
+        // features extract (the whole OSM extract) are not decoded at all.
+        let (row, artifacts) = review::extract_meta(pool, *id).await?;
+        let cells = if row.shape == Shape::Cells.as_str() {
+            match review::extract_data(store, &row).await? {
+                ExtractOut::Cells(c) => c,
+                _ => Vec::new(),
+            }
+        } else {
+            Vec::new()
+        };
         extracts.push(Loaded {
             row,
-            cells: data.cells().to_vec(),
+            cells,
             artifacts,
         });
     }
@@ -394,7 +404,14 @@ pub async fn build(
             .bind(&ids)
             .fetch_all(pool)
             .await?;
-        let mut pdfs: HashMap<u32, Vec<u8>> = HashMap::new();
+        // Only the documents of pages that are rendered below are read.
+        let rendered: BTreeSet<u32> = e
+            .cells
+            .iter()
+            .filter(|c| c.page.is_some())
+            .map(|c| c.artifact_idx)
+            .collect();
+        let mut pdfs: HashMap<u32, bytes::Bytes> = HashMap::new();
         for (ai, a) in e.artifacts.iter().enumerate() {
             let Some(m) = arts.iter().find(|r| r.0 == a.artifact_id) else {
                 continue;
@@ -411,11 +428,15 @@ pub async fn build(
                 esc(&a.key)
             );
             let sha: [u8; 32] = m.2.as_slice().try_into().context("artifact sha")?;
+            let ai = u32::try_from(ai)?;
+            if !rendered.contains(&ai) {
+                continue;
+            }
             // read through GitHub when the source file was pruned from the store (ADR 0029)
             if let Ok(b) =
                 crate::srcarchive::readthrough::raw_bytes(pool, store, &hex::encode(sha)).await
             {
-                pdfs.insert(u32::try_from(ai)?, b.to_vec());
+                pdfs.insert(ai, b);
             }
         }
 

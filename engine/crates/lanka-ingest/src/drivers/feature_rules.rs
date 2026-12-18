@@ -337,7 +337,7 @@ mod tests {
     }
 
     fn rule(yaml: &str) -> Compiled {
-        serde_yaml_ng::from_str::<Rule>(yaml)
+        lanka_core::yaml::from_str::<Rule>(yaml)
             .expect("rule")
             .compile()
             .expect("compile")

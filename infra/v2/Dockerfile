@@ -67,9 +67,10 @@ FROM chef AS build
 # (override with --build-arg CARGO_BUILD_JOBS=n; 0 would mean "all cores").
 ARG CARGO_BUILD_JOBS=3
 ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
-# openssl-sys (reqwest native-tls) links the system libssl3 at build time.
+# openssl-sys (reqwest native-tls) links the system libssl3 at build time;
+# tikv-jemalloc-sys (the Linux allocator, lanka-cli) builds jemalloc with make.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends pkg-config libssl-dev \
+ && apt-get install -y --no-install-recommends pkg-config libssl-dev make \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=planner /src/recipe.json recipe.json
 RUN --mount=type=cache,id=lanka-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
@@ -127,11 +128,15 @@ LABEL org.opencontainers.image.title="lanka-worker" \
 COPY --from=build /out/lanka /usr/local/bin/lanka
 # The root filesystem is read-only at run time: git and gh keep their config
 # and credentials under /tmp (a tmpfs); the token arrives as an environment variable.
+# _RJEM_MALLOC_CONF: jemalloc (the allocator of `lanka` on Linux) gives pages
+# freed by a finished job back to the system within about a second, from its
+# background threads, instead of keeping them for the next job.
 ENV LANKA_GIT_REV=${GIT_REV} \
     LANKA_LOG_JSON=true \
     LANKA_STORE_DIR=/store \
     LANKA_REGISTRY_DIR=/app/registry \
     RUST_LOG=info,sqlx=warn \
+    _RJEM_MALLOC_CONF=background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0 \
     HOME=/tmp/home \
     GH_CONFIG_DIR=/tmp/home/gh \
     GH_NO_UPDATE_NOTIFIER=1 \

@@ -112,7 +112,7 @@ mod tests {
         assert!(r.contains("FOR REVIEW"));
         assert!(r.contains(r#"- { a: palmyra-development-board, b: palmyrah-development-board, similarity: 0.917, seen_in: ["2153/12", "2187/27"] }"#));
         // the file is valid YAML
-        let parsed: Vec<serde_json::Value> = serde_yaml_ng::from_str(&r).expect("yaml");
+        let parsed: Vec<serde_json::Value> = lanka_core::yaml::from_str(&r).expect("yaml");
         assert_eq!(parsed[0]["similarity"], 0.917);
     }
 }

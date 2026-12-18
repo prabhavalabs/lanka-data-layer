@@ -12,7 +12,10 @@
 //!   extract id) **and** the hash must be the same in both databases (the
 //!   PDF's `sha256`, the text's `text_sha256`, the artifact's and the
 //!   extract's `sha256`); a row whose hash differs is reported as a mismatch
-//!   and left alone, because the verification is about those bytes;
+//!   and left alone, because the verification is about those bytes. The same
+//!   holds for the private-archive copy of a non-rebuildable extract
+//!   (`ops.extracts.mirror_*`, migration 0028), which is exported as its own
+//!   record so that an extract can carry a proof, a mirror, or both;
 //! * a verification is never downgraded: a row that is already verified at the
 //!   same time or later (for the same bytes) is left as it is;
 //! * rows the export does not contain are never touched, rows the database
@@ -37,8 +40,14 @@ use sqlx::{PgPool, Postgres, Transaction};
 use crate::docs::files::blob_ref;
 use crate::docs::textmirror::text_ref;
 
-/// Bumped when a record changes shape; `import` refuses another value.
-pub const FORMAT: u32 = 1;
+/// Bumped when a record changes shape or a kind of record is added; `import`
+/// reads every format from [`OLDEST_FORMAT`] to this one and refuses others.
+///
+/// 2: the `extract_mirror` record (`ops.extracts.mirror_*`, migration 0028).
+pub const FORMAT: u32 = 2;
+/// The oldest format `import` still reads: a format-1 file has no
+/// `extract_mirror` records, and imports as it always did.
+pub const OLDEST_FORMAT: u32 = 1;
 const CHUNK: usize = 1000;
 
 // ── records ────────────────────────────────────────────────────────────────
@@ -56,6 +65,7 @@ pub enum Rec {
     GazetteText(GazetteText),
     Artifact(Artifact),
     Extract(Extract),
+    ExtractMirror(ExtractMirror),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -140,6 +150,22 @@ pub struct Extract {
     pub rebuild_extractor_ver: String,
 }
 
+/// A non-rebuildable extract verified in the private archive
+/// (`ops.extracts.mirror_*`, migration 0028). There is no `mirror_sha256`
+/// column: the copy is verified against the extract's own `sha256`, and an
+/// extract row never changes its bytes.
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct ExtractMirror {
+    pub id: i64,
+    pub sha256: String,
+    pub mirror_repo: String,
+    pub mirror_tag: String,
+    pub mirror_asset: String,
+    pub mirror_asset_id: Option<i64>,
+    pub mirror_url: String,
+    pub mirror_verified_at: DateTime<Utc>,
+}
+
 // ── export ─────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -149,6 +175,7 @@ pub struct ExportReport {
     pub gazette_texts: usize,
     pub artifacts: usize,
     pub extracts: usize,
+    pub extract_mirrors: usize,
 }
 
 fn put<W: Write, T: Serialize>(out: &mut W, rec: &T) -> Result<()> {
@@ -234,6 +261,20 @@ pub async fn export<W: Write>(pool: &PgPool, out: &mut W) -> Result<ExportReport
         put(out, &Rec::Extract(e))?;
         rep.extracts += 1;
     }
+    // `extracts_mirror_complete` guarantees the other columns of a verified row.
+    let mirrors: Vec<ExtractMirror> = sqlx::query_as(
+        "SELECT id, encode(sha256, 'hex') AS sha256, mirror_repo, mirror_tag, mirror_asset,
+                mirror_asset_id, mirror_url, mirror_verified_at
+           FROM ops.extracts
+          WHERE mirror_verified_at IS NOT NULL
+          ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await?;
+    for m in mirrors {
+        put(out, &Rec::ExtractMirror(m))?;
+        rep.extract_mirrors += 1;
+    }
     out.flush()?;
     Ok(rep)
 }
@@ -249,6 +290,7 @@ pub struct State {
     pub gazette_texts: Vec<GazetteText>,
     pub artifacts: Vec<Artifact>,
     pub extracts: Vec<Extract>,
+    pub extract_mirrors: Vec<ExtractMirror>,
 }
 
 impl State {
@@ -286,8 +328,8 @@ impl State {
                     exported_at,
                 } => {
                     ensure!(
-                        format == FORMAT,
-                        "state file format {format}, this binary reads {FORMAT}"
+                        (OLDEST_FORMAT..=FORMAT).contains(&format),
+                        "state file format {format}, this binary reads {OLDEST_FORMAT} to {FORMAT}"
                     );
                     st.exported_at = Some(exported_at);
                 }
@@ -296,6 +338,7 @@ impl State {
                 Rec::GazetteText(t) => st.gazette_texts.push(t),
                 Rec::Artifact(a) => st.artifacts.push(a),
                 Rec::Extract(e) => st.extracts.push(e),
+                Rec::ExtractMirror(m) => st.extract_mirrors.push(m),
             }
         }
         ensure!(
@@ -337,6 +380,7 @@ pub struct ImportReport {
     pub gazette_texts: KindReport,
     pub artifacts: KindReport,
     pub extracts: KindReport,
+    pub extract_mirrors: KindReport,
 }
 
 impl ImportReport {
@@ -347,6 +391,7 @@ impl ImportReport {
             + self.gazette_texts.updated
             + self.artifacts.updated
             + self.extracts.updated
+            + self.extract_mirrors.updated
     }
 
     #[must_use]
@@ -356,6 +401,7 @@ impl ImportReport {
             + self.gazette_texts.mismatched
             + self.artifacts.mismatched
             + self.extracts.mismatched
+            + self.extract_mirrors.mismatched
     }
 
     /// A table a person can read in a terminal.
@@ -370,6 +416,7 @@ impl ImportReport {
             ("gazette text", &self.gazette_texts),
             ("source file", &self.artifacts),
             ("extract", &self.extracts),
+            ("extract mirror", &self.extract_mirrors),
         ] {
             s += &format!(
                 "{:<16}{:>9}{:>9}{:>9}{:>9}{:>9}{:>9}{:>9}\n",
@@ -423,10 +470,22 @@ pub async fn import(
     import_texts(&mut tx, &state.gazette_texts, &mut rep.gazette_texts).await?;
     import_artifacts(&mut tx, &state.artifacts, &mut rep.artifacts).await?;
     import_extracts(&mut tx, &state.extracts, &mut rep.extracts).await?;
+    import_extract_mirrors(&mut tx, &state.extract_mirrors, &mut rep.extract_mirrors).await?;
     local_pdfs(&mut tx, store, &state.gazette_pdfs, &mut rep.gazette_pdfs).await?;
     local_texts(&mut tx, store, &state.gazette_texts, &mut rep.gazette_texts).await?;
     local_artifacts(&mut tx, store, &state.artifacts, &mut rep.artifacts).await?;
-    local_extracts(&mut tx, store, &state.extracts, &mut rep.extracts).await?;
+    let proofs: Vec<_> = state
+        .extracts
+        .iter()
+        .map(|r| (r.id, r.sha256.clone(), Some(r.extractor_ver.clone())))
+        .collect();
+    local_extracts(&mut tx, store, &proofs, &mut rep.extracts).await?;
+    let mirrors: Vec<_> = state
+        .extract_mirrors
+        .iter()
+        .map(|r| (r.id, r.sha256.clone(), None))
+        .collect();
+    local_extracts(&mut tx, store, &mirrors, &mut rep.extract_mirrors).await?;
     if dry_run {
         tx.rollback().await?;
     } else {
@@ -689,6 +748,61 @@ async fn import_extracts(tx: &mut Tx<'_>, rows: &[Extract], k: &mut KindReport) 
     Ok(())
 }
 
+async fn import_extract_mirrors(
+    tx: &mut Tx<'_>,
+    rows: &[ExtractMirror],
+    k: &mut KindReport,
+) -> Result<()> {
+    k.exported = rows.len();
+    for ch in rows.chunks(CHUNK) {
+        // The copy is of these bytes: it carries over to a row of the same
+        // sha256 whatever its extractor version.
+        let counts: Counts = sqlx::query_as(
+            "WITH i AS (
+               SELECT * FROM unnest($1::bigint[], $2::text[], $3::text[], $4::text[], $5::text[],
+                                    $6::bigint[], $7::text[], $8::timestamptz[])
+                 AS t(id, sha256, repo, tag, asset, asset_id, url, verified_at)),
+             c AS (
+               SELECT i.*, CASE
+                   WHEN e.id IS NULL THEN 'missing'
+                   WHEN encode(e.sha256, 'hex') <> i.sha256 THEN 'mismatch'
+                   WHEN e.mirror_verified_at IS NOT NULL
+                        AND e.mirror_verified_at >= i.verified_at THEN 'current'
+                   ELSE 'update' END AS class
+                 FROM i LEFT JOIN ops.extracts e ON e.id = i.id),
+             u AS (
+               UPDATE ops.extracts e SET mirror_repo = c.repo, mirror_tag = c.tag,
+                      mirror_asset = c.asset, mirror_asset_id = c.asset_id, mirror_url = c.url,
+                      mirror_verified_at = c.verified_at
+                 FROM c
+                WHERE c.class = 'update' AND e.id = c.id AND encode(e.sha256, 'hex') = c.sha256
+                RETURNING 1)
+             SELECT (SELECT count(*) FROM u)::bigint,
+                    count(*) FILTER (WHERE class = 'missing')::bigint,
+                    count(*) FILTER (WHERE class = 'mismatch')::bigint,
+                    count(*) FILTER (WHERE class = 'current')::bigint
+               FROM c",
+        )
+        .bind(ch.iter().map(|r| r.id).collect::<Vec<_>>())
+        .bind(ch.iter().map(|r| r.sha256.clone()).collect::<Vec<_>>())
+        .bind(ch.iter().map(|r| r.mirror_repo.clone()).collect::<Vec<_>>())
+        .bind(ch.iter().map(|r| r.mirror_tag.clone()).collect::<Vec<_>>())
+        .bind(
+            ch.iter()
+                .map(|r| r.mirror_asset.clone())
+                .collect::<Vec<_>>(),
+        )
+        .bind(ch.iter().map(|r| r.mirror_asset_id).collect::<Vec<_>>())
+        .bind(ch.iter().map(|r| r.mirror_url.clone()).collect::<Vec<_>>())
+        .bind(ch.iter().map(|r| r.mirror_verified_at).collect::<Vec<_>>())
+        .fetch_one(&mut **tx)
+        .await
+        .context("importing extract mirror verification")?;
+        add(k, counts);
+    }
+    Ok(())
+}
+
 // ── local flags ────────────────────────────────────────────────────────────
 // Only rows the import matched (same hash, and for text the same tarball, for
 // extracts the same extractor version) get their flag recomputed.
@@ -862,10 +976,13 @@ async fn local_artifacts(
     Ok(())
 }
 
+/// Recomputes `ops.extracts.local` for the exported extracts matched by id
+/// and sha256, and by extractor version where one is given (a proof is about
+/// a version; a mirror copy is about the bytes only).
 async fn local_extracts(
     tx: &mut Tx<'_>,
     store: &dyn BlobStore,
-    rows: &[Extract],
+    rows: &[(i64, String, Option<String>)],
     k: &mut KindReport,
 ) -> Result<()> {
     let mut seen = Present::new(store, Ns::Extract);
@@ -874,15 +991,11 @@ async fn local_extracts(
             "SELECT e.id, e.store_key, e.local
                FROM unnest($1::bigint[], $2::text[], $3::text[]) AS t(id, sha256, extractor_ver)
                JOIN ops.extracts e ON e.id = t.id AND encode(e.sha256, 'hex') = t.sha256
-                                  AND e.extractor_ver = t.extractor_ver",
+                                  AND (t.extractor_ver IS NULL OR e.extractor_ver = t.extractor_ver)",
         )
-        .bind(ch.iter().map(|r| r.id).collect::<Vec<_>>())
-        .bind(ch.iter().map(|r| r.sha256.clone()).collect::<Vec<_>>())
-        .bind(
-            ch.iter()
-                .map(|r| r.extractor_ver.clone())
-                .collect::<Vec<_>>(),
-        )
+        .bind(ch.iter().map(|r| r.0).collect::<Vec<_>>())
+        .bind(ch.iter().map(|r| r.1.clone()).collect::<Vec<_>>())
+        .bind(ch.iter().map(|r| r.2.clone()).collect::<Vec<_>>())
         .fetch_all(&mut **tx)
         .await?;
         let (mut ids, mut flags) = (Vec::new(), Vec::new());
@@ -1062,8 +1175,78 @@ pub fn check_nonempty(st: &State) -> Result<()> {
         && st.gazette_texts.is_empty()
         && st.artifacts.is_empty()
         && st.extracts.is_empty()
+        && st.extract_mirrors.is_empty()
     {
         bail!("the state file holds no verification at all: refusing to import an empty export");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MIRROR: &str = r#"{"t":"extract_mirror","id":4,"sha256":"ab","mirror_repo":"o/archive-private","mirror_tag":"extracts","mirror_asset":"ab-x4-s.parquet","mirror_asset_id":12,"mirror_url":"https://github.com/o/archive-private/releases/download/extracts/ab-x4-s.parquet","mirror_verified_at":"2026-12-05T10:00:00Z"}"#;
+    const PROOF: &str = r#"{"t":"extract","id":3,"sha256":"cd","extractor_ver":"1.0","rebuild_verified_at":"2026-12-03T10:00:00Z","rebuild_extractor_ver":"1.0"}"#;
+
+    fn header(format: u32) -> String {
+        format!(r#"{{"t":"header","format":{format},"exported_at":"2026-12-06T10:00:00Z"}}"#)
+    }
+
+    #[test]
+    fn reads_the_extract_mirror_record() {
+        let st = State::parse(format!("{}\n{PROOF}\n{MIRROR}\n", header(FORMAT)).as_bytes())
+            .expect("parse");
+        assert_eq!(st.extracts.len(), 1);
+        let m = &st.extract_mirrors[0];
+        assert_eq!((m.id, m.mirror_asset_id), (4, Some(12)));
+        assert_eq!(m.mirror_tag, "extracts");
+        check_nonempty(&State {
+            extract_mirrors: st.extract_mirrors.clone(),
+            exported_at: st.exported_at,
+            ..State::default()
+        })
+        .expect("a file with only mirrored extracts is not empty");
+    }
+
+    #[test]
+    fn a_format_one_file_still_reads() {
+        let st = State::parse(format!("{}\n{PROOF}\n", header(1)).as_bytes()).expect("parse");
+        assert_eq!(st.extracts.len(), 1);
+        assert!(st.extract_mirrors.is_empty());
+    }
+
+    #[test]
+    fn a_newer_format_is_refused() {
+        let err = State::parse(format!("{}\n{PROOF}\n", header(FORMAT + 1)).as_bytes())
+            .expect_err("newer format");
+        assert!(
+            err.to_string().contains("this binary reads 1 to 2"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn the_table_counts_mirrored_extracts() {
+        let rep = ImportReport {
+            dry_run: true,
+            extract_mirrors: KindReport {
+                exported: 3,
+                updated: 2,
+                skipped_current: 1,
+                ..KindReport::default()
+            },
+            ..ImportReport::default()
+        };
+        let t = rep.table();
+        let row = t
+            .lines()
+            .find(|l| l.starts_with("extract mirror"))
+            .expect("row");
+        assert_eq!(
+            row.split_whitespace().skip(2).collect::<Vec<_>>(),
+            ["3", "2", "1", "0", "0", "0", "0"]
+        );
+        assert!(t.contains("total: 2 updated"), "{t}");
+    }
 }

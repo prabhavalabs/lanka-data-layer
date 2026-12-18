@@ -562,7 +562,7 @@ fn load_one<T: for<'de> Deserialize<'de>>(
             return None;
         }
     };
-    let json: serde_json::Value = match serde_yaml_ng::from_slice(&bytes) {
+    let json: serde_json::Value = match lanka_core::yaml::from_slice(&bytes) {
         Ok(v) => v,
         Err(e) => {
             errors.push(format!("{rel}: invalid YAML: {e}"));

@@ -123,7 +123,7 @@ Threat model (public data plane): the platform is public, read-only and anonymou
 | Isolation | PDF, OCR, raster, vector-conversion and tile tools run only in the `tools` container: `network_mode: none`, read-only root filesystem, `tmpfs` scratch, non-root uid, all capabilities dropped, `no-new-privileges`, default seccomp, a process cap (`deploy.resources.limits.pids`), a memory cap. It sees the store read-only plus one writable work directory. It has no database credentials and no secrets. |
 | Protocol | The worker talks to `lanka-extractd` over a Unix socket on a shared volume: `{op, input: blob key, args (validated enum, never a shell string), limits}` → `{ok, outputs: [work-dir paths], stats}` or an error. No shell is involved; arguments are passed as argv arrays from a fixed allow-list per op. |
 | Per-request limits | wall-clock timeout (60 s PDF text, 300 s OCR, 900 s raster warp, 1,800 s tippecanoe), `RLIMIT_AS`, `RLIMIT_FSIZE`, `RLIMIT_NOFILE`, `RLIMIT_CPU`; max pages 2,000; max output 2 GB; the child is killed and the work directory wiped on any breach. |
-| In-process parsers | Pure-Rust parsers only (`calamine`, `csv`, `serde_json`, `quick-xml`, `osmpbf`, `zip`) with explicit caps: decompressed size ≤ 20× and ≤ 4 GB, ≤ 5 M cells per workbook, ≤ 200 MB JSON, entry count and path-traversal checks on archives. `unsafe_code = "forbid"` stays at workspace level. |
+| In-process parsers | Pure-Rust parsers only (`calamine`, `csv`, `serde_json`, `quick-xml`, `prost` for OSM PBF, `serde-saphyr` for YAML, `zip`) with explicit caps: decompressed size ≤ 20× and ≤ 4 GB, ≤ 5 M cells per workbook, ≤ 200 MB JSON, entry count and path-traversal checks on archives. `unsafe_code = "forbid"` stays at workspace level. |
 | Fetching | Only URLs derived from registry entries (host allow-list = hosts named in `registry/sources/`), HTTPS required except for listed legacy `.gov.lk` hosts, redirects followed only within the allow-list, private/link-local address ranges refused (SSRF), response size capped per source (default 512 MB, 8 GB for rasters/PBF), content-type sniffed against the expected media type. |
 | Output handling | Extracted text is data: it is never interpolated into SQL (binary COPY + bound parameters only), shell, HTML without escaping (evidence sheets escape everything and are served on `127.0.0.1`), or LLM prompts without the anchoring gate ([03 §3.3](03-ingestion.md#33-class-c--llm-assisted-human-signed)). |
 | Formula/CSV injection | CSV exports prefix cells beginning with `= + - @` (text columns only) with `'`. |
@@ -291,6 +291,15 @@ docker exec lanka-v2-db psql -U lanka -d lanka -c \
 ```
 
 `lanka-api` should stay at or under 16 per `serve` container (32 during a switch) and `lanka-worker` at or under 16. A connection that is `idle` for days is the API's `LISTEN` session, which is expected. `remaining connection slots are reserved` in the `serve` or worker logs means the sum was hit.
+
+On Linux `lanka` allocates through jemalloc: its background threads give the memory a finished job freed back to the system within about a second (`_RJEM_MALLOC_CONF` in the worker image), where glibc malloc kept the largest job's heap for good. Every `job_succeeded`, `job_retry` and `job_failed` event carries the job's memory under `data.mem` (megabytes): `peak_rss_mb` (the process's peak while the job ran, `exact` when no other job overlapped), `start_rss_mb`, `end_rss_mb`, `end_anon_mb`, `process_peak_mb`, `overlap`. The largest jobs measured (perf/worker-memory, 2026-12-18) are the OSM extract with a new edition, its restandardise and the release train after it (derived recipes over the OSM features), 1.1 to 1.4 GB each in a 2 GiB container; the idle worker then returns to about 120 MB. To see the week's peaks:
+
+```sql
+SELECT coalesce(e.source_id, j.kind) AS job, max((e.data->'mem'->>'peak_rss_mb')::float) AS peak_mb, count(*)
+FROM ops.run_events e LEFT JOIN ops.jobs j ON j.id = e.job_id
+WHERE e.kind IN ('job_succeeded', 'job_failed') AND e.at > now() - interval '7 days'
+GROUP BY 1 ORDER BY 2 DESC NULLS LAST LIMIT 20;
+```
 
 ### 9.3 First deploy
 
@@ -477,8 +486,8 @@ Production was restored from a dump taken while the gazette backfill was still r
 
 | Tool | What it does |
 |---|---|
-| `lanka archive export-state --out F` | Writes the verification state as JSON lines (gzip when `F` ends in `.gz`): `docs.files` `mirror_*` and the text mirror columns, `docs.text_archives`, `ops.artifacts` `mirror_*`, `ops.extracts` `rebuild_*`, each with the row's hash. Read-only. |
-| `lanka archive import-state F [--dry-run]` | Applies it. A row matches on its natural key (`doc_id` + `lang`, artifact id, extract id) **and** an equal hash (PDF `sha256`, `text_sha256`, artifact and extract `sha256`; an extract also needs the same `extractor_ver`); another hash is counted as a mismatch and left alone. A verification that is already as new or newer is kept (never downgraded). Rows the export lacks are never touched; rows the database lacks are never created, except missing `docs.text_archives` rows, which are inserted (an existing one with another sha256 is left alone and its files stay unverified). One transaction; `--dry-run` rolls it back, so its counts are the real run's. |
+| `lanka archive export-state --out F` | Writes the verification state as JSON lines (gzip when `F` ends in `.gz`): `docs.files` `mirror_*` and the text mirror columns, `docs.text_archives`, `ops.artifacts` `mirror_*`, `ops.extracts` `rebuild_*` and `mirror_*` (the private copy of a non-rebuildable extract, migration 0028), each with the row's hash. Format 2; a format-1 file (no extract mirror) still imports. Read-only. |
+| `lanka archive import-state F [--dry-run]` | Applies it. A row matches on its natural key (`doc_id` + `lang`, artifact id, extract id) **and** an equal hash (PDF `sha256`, `text_sha256`, artifact and extract `sha256`; an extract proof also needs the same `extractor_ver`, an extract mirror only the same `sha256`); another hash is counted as a mismatch and left alone. A verification that is already as new or newer is kept (never downgraded). Rows the export lacks are never touched; rows the database lacks are never created, except missing `docs.text_archives` rows, which are inserted (an existing one with another sha256 is left alone and its files stay unverified). One transaction; `--dry-run` rolls it back, so its counts are the real run's. |
 | the `local` flags | Not copied. For every matched row, `local` and `text_local` are recomputed from what the **target's own store** holds, so on the server they are true to the server (rows production has and the export lacks keep their flags). |
 | `lanka archive status` | `key=value` counts (pending files, unverified PDFs and text, verified, local) for the scripts; `--json`. |
 | `lanka archive prunable-keys pdf\|text` | Store keys of the blobs GitHub holds verified, under the `docs prune-local` rule, for the snapshot clean-up. |

@@ -333,23 +333,24 @@ pub fn to_parquet(out: &ExtractOut, meta: &[(&str, &str)]) -> Result<Vec<u8>> {
         .set_key_value_metadata(Some(kv))
         .set_max_row_group_row_count(Some(BATCH))
         .build();
-    let batches: Vec<RecordBatch> = match out {
-        ExtractOut::Cells(v) => chunks(v).map(batch_cells).collect::<Result<_>>()?,
-        ExtractOut::Records(v) => chunks(v).map(batch_records).collect::<Result<_>>()?,
-        ExtractOut::Features(v) => chunks(v).map(batch_features).collect::<Result<_>>()?,
+    // One record batch at a time: the Arrow copy of the rows is one batch,
+    // not the whole extract (the writer sees the same batches in the same
+    // order, so the bytes are the same).
+    let mut batches: Box<dyn Iterator<Item = Result<RecordBatch>> + '_> = match out {
+        ExtractOut::Cells(v) => Box::new(chunks(v).map(batch_cells)),
+        ExtractOut::Records(v) => Box::new(chunks(v).map(batch_records)),
+        ExtractOut::Features(v) => Box::new(chunks(v).map(batch_features)),
     };
-    let schema = match batches.first() {
-        Some(b) => b.schema(),
-        // An empty extract still has a schema.
-        None => match out {
-            ExtractOut::Cells(_) => batch_cells(&[])?.schema(),
-            ExtractOut::Records(_) => batch_records(&[])?.schema(),
-            ExtractOut::Features(_) => batch_features(&[])?.schema(),
-        },
-    };
-    let mut w = ArrowWriter::try_new(Vec::new(), schema, Some(props))?;
-    for b in &batches {
-        w.write(b)?;
+    // `chunks` yields at least one (possibly empty) chunk, so the schema is
+    // always known from the first batch.
+    let first = batches
+        .next()
+        .context("extract encoder yielded no batch")??;
+    let mut w = ArrowWriter::try_new(Vec::new(), first.schema(), Some(props))?;
+    w.write(&first)?;
+    drop(first);
+    for b in batches {
+        w.write(&b?)?;
     }
     Ok(w.into_inner()?)
 }
@@ -537,6 +538,63 @@ mod tests {
             artifact_idx: 1,
             conf: Some(1.0),
             reader: "calamine".into(),
+        }
+    }
+
+    /// The encoder as it was before it streamed: every batch built first,
+    /// then written. The streamed encoder must give the same bytes.
+    fn to_parquet_collected(out: &ExtractOut, meta: &[(&str, &str)]) -> Vec<u8> {
+        let mut kv = vec![KeyValue::new(
+            "lanka.shape".into(),
+            out.shape().as_str().to_owned(),
+        )];
+        kv.extend(
+            meta.iter()
+                .map(|(k, v)| KeyValue::new(format!("lanka.{k}"), (*v).to_owned())),
+        );
+        let props = WriterProperties::builder()
+            .set_compression(Compression::ZSTD(ZstdLevel::try_new(3).expect("zstd")))
+            .set_created_by("lanka-data-layer extract v1".to_owned())
+            .set_key_value_metadata(Some(kv))
+            .set_max_row_group_row_count(Some(BATCH))
+            .build();
+        let batches: Vec<RecordBatch> = match out {
+            ExtractOut::Cells(v) => chunks(v).map(batch_cells).collect::<Result<_>>(),
+            ExtractOut::Records(v) => chunks(v).map(batch_records).collect::<Result<_>>(),
+            ExtractOut::Features(v) => chunks(v).map(batch_features).collect::<Result<_>>(),
+        }
+        .expect("batches");
+        let mut w = ArrowWriter::try_new(Vec::new(), batches[0].schema(), Some(props)).expect("w");
+        for b in &batches {
+            w.write(b).expect("write");
+        }
+        w.into_inner().expect("bytes")
+    }
+
+    #[test]
+    fn streamed_encoding_is_byte_identical_to_collected() {
+        let n = BATCH * 2 + 123;
+        let feats = ExtractOut::Features(
+            (0..n)
+                .map(|i| Feature {
+                    source_key: format!("way/{i}"),
+                    kind: "way".into(),
+                    tags: [("highway".to_owned(), format!("t{}", i % 7))].into(),
+                    geojson: format!(r#"{{"type":"Point","coordinates":[80.{i},7]}}"#),
+                    artifact_idx: 0,
+                })
+                .collect(),
+        );
+        let cells = ExtractOut::Cells((0..1000).map(|r| cell(r, &r.to_string(), None)).collect());
+        let empty = ExtractOut::Records(Vec::new());
+        for out in [&feats, &cells, &empty] {
+            let meta = [("extractor", "x"), ("extractor_ver", "1.0.0")];
+            assert_eq!(
+                to_parquet(out, &meta).expect("streamed"),
+                to_parquet_collected(out, &meta),
+                "{:?}",
+                out.shape()
+            );
         }
     }
 
