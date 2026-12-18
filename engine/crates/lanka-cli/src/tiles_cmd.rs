@@ -26,7 +26,9 @@ pub enum TilesCmd {
         force: bool,
         /// Leave the `dem` tileset out, with a warning, when the elevation
         /// grid file it is built from is missing from the store (a rebuild
-        /// that skipped the raster sources). Without it that is an error.
+        /// that skipped the raster sources). Without it the other tilesets
+        /// are still built, `dem` is reported as failed (`missing_input`,
+        /// its previous build stays current) and the command exits non-zero.
         #[arg(long)]
         skip_missing_dem: bool,
     },
