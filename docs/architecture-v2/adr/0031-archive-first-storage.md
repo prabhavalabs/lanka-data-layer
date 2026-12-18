@@ -26,7 +26,7 @@ Status: accepted · 2026-12-18, except the licence-change policy (Decision 7), w
    | Registry, country profile, code | the git repository | checkout | checkout |
 
 2. **Three store classes on the server.** Every blob on the VPS is one of:
-   - **staging:** fetched and adopted, not yet verified on GitHub. It stays at most one daily cycle; a file still unverified at the end of a run stays, is counted, and fails the job.
+   - **staging:** fetched and adopted, not yet verified on GitHub. It is expected to clear within one daily cycle: an upload or verification that fails fails the job, and a file still unverified stays and is counted (`archive.staging_files`; 07 §10.2).
    - **cache:** verified on GitHub with a matching SHA-256 and size, and evictable. Engine code that needs an evicted blob reads it back through the stable URL (public repositories) or the authenticated API (`archive-private`) and checks its hash.
    - **derived:** rebuildable by a named command (Decision 1), kept while it is served.
 
