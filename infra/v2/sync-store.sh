@@ -5,7 +5,7 @@
 #
 # SUPERSEDED FOR PRODUCTION by infra/v2/rebuild-from-archive.sh, which
 # rebuilds a server's database and store from the GitHub archive alone and
-# copies nothing from a Mac (07-operations.md section 9.12). This script is
+# copies nothing from a Mac (07-operations.md section 9.13). This script is
 # kept for development: seeding a test server from a Mac's store.
 #
 #   infra/v2/sync-store.sh [--dry-run] [--lean] [--host vps] [--dest /srv/lanka/store]

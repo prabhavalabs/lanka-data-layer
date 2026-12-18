@@ -54,7 +54,7 @@
 #   LANKA_REGISTRY_DIR          default: the registry/ of this checkout
 #   LANKA_TIPPECANOE            tippecanoe, when not on PATH (tiles)
 # On the server the worker image has all of these tools (lanka, pg_restore,
-# gh, tippecanoe): see 07-operations.md section 9.12.
+# gh, tippecanoe): see 07-operations.md section 9.13.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
