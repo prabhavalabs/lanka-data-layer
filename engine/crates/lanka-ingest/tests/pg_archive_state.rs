@@ -10,7 +10,9 @@
 //! (their `local` flag too); missing `docs.text_archives` rows are inserted and
 //! an existing different one is left alone; `local` flags follow the target's
 //! own store, not the exporter's; a dry run reports the real counts and writes
-//! nothing; a second import changes nothing; a gzip export reads back.
+//! nothing; a second import changes nothing; a gzip export reads back. The
+//! private extract mirror (`ops.extracts.mirror_*`) moves under the same rules,
+//! and a format-1 export (written before it was carried) still imports.
 
 mod common;
 
@@ -429,5 +431,227 @@ async fn run(mac_url: String, prod_url: String) {
     assert_eq!(st.files_pending, 0);
     assert_eq!(st.files_unverified, 2, "gazettes 2 and 4");
     assert!(st.kv().contains("files_unverified=2"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Marks an extract verified in the private archive.
+async fn extract_mirrored(pool: &PgPool, id: i64, tag: &str, at: &str) {
+    sqlx::query(
+        "UPDATE ops.extracts SET mirror_repo = 'test-org/archive-private', mirror_tag = $2,
+                mirror_asset = encode(sha256, 'hex') || '.parquet', mirror_asset_id = 40 + id,
+                mirror_url = 'https://github.com/test-org/archive-private/releases/download/'
+                             || $2 || '/' || encode(sha256, 'hex') || '.parquet',
+                mirror_verified_at = $3::timestamptz
+          WHERE id = $1",
+    )
+    .bind(id)
+    .bind(tag)
+    .bind(at)
+    .execute(pool)
+    .await
+    .expect("mirrored");
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+struct MirrorRow {
+    id: i64,
+    mirror_repo: Option<String>,
+    mirror_tag: Option<String>,
+    mirror_asset: Option<String>,
+    mirror_asset_id: Option<i64>,
+    mirror_url: Option<String>,
+    mirror_verified_at: Option<chrono::DateTime<chrono::Utc>>,
+    local: bool,
+}
+
+async fn mirrors(pool: &PgPool) -> Vec<MirrorRow> {
+    sqlx::query_as(
+        "SELECT id, mirror_repo, mirror_tag, mirror_asset, mirror_asset_id, mirror_url,
+                mirror_verified_at, local
+           FROM ops.extracts ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await
+    .expect("mirrors")
+}
+
+/// The export without its `extract_mirror` records, under a format-1 header:
+/// what an engine from before the extract mirror was carried wrote.
+fn as_format_one(export: &[u8]) -> Vec<u8> {
+    let text = std::str::from_utf8(export).expect("utf-8");
+    let mut out = String::new();
+    for line in text.lines() {
+        let mut v: serde_json::Value = serde_json::from_str(line).expect("json");
+        match v["t"].as_str() {
+            Some("extract_mirror") => continue,
+            Some("header") => v["format"] = 1.into(),
+            _ => {}
+        }
+        out += &v.to_string();
+        out.push('\n');
+    }
+    out.into_bytes()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_extract_mirror_moves_update_only() {
+    with_database("stxmac", |mac_url| async move {
+        with_database("stxprod", move |prod_url| async move {
+            run_extract_mirror(mac_url, prod_url).await;
+        })
+        .await;
+    })
+    .await;
+}
+
+#[allow(clippy::too_many_lines)]
+async fn run_extract_mirror(mac_url: String, prod_url: String) {
+    let mac = migrated(&mac_url).await;
+    let prod = migrated(&prod_url).await;
+    let root = std::env::temp_dir().join(format!("lanka-state-xm-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let store = FsStore::new(root.join("prod-store"));
+    let x: Vec<String> = (1..=5)
+        .map(|n| sha(format!("ocr extract {n}").as_bytes()))
+        .collect();
+
+    // ── the owner's database: 1-3 and 5 mirrored, 3 also proven, 4 neither ──
+    source(&mac).await;
+    for (i, s) in x.iter().enumerate() {
+        let id = extract(&mac, s, "1.0", i == 2).await;
+        assert_eq!(id, i64::try_from(i).expect("id") + 1);
+    }
+    for id in [1, 2, 3, 5] {
+        extract_mirrored(&mac, id, "extracts", "2026-12-05T10:00:00Z").await;
+    }
+
+    // ── production: 1 unmirrored, 2 mirrored later, 3 other bytes, no 5 ──
+    source(&prod).await;
+    extract(&prod, &x[0], "1.0", false).await;
+    extract(&prod, &x[1], "1.0", false).await;
+    extract_mirrored(&prod, 2, "extracts-2", "2026-12-07T10:00:00Z").await;
+    extract(&prod, &sha(b"other bytes"), "1.0", false).await;
+    extract(&prod, &x[3], "1.0", false).await;
+    // the server's store holds extract 1 only
+    store
+        .put_cas(Ns::Extract, Bytes::from_static(b"ocr extract 1"))
+        .await
+        .expect("extract blob");
+    let before = mirrors(&prod).await;
+    assert!(before.iter().all(|r| r.local), "rows start local");
+
+    let mut plain = Vec::new();
+    let exp = archive_state::export(&mac, &mut plain)
+        .await
+        .expect("export");
+    assert_eq!((exp.extracts, exp.extract_mirrors), (1, 4));
+    let state = State::parse(plain.as_slice()).expect("parse");
+    assert_eq!(state.extract_mirrors.len(), 4);
+
+    // ── an export from before the extract mirror was carried still imports ──
+    let old = State::parse(as_format_one(&plain).as_slice()).expect("format 1");
+    assert!(old.extract_mirrors.is_empty());
+    let rep1 = archive_state::import(&prod, &store, &old, true)
+        .await
+        .expect("format-1 import");
+    assert_eq!(rep1.extract_mirrors, archive_state::KindReport::default());
+    assert_eq!(
+        rep1.extracts.mismatched, 1,
+        "extract 3 has other bytes here"
+    );
+    assert_eq!(mirrors(&prod).await, before, "a dry run writes nothing");
+
+    // ── dry run: the real counts, nothing written ──
+    let dry = archive_state::import(&prod, &store, &state, true)
+        .await
+        .expect("dry");
+    assert_eq!(mirrors(&prod).await, before, "a dry run writes nothing");
+    let table = dry.table();
+    assert!(
+        table.lines().any(|l| l.starts_with("extract mirror")),
+        "{table}"
+    );
+
+    // ── the real import ──
+    let rep = archive_state::import(&prod, &store, &state, false)
+        .await
+        .expect("import");
+    println!("{}", rep.table());
+    let k = &rep.extract_mirrors;
+    // 1 updated; 2 current (newer here); 3 mismatched; 5 missing
+    assert_eq!(
+        (
+            k.exported,
+            k.updated,
+            k.skipped_current,
+            k.mismatched,
+            k.skipped_missing
+        ),
+        (4, 1, 1, 1, 1)
+    );
+    // local: 1 stays (its blob is here), 2 is cleared (not here); 3 is not matched
+    assert_eq!((k.local_set, k.local_cleared), (0, 1));
+    assert_eq!(
+        dry.extract_mirrors, rep.extract_mirrors,
+        "dry run = real counts"
+    );
+    assert_eq!(dry.updated(), rep.updated());
+
+    let after = mirrors(&prod).await;
+    let src = mirrors(&mac).await;
+    // extract 1: every mirror column as the owner's database has it
+    let (m1, p1) = (&src[0], &after[0]);
+    assert_eq!(
+        (
+            &p1.mirror_repo,
+            &p1.mirror_tag,
+            &p1.mirror_asset,
+            p1.mirror_asset_id,
+            &p1.mirror_url,
+            p1.mirror_verified_at
+        ),
+        (
+            &m1.mirror_repo,
+            &m1.mirror_tag,
+            &m1.mirror_asset,
+            m1.mirror_asset_id,
+            &m1.mirror_url,
+            m1.mirror_verified_at
+        )
+    );
+    assert!(p1.mirror_asset_id.is_some() && p1.local);
+    // extract 2: production's newer verification is kept, its local flag recomputed
+    assert_eq!(
+        MirrorRow {
+            local: false,
+            ..before[1].clone()
+        },
+        after[1]
+    );
+    assert_eq!(after[1].mirror_tag.as_deref(), Some("extracts-2"));
+    // extract 3: other bytes here, untouched; extract 4: not exported, untouched
+    assert_eq!(after[2], before[2]);
+    assert_eq!(after[3], before[3]);
+
+    // ── idempotent: a second import writes nothing ──
+    let again = archive_state::import(&prod, &store, &state, false)
+        .await
+        .expect("again");
+    assert_eq!(again.extract_mirrors.updated, 0);
+    assert_eq!(again.extract_mirrors.skipped_current, 2);
+    assert_eq!(mirrors(&prod).await, after);
+
+    // ── an older export never replaces a newer verification ──
+    extract_mirrored(&mac, 1, "extracts", "2026-12-01T10:00:00Z").await;
+    let mut older = Vec::new();
+    archive_state::export(&mac, &mut older)
+        .await
+        .expect("older export");
+    let older = State::parse(older.as_slice()).expect("older");
+    let rep = archive_state::import(&prod, &store, &older, false)
+        .await
+        .expect("older import");
+    assert_eq!(rep.extract_mirrors.updated, 0);
+    assert_eq!(mirrors(&prod).await, after);
     let _ = std::fs::remove_dir_all(&root);
 }
