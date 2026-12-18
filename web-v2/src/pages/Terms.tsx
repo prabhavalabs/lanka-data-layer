@@ -26,7 +26,7 @@ function useTerms(en?: boolean) {
   const { t } = useTranslation('terms')
   return en ? i18n.getFixedT('en', 'terms') : t
 }
-/** Reminder shown wherever the forms are offered: they are public GitHub issues, for corrections only. */
+/** Reminder shown wherever the forms are offered: they are public GitHub issues, for corrections of fact and licence or credit questions. */
 function PublicWarning({ className, en }: { className?: string; en?: boolean }) {
   const t = useTerms(en)
   return (
@@ -361,6 +361,9 @@ function PrivacyBody() {
         <>
           <strong>Kept out of search engines,</strong> and <strong>withdrawn gazettes are marked</strong> as withdrawn.
         </>,
+        <>
+          <strong>Court orders.</strong> We honour them.
+        </>,
       ]}
     />
     <p>
@@ -394,7 +397,7 @@ function RightsBody() {
       ]}
     />
     <p>
-      <strong>How to ask.</strong> Email <MailLink />, privately. Say which right you want to use, which record it is about (a gazette number or page address helps), and how to reach you. We may ask you to confirm who you are, so that we do not give your data to someone else. There is no charge. Do not use the public GitHub forms for this: they are for corrections of fact only, and anyone can read them.
+      <strong>How to ask.</strong> Email <MailLink />, privately. Say which right you want to use, which record it is about (a gazette number or page address helps), and how to reach you. We may ask you to confirm who you are, so that we do not give your data to someone else. There is no charge. Do not use the public GitHub forms for this: they are for corrections of fact and for licence or credit questions, and anyone can read them.
     </p>
     <p>
       <strong>How fast.</strong> We acknowledge within {ACKNOWLEDGE_BUSINESS_DAYS} business days and answer within one month of receiving your request (section 17, as amended by Act No. 22 of 2025). If a request is complex, or we receive many, we may extend this by up to two further months; if we do, we tell you within the first month and give the reasons.

@@ -4,7 +4,7 @@
 export const OPERATOR = 'Prabhava Labs'
 
 const FORMS = 'https://github.com/lanka-data-layer/archive-gazettes/issues/new'
-/** Where to start: the issue-form chooser. The forms are public GitHub issues, for corrections only: never for personal data. */
+/** Where to start: the issue-form chooser. The forms are public GitHub issues, for corrections of fact and licence or credit questions: never for personal data. */
 export const CONTACT_URL = `${FORMS}/choose`
 /** Report a mistake in a record or an extraction. */
 export const CORRECTION_URL = `${FORMS}?template=1-correction.yml`

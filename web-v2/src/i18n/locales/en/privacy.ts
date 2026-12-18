@@ -8,7 +8,7 @@ const privacy = {
     controller: 'Controller',
     email: 'Privacy requests',
     reply: 'We answer within',
-    replyValue: '{{months}} month, or {{extra}} more with notice',
+    replyValue: '{{months}} month, extendable by {{extra}} months with notice',
     updated: 'Updated',
   },
   nav: {
@@ -69,7 +69,7 @@ const privacy = {
     hetzner: 'Hetzner, in Germany, hosts our server: the database, the search index and the extracted text.',
     github: 'GitHub, in the United States, hosts the public archive of PDFs and metadata, and a private archive of the text we do not publish.',
     cloudflare: 'Cloudflare runs the proxy in front of the website. It handles the request details of visitors, not the archive.',
-    openfreemap: 'OpenFreeMap supplies the basemap. Your browser asks it for the map directly, so it receives your request details. It does not process data for us.',
+    openfreemap: 'OpenFreeMap is not a processor. It is a third party that your browser contacts directly for the basemap tiles, so it receives your request details, but it does not process data for us.',
     noSale: 'We do not sell personal data, and we do not pass it to anyone else unless the law or a court requires it.',
   },
   transfers: {

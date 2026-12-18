@@ -151,7 +151,8 @@ function Body({ id }: { id: Section }) {
         <>
           <p>{t('recipients.public')}</p>
           <p>{t('recipients.processors')}</p>
-          <Bullets items={[t('recipients.hetzner'), t('recipients.github'), t('recipients.cloudflare'), t('recipients.openfreemap')]} />
+          <Bullets items={[t('recipients.hetzner'), t('recipients.github'), t('recipients.cloudflare')]} />
+          <p>{t('recipients.openfreemap')}</p>
           <p>{t('recipients.noSale')}</p>
         </>
       )
