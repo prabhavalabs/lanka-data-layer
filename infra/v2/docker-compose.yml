@@ -43,6 +43,10 @@ x-serve: &serve
   command: ["serve", "--bind", "0.0.0.0:8601"]
   environment:
     DATABASE_URL: postgres://lanka_api:${LANKA_API_PASSWORD:?set LANKA_API_PASSWORD}@db:5432/${POSTGRES_DB:-lanka}
+    # The analysis engine (/v2/analyses) logs in as its own role: lanka_api is
+    # not a member of lanka_analysis, so the no-URL fallback (SET ROLE) is
+    # refused. Empty when LANKA_ANALYSIS_PASSWORD is unset: the engine is off.
+    LANKA_ANALYSIS_DATABASE_URL: ${LANKA_ANALYSIS_PASSWORD:+postgres://lanka_analysis:${LANKA_ANALYSIS_PASSWORD}@db:5432/${POSTGRES_DB:-lanka}}
     LANKA_STORE_DIR: /store
     LANKA_GIT_REV: ${LANKA_GIT_REV:-unknown}
     # API pool size per serve instance; two run during a blue/green switch (07 §9.2)
