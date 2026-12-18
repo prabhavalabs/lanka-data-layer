@@ -218,7 +218,7 @@ impl Aliases {
     /// sides are put through the key rules, so a name works as well as a slug.
     pub fn parse(yaml: &str) -> Result<Self> {
         let raw: Option<HashMap<String, String>> =
-            serde_yaml_ng::from_str(yaml).context("aliases.yaml is not a map of strings")?;
+            lanka_core::yaml::from_str(yaml).context("aliases.yaml is not a map of strings")?;
         let mut map = HashMap::new();
         for (from, to) in raw.unwrap_or_default() {
             let (f, t) = (as_key(&from), as_key(&to));

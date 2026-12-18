@@ -737,7 +737,7 @@ pub struct Table {
 impl Template {
     /// Parses and sanity-checks a template file.
     pub fn from_yaml(text: &str) -> Result<Self> {
-        let t: Self = serde_yaml_ng::from_str(text)?;
+        let t: Self = lanka_core::yaml::from_str(text)?;
         ensure!(!t.editions.is_empty(), "{}: no editions", t.id);
         for e in &t.editions {
             ensure!(!e.columns.is_empty(), "{}: an edition has no columns", t.id);

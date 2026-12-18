@@ -845,7 +845,7 @@ pub fn write_review(
     );
     std::fs::write(
         registry.join("civic").join(REVIEW_FILE),
-        format!("{header}{}", serde_yaml_ng::to_string(&file)?),
+        format!("{header}{}", lanka_core::yaml::to_string(&file)?),
     )?;
     if apply {
         let path = registry.join("civic").join("portraits.yaml");

@@ -100,7 +100,7 @@ impl KindRules {
     }
 
     pub fn from_yaml(text: &str) -> Result<Self> {
-        let f: RulesFile = serde_yaml_ng::from_str(text).context("parsing the kinds rules")?;
+        let f: RulesFile = lanka_core::yaml::from_str(text).context("parsing the kinds rules")?;
         ensure!(f.version == 1, "kinds.yaml: unknown version {}", f.version);
         let mut kinds = Vec::new();
         for k in f.kinds {

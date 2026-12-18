@@ -26,7 +26,6 @@ reqwest.workspace = true
 sha2.workspace = true
 flate2.workspace = true
 bytes.workspace = true
-serde_yaml_ng.workspace = true
 anyhow.workspace = true
 futures.workspace = true
 tokio.workspace = true

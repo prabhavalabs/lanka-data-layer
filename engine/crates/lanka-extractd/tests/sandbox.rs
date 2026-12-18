@@ -76,7 +76,7 @@ const RUN_FLAGS: &[&str] = &[
 fn compose_tools_service_is_isolated() {
     let text = std::fs::read_to_string(repo_root().join("infra/v2/docker-compose.yml"))
         .expect("compose file");
-    let doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(&text).expect("yaml");
+    let doc: serde_json::Value = lanka_core::yaml::from_str(&text).expect("yaml");
     let tools = &doc["services"]["tools"];
     assert_eq!(
         tools["network_mode"].as_str(),
@@ -101,9 +101,9 @@ fn compose_tools_service_is_isolated() {
     assert_eq!(worker_env["LANKA_EXTRACTD"].as_str(), Some("require"));
     assert!(worker_env["LANKA_EXTRACTD_SOCKET"].as_str().is_some());
     // The sidecar gets no credentials and no store.
-    let env = serde_yaml_ng::to_string(&tools["environment"]).expect("env");
+    let env = serde_json::to_string(&tools["environment"]).expect("env");
     assert!(!env.contains("DATABASE_URL") && !env.contains("PASSWORD"));
-    let vols = serde_yaml_ng::to_string(&tools["volumes"]).expect("vols");
+    let vols = serde_json::to_string(&tools["volumes"]).expect("vols");
     assert!(
         !vols.contains("/store"),
         "tools must not see the blob store"
