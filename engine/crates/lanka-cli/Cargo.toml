@@ -38,5 +38,9 @@ csv.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
+# jemalloc on Linux (the production images): see `GLOBAL` in src/main.rs.
+[target.'cfg(target_os = "linux")'.dependencies]
+tikv-jemallocator.workspace = true
+
 [lints]
 workspace = true

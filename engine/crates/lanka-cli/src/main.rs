@@ -747,6 +747,17 @@ fn print_json<T: serde::Serialize>(v: &T) -> Result<()> {
     Ok(())
 }
 
+/// jemalloc on Linux. glibc malloc keeps what a large job freed (per-thread
+/// arenas, fragmentation): the idle production worker held 1.5 GB for days
+/// and the next large job could then reach the container limit. jemalloc's
+/// background threads give freed pages back to the system after the decay
+/// time (`_RJEM_MALLOC_CONF`, set in the images; defaults otherwise). Measured
+/// in perf/worker-memory: the same job sequence peaks lower and the idle
+/// worker returns to about 100 MB. Other systems keep their own allocator.
+#[cfg(target_os = "linux")]
+#[global_allocator]
+static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
 #[tokio::main]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
