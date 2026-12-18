@@ -1,6 +1,6 @@
 # ADR 0028: GitHub is the only home of the public gazette PDFs
 
-Status: proposed · 2026-12-04 · Supersedes: the Archive row of [ADR 0027](0027-data-organisation-on-github.md) (one tar release per month) · Detail: [13 §1.4](../13-civic-record.md#14-github-is-the-home-of-the-public-pdfs-adr-0028)
+Status: accepted · 2026-12-18 (proposed 2026-12-04) · Extended by: [ADR 0031](0031-archive-first-storage.md) · Supersedes: the Archive row of [ADR 0027](0027-data-organisation-on-github.md) (one tar release per month) · Detail: [13 §1.4](../13-civic-record.md#14-github-is-the-home-of-the-public-pdfs-adr-0028)
 
 ## Context
 

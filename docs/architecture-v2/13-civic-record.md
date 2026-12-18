@@ -68,7 +68,7 @@ docs.harvests (                        -- one row per run, for status and incide
 )
 ```
 
-The text and the PDFs are blobs in the store (`raw/`, `text/`), which the backups already cover (07 §6.1). The rows are small: about 40,000 extraordinary gazettes, each with up to three files.
+The text and the PDFs are blobs in the store (`raw/`, `text/`) until they are verified on GitHub; after that the store holds them only as an evictable cache, and GitHub is their system of record (§1.4, [ADR 0031](adr/0031-archive-first-storage.md)). The rows are small: about 40,000 extraordinary gazettes, each with up to three files.
 
 ### 1.2 Harvester: `lanka docs harvest <collection> [--mode incremental|sweep|files] [--since DATE] [--limit N]`
 
@@ -100,7 +100,7 @@ Politeness: one listing request at a time, two file downloads, a `User-Agent` na
 
 ### 1.4 GitHub is the home of the public PDFs (ADR 0028)
 
-The PDFs are large (about 26 GB for 108,000 files), immutable and public, so GitHub holds them and the server does not have to. The server keeps the database (every row, the search index, the civic record); the extracted text (about 3 GB) and the open-licence dataset source files follow the same pattern from ADR 0029 (below), and extracts are rebuilt on demand. `lanka docs mirror` puts each PDF in the public repository `lanka-data-layer/archive-gazettes` as **one release asset with one stable public URL**. After `lanka docs prune-local` the GitHub copy is the only copy of the PDF.
+The PDFs are large (about 26 GB for 108,000 files), immutable and public, so GitHub holds them and the server does not have to. The server keeps the database (every row, the search index, the civic record); the extracted text (about 3 GB) and the open-licence dataset source files follow the same pattern from ADR 0029 (below), and extracts are rebuilt on demand. `lanka docs mirror` puts each PDF in the public repository `lanka-data-layer/archive-gazettes` as **one release asset with one stable public URL**. After `lanka docs prune-local` the GitHub copy is the only copy of the PDF. [ADR 0031](adr/0031-archive-first-storage.md) extends this rule to every class of data the server holds.
 
 **Layout.**
 
@@ -134,7 +134,7 @@ Flags: `--month YYYY-MM` (repeatable), `--limit N` files, `--dry-run` (reads Git
 
 **Autonomy.** The worker's scheduler tick enqueues one `maintenance` job a day (`LANKA_ARCHIVE_AT`, default 01:30 UTC; `LANKA_ARCHIVE_ENABLED=0` turns it off): incremental harvest (list, fetch, extract text) → text for files that still lack it → excerpts and the government-to-places step → mirror → prune of the mirrored months when `LANKA_ARCHIVE_AUTOPRUNE=1`. Only the mirror, the dataset-source mirror and the prune need `LANKA_ARCHIVE_GITHUB_TOKEN`: without it they are skipped (`"mirror": {"skipped": "no_token"}` in the job result, shown on the status page as the GitHub mirror being off) and the job still succeeds, so new gazettes are picked up before any bot account exists. It needs `git` and `gh` on the host that runs the worker.
 
-**Restore.** The PDFs come back from the stable URLs (the read-through does it one file at a time); the database is restored from its own backup. The mirror's `months/*.json` and `metadata/*` in git are a second copy of the metadata.
+**Restore.** The PDFs come back from the stable URLs (the read-through does it one file at a time); the database comes back from its state snapshot in `archive-private` ([07 §6](07-operations.md#6-backups-and-recovery), [ADR 0031](adr/0031-archive-first-storage.md)). The mirror's `months/*.json` and `metadata/*` in git are a second copy of the metadata, but no command imports it.
 
 #### Gazette text on GitHub (ADR 0029)
 
@@ -164,9 +164,9 @@ The raw artifacts of the other datasets (`ops.artifacts`; not gazette PDFs, not 
 
 #### Extracts on demand (ADR 0029)
 
-Extracts (`Ns::Extract`) are derived and are not copied to GitHub. `extract` reads archived files only, so a missing blob is recomputed from the extract's artifacts and adopted only if its sha256 equals `ops.extracts.sha256`; re-standardise (`load_stored`) does this transparently. `lanka sources prove-extracts [--source X] [--limit N] [--dry-run]` rebuilds in memory and records `rebuild_verified_at` and `rebuild_extractor_ver`; `lanka sources prune-extracts [--dry-run]` deletes only proven extracts whose connector is still at the version that wrote them, whose artifacts are local or verified on GitHub, and that are not reviewed or corrected (`approved_at`, `parent_id`, a child) or read by a non-deterministic reader (only `calamine`, `scraper`, `pdftotext` count). An extract that does not reproduce bit-identically stays.
+Deterministic extracts (`Ns::Extract`) are derived and are not copied to GitHub; extracts that cannot be rebuilt (reviewed, OCR, LLM, manual) are mirrored to `archive-private`, release `extracts` (migration 0028, [ADR 0031](adr/0031-archive-first-storage.md)). `extract` reads archived files only, so a missing blob is recomputed from the extract's artifacts and adopted only if its sha256 equals `ops.extracts.sha256`; re-standardise (`load_stored`) does this transparently. `lanka sources prove-extracts [--source X] [--limit N] [--dry-run]` rebuilds in memory and records `rebuild_verified_at` and `rebuild_extractor_ver`; `lanka sources prune-extracts [--dry-run]` deletes only proven extracts whose connector is still at the version that wrote them, whose artifacts are local or verified on GitHub, and that are not reviewed or corrected (`approved_at`, `parent_id`, a child) or read by a non-deterministic reader (only `calamine`, `scraper`, `pdftotext` count). An extract that does not reproduce bit-identically stays.
 
-**Server sync.** `infra/v2/sync-store.sh` leaves out the PDFs, the text verified on GitHub, the source files verified on GitHub and the proven extracts (lists generated from the database); everything not yet verified, and every source file that cannot be published, is still sent. The environment of the daily job gained `LANKA_ARCHIVE_SOURCES_REPO` and `LANKA_ARCHIVE_SOURCES_DIR`.
+**Server sync** (how the first server was seeded from the Mac; a new server is now rebuilt from the archive, [07 §9.13](07-operations.md#913-rebuilding-a-server-from-the-archive)). `infra/v2/sync-store.sh` leaves out the PDFs, the text verified on GitHub, the source files verified on GitHub and the proven extracts (lists generated from the database); everything not yet verified, and every source file that cannot be published, is still sent. The environment of the daily job gained `LANKA_ARCHIVE_SOURCES_REPO` and `LANKA_ARCHIVE_SOURCES_DIR`.
 
 ### 1.5 Search and alerts (migration 0024)
 

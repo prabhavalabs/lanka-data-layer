@@ -122,7 +122,7 @@ One standardised, enriched, versioned, provenance-tracked data layer for Sri Lan
 │     /v2/, /mcp → 8601 with proxy_cache + rate-limit zones      /dl/ → store/{datasets,releases,tiles} (sendfile,   │
 │     /v1/ → 8600                                                        range requests, immutable cache headers)    │
 └────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-        │ restic (store) + pgBackRest (Postgres) → off-site SSH/SFTP target          ▲ polled by the user's own
+        │ archive: GitHub releases + state snapshot in archive-private (ADR 0031)    ▲ polled by the user's own
         ▼                                                                            │ external uptime monitor
    browsers · REST/OGC clients · MCP clients · `lanka` CLI (online, or offline against a downloaded pack)
 ```

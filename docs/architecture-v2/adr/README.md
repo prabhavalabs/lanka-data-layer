@@ -1,6 +1,6 @@
 # Architecture decision records
 
-Status of all records: **proposed** (0001–0017: 2026-11-21; 0018–0026: 2026-11-22; 0027: 2026-11-24; 0028 and 0029: 2026-12-04), pending the owner's review of this design set.
+Status: **accepted** on 2026-12-18 for 0028, 0029 and 0031 (except 0031's licence-change policy, which is proposed); 0030 accepted on 2026-12-05. All other records are **proposed** (0001–0017: 2026-11-21; 0018–0026: 2026-11-22; 0027: 2026-11-24; 0032: 2026-12-08), pending the owner's review of this design set.
 
 | ADR | Decision |
 |---|---|
@@ -34,4 +34,5 @@ Status of all records: **proposed** (0001–0017: 2026-11-21; 0018–0026: 2026-
 | [0028](0028-github-sole-home-of-public-pdfs.md) | GitHub is the only home of the public gazette PDFs: one asset per PDF, verified by digest, pruned locally, read through |
 | [0029](0029-github-text-and-source-files.md) | GitHub also holds the gazette text (verified month tarballs) and the open-licence dataset source files; extracts are rebuilt on demand and proven by sha256 |
 | [0030](0030-api-response-contract.md) | One response contract for every API version: `{data, meta, links}`, RFC 9457 problems with stable codes, opaque-cursor paging, strict parameters, OpenAPI as the source of truth; `/v1` frozen with Deprecation/Sunset |
+| [0031](0031-archive-first-storage.md) | Archive-first: nothing permanent on our machines. Every class of data has one system of record on GitHub (public repositories and `archive-private`) or is derived; the server holds staging, cache and derived blobs only; a state snapshot of the database in `archive-private` (weekly once switched on) replaces database backups |
 | [0032](0032-pdpa-interim-safeguards.md) | The gazette archive under the PDPA: legitimate interests, a recorded exception to the "no named individuals" rule, and interim safeguards (no public text of title-only kinds, designation lists by link only, noindex, private requests) |

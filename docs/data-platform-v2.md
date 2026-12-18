@@ -220,7 +220,7 @@ Three independent detectors:
 
 ### 3.7 Raw archive
 
-Local NVMe, content-addressed, write-once (`data/v2/raw` in dev, `/srv/lanka/raw` in prod). Nightly `restic` backup of the archive plus `pg_dump -Fc` to a Hetzner Storage Box (self-hosted principle: storage we rent, not a CDN product). Archive objects of `permission_unclear`/`restricted` sources are never exposed publicly; only their sha256 is.
+Local NVMe, content-addressed, write-once (`data/v2/raw` in dev, `/srv/lanka/raw` in prod). Nightly `restic` backup of the archive plus `pg_dump -Fc` to a Hetzner Storage Box (self-hosted principle: storage we rent, not a CDN product). (Not built: the owner declined conventional backups; recovery is the GitHub archive, see [ADR 0031](architecture-v2/adr/0031-archive-first-storage.md).) Archive objects of `permission_unclear`/`restricted` sources are never exposed publicly; only their sha256 is.
 
 ---
 
@@ -290,7 +290,7 @@ lanka reverse <lat> <lon> [--json]          lanka area <pcode>
 - `postgresql.conf` tuned for the 15 GB host shared with the server and builds: `shared_buffers 3GB`, `effective_cache_size 9GB`, `work_mem 32MB`, `maintenance_work_mem 1GB`, `random_page_cost 1.1`, `effective_io_concurrency 200`, `io_method worker` (PG18 AIO), `max_wal_size 8GB`, `wal_compression zstd`, `jit off`, partition-wise join/aggregate on, `pg_stat_statements`, slow-query log at 250 ms.
 - nginx: `/v2/` → `127.0.0.1:8601` with the existing rate-limit zones and a small `proxy_cache` keyed on URI honouring ETag; `/v1/` unchanged.
 - Roles (follow-up migration): `lanka_owner` (migrations), `lanka_ingest` (writes), `lanka_api` (SELECT only on `catalog`, `geo`, `data`, `ops.source_health`) — enforces "the API never writes" in the database itself.
-- Backups: nightly `pg_dump -Fc` + WAL archiving (`wal_level=replica` already) and `restic` of the raw archive to a Hetzner Storage Box; monthly restore test.
+- Backups: nightly `pg_dump -Fc` + WAL archiving (`wal_level=replica` already) and `restic` of the raw archive to a Hetzner Storage Box; monthly restore test. (Not built: the owner declined conventional backups; recovery is the GitHub archive, see [ADR 0031](architecture-v2/adr/0031-archive-first-storage.md).)
 
 ---
 
@@ -329,4 +329,4 @@ lanka reverse <lat> <lon> [--json]          lanka area <pcode>
 | D-B | Dead-man's switch host: it must run outside the VPS to catch VPS death | Self-hosted Healthchecks on a second tiny box, or the hosted healthchecks.io free tier |
 | D-C | Alert channel for `LANKA_ALERT_WEBHOOK` | ntfy (self-hostable) + email |
 | D-D | Who signs class B reviews; the two census versions in the local DB were approved by `bootstrap-agent` after an automated 8,395/8,395 comparison with v1 and must be re-approved by a person on the VPS | Maintainer approves via `lanka review approve` |
-| D-E | Off-site backup target | Hetzner Storage Box (restic + pg_dump) |
+| D-E | Off-site backup target | Hetzner Storage Box (restic + pg_dump); not built, superseded by [ADR 0031](architecture-v2/adr/0031-archive-first-storage.md) |

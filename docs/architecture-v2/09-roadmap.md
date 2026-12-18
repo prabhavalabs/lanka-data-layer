@@ -196,7 +196,7 @@ Format: **goal** · scope (paths) · inputs · acceptance · days · depends on.
 
 **WP-24 Spec extraction, conformance suite, fork test** — 6 d — depends: WP-13 — `spec/1.0/`, `lanka conformance`, `country/zz-test/`, `registry-templates/global/`, `CONTRIBUTING.md`, `GOVERNANCE.md`, `REUSE.toml`.
 
-**WP-25 Backups, restore drill, CI hardening** — 4 d — depends: WP-03 (run in parallel with Phase B) — pgBackRest + restic profiles, `restore.sh`, `restore-drill.sh`, `cargo deny`, fuzz targets, image attestation; acceptance: a scripted restore to a scratch host passes `lanka rebuild --verify` and the corpus.
+**WP-25 Backups, restore drill, CI hardening** — 4 d — depends: WP-03 (run in parallel with Phase B) — pgBackRest + restic profiles (not built: the owner declined conventional backups, and recovery is the archive, [ADR 0031](adr/0031-archive-first-storage.md)), `restore.sh`, `restore-drill.sh`, `cargo deny`, fuzz targets, image attestation; acceptance: a scripted restore to a scratch host passes `lanka rebuild --verify` and the corpus.
 
 ### Phase G — maps, analysis, workspaces (second track)
 
