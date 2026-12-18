@@ -24,7 +24,8 @@
 //! restore` take, so no build becomes current, and no file moves, while old
 //! ones are removed. A build is never removed when it is current; a build of
 //! a tileset that carries a withdrawn dataset is left to withdraw/restore;
-//! a file is deleted only when no remaining `geo.tilesets` row names it and
+//! a file is deleted only when no remaining `geo.tilesets` row names it (by
+//! its resolved path, so a `..` spelling or a symlink is no way around it) and
 //! its canonical path is a regular file inside the store's canonical
 //! `tiles/` directory (no `..`, no symlink out). A dry run reports the same
 //! and writes nothing.
@@ -307,12 +308,20 @@ pub async fn prune(
             .iter()
             .any(|(g, _)| g.id == b.id && g.sha16 == b.sha16)
     };
+    // The files the remaining rows name, resolved: a going row may name one
+    // of them by another spelling (`tiles/x/../a/…`) or through a symlink
+    // inside `tiles/`, and comparing the text alone would delete it.
+    let kept_files: std::collections::HashSet<PathBuf> = rows
+        .iter()
+        .filter(|o| !is_going(o))
+        .filter_map(|o| root.join(&o.path).canonicalize().ok())
+        .collect();
     // the files to delete, decided before anything is written
     let mut files: Vec<PathBuf> = Vec::new();
     let mut rows_out: Vec<(&str, &str)> = Vec::new();
     for (b, sup) in &going {
-        let referenced = rows.iter().any(|o| !is_going(o) && o.path == b.path);
-        let file = if referenced {
+        let same_text = rows.iter().any(|o| !is_going(o) && o.path == b.path);
+        let file = if same_text {
             Ok(None)
         } else {
             match &tiles_canon {
@@ -335,6 +344,8 @@ pub async fn prune(
                 continue;
             }
         };
+        let referenced = same_text || file.as_ref().is_some_and(|f| kept_files.contains(f));
+        let file = if referenced { None } else { file };
         let (outcome, bytes) = match (&file, referenced) {
             (_, true) => (FileOutcome::Referenced, 0),
             (None, false) => (FileOutcome::Missing, 0),

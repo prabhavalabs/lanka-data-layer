@@ -340,3 +340,72 @@ async fn run_enqueue(url: &str) {
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn prune_never_deletes_a_kept_file_named_another_way() {
+    common::with_database("tiles_prune_alias", |url| async move {
+        run_prune_alias(&url).await;
+    })
+    .await;
+}
+
+/// A going row that names a kept build's file by another spelling (`..`
+/// inside `tiles/`) or through a symlink inside `tiles/` leaves that file.
+async fn run_prune_alias(url: &str) {
+    let pool = ingest_pool(url).await;
+    let root = std::env::temp_dir().join(format!("lanka-prune-alias-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let fs = lanka_store::FsStore::new(&root);
+    let day = 24;
+    // each tileset: current (1 h), previous (2 days), one in grace (built
+    // 20 days ago, superseded 2 days ago) and one superseded 20 days ago
+    // that names the current file another way
+    let (p0, p1, p2, p3) = (sha('0'), sha('1'), sha('2'), sha('3'));
+    let current_p = write(&root, &format!("tiles/p/{p3}.pmtiles"), 10);
+    build_row(&pool, "p", &p3, &format!("tiles/p/{p3}.pmtiles"), 1).await;
+    for (s, h) in [(&p2, 2 * day), (&p1, 20 * day)] {
+        build_row(&pool, "p", s, &format!("tiles/p/{s}.pmtiles"), h).await;
+        write(&root, &format!("tiles/p/{s}.pmtiles"), 10);
+    }
+    std::fs::create_dir_all(root.join("tiles/q")).expect("q dir");
+    build_row(
+        &pool,
+        "p",
+        &p0,
+        &format!("tiles/q/../p/{p3}.pmtiles"),
+        40 * day,
+    )
+    .await;
+
+    let (s0, s1, s2, s3) = (sha('4'), sha('5'), sha('6'), sha('7'));
+    let current_s = write(&root, &format!("tiles/s/{s3}.pmtiles"), 10);
+    build_row(&pool, "s", &s3, &format!("tiles/s/{s3}.pmtiles"), 1).await;
+    for (s, h) in [(&s2, 2 * day), (&s1, 20 * day)] {
+        build_row(&pool, "s", s, &format!("tiles/s/{s}.pmtiles"), h).await;
+        write(&root, &format!("tiles/s/{s}.pmtiles"), 10);
+    }
+    std::os::unix::fs::symlink(&current_s, root.join(format!("tiles/s/{s0}.pmtiles")))
+        .expect("symlink");
+    build_row(&pool, "s", &s0, &format!("tiles/s/{s0}.pmtiles"), 40 * day).await;
+
+    let done = tile_retention::prune(&pool, &fs, &Retention::default(), false)
+        .await
+        .expect("prune");
+    let mut going: Vec<(String, FileOutcome)> = done
+        .pruned
+        .iter()
+        .map(|p| (p.sha16.clone(), p.file))
+        .collect();
+    going.sort();
+    assert_eq!(
+        going,
+        vec![
+            (p0.clone(), FileOutcome::Referenced),
+            (s0.clone(), FileOutcome::Referenced),
+        ]
+    );
+    assert_eq!(done.bytes_freed, 0);
+    assert!(current_p.is_file(), "p's current file stays");
+    assert!(current_s.is_file(), "s's current file stays");
+    let _ = std::fs::remove_dir_all(&root);
+}
