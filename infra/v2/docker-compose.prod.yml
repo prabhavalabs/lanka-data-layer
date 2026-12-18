@@ -6,7 +6,7 @@
 #
 # Memory ceilings (hard limits; typical use is a fraction of them):
 #   db 3 GB  +  serve 768 MB (x2 for the minute a blue/green switch overlaps)
-#   +  worker 2 GB  +  tools 1.5 GB  =  7.3 GB worst case, ~2.5 GB typical.
+#   +  worker 3 GB  +  tools 1.5 GB  =  8.3 GB worst case, ~2.5 GB typical.
 # PostgreSQL inside the db limit: shared_buffers 1 GB, effective_cache_size
 # 3 GB, maintenance_work_mem 256 MB (postgres/postgresql.prod.conf).
 #
