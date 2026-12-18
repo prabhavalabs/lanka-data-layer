@@ -46,7 +46,7 @@ This record is part of the Data Protection Management Programme required by s.12
 |---|---|
 | Purpose | Running the service, enforcing rate limits and investigating abuse. |
 | Data | Standard request details recorded by the server and the proxy in front of it: IP address, requested address, time, browser type. The browser also contacts OpenFreeMap directly for the basemap. |
-| Retention | Logs are rotated automatically; a number of days is not yet stated (open owner action, as in the Terms). |
+| Retention | Logs are rotated automatically; a number of days is not yet stated (open owner action, as in the privacy notice). |
 
 ## 3. Processors and other services
 
