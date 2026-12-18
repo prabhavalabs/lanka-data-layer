@@ -37,9 +37,11 @@
 //! Before each build a [`DiskGuard`] checks the free space of the store's
 //! filesystem: below `max(2 GiB, 3 × the previous build's size)` the tileset
 //! is not built (`insufficient_disk`, an error event) and its previous build
-//! stays current. [`build_all`] first removes scratch directories of tile
-//! builds older than a day that a killed process left in the store's `tmp/`
-//! ([`clean_scratch`]). Old builds are removed by
+//! stays current. A `dem` tileset whose elevation grid file is missing from
+//! the store is not built either (`missing_input`), unless the run leaves it
+//! out ([`BuildOptions::skip_missing_dem`]). [`build_all`] first removes
+//! scratch directories of tile builds older than a day that a killed process
+//! left in the store's `tmp/` ([`clean_scratch`]). Old builds are removed by
 //! [`crate::tile_retention::prune`].
 
 use std::collections::BTreeMap;
@@ -134,6 +136,10 @@ pub enum FailReason {
     /// Not started: the store's filesystem has less free space than
     /// [`DiskGuard::need`].
     InsufficientDisk,
+    /// Not started: a file it is built from is missing from the store (the
+    /// `dem` tileset's elevation grid after a rebuild that skipped the
+    /// raster sources).
+    MissingInput,
 }
 
 /// A tileset that failed to build; its previous build stays current.
@@ -916,8 +922,10 @@ pub struct BuildOptions {
     pub guard: DiskGuard,
     /// Leave the `dem` tileset out, with a warning, when the elevation grid
     /// file it is built from is missing from the store (a rebuild that
-    /// skipped the raster sources). Without it that refuses the whole run,
-    /// before anything is built.
+    /// skipped the raster sources): it is then neither built nor failed.
+    /// Without it `dem` is reported in [`Report::failed`] with
+    /// [`FailReason::MissingInput`] (its previous build stays current) and
+    /// the other tilesets are still built.
     pub skip_missing_dem: bool,
 }
 
@@ -928,9 +936,11 @@ pub struct BuildOptions {
 ///
 /// The `dem` tileset needs the elevation grid file in the store. When the
 /// database records the layer but its file is missing (a rebuild that skipped
-/// the raster sources), this fails before building anything, unless
-/// [`BuildOptions::skip_missing_dem`] (via [`build_all_with`]): then `dem`
-/// is left out with a warning and the others are built.
+/// the raster sources), `dem` is not attempted: it is reported in
+/// [`Report::failed`] with [`FailReason::MissingInput`], naming the file, and
+/// the other tilesets are still built. With
+/// [`BuildOptions::skip_missing_dem`] (via [`build_all_with`]) it is left out
+/// with a warning instead, neither built nor failed.
 pub async fn build_all(
     pool: &PgPool,
     store: &dyn BlobStore,
@@ -990,19 +1000,25 @@ pub async fn build_all_with(
         }
     }
     let mut want_dem = has_dem && (only.is_empty() || only.iter().any(|o| o == crate::dem::DEM));
+    // A missing elevation grid fails `dem` alone (reported after the other
+    // tilesets are built), or leaves it out with --skip-missing-dem.
+    let mut dem_missing = None;
     if want_dem && let Some(path) = crate::dem::missing_grid(pool, store).await? {
         let why = format!(
-            "tileset dem: its elevation grid {} is not in the store (the raster sources were not \
-             ingested here)",
+            "its elevation grid {} is not in the store (the raster sources were not ingested here)",
             path.display()
         );
-        if !opts.skip_missing_dem {
-            bail!(
-                "{why}: run `lanka ingest run copernicus-dem --force` first, or pass \
-                 --skip-missing-dem to build the other tilesets without it"
+        if opts.skip_missing_dem {
+            tracing::warn!(
+                "tileset dem: {why}: skipped (--skip-missing-dem); the dem tileset is not built"
             );
+        } else {
+            dem_missing = Some(format!(
+                "missing_input: {why}; not built, the previous build stays current. Run \
+                 `lanka ingest run copernicus-dem --force` first, or pass --skip-missing-dem \
+                 to leave it out"
+            ));
         }
-        tracing::warn!("{why}: skipped (--skip-missing-dem); the dem tileset is not built");
         want_dem = false;
     }
     let lock = build_lock(pool).await?;
@@ -1031,6 +1047,14 @@ pub async fn build_all_with(
     if want_dem {
         let r = crate::dem::build(pool, store, force, &opts.guard).await;
         record(pool, &mut report, crate::dem::DEM, r).await;
+    }
+    if let Some(error) = dem_missing {
+        tracing::error!(tileset = crate::dem::DEM, error = %error, "tileset not built; the previous build stays current");
+        report.failed.push(Failed {
+            id: crate::dem::DEM.to_owned(),
+            reason: FailReason::MissingInput,
+            error,
+        });
     }
     let _ = sqlx::Connection::close(lock).await;
     Ok(report)
@@ -1173,6 +1197,10 @@ mod tests {
         let v = serde_json::to_value(&r).expect("json");
         assert_eq!(v["failed"][0]["id"], "rail");
         assert_eq!(v["failed"][0]["reason"], "error");
+        assert_eq!(
+            serde_json::to_value(FailReason::MissingInput).expect("json"),
+            "missing_input"
+        );
     }
 
     #[test]
