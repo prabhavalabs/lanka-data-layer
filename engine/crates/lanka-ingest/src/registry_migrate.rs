@@ -392,7 +392,7 @@ pub fn migrate(registry: &Path, profile: &Profile, write: bool) -> Result<Migrat
     for e in std::fs::read_dir(registry.join("sources"))? {
         let p = e?.path();
         if p.extension().is_some_and(|x| x == "yaml") {
-            let v: serde_yaml_ng::Value = serde_yaml_ng::from_slice(&std::fs::read(&p)?)
+            let v: serde_json::Value = lanka_core::yaml::from_slice(&std::fs::read(&p)?)
                 .with_context(|| p.display().to_string())?;
             if let (Some(id), Some(publ)) = (v["id"].as_str(), v["publisher"].as_str()) {
                 publishers.insert(id.to_owned(), publ.to_owned());
@@ -407,18 +407,18 @@ pub fn migrate(registry: &Path, profile: &Profile, write: bool) -> Result<Migrat
     let country = profile.spec.name.en.as_str();
     for path in files {
         let text = std::fs::read_to_string(&path)?;
-        let doc: serde_yaml_ng::Value =
-            serde_yaml_ng::from_str(&text).with_context(|| path.display().to_string())?;
+        let doc: serde_json::Value =
+            lanka_core::yaml::from_str(&text).with_context(|| path.display().to_string())?;
         let ds_id = doc["id"].as_str().unwrap_or_default().to_owned();
         let sources: Vec<String> = doc["source_ids"]
-            .as_sequence()
+            .as_array()
             .map(|s| {
                 s.iter()
                     .filter_map(|x| x.as_str().map(str::to_owned))
                     .collect()
             })
             .unwrap_or_default();
-        let inds = doc["indicators"].as_sequence().cloned().unwrap_or_default();
+        let inds = doc["indicators"].as_array().cloned().unwrap_or_default();
         let classes: BTreeSet<bool> = sources
             .iter()
             .filter_map(|s| publishers.get(s))
@@ -434,7 +434,7 @@ pub fn migrate(registry: &Path, profile: &Profile, write: bool) -> Result<Migrat
                 .iter()
                 .flat_map(|i| {
                     i["geo_levels"]
-                        .as_sequence()
+                        .as_array()
                         .cloned()
                         .unwrap_or_default()
                         .into_iter()

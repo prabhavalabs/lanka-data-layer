@@ -52,8 +52,8 @@ pub struct Exceptions {
 
 impl Exceptions {
     pub fn parse(yaml: &str) -> Result<Self> {
-        let docs: Option<HashMap<String, DocEntry>> =
-            serde_yaml_ng::from_str(yaml).context("exceptions.yaml is not a map of documents")?;
+        let docs: Option<HashMap<String, DocEntry>> = lanka_core::yaml::from_str(yaml)
+            .context("exceptions.yaml is not a map of documents")?;
         let docs = docs.unwrap_or_default();
         for (id, e) in &docs {
             for g in &e.expected_gaps {

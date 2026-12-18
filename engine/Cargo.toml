@@ -54,7 +54,7 @@ parquet = { version = "=60.2.0", default-features = false, features = ["arrow", 
 proptest = { version = "=1.11.0", default-features = false, features = ["std"] }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.157", features = ["raw_value"] }
-serde_yaml_ng = "=0.10.0"
+serde-saphyr = { version = "=3.1.0", default-features = false, features = ["serialize", "deserialize"] }
 jsonschema = { version = "=0.62.0", default-features = false }
 sqlx = { version = "=0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate", "json", "chrono"] }
 chrono = { version = "=0.4.45", default-features = false, features = ["std", "clock", "serde"] }
@@ -92,8 +92,8 @@ image = { version = "=0.25.10", default-features = false, features = ["jpeg", "p
 flate2 = "=1.1.11"
 tar = { version = "=0.4.46", default-features = false }
 tracing-subscriber = { version = "=0.3.23", features = ["env-filter", "json", "fmt"] }
-# WP-04: OSM PBF reading (pure Rust, rust zlib backend) and gzip for PMTiles directories
-osmpbf = { version = "=0.3.8", default-features = false, features = ["rust-zlib"] }
+# WP-04: OSM PBF messages (lanka-ingest drivers::pbf; no build script) and gzip for PMTiles directories
+prost = { version = "=0.14.6", default-features = false, features = ["derive", "std"] }
 rayon = "=1.12.0"
 # WP-29: pure-Rust maths for bit-identical native/WASM statistics; zip CRCs for result bundles
 libm = "=0.2.16"

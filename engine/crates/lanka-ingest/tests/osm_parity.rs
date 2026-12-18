@@ -346,7 +346,7 @@ fn ported_layers_match_v1() {
     )
     .expect("coverage");
 
-    let spec: Spec = serde_yaml_ng::from_str(
+    let spec: Spec = lanka_core::yaml::from_str(
         &std::fs::read_to_string(repo().join("registry/connectors/osm-geofabrik.yaml"))
             .expect("spec"),
     )

@@ -36,7 +36,6 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 use async_trait::async_trait;
-use osmpbf::{BlobDecode, BlobReader, Element, RelMemberType};
 use rayon::iter::{ParallelBridge, ParallelIterator};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -46,6 +45,7 @@ use crate::connector::{
     OutputHeader, OutputKind, OutputSink, StdCtx,
 };
 use crate::drivers::feature_rules::{Compiled, OutputSpec, Tags, attrs_of, first_tag};
+use crate::drivers::pbf::{BlobDecode, BlobReader, Element, PrimitiveBlock, RelMemberType};
 use crate::extract::{ExtractOut, ExtractRef, Feature};
 use crate::geom::{Coord, Geometry, WayLine, assemble_rings, polygons_from_rings};
 use crate::registry::{ConnectorSpec, FieldSpec, Loaded};
@@ -302,7 +302,7 @@ fn thread_pool() -> Result<rayon::ThreadPool> {
 fn par_blocks<T, F, R>(path: &Path, f: F, reduce: R) -> Result<T>
 where
     T: Default + Send,
-    F: Fn(&osmpbf::PrimitiveBlock, &mut T) + Sync + Send,
+    F: Fn(&PrimitiveBlock, &mut T) + Sync + Send,
     R: Fn(T, T) -> T + Sync + Send,
 {
     BlobReader::from_path(path)?
@@ -870,7 +870,7 @@ mod tests {
 
     #[test]
     fn standardises_by_first_matching_rule() {
-        let spec: Spec = serde_yaml_ng::from_str(
+        let spec: Spec = lanka_core::yaml::from_str(
             r#"
 source: osm-x
 driver: osm_pbf
@@ -994,7 +994,7 @@ standardise:
             }
             methods
         });
-        let spec: Spec = serde_yaml_ng::from_str(&format!(
+        let spec: Spec = lanka_core::yaml::from_str(&format!(
             "source: osm-x\ndriver: osm_pbf\nversion: 1.0.0\n\
              discover: {{ url: 'http://127.0.0.1:{port}/asia/sri-lanka/sri-lanka-latest.osm.pbf' }}\n\
              standardise: {{ outputs: [ {{ dataset: d, rules: [ {{ match: {{ amenity: x }}, geometry: point, kind: x }} ] }} ] }}\n"
@@ -1042,7 +1042,7 @@ standardise:
         let spec_path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../registry/connectors/osm-geofabrik.yaml");
         let spec: Spec =
-            serde_yaml_ng::from_str(&std::fs::read_to_string(spec_path).expect("spec file"))
+            lanka_core::yaml::from_str(&std::fs::read_to_string(spec_path).expect("spec file"))
                 .expect("spec");
         let c = OsmPbf::new(spec, [0; 32]).expect("compile");
         let t = std::time::Instant::now();

@@ -242,7 +242,7 @@ impl Recipes {
         let mut list = Vec::new();
         for path in files {
             let text = std::fs::read_to_string(&path)?;
-            let json: serde_json::Value = match serde_yaml_ng::from_str(&text) {
+            let json: serde_json::Value = match lanka_core::yaml::from_str(&text) {
                 Ok(v) => v,
                 Err(e) => {
                     errors.push(format!("{}: {e}", path.display()));

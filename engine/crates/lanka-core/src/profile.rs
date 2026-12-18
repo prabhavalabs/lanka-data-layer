@@ -172,7 +172,7 @@ impl Profile {
             source,
         })?;
         let json: serde_json::Value =
-            serde_yaml_ng::from_slice(&bytes).map_err(|e| ProfileError::Parse {
+            crate::yaml::from_slice(&bytes).map_err(|e| ProfileError::Parse {
                 path: path.to_owned(),
                 msg: e.to_string(),
             })?;
