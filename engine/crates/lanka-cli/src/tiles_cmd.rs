@@ -24,6 +24,11 @@ pub enum TilesCmd {
         /// Rebuild even when the inputs are unchanged.
         #[arg(long)]
         force: bool,
+        /// Leave the `dem` tileset out, with a warning, when the elevation
+        /// grid file it is built from is missing from the store (a rebuild
+        /// that skipped the raster sources). Without it that is an error.
+        #[arg(long)]
+        skip_missing_dem: bool,
     },
     /// Which tilesets a build would rebuild, and why (reads only).
     Status {
@@ -49,15 +54,24 @@ pub enum TilesCmd {
 
 pub async fn run(g: &Global, cmd: TilesCmd) -> Result<()> {
     match cmd {
-        TilesCmd::Build { tilesets, force } => {
+        TilesCmd::Build {
+            tilesets,
+            force,
+            skip_missing_dem,
+        } => {
             let dir = find_registry(g.registry.as_deref())?;
             let reg = Registry::load(&dir)?;
             let profile = load_profile(g, &dir)?;
             let pool = pool(g, PoolRole::Ingest).await?;
             let st = store(g, &dir);
-            let report =
-                lanka_export::tiles::build_all(&pool, &st, &reg, &profile, &tilesets, force)
-                    .await?;
+            let opts = lanka_export::tiles::BuildOptions {
+                skip_missing_dem,
+                ..lanka_export::tiles::BuildOptions::default()
+            };
+            let report = lanka_export::tiles::build_all_with(
+                &pool, &st, &reg, &profile, &tilesets, force, &opts,
+            )
+            .await?;
             print_json(&report)?;
             anyhow::ensure!(
                 report.failed.is_empty(),

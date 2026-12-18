@@ -46,6 +46,11 @@
 //!   name of the database the snapshot was taken from, on whatever host;
 //! - a target database that already has tables, unless `replace` is set.
 //!
+//! [`snapshot_to_dir`] and [`restore_from_dir`] are the same two halves
+//! without GitHub (`lanka archive snapshot --to-dir`, `restore-snapshot
+//! --from-dir`): the parts and `state.json` in a local directory, verified
+//! the same way, for restore drills and for hosts that must not upload.
+//!
 //! The database name, user and password are read as libpq reads the URL
 //! (`?dbname=`, `?user=`, `?password=` override the URL's parts); a password
 //! goes to `pg_dump`/`pg_restore` as `PGPASSWORD`, never in their arguments.
@@ -1353,6 +1358,200 @@ pub async fn snapshot_with(
     }
 }
 
+// ── snapshot to a directory ────────────────────────────────────────────────
+
+/// Removes what [`snapshot_to_dir`] wrote when the run fails: the directory
+/// itself when the run created it, else only the files it wrote there.
+struct DirOutput {
+    dir: PathBuf,
+    created: bool,
+    keep: bool,
+}
+
+impl Drop for DirOutput {
+    fn drop(&mut self) {
+        if self.keep {
+            return;
+        }
+        if self.created {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        } else if let Ok(rd) = std::fs::read_dir(&self.dir) {
+            for e in rd.flatten() {
+                let n = e.file_name();
+                let n = n.to_string_lossy();
+                if n == MANIFEST || n.starts_with("lanka-state.dump.") {
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
+        }
+    }
+}
+
+/// Dumps `opts.db_url` into `out` exactly as [`snapshot_with`] would upload
+/// it (the same `pg_dump`, parts and `state.json`), without GitHub: no
+/// repository is contacted, nothing is uploaded or deleted, and nothing is
+/// recorded in `ops.backups` (a local copy is not an off-site backup). For
+/// drills and for moving a state by hand; restore it with
+/// [`restore_from_dir`] (`lanka archive restore-snapshot --from-dir`).
+///
+/// `out` must not exist or be an empty directory. When the run fails, what
+/// it wrote is removed again (the directory too when the run created it).
+/// `opts.repo`, `opts.store_root`, `opts.keep` and `opts.every` are not used.
+#[allow(clippy::too_many_lines)]
+pub async fn snapshot_to_dir(opts: &SnapshotOptions, out: &Path) -> Result<SnapshotReport> {
+    let started = Instant::now();
+    let now = opts.now.unwrap_or_else(Utc::now);
+    let mut rep = SnapshotReport::default();
+
+    let created = match std::fs::read_dir(out) {
+        Ok(mut rd) => {
+            ensure!(
+                rd.next().is_none(),
+                "{} is not empty: a snapshot directory must be new or empty",
+                out.display()
+            );
+            false
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+        Err(e) => {
+            return Err(
+                anyhow!(e).context(format!("{} is not a readable directory", out.display()))
+            );
+        }
+    };
+
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&opts.db_url)
+        .await
+        .context("connecting with the snapshot's database URL")?;
+    let row: Result<(String, i64, String)> = sqlx::query_as(
+        "SELECT current_database()::text, pg_database_size(current_database()), current_setting('server_version')",
+    )
+    .fetch_one(&pool)
+    .await
+    .context("reading the database size");
+    pool.close().await;
+    let (db_name, db_bytes, server_version) = row?;
+    rep.database_bytes = db_bytes;
+    rep.free_bytes = match opts.free_bytes {
+        Some(f) => f,
+        None => free_bytes(out)?,
+    };
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
+    {
+        rep.need_bytes = (db_bytes.max(0) as f64 * FREE_FACTOR).ceil() as u64;
+    }
+    ensure!(
+        rep.free_bytes >= rep.need_bytes,
+        "not enough free disk under {}: {} free, {} needed ({FREE_FACTOR} x database size {})",
+        out.display(),
+        human(rep.free_bytes),
+        human(rep.need_bytes),
+        human(u64::try_from(db_bytes).unwrap_or(0))
+    );
+
+    let pg_dump_version = tool_version(&opts.pg_dump_bin).await?;
+    let server_major: u32 = server_version
+        .split(|c: char| !c.is_ascii_digit())
+        .find(|p| !p.is_empty())
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(0);
+    let dump_major = major_of(&pg_dump_version).unwrap_or(0);
+    ensure!(
+        dump_major >= server_major,
+        "{pg_dump_version} cannot dump PostgreSQL {server_version}: install the client of major version {server_major} (or set {ENV_PG_DUMP})"
+    );
+    check_dump_privileges(&opts.db_url).await?;
+
+    let tag = tag_for(now.date_naive(), 1);
+    rep.release = Some(tag.clone());
+    if opts.dry_run {
+        rep.status = "dry_run".to_owned();
+        rep.message = format!(
+            "would dump {db_name} ({} on disk) as {tag} into {}",
+            human(u64::try_from(db_bytes).unwrap_or(0)),
+            out.display()
+        );
+        rep.seconds = started.elapsed().as_secs_f64();
+        return Ok(rep);
+    }
+
+    tokio::fs::create_dir_all(out)
+        .await
+        .with_context(|| format!("creating {}", out.display()))?;
+    let mut guard = DirOutput {
+        dir: out.to_path_buf(),
+        created,
+        keep: false,
+    };
+
+    let mut snap = DumpSnapshot::open(&opts.db_url).await?;
+    let meta = match snap.meta().await {
+        Ok(m) => m,
+        Err(e) => {
+            snap.close().await;
+            return Err(e);
+        }
+    };
+    let dumped = dump_to_parts(
+        &opts.pg_dump_bin,
+        &opts.db_url,
+        &snap.id,
+        out,
+        opts.part_bytes,
+    )
+    .await;
+    snap.close().await;
+    let (parts, whole_sha, total) = dumped?;
+    let source = parse_pg_url(&opts.db_url)?;
+    let manifest = Manifest {
+        format: 1,
+        release: tag.clone(),
+        created_at: now,
+        engine_version: lanka_core::ENGINE_VERSION.to_owned(),
+        max_migration: meta.max_migration,
+        data_version: meta.data_version,
+        database: meta.database,
+        source_host: Some(source.host),
+        source_port: Some(source.port),
+        database_bytes: db_bytes,
+        pg_dump: pg_dump_version,
+        server_version,
+        dump_format: "custom".to_owned(),
+        excluded_table_data: EXCLUDED_TABLE_DATA
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect(),
+        sha256: whole_sha,
+        bytes: total,
+        parts: parts.clone(),
+    };
+    // state.json last: a directory without it is an incomplete snapshot
+    tokio::fs::write(out.join(MANIFEST), serde_json::to_vec_pretty(&manifest)?)
+        .await
+        .context("writing state.json")?;
+    guard.keep = true;
+
+    rep.status = "done".to_owned();
+    rep.parts = parts;
+    rep.bytes = total;
+    rep.seconds = started.elapsed().as_secs_f64();
+    rep.message = format!(
+        "snapshot {tag}: {} in {} part(s) written to {} in {:.0}s; nothing uploaded. Restore with `lanka archive restore-snapshot --from-dir {} --db-url …`",
+        human(total),
+        rep.parts.len(),
+        out.display(),
+        rep.seconds,
+        out.display()
+    );
+    Ok(rep)
+}
+
 #[allow(clippy::cast_precision_loss)]
 fn human(b: u64) -> String {
     let gib = b as f64 / 1_073_741_824.0;
@@ -1422,6 +1621,9 @@ impl RestoreOptions {
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct RestoreReport {
     pub repo: String,
+    /// The snapshot directory read instead of GitHub (`--from-dir`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from_dir: Option<String>,
     pub release: String,
     pub bytes: u64,
     pub parts: usize,
@@ -1537,9 +1739,81 @@ async fn recreate_database(db_url: &str) -> Result<()> {
     Ok(())
 }
 
+/// Where [`restore_from`] reads a snapshot.
+#[derive(Clone, Copy)]
+enum RestoreSource<'a> {
+    /// A `state-*` release of the private archive, downloaded part by part.
+    Github(&'a dyn Gh),
+    /// A directory holding `state.json` and its parts, as `lanka archive
+    /// snapshot --to-dir` writes it. Read in place: nothing is copied or
+    /// removed.
+    Dir(&'a Path),
+}
+
 /// Downloads a state snapshot, verifies it and restores it into `opts.db_url`.
-#[allow(clippy::too_many_lines)]
 pub async fn restore_with(gh: &dyn Gh, opts: &RestoreOptions) -> Result<RestoreReport> {
+    restore_from(RestoreSource::Github(gh), opts).await
+}
+
+/// Restores the snapshot in `dir` (`state.json` and the parts it lists, as
+/// `lanka archive snapshot --to-dir` writes them) into `opts.db_url`, with
+/// the same guards and checks as [`restore_with`]: every part's SHA-256 and
+/// size, then the whole dump's, before anything is dropped or `pg_restore`
+/// starts. GitHub is not contacted; `opts.repo` and `opts.work_dir` are not
+/// used. When `opts.release` is set it must equal the manifest's release.
+pub async fn restore_from_dir(dir: &Path, opts: &RestoreOptions) -> Result<RestoreReport> {
+    restore_from(RestoreSource::Dir(dir), opts).await
+}
+
+/// Reads `state.json` from a snapshot directory and checks its format.
+fn read_dir_manifest(dir: &Path, want: Option<&str>) -> Result<Manifest> {
+    let mpath = dir.join(MANIFEST);
+    let raw = std::fs::read(&mpath).with_context(|| format!("reading {}", mpath.display()))?;
+    let manifest: Manifest =
+        serde_json::from_slice(&raw).with_context(|| format!("parsing {}", mpath.display()))?;
+    if let Some(w) = want {
+        ensure!(
+            manifest.release == w,
+            "{} holds snapshot {}, not {w}",
+            dir.display(),
+            manifest.release
+        );
+    }
+    Ok(manifest)
+}
+
+/// Every part of `manifest` in `dir` must have the size and SHA-256 the
+/// manifest lists.
+fn verify_dir_parts(dir: &Path, manifest: &Manifest) -> Result<()> {
+    for p in &manifest.parts {
+        let path = dir.join(&p.name);
+        ensure!(
+            path.is_file(),
+            "{}: part {} is missing",
+            dir.display(),
+            p.name
+        );
+        let (sha, len) = sha_file(&path)?;
+        ensure!(
+            len == p.bytes,
+            "{}: part {} is {len} bytes, {MANIFEST} says {}",
+            dir.display(),
+            p.name,
+            p.bytes
+        );
+        ensure!(
+            sha.eq_ignore_ascii_case(&p.sha256),
+            "{}: part {} is sha256 {sha}, {MANIFEST} says {}",
+            dir.display(),
+            p.name,
+            p.sha256
+        );
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_lines)]
+async fn restore_from(source: RestoreSource<'_>, opts: &RestoreOptions) -> Result<RestoreReport> {
     let started = Instant::now();
     // the target first: never a maintenance database, never a URL whose
     // server is not simply its host, never the live database (by identity on
@@ -1617,47 +1891,65 @@ pub async fn restore_with(gh: &dyn Gh, opts: &RestoreOptions) -> Result<RestoreR
         "refusing to restore: the target database already has {tables} table(s); pass --replace to restore over it"
     );
 
-    ensure_private_repo(gh, &opts.repo).await?;
-    let releases = list_state_releases(gh).await?;
-    let rel = match &opts.release {
-        Some(t) => releases
-            .iter()
-            .find(|r| &r.release.tag_name == t)
-            .with_context(|| format!("release {t} not found in {}", opts.repo))?,
-        None => releases
-            .iter()
-            .rev()
-            .find(|r| r.complete())
-            .with_context(|| format!("no complete state-* release in {}", opts.repo))?,
+    // the manifest: from GitHub into a scratch directory (removed when this
+    // returns), or read in place from a snapshot directory
+    let (tag, manifest, dir, remote, scratch) = match source {
+        RestoreSource::Github(gh) => {
+            ensure_private_repo(gh, &opts.repo).await?;
+            let releases = list_state_releases(gh).await?;
+            let rel = match &opts.release {
+                Some(t) => releases
+                    .iter()
+                    .find(|r| &r.release.tag_name == t)
+                    .with_context(|| format!("release {t} not found in {}", opts.repo))?,
+                None => releases
+                    .iter()
+                    .rev()
+                    .find(|r| r.complete())
+                    .with_context(|| format!("no complete state-* release in {}", opts.repo))?,
+            }
+            .clone();
+            let tag = rel.release.tag_name.clone();
+            let masset = rel
+                .manifest_asset()
+                .with_context(|| format!("{tag} has no {MANIFEST}: the snapshot is incomplete"))?;
+            let mdigest = masset
+                .digest
+                .as_deref()
+                .and_then(|d| d.strip_prefix("sha256:"))
+                .with_context(|| format!("{tag}/{MANIFEST} has no GitHub digest"))?
+                .to_owned();
+
+            tokio::fs::create_dir_all(&opts.work_dir)
+                .await
+                .with_context(|| format!("creating {}", opts.work_dir.display()))?;
+            let dir = opts.work_dir.join(format!(
+                "restore-{}-{}",
+                Utc::now().format("%Y%m%dT%H%M%S"),
+                std::process::id()
+            ));
+            tokio::fs::create_dir(&dir)
+                .await
+                .with_context(|| format!("creating {}", dir.display()))?;
+            let guard = TempDir(dir.clone());
+
+            let mpath = dir.join(MANIFEST);
+            download_file_verified(gh, masset.id, &mpath, &mdigest, masset.size).await?;
+            let manifest: Manifest = serde_json::from_slice(&tokio::fs::read(&mpath).await?)
+                .with_context(|| format!("reading {tag}/{MANIFEST}"))?;
+            (tag, manifest, dir, Some((gh, rel)), Some(guard))
+        }
+        RestoreSource::Dir(d) => {
+            let manifest = read_dir_manifest(d, opts.release.as_deref())?;
+            (
+                manifest.release.clone(),
+                manifest,
+                d.to_path_buf(),
+                None,
+                None,
+            )
+        }
     };
-    let tag = rel.release.tag_name.clone();
-    let masset = rel
-        .manifest_asset()
-        .with_context(|| format!("{tag} has no {MANIFEST}: the snapshot is incomplete"))?;
-    let mdigest = masset
-        .digest
-        .as_deref()
-        .and_then(|d| d.strip_prefix("sha256:"))
-        .with_context(|| format!("{tag}/{MANIFEST} has no GitHub digest"))?
-        .to_owned();
-
-    tokio::fs::create_dir_all(&opts.work_dir)
-        .await
-        .with_context(|| format!("creating {}", opts.work_dir.display()))?;
-    let dir = opts.work_dir.join(format!(
-        "restore-{}-{}",
-        Utc::now().format("%Y%m%dT%H%M%S"),
-        std::process::id()
-    ));
-    tokio::fs::create_dir(&dir)
-        .await
-        .with_context(|| format!("creating {}", dir.display()))?;
-    let _guard = TempDir(dir.clone());
-
-    let mpath = dir.join(MANIFEST);
-    download_file_verified(gh, masset.id, &mpath, &mdigest, masset.size).await?;
-    let manifest: Manifest = serde_json::from_slice(&tokio::fs::read(&mpath).await?)
-        .with_context(|| format!("reading {tag}/{MANIFEST}"))?;
     ensure!(
         manifest.format == 1,
         "{tag}/{MANIFEST}: unknown format {}",
@@ -1686,30 +1978,36 @@ pub async fn restore_with(gh: &dyn Gh, opts: &RestoreOptions) -> Result<RestoreR
         "{tag}/{MANIFEST}: the parts add up to {sum} bytes, not {}",
         manifest.bytes
     );
-    let need = sum.saturating_add(sum / 10);
-    let free = free_bytes(&dir)?;
-    ensure!(
-        free >= need,
-        "not enough free disk under {}: {} free, {} needed",
-        dir.display(),
-        human(free),
-        human(need)
-    );
-
     for p in &manifest.parts {
         ensure!(
             !p.name.contains('/') && !p.name.contains("..") && p.name != MANIFEST,
             "{tag}/{MANIFEST}: bad part name {:?}",
             p.name
         );
-        let a = rel
-            .assets
-            .iter()
-            .find(|a| a.name == p.name)
-            .with_context(|| format!("{tag}/{} is missing on GitHub", p.name))?;
-        download_file_verified(gh, a.id, &dir.join(&p.name), &p.sha256, p.bytes)
-            .await
-            .with_context(|| format!("{tag}/{}", p.name))?;
+    }
+    if let Some((gh, rel)) = remote {
+        let need = sum.saturating_add(sum / 10);
+        let free = free_bytes(&dir)?;
+        ensure!(
+            free >= need,
+            "not enough free disk under {}: {} free, {} needed",
+            dir.display(),
+            human(free),
+            human(need)
+        );
+        for p in &manifest.parts {
+            let a = rel
+                .assets
+                .iter()
+                .find(|a| a.name == p.name)
+                .with_context(|| format!("{tag}/{} is missing on GitHub", p.name))?;
+            download_file_verified(gh, a.id, &dir.join(&p.name), &p.sha256, p.bytes)
+                .await
+                .with_context(|| format!("{tag}/{}", p.name))?;
+        }
+    } else {
+        let (d, m) = (dir.clone(), manifest.clone());
+        tokio::task::spawn_blocking(move || verify_dir_parts(&d, &m)).await??;
     }
 
     // every part is here and matches state.json; the whole dump must too,
@@ -1767,7 +2065,11 @@ pub async fn restore_with(gh: &dyn Gh, opts: &RestoreOptions) -> Result<RestoreR
                     .context("feeding pg_restore")?;
             }
             drop(f);
-            let _ = tokio::fs::remove_file(&path).await;
+            // a downloaded part is done with; a snapshot directory is the
+            // operator's and stays as it is
+            if scratch.is_some() {
+                let _ = tokio::fs::remove_file(&path).await;
+            }
         }
         // checked before end of input: pg_restore commits only after EOF,
         // so a mismatch here is killed with nothing committed
@@ -1795,8 +2097,15 @@ pub async fn restore_with(gh: &dyn Gh, opts: &RestoreOptions) -> Result<RestoreR
     );
 
     let seconds = started.elapsed().as_secs_f64();
+    let remote_used = scratch.is_some();
+    drop(scratch);
     Ok(RestoreReport {
-        repo: opts.repo.clone(),
+        repo: if remote_used {
+            opts.repo.clone()
+        } else {
+            String::new()
+        },
+        from_dir: (!remote_used).then(|| dir.display().to_string()),
         release: tag.clone(),
         bytes: manifest.bytes,
         parts: manifest.parts.len(),

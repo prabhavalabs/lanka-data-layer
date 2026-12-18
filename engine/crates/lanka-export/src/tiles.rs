@@ -914,12 +914,23 @@ pub fn clean_scratch(store: &dyn BlobStore, max_age: std::time::Duration) -> Res
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct BuildOptions {
     pub guard: DiskGuard,
+    /// Leave the `dem` tileset out, with a warning, when the elevation grid
+    /// file it is built from is missing from the store (a rebuild that
+    /// skipped the raster sources). Without it that refuses the whole run,
+    /// before anything is built.
+    pub skip_missing_dem: bool,
 }
 
 /// Builds every plannable tileset (or the named ones) whose inputs changed,
 /// one at a time (`force` rebuilds them all). A tileset that fails is
 /// reported in [`Report::failed`] and keeps its previous build; the others
 /// are still built. Refused while another build runs.
+///
+/// The `dem` tileset needs the elevation grid file in the store. When the
+/// database records the layer but its file is missing (a rebuild that skipped
+/// the raster sources), this fails before building anything, unless
+/// [`BuildOptions::skip_missing_dem`] (via [`build_all_with`]): then `dem`
+/// is left out with a warning and the others are built.
 pub async fn build_all(
     pool: &PgPool,
     store: &dyn BlobStore,
@@ -978,6 +989,22 @@ pub async fn build_all_with(
             );
         }
     }
+    let mut want_dem = has_dem && (only.is_empty() || only.iter().any(|o| o == crate::dem::DEM));
+    if want_dem && let Some(path) = crate::dem::missing_grid(pool, store).await? {
+        let why = format!(
+            "tileset dem: its elevation grid {} is not in the store (the raster sources were not \
+             ingested here)",
+            path.display()
+        );
+        if !opts.skip_missing_dem {
+            bail!(
+                "{why}: run `lanka ingest run copernicus-dem --force` first, or pass \
+                 --skip-missing-dem to build the other tilesets without it"
+            );
+        }
+        tracing::warn!("{why}: skipped (--skip-missing-dem); the dem tileset is not built");
+        want_dem = false;
+    }
     let lock = build_lock(pool).await?;
     // With the lock held no other build is running: what is left is a
     // killed build's.
@@ -1001,7 +1028,7 @@ pub async fn build_all_with(
         let r = build_guarded(pool, store, profile, p, force, &opts.guard).await;
         record(pool, &mut report, &p.id, r).await;
     }
-    if has_dem && (only.is_empty() || only.iter().any(|o| o == crate::dem::DEM)) {
+    if want_dem {
         let r = crate::dem::build(pool, store, force, &opts.guard).await;
         record(pool, &mut report, crate::dem::DEM, r).await;
     }

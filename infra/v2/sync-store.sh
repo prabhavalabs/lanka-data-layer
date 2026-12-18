@@ -3,6 +3,11 @@
 # server needs. Run from the owner's Mac (not on the server), after the
 # database dump has been taken from the same state:
 #
+# SUPERSEDED FOR PRODUCTION by infra/v2/rebuild-from-archive.sh, which
+# rebuilds a server's database and store from the GitHub archive alone and
+# copies nothing from a Mac (07-operations.md section 9.13). This script is
+# kept for development: seeding a test server from a Mac's store.
+#
 #   infra/v2/sync-store.sh [--dry-run] [--lean] [--host vps] [--dest /srv/lanka/store]
 #
 # What is sent (namespaces of lanka-store; sizes as of 2026-12-04):
@@ -69,7 +74,7 @@ while [[ $# -gt 0 ]]; do
     --lean) LEAN=1; shift ;;
     --host) HOST=${2:?}; shift 2 ;;
     --dest) DEST=${2:?}; shift 2 ;;
-    -h|--help) sed -n '2,50p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,55p' "$0"; exit 0 ;;
     *) die "unknown option $1" ;;
   esac
 done

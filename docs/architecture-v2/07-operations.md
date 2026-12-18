@@ -184,6 +184,7 @@ The data lives outside the repository, so a `git clean` or a fresh clone never t
 | `infra/v2/restore.sh pg --db NAME [--dump F] [--replace]` | Restores into a named database. An existing database is only dropped with `--replace`, so overwriting the live one takes its name and the flag. |
 | `infra/v2/restore.sh store --to DIR [--snapshot TS]` | Copies a snapshot into an empty directory and checks it against the manifest. |
 | `infra/v2/restore-drill.sh` | Restores the newest dump into `lanka_drill` and runs `lanka db migrate`, `release list` and `serve rebuild` against it. Compares every table's row count with the dump-time counts; drift fails the drill unless `LANKA_DRILL_TOLERATE_DRIFT=1`. Re-hashes the snapshot, then drops the scratch database. |
+| `infra/v2/restore-drill.sh --from-archive` | Rebuilds a whole server from the archive into `lanka_drill` and an empty `mktemp -d` store with `rebuild-from-archive.sh`, starts `lanka serve` on `127.0.0.1:8611` and checks health, reverse geocoding, a tile, a portrait and a gazette PDF redirect; then drops the database and removes the store, also on failure ([9.13](#913-rebuilding-a-server-from-the-archive)). |
 
 All three record their outcome with `lanka ops record-backup`. First run on this host: a 352 MB dump in 24 s and an 8.2 GB store snapshot in 83 s. The next snapshot took 1 s with 0 new files. The drill passed in 40 s, with all 658 tables matching and 1,452 files verified.
 
@@ -307,7 +308,7 @@ On the Mac, with the local database up:
 
 1. Finish the gazette mirror (`lanka docs mirror`) so the PDFs are on GitHub. Anything not verified there is not copied to the server (`sync-store.sh` prints how many).
 2. `infra/v2/backup.sh pg`, then copy the newest dump and its checksum: `rsync -avP /Volumes/externalSSD/lanka-data/backups/pg/<ts>.dump{,.sha256} vps:/root/`.
-3. `infra/v2/sync-store.sh --dry-run`, then `infra/v2/sync-store.sh` (about 7.4 GB; `--lean` about 5.7 GB).
+3. `infra/v2/sync-store.sh --dry-run`, then `infra/v2/sync-store.sh` (about 7.4 GB; `--lean` about 5.7 GB). This is how the first server was seeded; a new server is now rebuilt from the archive instead ([9.13](#913-rebuilding-a-server-from-the-archive)), with nothing copied from the Mac.
 
 On the server, as root, once this change is merged (the merge itself deploys v1 as before and publishes `web-v2-dist`; v2 is skipped while `/etc/lanka/v2.env` is missing):
 
@@ -426,7 +427,8 @@ The clone under `/store/archive-gazettes` is a cache and is reset (`git reset --
 | `.github/workflows/deploy.yml` | test, engine lint, `images` (build and push to GHCR), deploy |
 | `infra/v2/compose.sh` | `docker compose` with the right files and env file; `registry_auth` for a private package |
 | `infra/v2/bootstrap.sh` | one-time server preparation, with an optional dump restore |
-| `infra/v2/sync-store.sh` | Mac to server copy of the part of the store the server needs (tiles are built on the server since 9.12; the copy only seeds a new server) |
+| `infra/v2/rebuild-from-archive.sh` | rebuild a server's database and store from the GitHub archive alone (9.13) |
+| `infra/v2/sync-store.sh` | Mac to server copy of the part of the store the server needs (tiles are built on the server since 9.12); superseded for production by `rebuild-from-archive.sh`, kept for development and for seeding a new server |
 | `infra/v2/set-archive-token.sh` | archive job on or off |
 | `infra/v2/finish-archive.sh`, `infra/v2/prune-mac-archive.sh` | copy the verified-on-GitHub state to production and prune the server; free the Mac's copies (9.11) |
 | `infra/v2/docker-compose.prod.yml`, `postgres/postgresql.prod.conf` | memory and CPU limits, small PostgreSQL |
@@ -551,6 +553,48 @@ infra/v2/compose.sh run --rm --no-deps -T worker tiles prune --json      # remov
 ```
 
 A foreground `tiles build` runs in the one-off container, outside the worker's memory limit; prefer `jobs enqueue tiles`. `LANKA_TILES_BUILD=0` in `/etc/lanka/v2.env` (then `bash infra/deploy.sh main`, or recreate the worker) stops the automatic builds; nothing else changes and the tiles already built stay served. `LANKA_TILES_PRUNE=0` keeps every old build (the job then never prunes; `tiles prune` by hand still does).
+
+### 9.13 Rebuilding a server from the archive
+
+The archive-first principle: no permanent data lives only on a Mac or the VPS. The database's state is in the weekly `state-*` releases of the private archive (`lanka archive snapshot`), and everything the store holds is either on GitHub (PDFs, text, source files, hand-placed inputs) or rebuilt from it. `infra/v2/rebuild-from-archive.sh` puts the two back together on a host that ran `bootstrap.sh`, and copies nothing from a Mac:
+
+```bash
+infra/v2/rebuild-from-archive.sh --db-url postgres://lanka:…@127.0.0.1:55432/lanka \
+  --store /srv/lanka/store-new [--release state-YYYYMMDD] [--replace] [--skip STEP,...] [--plan]
+```
+
+**Before the first real rebuild.** `archive-private` has no `inputs` release and no `state-*` release yet, so a rebuild from GitHub would find nothing to restore and no hand-placed inputs. An operator first runs, against the private archive and with the owner's approval (both write to it), `lanka sources mirror-inputs` (uploads the hand-placed raster and OSM inputs as release `inputs`) and `lanka archive snapshot` (the database as a `state-*` release). Until then only `--snapshot-dir` drills work, with `--skip inputs`.
+
+| Step | Command | Gives |
+|---|---|---|
+| restore | `lanka archive restore-snapshot` | the newest (or `--release`) `state-*` release, every part verified, into `--db-url` |
+| migrate | `lanka db migrate` | migrations newer than the snapshot |
+| inputs | `lanka sources fetch-inputs <store>/inputs` | the hand-placed raster and OSM inputs (release `inputs` of the private archive) |
+| lookups | `lanka grid lookups` | `grid.gnd_idx` and `grid.land_mask` |
+| rasters/&lt;id&gt; | `lanka ingest run <id> --force`, one step per connector whose driver is `raster` (`lanka connector list`) | the grid layers under `grids/`; `--force` because the database already records these inputs, and an identical dataset publishes as `unchanged` |
+| tiles | `lanka tiles build` (with `--skip-missing-dem` when a raster step was skipped) | the vector tilesets (tippecanoe) and the `dem` raster tileset |
+| portraits | `lanka civic portraits fetch --allow-partial` | the portrait images |
+| analyses | `lanka ops prune-analyses --force` | deletes the stored analysis results whose files are missing (all of them, in a new store), so each is computed again on its next request |
+| serve | `lanka serve rebuild` | the serving projections |
+| exports | `lanka export build` | the bulk downloads under `/dl`: `datasets/`, `releases/<version>/` and `releases/latest.json`, which `lanka pull` reads |
+
+It stops at the first step that fails and prints a table of each step and its seconds. `--plan` runs the checks (options, the binary and its subcommands, the raster sources, `--skip`) and prints the steps with their commands, then exits: nothing is restored, run or created.
+
+`--store` must be a new or empty directory. A database `bootstrap.sh` has just migrated already has tables, so restoring into it needs `--replace`, which passes `--replace --i-understand-this-drops <name>` to `restore-snapshot`. During the restore step the caller's `DATABASE_URL` (or lanka's default) stays the "live database" that `restore-snapshot` refuses to overwrite; the steps after it run with `DATABASE_URL` and `LANKA_STORE_DIR` set to `--db-url` and `--store`. It needs `LANKA_ARCHIVE_PRIVATE_REPO`, a token that can read it (`LANKA_ARCHIVE_GITHUB_TOKEN`, or gh's own login), `pg_restore` of the server's major version, tippecanoe, the network, and a `lanka` binary (`LANKA_BIN`, else `lanka` on `PATH`, else this checkout's build). The worker image carries all of these; the host of the shared VPS has none of them, so on the VPS the script has to run where they are (not yet done there).
+
+**Skipping.** `--skip` takes `inputs`, `lookups`, `rasters` (every raster source), `rasters/<id>` (one source), `tiles`, `portraits` and `exports`, comma-separated or repeated; restore, migrate, analyses and serve always run. A raster source whose host is down (JRC's `jeodpp.jrc.ec.europa.eu` returned 503 and timed out for an hour during the first drill) fails its own step, and the error names the source and the exact `--skip …,rasters/<id>` to run again with; ingest it later with `lanka ingest run <id> --force`. Nothing is skipped silently.
+
+**What a partial rebuild leaves out, and why each step is safe.**
+
+- *Rasters skipped.* The restored database still records the layers (`terrain.elevation` among them), but their files are not in the new store. `lanka tiles build` fails before building anything when the elevation grid behind `dem` is missing, naming the file; with `--skip-missing-dem`, which the script passes only when a raster step was skipped, it builds the other tilesets and leaves `dem` out with a warning. So `--skip rasters` no longer needs `--skip tiles`.
+- *Portraits of persons the snapshot does not hold.* `portraits.yaml` in the checkout can be newer than the snapshot: in the first drill 147 pins named persons an older snapshot did not have, and each failed on the `civic.person_media` foreign key. `fetch` now checks `civic.persons` first and reports such a pin as `no-person`, without downloading it; `--allow-partial` stores the others and exits 0 with a warning and the count, while any other failure (a download, a licence read, a database error) still fails. Without the flag `no-person` fails as before. The alternative, seeding the persons from the checkout before the fetch, was not taken: most persons come from the gazette appointments pipeline (`civic appointments build` and approved suggestions), not from a file a rebuild could replay, and adding rows the snapshot did not have would make the rebuilt database differ from the archived one. The missing portraits arrive with the next snapshot, or the next fetch after the persons are built.
+- *Stored analyses.* The snapshot restores `analysis.results`, but the result files under the store's `analysis/` are a cache and are not archived. The engine trusts a stored row and reads its `result.json`, so such a result errors on every request, and it computes only when no row is stored. Deleting the rows (their `result_inputs` go with them) makes the next request compute the result again under the same id (the fingerprint depends only on the resolved inputs and the method); marking them instead would need a new state the engine and the API do not have. `--dry-run` lists without deleting. Because a wrong store (an unset or mistyped `LANKA_STORE_DIR` against a database whose files are elsewhere) makes every row look missing, the command refuses, deleting nothing, when the store's `analysis/` directory is missing or empty or when more than 10% of the rows would go, unless `--force`; `--dry-run` says when a real run would refuse. The script passes `--force`, as in its new store every file is missing by design, and runs the step only against `--db-url` and `--store`.
+
+**A snapshot without GitHub.** `lanka archive snapshot --to-dir DIR` writes the same parts and `state.json` a release holds into a new or empty directory, contacts no repository, uploads and deletes nothing, and records nothing in `ops.backups` (a local copy is not an off-site backup). `lanka archive restore-snapshot --from-dir DIR` restores one with the same guards and the same size and SHA-256 checks of every part and of the whole dump, before anything is dropped; the directory is left as it is. `rebuild-from-archive.sh --snapshot-dir DIR` and `restore-drill.sh --from-archive --snapshot-dir DIR` pass it through, so a drill can run before any `state-*` release exists or on a machine that must not read the private archive.
+
+**The drill.** `infra/v2/restore-drill.sh --from-archive [--release T] [--snapshot-dir DIR] [--skip STEP,...] [--plan]` runs the rebuild into the scratch database `lanka_drill` (refused when it already exists) and an empty `mktemp -d` store (under `LANKA_DRILL_TMP`, else `TMPDIR`), starts `lanka serve` on `127.0.0.1:8611` (`LANKA_DRILL_PORT`; refused when something already answers there), waits for `/v2/status` with curl's own `--retry --retry-connrefused --retry-delay` (at most 120 s), and checks `/v2/health` 200, `/v2/reverse?lat=6.9344&lon=79.8428` 200, one admin tile 200 (`LANKA_DRILL_TILE`), one served portrait 200 (`LANKA_DRILL_PORTRAIT`, default the first in the restored database) and `/v2/documents/gze-2656-86/si.pdf` 302 to `github.com`. A trap stops the server, drops `lanka_drill` and removes the scratch store on every exit, and the outcome is recorded with `lanka ops record-backup --kind drill`. `--skip` is passed through as above (for example `--skip rasters/jrc-flood-hazard` while JRC is down); a check that depends on a skipped step then fails, which is the point of reporting it. `--plan` prints the rebuild's steps for the drill's scratch database and creates nothing. `infra/v2/test/rebuild-from-archive-test.sh` checks the step list, the skips, the raster failure message and the drill's `--plan` with a stub `lanka` (no database, no network), under whichever bash runs it (`BASH_UNDER_TEST`).
+
+The first full drill on the Mac mini, before these options, passed all five checks with a 471 s rebuild, but needed two test-only workarounds; per-source skips, `--allow-partial`, `--skip-missing-dem`, the analyses step and the exports step replace them.
 
 ## 10. Monitoring and alerting
 

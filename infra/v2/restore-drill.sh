@@ -19,7 +19,56 @@
 #
 # Environment: as backup.sh, plus DATABASE_URL for the live database (the
 # drill swaps its database name for lanka_drill).
+#
+# ── --from-archive: rebuild a whole server from the archive ──────────────────
+#
+#   infra/v2/restore-drill.sh --from-archive [--release state-YYYYMMDD]
+#                             [--snapshot-dir DIR] [--skip STEP,...] [--plan]
+#
+# Proves that rebuild-from-archive.sh brings a server back from GitHub alone:
+# 1. creates the scratch database lanka_drill (refused when it already
+#    exists: the drill drops only what it created) and an empty store with
+#    `mktemp -d` (under LANKA_DRILL_TMP, else TMPDIR, else /tmp: it needs room
+#    for the grids, tiles and inputs);
+# 2. runs infra/v2/rebuild-from-archive.sh --db-url <lanka_drill> --store
+#    <that directory>, passing --release, --snapshot-dir (a directory from
+#    `lanka archive snapshot --to-dir`, when no state-* release may be used)
+#    and --skip through (e.g. --skip rasters/<id> when one source's host is
+#    down; see rebuild-from-archive.sh --help for the steps), and prints its
+#    table of steps and seconds;
+# 3. starts `lanka serve` on 127.0.0.1:8611 (LANKA_DRILL_PORT) against them,
+#    waits for /v2/status with curl's own --retry/--retry-connrefused/--retry-delay,
+#    and checks: /v2/health 200; /v2/reverse?lat=6.9344&lon=79.8428 200; one
+#    admin tile 200 (LANKA_DRILL_TILE, default /v2/tiles/admin/8/184/123.mvt);
+#    one portrait 200 (LANKA_DRILL_PORTRAIT=<person key>, default the first
+#    served portrait in the restored database); and
+#    /v2/documents/gze-2656-86/si.pdf 302 to github.com;
+# 4. always (trap, also on failure or Ctrl-C) stops the server, drops
+#    lanka_drill and removes the scratch store, then records the outcome
+#    (`lanka ops record-backup --kind drill`, in the live database).
+# --plan prints the steps the rebuild would run (rebuild-from-archive.sh
+# --plan) and exits: no database is created, nothing is started.
+# It needs what rebuild-from-archive.sh needs (LANKA_ARCHIVE_PRIVATE_REPO and
+# a token that can read it, tippecanoe, the network), plus curl and the
+# database container (LANKA_DB_CONTAINER) for creating and dropping
+# lanka_drill.
 set -euo pipefail
+
+FROM_ARCHIVE=0
+PLAN=0
+REBUILD_ARGS=()
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    --from-archive) FROM_ARCHIVE=1; shift ;;
+    --release|--snapshot-dir|--skip) REBUILD_ARGS+=("$1" "${2:?$1 needs a value}"); shift 2 ;;
+    --plan) PLAN=1; shift ;;
+    -h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 0 ;;
+    *) printf '[drill] unknown option %s (see --help)\n' "$1" >&2; exit 1 ;;
+  esac
+done
+if [[ $FROM_ARCHIVE -eq 0 && ( ${#REBUILD_ARGS[@]} -gt 0 || $PLAN -eq 1 ) ]]; then
+  printf '[drill] --release, --snapshot-dir, --skip and --plan go with --from-archive\n' >&2; exit 1
+fi
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
@@ -44,6 +93,123 @@ LANKA=$(lanka_bin)
 
 failures=()
 fail() { log "FAIL: $*"; failures+=("$*"); }
+
+# ── --from-archive ───────────────────────────────────────────────────────────
+from_archive() {
+  local port=${LANKA_DRILL_PORT:-8611}
+  local base="http://127.0.0.1:$port"
+  local tile=${LANKA_DRILL_TILE:-/v2/tiles/admin/8/184/123.mvt}
+  # global, not local: bash 4+ unwinds a function's locals before the EXIT
+  # trap runs when `set -e` ends the script inside the function, and the
+  # trap reads these under `set -u`
+  created_db=0 store="" serve_pid="" outcome=failed
+  local rebuild_out
+  t0=$(date +%s)
+  if [[ $PLAN -eq 1 ]]; then
+    # the scratch names the drill would use; nothing is created
+    LANKA_BIN=$LANKA "$HERE/rebuild-from-archive.sh" --plan --db-url "$DRILL_URL" \
+      --store "${LANKA_DRILL_TMP:-${TMPDIR:-/tmp}}/lanka-drill.XXXXXX" ${REBUILD_ARGS[@]+"${REBUILD_ARGS[@]}"}
+    exit $?
+  fi
+  command -v curl >/dev/null || { log "curl is not installed"; exit 1; }
+  dbadmin() { docker exec -i "$DB_CONTAINER" psql -v ON_ERROR_STOP=1 -U "$DB_USER" -d postgres -Atqc "$1"; }
+  dbdrill() { docker exec -i "$DB_CONTAINER" psql -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DRILL_DB" -Atqc "$1"; }
+
+  # stops the server, drops the database and removes the store this run made
+  # shellcheck disable=SC2329 # invoked by the EXIT trap
+  drill_cleanup() {
+    local rc=$?
+    if [[ -n $serve_pid ]] && kill -0 "$serve_pid" 2>/dev/null; then
+      kill "$serve_pid" 2>/dev/null || true
+      wait "$serve_pid" 2>/dev/null || true
+    fi
+    if [[ $created_db -eq 1 ]]; then
+      dbadmin "drop database if exists \"$DRILL_DB\" with (force)" >/dev/null 2>&1 \
+        || log "could not drop $DRILL_DB: drop it by hand"
+    fi
+    case $store in
+      */lanka-drill.*) rm -rf "$store" ;;
+    esac
+    local secs=$(( $(date +%s) - t0 ))
+    if [[ $outcome == ok ]]; then
+      log "drill from the archive passed in ${secs}s"
+      "$LANKA" ops record-backup --kind drill --ok --detail "{\"mode\":\"from-archive\",\"seconds\":$secs}" >/dev/null 2>&1 || log "outcome not recorded"
+    else
+      log "drill from the archive FAILED (${#failures[@]} checks) in ${secs}s"
+      "$LANKA" ops record-backup --kind drill --failed --detail "{\"mode\":\"from-archive\",\"failures\":${#failures[@]}}" >/dev/null 2>&1 || true
+      [[ $rc -ne 0 ]] || rc=1
+    fi
+    exit "$rc"
+  }
+  trap drill_cleanup EXIT
+  trap 'exit 130' INT TERM
+
+  # nothing may listen on the port before our server does: only a refused
+  # connection (curl exit 7) means free; an answer, a timeout or a reset
+  # means another process holds it and would answer the checks instead
+  local probe=0
+  curl -s -o /dev/null --max-time 2 "$base/" || probe=$?
+  if [[ $probe -ne 7 ]]; then
+    log "something already listens on $base (curl exit $probe): set LANKA_DRILL_PORT to a free port"; exit 1
+  fi
+  if [[ $(dbadmin "select count(*) from pg_database where datname = '$DRILL_DB'") != 0 ]]; then
+    log "database $DRILL_DB already exists (an earlier drill?): drop it by hand first; the drill drops only what it created"
+    exit 1
+  fi
+  dbadmin "create database \"$DRILL_DB\"" >/dev/null
+  created_db=1
+  store=$(mktemp -d "${LANKA_DRILL_TMP:-${TMPDIR:-/tmp}}/lanka-drill.XXXXXX")
+  store=$(cd "$store" && pwd)
+  log "scratch database $DRILL_DB, scratch store $store"
+
+  # 1. the rebuild; its table is its stdout
+  rebuild_out=$(LANKA_BIN=$LANKA "$HERE/rebuild-from-archive.sh" --db-url "$DRILL_URL" --store "$store" ${REBUILD_ARGS[@]+"${REBUILD_ARGS[@]}"}) || {
+    printf '%s\n' "$rebuild_out" | sed 's/^/[drill]   /' >&2
+    fail "rebuild-from-archive.sh failed"
+    exit 1
+  }
+  printf '%s\n' "$rebuild_out" | sed 's/^/[drill]   /' >&2
+
+  # 2. the server against the rebuilt database and store
+  DATABASE_URL=$DRILL_URL LANKA_STORE_DIR=$store "$LANKA" serve --bind "127.0.0.1:$port" >"$store/serve.log" 2>&1 &
+  serve_pid=$!
+  # up = /v2/status answers (it is 200 whenever the server runs, whatever the
+  # data); bounded: curl retries refused connections and 5xx for at most 120 s
+  if ! curl -sS -f -o /dev/null --max-time 10 --retry 60 --retry-connrefused --retry-delay 2 --retry-max-time 120 "$base/v2/status"; then
+    tail -20 "$store/serve.log" | sed 's/^/[drill]   serve: /' >&2
+    fail "lanka serve did not come up on $base"
+    exit 1
+  fi
+  log "lanka serve is up on $base (pid $serve_pid)"
+
+  # 3. the checks
+  expect() { # label, expected status, path, [redirect host]
+    local label=$1 want=$2 path=$3 host=${4:-} got loc
+    got=$(curl -s -o /dev/null --max-time 30 -w '%{http_code} %{redirect_url}' "$base$path" || echo "000 ")
+    loc=${got#* }; got=${got%% *}
+    if [[ $got != "$want" ]]; then fail "$label: $path answered $got, expected $want"; return; fi
+    if [[ -n $host && $loc != "https://$host/"* ]]; then fail "$label: $path redirects to '${loc}', expected https://$host/…"; return; fi
+    log "ok  $label: $path $got${host:+ -> ${loc%%\?*}}"
+  }
+  expect health 200 /v2/health
+  expect reverse 200 '/v2/reverse?lat=6.9344&lon=79.8428'
+  expect tile 200 "$tile"
+  local person=${LANKA_DRILL_PORTRAIT:-}
+  if [[ -z $person ]]; then
+    person=$(dbdrill "select person_key from civic.person_media m where role = 'portrait' and derivatives ? '256'
+                       and coalesce((select s.shown from civic.media_switches s where s.rights_class = m.rights_class),
+                                    m.rights_class = 'free_licence')
+                     order by person_key limit 1" 2>/dev/null || true)
+  fi
+  if [[ -z $person ]]; then fail "portrait: the restored database serves no portrait (civic.person_media)"
+  else expect portrait 200 "/v2/civic/persons/$person/portrait/256.webp"; fi
+  expect document 302 /v2/documents/gze-2656-86/si.pdf github.com
+
+  if [[ ${#failures[@]} -eq 0 ]]; then outcome=ok; fi
+  exit 0
+}
+if [[ $FROM_ARCHIVE -eq 1 ]]; then from_archive; fi
+
 t0=$(date +%s)
 
 cleanup() {
@@ -88,7 +254,7 @@ SQL
     if [ -z "$drift" ]; then log "row counts match in all $tables tables"
     else
       printf '%s\n' "$drift" | head -20 | sed 's/^/[drill]   /' >&2
-      if printf '%s\n' "$drift" | grep -q -E '^(missing|empty) '; then fail "tables missing or emptied after restore"
+      if grep -q -E '^(missing|empty) ' <<<"$drift"; then fail "tables missing or emptied after restore"
       elif [ "${LANKA_DRILL_TOLERATE_DRIFT:-0}" = 1 ]; then log "row counts drifted in $(printf '%s\n' "$drift" | grep -c .) tables (tolerated)"
       else fail "row counts differ in $(printf '%s\n' "$drift" | grep -c .) tables"; fi
     fi

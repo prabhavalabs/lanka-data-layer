@@ -1778,3 +1778,207 @@ async fn a_migration_committed_during_the_run_is_neither_dumped_nor_recorded() {
     })
     .await;
 }
+
+// ── to a directory and back, without GitHub (T7b) ──────────────────────────
+
+/// `snapshot --to-dir` writes the same parts and `state.json` a release
+/// would hold, records nothing in `ops.backups`, and `restore-snapshot
+/// --from-dir` restores them (every table equal, `ops.run_events` empty)
+/// without touching the directory.
+#[tokio::test]
+async fn a_snapshot_directory_round_trips_without_github() {
+    with_database("snap_dir", |url| async move {
+        let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+        db::migrate(&pool).await.expect("migrate");
+        if !client_tools_ok(&pool).await {
+            return;
+        }
+        seed(&pool).await;
+        let backups_before: i64 = sqlx::query_scalar("SELECT count(*) FROM ops.backups")
+            .fetch_one(&pool)
+            .await
+            .expect("backups");
+        let root = scratch("dir");
+        let out = root.join("snap");
+        let rep = snapshot::snapshot_to_dir(&options(&url, &root.join("unused")), &out)
+            .await
+            .expect("snapshot to dir");
+        assert_eq!(rep.status, "done");
+        assert_eq!(rep.release.as_deref(), Some("state-20261208"));
+        assert!(rep.parts.len() >= 2, "{} part(s)", rep.parts.len());
+        let manifest: snapshot::Manifest =
+            serde_json::from_slice(&std::fs::read(out.join(MANIFEST)).expect("state.json"))
+                .expect("manifest");
+        assert_eq!(manifest.parts, rep.parts);
+        assert_eq!(manifest.bytes, rep.bytes);
+        assert_eq!(manifest.excluded_table_data, vec!["ops.run_events"]);
+        let mut names: Vec<String> = std::fs::read_dir(&out)
+            .expect("out")
+            .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        let mut want: Vec<String> = rep.parts.iter().map(|p| p.name.clone()).collect();
+        want.push(MANIFEST.to_owned());
+        want.sort();
+        assert_eq!(names, want, "only the parts and state.json");
+        let backups_after: i64 = sqlx::query_scalar("SELECT count(*) FROM ops.backups")
+            .fetch_one(&pool)
+            .await
+            .expect("backups");
+        assert_eq!(
+            backups_after, backups_before,
+            "a local copy is not a backup"
+        );
+        let before = counts(&pool).await;
+
+        let target = sibling_db(&url, "dir_target").await;
+        // GitHub is never asked: the repository and work dir are nonsense
+        let mut ropts = RestoreOptions::new(&target, "", &root.join("no-such-work-dir"));
+        ropts.live_db_url = Some(url.clone());
+        let rr = snapshot::restore_from_dir(&out, &ropts)
+            .await
+            .expect("restore from dir");
+        assert_eq!(rr.release, "state-20261208");
+        assert_eq!(
+            rr.from_dir.as_deref(),
+            Some(out.display().to_string().as_str())
+        );
+        assert!(rr.repo.is_empty());
+        assert!(!root.join("no-such-work-dir").exists());
+        let tpool = PgPool::connect(&target).await.expect("target");
+        let after = counts(&tpool).await;
+        for (t, n) in &before {
+            if t == "ops.run_events" {
+                continue;
+            }
+            assert_eq!(after.get(t), Some(n), "{t}");
+        }
+        assert_eq!(after.get("ops.run_events"), Some(&0));
+        tpool.close().await;
+        drop_db(&target).await;
+
+        // the directory is the operator's: still complete, and verifies again
+        for p in &rep.parts {
+            assert!(out.join(&p.name).is_file(), "{} removed", p.name);
+        }
+        assert!(out.join(MANIFEST).is_file());
+        pool.close().await;
+        let _ = std::fs::remove_dir_all(&root);
+    })
+    .await;
+}
+
+/// A changed or missing part, or another release than asked, is refused
+/// before the target is dropped or `pg_restore` starts; `--to-dir` refuses a
+/// non-empty directory and leaves nothing behind when the dump fails.
+#[tokio::test]
+async fn a_snapshot_directory_is_verified_before_anything_is_dropped() {
+    with_database("snap_dirbad", |url| async move {
+        let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+        db::migrate(&pool).await.expect("migrate");
+        if !client_tools_ok(&pool).await {
+            return;
+        }
+        seed(&pool).await;
+        let root = scratch("dirbad");
+
+        // a non-empty directory is refused and left alone
+        let busy = root.join("busy");
+        std::fs::create_dir_all(&busy).expect("busy");
+        std::fs::write(busy.join("keep.txt"), b"mine").expect("keep");
+        let err = snapshot::snapshot_to_dir(&options(&url, &root), &busy)
+            .await
+            .expect_err("non-empty");
+        assert!(format!("{err:#}").contains("is not empty"), "{err:#}");
+        assert_eq!(std::fs::read(busy.join("keep.txt")).expect("keep"), b"mine");
+
+        // a failed dump removes the directory it created
+        let failed = root.join("failed");
+        let mut bad = options(&url, &root);
+        bad.pg_dump_bin = root.join("no-such-pg_dump").display().to_string();
+        snapshot::snapshot_to_dir(&bad, &failed)
+            .await
+            .expect_err("no pg_dump");
+        assert!(!failed.exists(), "a failed run left {}", failed.display());
+
+        let out = root.join("snap");
+        let rep = snapshot::snapshot_to_dir(&options(&url, &root), &out)
+            .await
+            .expect("snapshot to dir");
+        let first = rep.parts.first().expect("a part").name.clone();
+        let original = std::fs::read(out.join(&first)).expect("part");
+
+        let target = sibling_db(&url, "dirbad_target").await;
+        let tpool = PgPool::connect(&target).await.expect("target");
+        sqlx::raw_sql("CREATE TABLE keep_me (x int); INSERT INTO keep_me VALUES (1)")
+            .execute(&tpool)
+            .await
+            .expect("marker");
+        tpool.close().await;
+        let mut ropts = RestoreOptions::new(&target, "", &root);
+        ropts.replace = true;
+        // any start of pg_restore would fail with "starting …"
+        ropts.pg_restore_bin = root.join("no-such-pg_restore").display().to_string();
+
+        // one byte changed, same size
+        let mut changed = original.clone();
+        changed[100] ^= 0xff;
+        std::fs::write(out.join(&first), &changed).expect("tamper");
+        let msg = format!(
+            "{:#}",
+            snapshot::restore_from_dir(&out, &ropts)
+                .await
+                .expect_err("a changed part")
+        );
+        assert!(msg.contains(&first) && msg.contains("sha256"), "{msg}");
+
+        // missing
+        std::fs::remove_file(out.join(&first)).expect("remove");
+        let msg = format!(
+            "{:#}",
+            snapshot::restore_from_dir(&out, &ropts)
+                .await
+                .expect_err("a missing part")
+        );
+        assert!(msg.contains(&first) && msg.contains("missing"), "{msg}");
+        std::fs::write(out.join(&first), &original).expect("put back");
+
+        // another release than asked
+        let mut other = ropts.clone();
+        other.release = Some("state-20200101".to_owned());
+        let msg = format!(
+            "{:#}",
+            snapshot::restore_from_dir(&out, &other)
+                .await
+                .expect_err("another release")
+        );
+        assert!(msg.contains("not state-20200101"), "{msg}");
+
+        let tpool = PgPool::connect(&target).await.expect("target");
+        let n: i64 = sqlx::query_scalar("SELECT count(*) FROM keep_me")
+            .fetch_one(&tpool)
+            .await
+            .expect("the target was not dropped");
+        assert_eq!(n, 1);
+        tpool.close().await;
+
+        // put back, it restores over the marker with --replace
+        let mut good = ropts.clone();
+        good.pg_restore_bin = RestoreOptions::new(&target, "", &root).pg_restore_bin;
+        let rr = snapshot::restore_from_dir(&out, &good)
+            .await
+            .expect("restore");
+        assert!(rr.replaced);
+        let tpool = PgPool::connect(&target).await.expect("target");
+        let gone: Option<String> = sqlx::query_scalar("SELECT to_regclass('keep_me')::text")
+            .fetch_one(&tpool)
+            .await
+            .expect("regclass");
+        assert_eq!(gone, None);
+        tpool.close().await;
+        drop_db(&target).await;
+        pool.close().await;
+        let _ = std::fs::remove_dir_all(&root);
+    })
+    .await;
+}

@@ -1904,6 +1904,7 @@ dependencies = [
  "csv",
  "flate2",
  "futures",
+ "lanka-analysis",
  "lanka-core",
  "lanka-enrich",
  "lanka-export",

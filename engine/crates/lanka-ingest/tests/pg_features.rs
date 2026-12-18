@@ -770,6 +770,7 @@ async fn tile_builds(pool: &PgPool, reg: &Registry, profile: &Profile) {
             min_free: u64::MAX,
             factor: 3,
         },
+        ..tiles::BuildOptions::default()
     };
     let r = tiles::build_all_with(pool, &fs, reg, profile, &only, true, &tight)
         .await

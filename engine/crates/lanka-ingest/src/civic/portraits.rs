@@ -373,7 +373,7 @@ fn contain(img: &DynamicImage) -> DynamicImage {
 #[derive(Debug, Serialize)]
 pub struct PortraitOutcome {
     pub person_key: String,
-    /// `stored` | `rejected` | `skipped` | `withdrawn` | `failed`
+    /// `stored` | `rejected` | `skipped` | `withdrawn` | `no-person` | `failed`
     pub result: String,
     pub detail: String,
 }
@@ -691,10 +691,40 @@ async fn one(
     })
 }
 
+/// [`PortraitOutcome::result`] of a pin whose person the database does not
+/// hold (yet): nothing is downloaded, as `civic.person_media` could not take
+/// the row. Usual after a restore from an older snapshot, whose persons
+/// predate `portraits.yaml`; the next fetch after the person arrives stores it.
+pub const NO_PERSON: &str = "no-person";
+
+/// SQLSTATE `foreign_key_violation`.
+fn is_missing_person(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| {
+        c.downcast_ref::<sqlx::Error>()
+            .and_then(|e| e.as_database_error())
+            .is_some_and(|d| d.code().as_deref() == Some("23503"))
+    })
+}
+
+fn failed(def: &PortraitDef, what: String, e: &anyhow::Error) -> PortraitOutcome {
+    let missing = is_missing_person(e);
+    PortraitOutcome {
+        person_key: def.person_key.clone(),
+        result: if missing { NO_PERSON } else { "failed" }.to_owned(),
+        detail: if missing {
+            format!("{what}: no person {} in civic.persons", def.person_key)
+        } else {
+            format!("{what}: {e:#}")
+        },
+    }
+}
+
 /// Fetches the pinned portraits (all, or only `only`). A failure of one does
 /// not stop the others. Applies the official switch first; while official
 /// photos are withdrawn none is downloaded, and the stored ones are kept.
 /// `refresh` downloads an official photo again even when its original is held.
+/// A pin whose person is not in `civic.persons` comes out as [`NO_PERSON`],
+/// without a download.
 pub async fn fetch(
     pool: &PgPool,
     store: &dyn BlobStore,
@@ -708,6 +738,23 @@ pub async fn fetch(
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(120))
         .build()?;
+    let keys: Vec<&str> = reg
+        .portraits
+        .iter()
+        .map(|d| d.person_key.as_str())
+        .collect();
+    let held: std::collections::HashSet<String> =
+        sqlx::query_scalar("SELECT person_key FROM civic.persons WHERE person_key = ANY($1)")
+            .bind(&keys)
+            .fetch_all(pool)
+            .await?
+            .into_iter()
+            .collect();
+    let no_person = |def: &PortraitDef, what: String| PortraitOutcome {
+        person_key: def.person_key.clone(),
+        result: NO_PERSON.to_owned(),
+        detail: format!("{what}: no person {} in civic.persons", def.person_key),
+    };
     let mut out = Vec::new();
     for def in &reg.portraits {
         if only.is_some_and(|k| k != def.person_key) {
@@ -724,14 +771,15 @@ pub async fn fetch(
                 });
                 continue;
             }
+            let what = format!("parliament.lk member {id}");
+            if !held.contains(&def.person_key) {
+                out.push(no_person(def, what));
+                continue;
+            }
             out.push(
                 match one_official(pool, store, &client, def, id, refresh).await {
                     Ok(o) => o,
-                    Err(e) => PortraitOutcome {
-                        person_key: def.person_key.clone(),
-                        result: "failed".to_owned(),
-                        detail: format!("parliament.lk member {id}: {e:#}"),
-                    },
+                    Err(e) => failed(def, what, &e),
                 },
             );
             continue;
@@ -744,13 +792,13 @@ pub async fn fetch(
             });
             continue;
         };
+        if !held.contains(&def.person_key) {
+            out.push(no_person(def, file.to_owned()));
+            continue;
+        }
         out.push(match one(pool, store, &client, def, file).await {
             Ok(o) => o,
-            Err(e) => PortraitOutcome {
-                person_key: def.person_key.clone(),
-                result: "failed".to_owned(),
-                detail: format!("{file}: {e:#}"),
-            },
+            Err(e) => failed(def, file.to_owned(), &e),
         });
     }
     Ok(out)
