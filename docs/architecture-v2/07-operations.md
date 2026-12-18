@@ -253,6 +253,14 @@ Hard container limits (`infra/v2/docker-compose.prod.yml`); typical use is far b
 
 Worst case 7.3 GB (8.1 GB during a switch); typically 2 to 3 GB resident plus page cache. Nothing is compiled on the host: GitHub Actions builds the images (9.5). Only the emergency fallback `LANKA_BUILD_LOCAL=1` compiles there (`CARGO_BUILD_JOBS=3`, a few GB of RAM for the final link).
 
+On Linux `lanka` allocates through jemalloc: its background threads give the memory a finished job freed back to the system within about a second (`_RJEM_MALLOC_CONF` in the worker image), where glibc malloc kept the largest job's heap for good. Every `job_succeeded`, `job_retry` and `job_failed` event carries the job's memory under `data.mem` (megabytes): `peak_rss_mb` (the process's peak while the job ran, `exact` when no other job overlapped), `start_rss_mb`, `end_rss_mb`, `end_anon_mb`, `process_peak_mb`, `overlap`. The largest jobs measured (perf/worker-memory, 2026-12-18) are the OSM extract with a new edition, its restandardise and the release train after it (derived recipes over the OSM features), 1.1 to 1.4 GB each in a 2 GiB container; the idle worker then returns to about 120 MB. To see the week's peaks:
+
+```sql
+SELECT coalesce(source_id, split_part(split_part(message, ': ', 2), ':', 1)) AS job, max((data->'mem'->>'peak_rss_mb')::float) AS peak_mb, count(*)
+FROM ops.run_events WHERE kind IN ('job_succeeded', 'job_failed') AND at > now() - interval '7 days'
+GROUP BY 1 ORDER BY 2 DESC NULLS LAST LIMIT 20;
+```
+
 ### 9.3 First deploy
 
 On the Mac, with the local database up:
