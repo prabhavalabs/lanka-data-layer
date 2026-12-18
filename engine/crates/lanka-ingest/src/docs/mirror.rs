@@ -607,16 +607,41 @@ pub fn mtime_of(d: NaiveDate) -> u64 {
 }
 
 /// A gzip-compressed tar of in-memory entries (already sorted by name).
+#[cfg(test)]
 pub(crate) fn write_tar_gz(path: &Path, entries: &[(String, u64, Vec<u8>)]) -> Result<()> {
-    let f = File::create(path).with_context(|| format!("creating {}", path.display()))?;
-    let mut b = tar::Builder::new(GzEncoder::new(BufWriter::new(f), Compression::default()));
+    let mut w = TarGzWriter::create(path)?;
     for (name, mtime, data) in entries {
-        let mut h = entry_header(data.len() as u64, *mtime);
-        b.append_data(&mut h, name, data.as_slice())?;
+        w.append(name, *mtime, data)?;
     }
-    let mut w = b.into_inner()?.finish()?;
-    w.flush()?;
-    Ok(())
+    w.finish()
+}
+
+/// A gzip-compressed tar written one entry at a time, so a caller can stream members
+/// into the archive instead of holding them all: the bytes written are the
+/// same as `write_tar_gz` (tests) of the same entries in the same order.
+pub(crate) struct TarGzWriter {
+    b: tar::Builder<GzEncoder<BufWriter<File>>>,
+}
+
+impl TarGzWriter {
+    pub(crate) fn create(path: &Path) -> Result<Self> {
+        let f = File::create(path).with_context(|| format!("creating {}", path.display()))?;
+        Ok(Self {
+            b: tar::Builder::new(GzEncoder::new(BufWriter::new(f), Compression::default())),
+        })
+    }
+
+    pub(crate) fn append(&mut self, name: &str, mtime: u64, data: &[u8]) -> Result<()> {
+        let mut h = entry_header(data.len() as u64, mtime);
+        self.b.append_data(&mut h, name, data)?;
+        Ok(())
+    }
+
+    pub(crate) fn finish(self) -> Result<()> {
+        let mut w = self.b.into_inner()?.finish()?;
+        w.flush()?;
+        Ok(())
+    }
 }
 
 // ── README ─────────────────────────────────────────────────────────────────

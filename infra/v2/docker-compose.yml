@@ -43,8 +43,14 @@ x-serve: &serve
   command: ["serve", "--bind", "0.0.0.0:8601"]
   environment:
     DATABASE_URL: postgres://lanka_api:${LANKA_API_PASSWORD:?set LANKA_API_PASSWORD}@db:5432/${POSTGRES_DB:-lanka}
+    # The analysis engine (/v2/analyses) logs in as its own role: lanka_api is
+    # not a member of lanka_analysis, so the no-URL fallback (SET ROLE) is
+    # refused. Empty when LANKA_ANALYSIS_PASSWORD is unset: the engine is off.
+    LANKA_ANALYSIS_DATABASE_URL: ${LANKA_ANALYSIS_PASSWORD:+postgres://lanka_analysis:${LANKA_ANALYSIS_PASSWORD}@db:5432/${POSTGRES_DB:-lanka}}
     LANKA_STORE_DIR: /store
     LANKA_GIT_REV: ${LANKA_GIT_REV:-unknown}
+    # API pool size per serve instance; two run during a blue/green switch (07 §9.2)
+    LANKA_API_POOL_MAX: ${LANKA_API_POOL_MAX:-16}
     LANKA_ARCHIVE_COLLECTION: ${LANKA_ARCHIVE_COLLECTION:-lk-gazette-extraordinary}
     LANKA_ARCHIVE_EXTRA: ${LANKA_ARCHIVE_EXTRA:-}
   volumes:
@@ -151,6 +157,8 @@ services:
       LANKA_REGISTRY_DIR: /app/registry
       LANKA_GIT_REV: ${LANKA_GIT_REV:-unknown}
       LANKA_WORKER_SLOTS: ${LANKA_WORKER_SLOTS:-4}
+      # worker pool: leader + job listener + export watcher (2) + two sessions per running job (07 §9.2a)
+      LANKA_WORKER_POOL_MAX: ${LANKA_WORKER_POOL_MAX:-16}
       LANKA_TRAIN_AT: ${LANKA_TRAIN_AT:-20:30}
       LANKA_LIVE_TRAINS: ${LANKA_LIVE_TRAINS:-true}
       # sources that read local exports for now, e.g. hdx-cod-ab-lka=/inputs/layers
@@ -187,6 +195,16 @@ services:
       GIT_COMMITTER_NAME: ${LANKA_ARCHIVE_GIT_NAME:-Lanka Data Layer archive}
       GIT_COMMITTER_EMAIL: ${LANKA_ARCHIVE_GIT_EMAIL:-archive@lanka-data-layer.prabhavalabs.com}
       LANKA_WORKER_GRACE: "50"
+      # vector tiles built by the worker (`tiles` job after every release train; tippecanoe is in the
+      # worker image): 0 = off, tiles are then built with `lanka tiles build` by hand
+      LANKA_TILES_BUILD: ${LANKA_TILES_BUILD:-0}
+      # threads one tippecanoe run may use; empty = every core of the host
+      LANKA_TIPPECANOE_THREADS: ${LANKA_TIPPECANOE_THREADS:-}
+      # retention of old tile builds after a tiles job (and `lanka tiles prune`): the current build, the
+      # previous N and every build superseded less than N days ago (the days never under a day)
+      LANKA_TILES_PRUNE: ${LANKA_TILES_PRUNE:-1}
+      LANKA_TILES_KEEP_PREVIOUS: ${LANKA_TILES_KEEP_PREVIOUS:-1}
+      LANKA_TILES_KEEP_DAYS: ${LANKA_TILES_KEEP_DAYS:-7}
       # hosts fetched over IPv6 only (CBSL's WAF refuses this server's IPv4 address); needs the egress6 network
       LANKA_FETCH_IPV6_HOSTS: ${LANKA_FETCH_IPV6_HOSTS:-www.cbsl.gov.lk}
       # Documents go through the tools sidecar only (ADR 0009).

@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "node scripts/build-credits.mjs && node scripts/build-api-reference.mjs && tsc -b && vite build",
     "lint": "tsc -b --noEmit",
-    "test": "node scripts/check-i18n.mjs && node scripts/check-ui.mjs && node scripts/check-finance.mjs && node scripts/check-geometry.mjs && node scripts/build-api-reference.mjs --check",
+    "test": "node scripts/check-legal.mjs && node scripts/check-i18n.mjs && node scripts/check-ui.mjs && node scripts/check-finance.mjs && node scripts/check-geometry.mjs && node scripts/build-api-reference.mjs --check",
     "preview": "vite preview",
     "geo": "node scripts/build-geo.mjs",
     "logo": "node scripts/build-logo.mjs",

@@ -123,7 +123,7 @@ Threat model (public data plane): the platform is public, read-only and anonymou
 | Isolation | PDF, OCR, raster, vector-conversion and tile tools run only in the `tools` container: `network_mode: none`, read-only root filesystem, `tmpfs` scratch, non-root uid, all capabilities dropped, `no-new-privileges`, default seccomp, a process cap (`deploy.resources.limits.pids`), a memory cap. It sees the store read-only plus one writable work directory. It has no database credentials and no secrets. |
 | Protocol | The worker talks to `lanka-extractd` over a Unix socket on a shared volume: `{op, input: blob key, args (validated enum, never a shell string), limits}` → `{ok, outputs: [work-dir paths], stats}` or an error. No shell is involved; arguments are passed as argv arrays from a fixed allow-list per op. |
 | Per-request limits | wall-clock timeout (60 s PDF text, 300 s OCR, 900 s raster warp, 1,800 s tippecanoe), `RLIMIT_AS`, `RLIMIT_FSIZE`, `RLIMIT_NOFILE`, `RLIMIT_CPU`; max pages 2,000; max output 2 GB; the child is killed and the work directory wiped on any breach. |
-| In-process parsers | Pure-Rust parsers only (`calamine`, `csv`, `serde_json`, `quick-xml`, `osmpbf`, `zip`) with explicit caps: decompressed size ≤ 20× and ≤ 4 GB, ≤ 5 M cells per workbook, ≤ 200 MB JSON, entry count and path-traversal checks on archives. `unsafe_code = "forbid"` stays at workspace level. |
+| In-process parsers | Pure-Rust parsers only (`calamine`, `csv`, `serde_json`, `quick-xml`, `prost` for OSM PBF, `serde-saphyr` for YAML, `zip`) with explicit caps: decompressed size ≤ 20× and ≤ 4 GB, ≤ 5 M cells per workbook, ≤ 200 MB JSON, entry count and path-traversal checks on archives. `unsafe_code = "forbid"` stays at workspace level. |
 | Fetching | Only URLs derived from registry entries (host allow-list = hosts named in `registry/sources/`), HTTPS required except for listed legacy `.gov.lk` hosts, redirects followed only within the allow-list, private/link-local address ranges refused (SSRF), response size capped per source (default 512 MB, 8 GB for rasters/PBF), content-type sniffed against the expected media type. |
 | Output handling | Extracted text is data: it is never interpolated into SQL (binary COPY + bound parameters only), shell, HTML without escaping (evidence sheets escape everything and are served on `127.0.0.1`), or LLM prompts without the anchoring gate ([03 §3.3](03-ingestion.md#33-class-c--llm-assisted-human-signed)). |
 | Formula/CSV injection | CSV exports prefix cells beginning with `= + - @` (text columns only) with `'`. |
@@ -138,7 +138,7 @@ Threat model (public data plane): the platform is public, read-only and anonymou
 
 ### 5.3 Abuse and availability
 
-nginx `limit_req` zones keyed on `$binary_remote_addr`: `api` 20 r/s burst 60; `heavy` (`/v2/data`, `/v2/radius`, OGC items, grid PNG tiles) 5 r/s burst 20; `mcp` 60 r/min; `dl` connection limit 4 per IP and `limit_rate_after 50m` → `limit_rate 5m`. Responses are cacheable by construction, so the cache absorbs repeated load. `lanka serve` adds a global concurrency limit (`tower::limit`, 64 in flight) and per-route timeouts; over the limit it sheds with 503 + `Retry-After` rather than queueing.
+nginx `limit_req` zones keyed on `$binary_remote_addr`: `api` 20 r/s burst 60; `heavy` (`/v2/data`, `/v2/radius`, OGC items, grid PNG tiles) 5 r/s burst 20; `mcp` 60 r/min; `dl` connection limit 4 per IP and `limit_rate_after 50m` → `limit_rate 5m`. Responses are cacheable by construction, so the cache absorbs repeated load. `lanka serve` has no in-process concurrency limit or per-route timeout: its API database pool (9.2a) bounds how many queries run at once, each statement stops at the API role's 5 s `statement_timeout` (504 `timeout`), and a request that waits more than 5 s for a pool connection (`acquire_timeout`) gets 503 `unavailable`.
 
 ### 5.4 Secrets
 
@@ -246,12 +246,60 @@ Hard container limits (`infra/v2/docker-compose.prod.yml`); typical use is far b
 
 | Container | Limit | Notes |
 |---|---|---|
-| `db` | 3 GB, 4 CPUs | `shared_buffers` 1 GB, `effective_cache_size` 3 GB, `maintenance_work_mem` 256 MB, `work_mem` 16 MB, 60 connections (`postgres/postgresql.prod.conf`, loaded last through `include_if_exists`) |
+| `db` | 3 GB, 4 CPUs | `shared_buffers` 1 GB, `effective_cache_size` 3 GB, `maintenance_work_mem` 256 MB, `work_mem` 16 MB, 60 connections (`postgres/postgresql.prod.conf`, loaded last through `include_if_exists`; see 9.2a) |
 | `serve` / `serve-green` | 768 MB, 2 CPUs each | two run for the minute a switch overlaps |
-| `worker` | 2 GB, 3 CPUs | `LANKA_WORKER_SLOTS=2` |
+| `worker` | 2 GB, 3 CPUs | `LANKA_WORKER_SLOTS=2`; tippecanoe (up to about 0.5 GB) runs inside it during a tile build, which runs alone (9.12) |
 | `tools` | 1.5 GB, 2 CPUs | no network |
 
 Worst case 7.3 GB (8.1 GB during a switch); typically 2 to 3 GB resident plus page cache. Nothing is compiled on the host: GitHub Actions builds the images (9.5). Only the emergency fallback `LANKA_BUILD_LOCAL=1` compiles there (`CARGO_BUILD_JOBS=3`, a few GB of RAM for the final link).
+
+On Linux `lanka` allocates through jemalloc: its background threads give the memory a finished job freed back to the system within about a second (`_RJEM_MALLOC_CONF` in the worker image), where glibc malloc kept the largest job's heap for good. Every `job_succeeded`, `job_retry` and `job_failed` event carries the job's memory under `data.mem` (megabytes): `peak_rss_mb` (the process's peak while the job ran, `exact` when no other job overlapped), `start_rss_mb`, `end_rss_mb`, `end_anon_mb`, `process_peak_mb`, `overlap`. The largest jobs measured (perf/worker-memory, 2026-12-18) are the OSM extract with a new edition, its restandardise and the release train after it (derived recipes over the OSM features), 1.1 to 1.4 GB each in a 2 GiB container; the idle worker then returns to about 120 MB. To see the week's peaks:
+
+```sql
+SELECT coalesce(e.source_id, j.kind) AS job, max((e.data->'mem'->>'peak_rss_mb')::float) AS peak_mb, count(*)
+FROM ops.run_events e LEFT JOIN ops.jobs j ON j.id = e.job_id
+WHERE e.kind IN ('job_succeeded', 'job_failed') AND e.at > now() - interval '7 days'
+GROUP BY 1 ORDER BY 2 DESC NULLS LAST LIMIT 20;
+```
+
+### 9.2a Database connections
+
+Each process sizes its own pool (`lanka_core::db`); compose sets the size per service, and the variables in `/etc/lanka/v2.env` override it.
+
+| Pool | Default | Setting | Notes |
+|---|---|---|---|
+| `serve` API (`lanka-api`) | 16 | `LANKA_API_POOL_MAX` | one connection is held for the catalog `LISTEN`; request queries borrow one per statement (5 s `statement_timeout`); a few handlers run two or three statements at once, and the cached `/v2/status` build nine |
+| `serve` analysis (`lanka-analysis`) | 6 | — | only when the analysis engine starts |
+| `serve` app plane (`lanka-app`) | 8 | — | only with `LANKA_APP_PLANE=on` (off in production) |
+| `worker` (`lanka-worker`) | 16 | `LANKA_WORKER_POOL_MAX` | leader, job listener, the release export watcher (its `LISTEN` and build lock) and two sessions per running job: at least 4 + 2 × `LANKA_WORKER_SLOTS` |
+| CLI ingest (`lanka-ingest`) | 8 | `LANKA_INGEST_POOL_MAX` | `compose.sh run --rm worker lanka …`, the migrate service |
+| archive snapshot | 1 + `pg_dump` 1 | — | weekly, when `LANKA_ARCHIVE_SNAPSHOT_EVERY` is set |
+
+Idle connections go back to Postgres after 120 s (`min_connections` 2 for the API pool stay open). sqlx hands idle connections out oldest-first, so a steady trickle of requests keeps a burst's connections warm until `max_lifetime` (30 min) recycles them; the pool maximum, not the idle timeout, is what bounds the total.
+
+`max_connections` is 60 in production, 3 of them reserved for superusers, so 57 for the application roles. The worst case today, with the analysis engine off:
+
+```
+serve 16 x 2 (blue and green overlap)  32
+worker                                 16
+CLI ingest                              8
+snapshot pool + pg_dump                 2
+                                       --
+                                       58  > 57 usable
+```
+
+That needs every pool full at the same moment during a switch, so it is unlikely, but with the analysis engine on (16 + 6 per `serve`) it is 70. **Recommendation: raise `max_connections` to 100 at the next planned database restart** (2 × 22 + 16 + 8 + 2 = 70, plus 3 reserved, plus room for `psql`, the migrate service and the app plane if it is switched on). Changing it restarts Postgres, so it is not done by a routine deploy: edit `postgres/postgresql.prod.conf`, then restart `db` in a maintenance window. At 100 connections the worst-case `work_mem` (16 MB each) still fits the 3 GB limit beside `shared_buffers` 1 GB, since the pools, not `max_connections`, cap how many are open.
+
+Check usage (read-only):
+
+```bash
+docker exec lanka-v2-db psql -U lanka -d lanka -Atc "show max_connections"
+docker exec lanka-v2-db psql -U lanka -d lanka -c \
+  "select usename, application_name, state, count(*) from pg_stat_activity
+   where backend_type = 'client backend' group by 1, 2, 3 order by 4 desc"
+```
+
+`lanka-api` should stay at or under 16 per `serve` container (32 during a switch) and `lanka-worker` at or under 16. A connection that is `idle` for days is the API's `LISTEN` session, which is expected. `remaining connection slots are reserved` in the `serve` or worker logs means the sum was hit.
 
 ### 9.3 First deploy
 
@@ -378,7 +426,7 @@ The clone under `/store/archive-gazettes` is a cache and is reset (`git reset --
 | `.github/workflows/deploy.yml` | test, engine lint, `images` (build and push to GHCR), deploy |
 | `infra/v2/compose.sh` | `docker compose` with the right files and env file; `registry_auth` for a private package |
 | `infra/v2/bootstrap.sh` | one-time server preparation, with an optional dump restore |
-| `infra/v2/sync-store.sh` | Mac to server copy of the part of the store the server needs |
+| `infra/v2/sync-store.sh` | Mac to server copy of the part of the store the server needs (tiles are built on the server since 9.12; the copy only seeds a new server) |
 | `infra/v2/set-archive-token.sh` | archive job on or off |
 | `infra/v2/finish-archive.sh`, `infra/v2/prune-mac-archive.sh` | copy the verified-on-GitHub state to production and prune the server; free the Mac's copies (9.11) |
 | `infra/v2/docker-compose.prod.yml`, `postgres/postgresql.prod.conf` | memory and CPU limits, small PostgreSQL |
@@ -438,8 +486,8 @@ Production was restored from a dump taken while the gazette backfill was still r
 
 | Tool | What it does |
 |---|---|
-| `lanka archive export-state --out F` | Writes the verification state as JSON lines (gzip when `F` ends in `.gz`): `docs.files` `mirror_*` and the text mirror columns, `docs.text_archives`, `ops.artifacts` `mirror_*`, `ops.extracts` `rebuild_*`, each with the row's hash. Read-only. |
-| `lanka archive import-state F [--dry-run]` | Applies it. A row matches on its natural key (`doc_id` + `lang`, artifact id, extract id) **and** an equal hash (PDF `sha256`, `text_sha256`, artifact and extract `sha256`; an extract also needs the same `extractor_ver`); another hash is counted as a mismatch and left alone. A verification that is already as new or newer is kept (never downgraded). Rows the export lacks are never touched; rows the database lacks are never created, except missing `docs.text_archives` rows, which are inserted (an existing one with another sha256 is left alone and its files stay unverified). One transaction; `--dry-run` rolls it back, so its counts are the real run's. |
+| `lanka archive export-state --out F` | Writes the verification state as JSON lines (gzip when `F` ends in `.gz`): `docs.files` `mirror_*` and the text mirror columns, `docs.text_archives`, `ops.artifacts` `mirror_*`, `ops.extracts` `rebuild_*` and `mirror_*` (the private copy of a non-rebuildable extract, migration 0028), each with the row's hash. Format 2; a format-1 file (no extract mirror) still imports. Read-only. |
+| `lanka archive import-state F [--dry-run]` | Applies it. A row matches on its natural key (`doc_id` + `lang`, artifact id, extract id) **and** an equal hash (PDF `sha256`, `text_sha256`, artifact and extract `sha256`; an extract proof also needs the same `extractor_ver`, an extract mirror only the same `sha256`); another hash is counted as a mismatch and left alone. A verification that is already as new or newer is kept (never downgraded). Rows the export lacks are never touched; rows the database lacks are never created, except missing `docs.text_archives` rows, which are inserted (an existing one with another sha256 is left alone and its files stay unverified). One transaction; `--dry-run` rolls it back, so its counts are the real run's. |
 | the `local` flags | Not copied. For every matched row, `local` and `text_local` are recomputed from what the **target's own store** holds, so on the server they are true to the server (rows production has and the export lacks keep their flags). |
 | `lanka archive status` | `key=value` counts (pending files, unverified PDFs and text, verified, local) for the scripts; `--json`. |
 | `lanka archive prunable-keys pdf\|text` | Store keys of the blobs GitHub holds verified, under the `docs prune-local` rule, for the snapshot clean-up. |
@@ -463,6 +511,46 @@ Production was restored from a dump taken while the gazette backfill was still r
 **Reading back private files needs the token.** Extracts evicted after mirroring to the private archive (`LANKA_ARCHIVE_PRIVATE_REPO`), and source artifacts the licence keeps out of the public archive (denied), can only be read back from that private repository, and only with `LANKA_ARCHIVE_GITHUB_TOKEN`; there is no public fallback. Host CLI paths that read such a file, for example `lanka extract propose` or `lanka review open`, fail without the token once the local copy is gone; run them in the worker container (which has the token) or export the token in the shell first.
 
 **Rollback and re-runs.** Everything here is repeatable: the import is idempotent (a second run writes nothing), and a pruned blob can be read back from GitHub at any time (`lanka docs text`, the PDF `302`, `sources` read-through). The export file on the server (`/srv/lanka/store/tmp/archive-state-*.jsonl.gz`) is removed by the script when it ends.
+
+### 9.12 Vector tiles: built on the server
+
+The worker builds the vector tilesets (PMTiles under `/srv/lanka/store/tiles/`) itself. Nothing is built on the Mac and nothing is copied for tiles any more: the old procedure (`lanka tiles build` on the Mac against production through an SSH tunnel, then an upload of `tiles/`) is retired.
+
+**How it runs.** With `LANKA_TILES_BUILD=1` (the default in `docker-compose.prod.yml`) every release train that finishes, daily or live, released or not, enqueues one `tiles` job (dedupe key `tiles:build`, priority 160, weight 2: on the server's two slots it runs alone; at most one is queued or running). The job is `lanka tiles build`: it compares each tileset's input hash (spec, the released version of every input dataset, the tippecanoe version, the export format) with the newest build in `geo.tilesets` and rebuilds only the tilesets that differ, are new or whose file is missing. A quiet day costs a few queries. The daily train makes it the nightly check as well, so a new `tiles:` block in the registry or a failed build is picked up the next night.
+
+**Safety.**
+
+- One build at a time: the session lock `lanka-tiles-build` covers the whole run, the job's and a hand-run `lanka tiles build`'s alike; the second is refused with "another tile build is running".
+- Atomic: a build exports and runs tippecanoe in a scratch directory under `/store/tmp` (the store disk; tippecanoe's own temporary files go there too, never to the worker's 512 MB `/tmp` tmpfs), copies the result to its content-named file `tiles/<id>/<sha16>.pmtiles` (temporary file, then rename), and only then, under the `lanka-release` lock, inserts the `geo.tilesets` row that makes it current. Files are never overwritten. `serve` sees the new build within 30 s (TileJSON and tile ETags carry the sha16).
+- A failed build changes nothing that is served: the previous build stays current with its file, the scratch directory is removed, the other tilesets are still built. The job then fails with the list (`tiles: 1 tileset(s) not built, their previous builds stay current: <id>: <error>; built: [...]`), is retried once after 15 minutes, and logs a `tiles_failed` event (`/v2/status/events?level=error`); a successful job logs `tiles_built`.
+- Limits: tippecanoe runs with `LANKA_TIPPECANOE_THREADS=2` threads (otherwise one per host core) inside the worker's 3 CPUs and 2 GB. Measured 2026-12-18 on the Mac's copy of the data: the largest build is `osm-foot-network` (338,503 features, 149 MB of GeoJSON: 61 s with two threads, natively on the Mac; a container capped at 2 CPUs peaked at 0.21 to 0.24 GB), then `admin` (177 MB of GeoJSON, 22 to 38 s, 0.42 GB resident) and `osm-road-network` (237,794 features, 103 MB, 11 to 16 s, 0.41 to 0.48 GB). Expect the server, with two threads, to take a few minutes for a full rebuild of everything. Scratch space is the GeoJSON plus tippecanoe's temporary files, about twice the GeoJSON, under 0.5 GB for the largest.
+
+- Free space: before each build the worker checks the free space of the store's filesystem. Below `max(2 GiB, 3 × the previous build's size)` the tileset is not built: it is reported with `reason: insufficient_disk` (`insufficient_disk: <free> MiB free …, a build needs <need> MiB`), a `tiles_insufficient_disk` error event names it with `free_bytes` and `need_bytes`, its previous build stays current, the other tilesets are still tried, and the job fails like any failed build.
+- Leftover scratch: a worker stopped mid-build (a deploy) leaves its scratch directory `/store/tmp/.<pid>-<seq>-tiles_<id>`. Every tile run, after taking the build lock, removes directories of exactly that pattern older than 24 hours (nothing else in `tmp/`, never through a symlink) and lists them in `scratch_removed`.
+
+**Retention of old builds.** A rebuild writes a new file and row and leaves the old ones (about 85 MB a day if every tileset were rebuilt daily). After every tiles job (`LANKA_TILES_PRUNE=1`, the default) the worker runs the same prune as `lanka tiles prune`: for each tileset it keeps the current build, the `LANKA_TILES_KEEP_PREVIOUS` builds before it (default 1) and every build superseded less than `LANKA_TILES_KEEP_DAYS` ago (default 7). The age counts from when a build stopped being current (the next build's `built_at`), not from when it was built. The days can be lowered but never below one day and five minutes: `/v2/tiles` and `/v2/tiles/{id}.json`, the documents that name a build's `/dl/tiles/<id>/<sha16>.pmtiles`, are sent with `max-age=300, stale-while-revalidate=86400`, so a browser or CDN may use one for that long; nginx's proxy cache keeps entries 7 days (`inactive=7d`) and may serve them stale while the API is down, which the 7-day default covers. The files themselves are `max-age=31536000, immutable` and content-named, so a cached copy never asks again. The prune runs after a job even when a tileset failed (it never touches a current build, and a full disk is when the space is needed); a failed prune does not fail the job (`prune_error` in its result, an error log). The job result carries `prune.pruned` and `prune.bytes_freed`, and the `tiles_built` event says `pruned N old build(s), X MB freed`.
+
+Prune safety: one transaction under the `lanka-release` lock, the lock that publishing a build and `lanka dataset withdraw | restore` take, and the files are deleted before it is released. It never removes a current build; it leaves alone a build of a tileset that carries a withdrawn dataset (withdraw/restore move those); it keeps a file that any remaining `geo.tilesets` row still names, compared by resolved path (another spelling or a symlink inside `tiles/` does not hide it); and it deletes a file only when its canonical path is a regular file inside the store's canonical `tiles/` directory (a `..` path or a symlink out is reported under `refused` and left, row and file). A row whose file is already gone is removed (`file: missing`).
+
+**Manual jobs while one is queued.** Every tile job shares one dedupe key, so only one is queued or running. `lanka jobs enqueue tiles` returns the existing job when it already does what was asked (it builds every stale tileset or a superset of the named ones, and is forced if the request is), and otherwise refuses, naming it: `not queued: tile job 812 (train, queued) builds every stale tileset, not osm-foot-network, forced; … Run this again when job 812 has finished (lanka jobs show 812), or cancel it first (lanka jobs cancel 812)`. Nothing is merged into the queued job. The worker's own enqueue after a train keeps the plain dedupe: if a narrower manual job is queued or running then, the other stale tilesets wait for the next train (the daily one at the latest).
+
+**Same bytes as the Mac.** The worker image compiles tippecanoe 2.79.0, the version the Mac has (`tippecanoe --version`), from the pinned felt/tippecanoe release (Debian trixie ships 2.53.0); the image build fails on any other version. The version is part of every input hash, so an upgrade rebuilds every tileset once, and must change `TIPPECANOE_VERSION` and its hash in `infra/v2/Dockerfile` together. The output depends only on the arguments and the inputs, not on the thread count: two builds on one host are byte-identical. A server build and a Mac build of the same inputs hold the same tiles and the same metadata once decompressed (checked tile by tile for `osm-road-network`, 13,330 tiles), but their gzip bytes differ (Debian's zlib, Apple's zlib), so the file's sha16 differs; nothing depends on it beyond the file name, and staleness is decided by the input hash, not the file hash. Builds made before this change also lack `--temporary-directory=.` in their `generator_options` metadata; their input hashes are the same, so none is rebuilt for it.
+
+**Operator commands** (on the server, in a one-off container of the running worker's image):
+
+```bash
+cd /opt/lanka-data-layer
+infra/v2/compose.sh run --rm --no-deps -T worker tiles status --stale    # what a build would rebuild, and why (reads only)
+infra/v2/compose.sh run --rm --no-deps -T worker jobs enqueue tiles      # build the stale tilesets now, through the worker
+infra/v2/compose.sh run --rm --no-deps -T worker jobs enqueue tiles --tileset osm-foot-network --force   # one tileset, rebuilt
+infra/v2/compose.sh run --rm --no-deps -T worker tiles build --tileset admin   # build in the foreground instead (same lock)
+infra/v2/compose.sh run --rm --no-deps -T worker tiles list              # the current build of every tileset
+infra/v2/compose.sh run --rm --no-deps -T worker jobs list --state failed  # a failed tiles job shows here, with its error
+infra/v2/compose.sh run --rm --no-deps -T worker tiles prune --dry-run   # old builds the retention would remove, and the bytes
+infra/v2/compose.sh run --rm --no-deps -T worker tiles prune --json      # remove them now (the job does this after every build)
+```
+
+A foreground `tiles build` runs in the one-off container, outside the worker's memory limit; prefer `jobs enqueue tiles`. `LANKA_TILES_BUILD=0` in `/etc/lanka/v2.env` (then `bash infra/deploy.sh main`, or recreate the worker) stops the automatic builds; nothing else changes and the tiles already built stay served. `LANKA_TILES_PRUNE=0` keeps every old build (the job then never prunes; `tiles prune` by hand still does).
 
 ## 10. Monitoring and alerting
 

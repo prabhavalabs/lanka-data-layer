@@ -1,17 +1,19 @@
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { CircleAlert, CircleCheck, CircleHelp, Mail } from 'lucide-react'
-import { useEffect, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
-import { Link, useLocation } from 'react-router'
+import { Link } from 'react-router'
 import { Eyebrow } from '@/components/common/bits'
 import { Button } from '@/components/ui/button'
-import { ACKNOWLEDGE_BUSINESS_DAYS, ARCHIVE_URL, CONTACT_EMAIL, CONTACT_URL, CORRECTION_URL, GOVERNMENT_PRINTER_URL, LEGAL_UPDATED, LOG_RETENTION_DAYS, OPERATOR, PRIVACY_REQUEST_URL, REPLY_WORKING_DAYS } from '@/lib/legal'
+import { ACKNOWLEDGE_BUSINESS_DAYS, ARCHIVE_URL, CONTACT_URL, CORRECTION_URL, DPA_URL, GOVERNMENT_PRINTER_URL, LEGAL_UPDATED, LICENCE_REQUEST_URL, OPERATOR, PRIVACY_EMAIL, PRIVACY_MAILTO } from '@/lib/legal'
 import { LegalLanguageNotice } from '@/features/i18n/LegalLanguageNotice'
+import { Bullets, LegalNav, Part, Sub, num, useHashScroll } from '@/features/legal/layout'
 import { i18n, useLang } from '@/i18n'
 import { fmtDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-const NAV = ['terms', 'licensing', 'official', 'takedown', 'privacy', 'rights', 'visitors', 'changes'] as const
+// Visitors' data moved to the privacy notice (/privacy#visitors).
+const NAV = ['terms', 'licensing', 'official', 'takedown', 'privacy', 'rights', 'changes'] as const
 
 const ext = 'link-draw text-ink'
 const A = ({ href, children }: { href: string; children: ReactNode }) => (
@@ -24,7 +26,7 @@ function useTerms(en?: boolean) {
   const { t } = useTranslation('terms')
   return en ? i18n.getFixedT('en', 'terms') : t
 }
-/** Reminder shown wherever a request is made: the forms are public GitHub issues. */
+/** Reminder shown wherever the forms are offered: they are public GitHub issues, for corrections of fact and licence or credit questions. */
 function PublicWarning({ className, en }: { className?: string; en?: boolean }) {
   const t = useTerms(en)
   return (
@@ -33,45 +35,10 @@ function PublicWarning({ className, en }: { className?: string; en?: boolean }) 
     </p>
   )
 }
-const EmailLine = ({ en }: { en?: boolean }) => {
-  const t = useTerms(en)
-  return CONTACT_EMAIL ? (
-    <>
-      {' '}
-      <Trans t={t} i18nKey="contact.email" values={{ email: CONTACT_EMAIL }} components={[<a key="m" href={`mailto:${CONTACT_EMAIL}`} className={ext} />]} />
-    </>
-  ) : null
-}
+/** The privacy address as a mail link; it wraps anywhere on a phone. */
+const Mail2 = <a href={PRIVACY_MAILTO} className={`${ext} [overflow-wrap:anywhere]`} />
+const MailLink = () => <a href={PRIVACY_MAILTO} className={`${ext} [overflow-wrap:anywhere]`}>{PRIVACY_EMAIL}</a>
 const Mono = ({ children }: { children: ReactNode }) => <code className="font-mono text-[13px] text-ink">{children}</code>
-
-function Part({ id, n, title, children }: { id: string; n: string; title: string; children: ReactNode }) {
-  return (
-    <section id={id} aria-labelledby={`${id}-h`} className="scroll-mt-28 border-t border-line py-12 first:border-t-0 first:pt-0 sm:py-14">
-      <Eyebrow n={n}>{id}</Eyebrow>
-      <h2 id={`${id}-h`} className="t-h2 mt-4 mb-6">
-        {title}
-      </h2>
-      <div className="max-w-[72ch] min-w-0 space-y-5 text-[15px] leading-relaxed text-ink2 [&_strong]:font-medium [&_strong]:text-ink">{children}</div>
-    </section>
-  )
-}
-
-function Sub({ children }: { children: ReactNode }) {
-  return <h3 className="pt-2 text-[15px] font-semibold text-ink">{children}</h3>
-}
-
-function Bullets({ items }: { items: ReactNode[] }) {
-  return (
-    <ul className="space-y-2.5">
-      {items.map((item, i) => (
-        <li key={i} className="grid grid-cols-[14px_1fr] gap-2.5">
-          <span className="mt-[11px] h-px w-3.5 bg-ink3" />
-          <span>{item}</span>
-        </li>
-      ))}
-    </ul>
-  )
-}
 
 /** Two cards side by side that end level: both stretch to the taller one. */
 function Pair({ children }: { children: ReactNode }) {
@@ -144,9 +111,9 @@ function StatusTable() {
 }
 
 const STEPS: [string, string, ReactNode][] = [
-  ['01', 'Acknowledge', `We reply within ${ACKNOWLEDGE_BUSINESS_DAYS} business days with a reference number.`],
+  ['01', 'Acknowledge', `We reply within ${ACKNOWLEDGE_BUSINESS_DAYS} business days with a reference number and, for a request about personal data, the date by which we will answer.`],
   ['02', 'Restrict while we review', 'For anything that looks like personal data we take it offline from our pages, API and downloads at once. For a publisher’s dataset we turn off public access while we decide.'],
-  ['03', 'Decide', `We review the request and reply with the outcome and the reasons within ${REPLY_WORKING_DAYS} working days (Personal Data Protection Act No. 9 of 2022, s. 17).`],
+  ['03', 'Decide', 'We review the request and reply with the outcome and the reasons within one month, free of charge (Personal Data Protection Act No. 9 of 2022, s. 17, as amended by Act No. 22 of 2025). If a request is complex, or we receive many, we may extend this by up to two further months, and tell you why within the first month.'],
   ['04', 'Cascade', 'Anything we derived from removed data is rebuilt without it or taken down with it. Backups expire on their normal schedule.'],
 ]
 
@@ -156,13 +123,12 @@ function ContactCard({ en }: { en?: boolean }) {
     <div className="surface p-5">
       <div className="t-label">{t('contact.label')}</div>
       <p className="mt-2 text-[14px] leading-relaxed text-ink2">
-        {t('contact.body')}
-        <EmailLine en={en} />
+        <Trans t={t} i18nKey="contact.body" values={{ email: PRIVACY_EMAIL }} components={[Mail2]} />
       </p>
       <div className="mt-4 flex flex-wrap gap-2.5">
         <Button asChild>
-          <a href={PRIVACY_REQUEST_URL} target="_blank" rel="noreferrer noopener">
-            <Mail /> {t('contact.privacy')}<span className="sr-only"> {t('contact.newTab')}</span>
+          <a href={PRIVACY_MAILTO}>
+            <Mail /> {t('contact.privacy')}
           </a>
         </Button>
         <Button variant="outline" asChild>
@@ -170,33 +136,16 @@ function ContactCard({ en }: { en?: boolean }) {
             {t('contact.correction')}<span className="sr-only"> {t('contact.newTab')}</span>
           </a>
         </Button>
+        <Button variant="outline" asChild>
+          <a href={LICENCE_REQUEST_URL} target="_blank" rel="noreferrer noopener">
+            {t('contact.licence')}<span className="sr-only"> {t('contact.newTab')}</span>
+          </a>
+        </Button>
         <Button variant="ghost" asChild>
           <Link to="/data">{t('contact.findId')}</Link>
         </Button>
       </div>
       <PublicWarning className="mt-4" en={en} />
-    </div>
-  )
-}
-
-const STORED: [string, string][] = [
-  ['ldl-theme', 'Your light or dark choice.'],
-  ['ldl-ws-ui/1', 'The layout of the map workspace (which panels are open).'],
-  ['ldl:draft', 'A map you have changed but not saved, so a reload does not lose it.'],
-  ['ldl-maps/1', 'The maps you save on this device.'],
-  ['ldl-gov-hint', 'That you dismissed the hint on the Government timeline.'],
-  ['ldl.analysis.engine_revision', 'The version number of the analysis engine you last saw, so results from an older version are not reused.'],
-]
-
-function StoredTable() {
-  return (
-    <div className="overflow-hidden rounded-xl border border-line bg-bg2">
-      {STORED.map(([k, v]) => (
-        <div key={k} className="grid grid-cols-1 gap-x-5 gap-y-1 border-b border-line px-4 py-3 text-[14px] last:border-0 sm:grid-cols-[250px_1fr]">
-          <code className="font-mono text-[12px] [overflow-wrap:anywhere] text-ink">{k}</code>
-          <span>{v}</span>
-        </div>
-      ))}
     </div>
   )
 }
@@ -362,7 +311,7 @@ function TakedownBody() {
             <strong>What you want</strong>: a correction, a restriction, removal, or a corrected credit, and for erasure or objection the grounds.
           </>,
           <>
-            <strong>How to reach you</strong>: tick “contact me for a private channel” rather than posting contact details.
+            <strong>Where to send it</strong>: a request about personal data goes by email to <MailLink />, privately. Never post contact or identity details in the public forms.
           </>,
         ]}
       />
@@ -388,48 +337,40 @@ function TakedownBody() {
 function PrivacyBody() {
   return (
     <>
-    <Sub>What the archive holds</Sub>
     <p>
-      Public gazettes contain personal data. Land acquisition and land title notices name owners, and designation lists name officials and appointees. When we archive a gazette and extract its text, we hold that data too.
+      Public gazettes contain personal data. Land acquisition and title-settlement notices name owners and claimants, and designation lists name individuals. When we archive a gazette and extract its text, we hold that data too.
     </p>
-    <Sub>The law</Sub>
     <p>
-      Sri Lanka’s Personal Data Protection Act No. 9 of 2022 (“the PDPA”) applies. Under the Order published in Gazette 2498/16 of 22 July 2026, Sections 2 and 3, Part I (processing of personal data) and Part III (controllers and processors) come into operation on 1 January 2027. We act as if they apply to us already.
+      Sri Lanka’s Personal Data Protection Act No. 9 of 2022, as amended by Act No. 22 of 2025 (“the PDPA”), applies. Under the Order published in Gazette 2498/16 of 22 July 2026, its Part I (processing of personal data) and Part III (controllers and processors) come into operation on 1 January 2027.
     </p>
-    <Sub>Why we process it</Sub>
-    <Bullets
-      items={[
-        <>
-          <strong>Archiving in the public interest and research</strong> (section 6(2); for special categories of data, Schedule II (h)): keeping an accurate, checkable record of what the State has published.
-        </>,
-        <>
-          <strong>Our legitimate interest in transparency</strong> (Schedule I (f)): letting people see who holds public office and how government is structured.
-        </>,
-      ]}
-    />
+    <p>
+      <strong>Legal basis.</strong> Legitimate interests (Schedule I (f)): transparency of state action on land, a lasting record of the Gazette, and the accountability of public bodies. Archiving in the public interest and research are purposes of the archive (section 6(2)), not its legal basis.
+    </p>
     <Sub>Safeguards</Sub>
     <Bullets
       items={[
         <>
-          <strong>No search for private individuals.</strong> Person pages cover public office holders only.
+          <strong>No search by person.</strong> Land, title-settlement and designation gazettes, and the weekly gazette’s notice sections, are found by title, number, date and place only. Person pages cover public office holders only.
         </>,
         <>
-          <strong>Not indexed by search engines.</strong> Extracted text is kept out of search-engine indexing.
+          <strong>No public text of those gazettes.</strong> Their extracted text is not in the public text files on GitHub; it is kept in a private archive.
+        </>,
+        <>
+          <strong>Designation lists by title and official link only.</strong> We show them as metadata with a link to documents.gov.lk, and do not publish their PDFs.
+        </>,
+        <>
+          <strong>Kept out of search engines,</strong> and <strong>withdrawn gazettes are marked</strong> as withdrawn.
         </>,
         <>
           <strong>Court orders.</strong> We honour them.
         </>,
-        <>
-          <strong>Requests are reviewed.</strong> We review erasure, correction and objection requests and reply within {REPLY_WORKING_DAYS} working days (section 17).
-        </>,
-        <>
-          <strong>Withdrawn gazettes are marked</strong> as withdrawn.
-        </>,
       ]}
     />
-    <Sub>Where it is stored</Sub>
     <p>
-      Our server holds the database: dataset metadata, extracted text for search, and the civic structure. The gazette PDFs are published in a public archive hosted by <strong>GitHub, in the United States</strong>, and its files are public: anyone in the world can download them. That is a transfer of personal data outside Sri Lanka. We make it because the documents are public records and because a public, checkable archive is the purpose of the archive.
+      Our server is in Germany (Hetzner) and the archive is on GitHub in the United States, so personal data leaves Sri Lanka. The public archive can be downloaded by anyone in the world.
+    </p>
+    <p>
+      <strong>The full privacy notice</strong>, with who is responsible, what we hold, who receives it, how long we keep it and how to use your rights, is on the <Link to="/privacy" className={ext}>privacy page</Link>. It also covers visitors to this website.
     </p>
     </>
   )
@@ -451,51 +392,21 @@ function RightsBody() {
           <strong>Erasure</strong> (section 16, and the conditions it sets): to ask us to erase data about you. Where the data is an official text still published by the Government Printer, we weigh your request against the public interest in the record, as described under <a href="#takedown" className={ext}>takedown</a>, and explain our decision.
         </>,
         <>
-          <strong>Objection</strong>: to object to our processing of data about you, giving your reasons.
+          <strong>Objection</strong> (section 14): to object to our processing of data about you, giving your reasons.
         </>,
       ]}
     />
     <p>
-      <strong>How to ask.</strong> Use the <a href={PRIVACY_REQUEST_URL} target="_blank" rel="noreferrer noopener" className={ext}>privacy or takedown form</a> and say which right you want to use, which record it is about (a gazette number or page address helps), and how to reach you. We may ask you to confirm who you are, so that we do not give your data to someone else. There is no charge.<EmailLine en />
+      <strong>How to ask.</strong> Email <MailLink />, privately. Say which right you want to use, which record it is about (a gazette number or page address helps), and how to reach you. We may ask you to confirm who you are, so that we do not give your data to someone else. There is no charge. Do not use the public GitHub forms for this: they are for corrections of fact and for licence or credit questions, and anyone can read them.
     </p>
-    <PublicWarning en />
     <p>
-      <strong>How fast.</strong> We acknowledge within {ACKNOWLEDGE_BUSINESS_DAYS} business days and reply with a decision and reasons within {REPLY_WORKING_DAYS} working days (section 17). If we refuse, we say why.
+      <strong>How fast.</strong> We acknowledge within {ACKNOWLEDGE_BUSINESS_DAYS} business days and answer within one month of receiving your request (section 17, as amended by Act No. 22 of 2025). If a request is complex, or we receive many, we may extend this by up to two further months; if we do, we tell you within the first month and give the reasons.
     </p>
-    </>
-  )
-}
-
-function VisitorsBody() {
-  return (
-    <>
     <p>
-      This section describes what the website’s code does. You do not need an account, and the site has no sign-in, analytics, advertising or tracking scripts. The site’s own code sets no cookies; a proxy in front of the site may set technical ones of its own. The API asks for no key or personal details. Fonts are served from our own server, not from a font service.
+      <strong>If we refuse.</strong> We record the reasons for a refusal and tell you what they are. You can complain to the Data Protection Authority of Sri Lanka at <A href={DPA_URL}>www.dpa.gov.lk</A> (section 19).
     </p>
-    <Sub>Stored in your browser</Sub>
-    <p>The site keeps these items in your browser’s local storage. They never leave your device, and clearing this site’s data removes them.</p>
-    <StoredTable />
-    <Sub>Shared maps</Sub>
-    <p>When you share a map, its definition (layers, view and settings) is stored on our server so the link works. Anyone with the link can open it. Do not put anything private in a map you share.</p>
-    <Sub>Other services your browser contacts</Sub>
-    <Bullets
-      items={[
-        <>
-          <strong>OpenFreeMap</strong> supplies the basemap, its styles and its label fonts. Your browser requests them directly from tiles.openfreemap.org, so OpenFreeMap receives the usual request details such as your IP address.
-        </>,
-        <>
-          <strong>Links you click</strong>, such as documents.gov.lk, GitHub, or a source’s own website, take you to services with their own privacy policies.
-        </>,
-      ]}
-    />
-    <Sub>Server logs</Sub>
     <p>
-      Like any web server, ours, and the proxy in front of it, may record standard request details (IP address, requested address, time, browser type) to run the service, enforce rate limits and investigate abuse. We do not sell them or use them to profile visitors.{' '}
-      {LOG_RETENTION_DAYS === null ? 'We keep them only as long as those purposes need, and rotate them automatically.' : `We keep them for ${LOG_RETENTION_DAYS} days.`}
-    </p>
-    <Sub>If you are in the EU or the UK</Sub>
-    <p>
-      We respect the rights that the GDPR and the UK GDPR give you in the same way as the rights above, where those laws apply to us. Use the same address to ask. We do not claim to meet every requirement of those laws.
+      The <Link to="/privacy#rights" className={ext}>privacy notice</Link> explains each right in full.
     </p>
     </>
   )
@@ -508,7 +419,7 @@ function ChangesBody() {
       <strong>Changes to these terms.</strong> We may update these terms as the platform and the law change. The “Updated” date at the top shows the latest revision. When a change affects your rights in a material way, we will say so on this page. Continuing to use the platform after a change means you accept it.
     </p>
     <p>
-      <strong>Who we are.</strong> Lanka Data Layer is operated by {OPERATOR}. For privacy and takedown requests, use the <a href={PRIVACY_REQUEST_URL} target="_blank" rel="noreferrer noopener" className={ext}>privacy or takedown form</a>; for mistakes, the <a href={CORRECTION_URL} target="_blank" rel="noreferrer noopener" className={ext}>correction form</a>; or start at the <a href={CONTACT_URL} target="_blank" rel="noreferrer noopener" className={ext}>form chooser</a>. They are public GitHub issues, so keep private details out of them.<EmailLine en />
+      <strong>Who we are.</strong> Lanka Data Layer is operated by {OPERATOR}. Requests about personal data go by email to <MailLink />, privately. For mistakes of fact, use the <A href={CORRECTION_URL}>correction form</A>; for licences and credits, the <A href={LICENCE_REQUEST_URL}>licence or credit form</A>; or start at the <A href={CONTACT_URL}>form chooser</A>. The forms are public GitHub issues, so keep private details out of them.
     </p>
     </>
   )
@@ -521,7 +432,6 @@ const ENGLISH_BODIES: Record<(typeof NAV)[number], () => ReactNode> = {
   takedown: TakedownBody,
   privacy: PrivacyBody,
   rights: RightsBody,
-  visitors: VisitorsBody,
   changes: ChangesBody,
 }
 
@@ -530,7 +440,7 @@ const ext2 = (href: string) => <a href={href} target="_blank" rel="noreferrer no
 /** Sinhala and Tamil only: a short machine-translated summary of a section. It adds no claim that is not in the English text beneath it. */
 function Summary({ id }: { id: (typeof NAV)[number] }) {
   const { t } = useTranslation('terms')
-  const days = { ack: ACKNOWLEDGE_BUSINESS_DAYS, reply: REPLY_WORKING_DAYS }
+  const days = { ack: ACKNOWLEDGE_BUSINESS_DAYS }
   switch (id) {
     case 'terms':
       return (
@@ -573,7 +483,17 @@ function Summary({ id }: { id: (typeof NAV)[number] }) {
         </>
       )
     case 'privacy':
-      return <Bullets items={[t('summary.privacy.p1'), t('summary.privacy.p2'), t('summary.privacy.p3'), t('summary.privacy.p4'), t('summary.privacy.p5')]} />
+      return (
+        <Bullets
+          items={[
+            t('summary.privacy.p1'),
+            t('summary.privacy.p2'),
+            t('summary.privacy.p3'),
+            t('summary.privacy.p4'),
+            <Trans key="p5" t={t} i18nKey="summary.privacy.p5" components={[<Link key="a" to="/privacy" className={ext} />]} />,
+          ]}
+        />
+      )
     case 'rights':
       return (
         <>
@@ -582,33 +502,19 @@ function Summary({ id }: { id: (typeof NAV)[number] }) {
             <Trans t={t} i18nKey="summary.rights.p2" components={[<a key="a" href="#takedown" className={ext} />]} />
           </p>
           <p>
-            <Trans t={t} i18nKey="summary.rights.p3" components={[ext2(PRIVACY_REQUEST_URL)]} />
-            <EmailLine />
+            <Trans t={t} i18nKey="summary.rights.p3" values={{ email: PRIVACY_EMAIL }} components={[Mail2]} />
           </p>
-          <PublicWarning />
-          <p>{t('summary.rights.p4', days)}</p>
+          <p>
+            <Trans t={t} i18nKey="summary.rights.p4" values={days} components={[ext2(DPA_URL), <Link key="p" to="/privacy#rights" className={ext} />]} />
+          </p>
         </>
-      )
-    case 'visitors':
-      return (
-        <Bullets
-          items={[
-            t('summary.visitors.p1'),
-            t('summary.visitors.p2'),
-            t('summary.visitors.p3'),
-            t('summary.visitors.p4'),
-            `${t('summary.visitors.p5')} ${LOG_RETENTION_DAYS === null ? t('summary.visitors.logsGeneral') : t('summary.visitors.logsDays', { days: LOG_RETENTION_DAYS })}`,
-            t('summary.visitors.p6'),
-          ]}
-        />
       )
     case 'changes':
       return (
         <>
           <p>{t('summary.changes.p1')}</p>
           <p>
-            <Trans t={t} i18nKey="summary.changes.p2" values={{ operator: OPERATOR }} components={[ext2(PRIVACY_REQUEST_URL), ext2(CORRECTION_URL), ext2(CONTACT_URL)]} />
-            <EmailLine />
+            <Trans t={t} i18nKey="summary.changes.p2" values={{ operator: OPERATOR, email: PRIVACY_EMAIL }} components={[Mail2, ext2(CORRECTION_URL), ext2(LICENCE_REQUEST_URL), ext2(CONTACT_URL)]} />
           </p>
         </>
       )
@@ -635,11 +541,7 @@ export default function Terms() {
   const { t } = useTranslation('terms')
   const lang = useLang()
   const translated = lang !== 'en'
-  const { hash } = useLocation()
-  // the page is loaded lazily, so the shell's scroll-to-hash can run before this section exists
-  useEffect(() => {
-    if (hash) document.getElementById(hash.slice(1))?.scrollIntoView()
-  }, [hash])
+  useHashScroll()
   const updated = fmtDate(LEGAL_UPDATED)
 
   return (
@@ -667,33 +569,24 @@ export default function Terms() {
       </header>
 
       <div className="grid grid-cols-1 gap-x-14 border-t border-line lg:grid-cols-[230px_minmax(0,1fr)]">
-        <nav aria-label={t('nav.label')} className="py-6 lg:sticky lg:top-24 lg:self-start lg:py-12">
-          <div className="t-label mb-3">{t('nav.label')}</div>
-          <ol className="flex flex-wrap gap-2 lg:block lg:space-y-0.5">
-            {NAV.map((id, i) => (
-              <li key={id}>
-                <Button asChild variant="inline">
-                  <a href={`#${id}`} className="pressable flex items-baseline gap-2 rounded-lg border border-line2 bg-bg2 px-3 py-1.5 text-[13px] font-medium text-ink2 outline-none hover:border-ink3 hover:text-ink focus-visible:ring-[3px] focus-visible:ring-ring/50 lg:border-transparent lg:bg-transparent lg:px-2 lg:py-1.5 lg:hover:bg-bg3/60">
-                    <span className="t-num font-mono text-[11px] text-ink3">{String(i + 1).padStart(2, '0')}</span>
-                    {/* i18n-used: terms:sections. */}
-                    {t(`sections.${id}`)}
-                  </a>
-                </Button>
-              </li>
-            ))}
-          </ol>
-          <p className="mt-5 hidden text-[12.5px] text-ink3 lg:block">
-            {t('nav.updated', { date: updated })}
-            <br />
-            <Trans t={t} i18nKey="nav.credits" components={[<Link key="c" to="/credits" className="link-draw text-ink2" />]} />
-          </p>
-        </nav>
+        <LegalNav
+          label={t('nav.label')}
+          // i18n-used: terms:sections.
+          items={NAV.map((id) => ({ id, title: t(`sections.${id}`) }))}
+          footer={
+            <>
+              {t('nav.updated', { date: updated })}
+              <br />
+              <Trans t={t} i18nKey="nav.credits" components={[<Link key="c" to="/credits" className="link-draw text-ink2" />]} />
+            </>
+          }
+        />
 
         <div className="min-w-0 lg:border-l lg:border-line lg:pl-14">
           {NAV.map((id, i) => {
             const Body = ENGLISH_BODIES[id]
             return (
-              <Part key={id} id={id} n={String(i + 1).padStart(2, '0')} title={t(`sections.${id}`)}>
+              <Part key={id} id={id} n={num(i)} title={t(`sections.${id}`)}>
                 {translated ? (
                   <>
                     <Summary id={id} />

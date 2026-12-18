@@ -7,6 +7,20 @@
 //! hash — does not depend on where the work directory was. Nothing user-supplied reaches the
 //! command line except file paths this crate created. WP-08 moves this call
 //! into the extraction sandbox (`lanka-extractd`) unchanged.
+//!
+//! tippecanoe's temporary files go to the work directory too
+//! (`--temporary-directory=.`): tippecanoe ignores `TMPDIR` and would
+//! otherwise write them to `/tmp`, which is a small tmpfs (RAM) in the
+//! worker container. The work directory is under the store's `tmp/`, on the
+//! store disk.
+//!
+//! The output depends only on the arguments and the inputs: two builds of
+//! the same inputs on one host are byte-identical, whatever the thread count
+//! (`TIPPECANOE_MAX_THREADS`, set from `LANKA_TIPPECANOE_THREADS`). Across
+//! hosts of the same tippecanoe version (the server image builds the
+//! version the Mac has, from source) every tile and the metadata are equal
+//! once decompressed; the gzip bytes, and so the file's sha16, follow the
+//! host's zlib.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -97,6 +111,7 @@ pub fn args(op: &Op) -> Result<Vec<String>> {
         format!("--name={}", op.name),
         "--no-tile-stats".to_owned(),
         "--detect-shared-borders".to_owned(),
+        "--temporary-directory=.".to_owned(),
         format!("--output={}", file_name(&op.output)?),
     ];
     if let Some(at) = &op.attribution {
@@ -122,15 +137,30 @@ pub fn args(op: &Op) -> Result<Vec<String>> {
     Ok(a)
 }
 
+/// `LANKA_TIPPECANOE_THREADS`: the most threads one tippecanoe run uses
+/// (passed on as `TIPPECANOE_MAX_THREADS`); unset, empty or invalid = every
+/// core the host reports (tippecanoe's own default, which in a container is
+/// the host's count, not the CPU limit).
+#[must_use]
+pub fn max_threads() -> Option<u32> {
+    parse_threads(std::env::var("LANKA_TIPPECANOE_THREADS").ok().as_deref())
+}
+
+fn parse_threads(v: Option<&str>) -> Option<u32> {
+    v.and_then(|v| v.trim().parse::<u32>().ok())
+        .filter(|n| (1..=256).contains(n))
+}
+
 /// Runs tippecanoe; returns its warnings (stderr lines).
 pub fn run(op: &Op) -> Result<Vec<String>> {
     let a = args(op)?;
     let dir = op.output.parent().context("output directory")?;
-    let out = Command::new(binary())
-        .args(&a)
-        .current_dir(dir)
-        .output()
-        .context("running tippecanoe")?;
+    let mut cmd = Command::new(binary());
+    cmd.args(&a).current_dir(dir);
+    if let Some(n) = max_threads() {
+        cmd.env("TIPPECANOE_MAX_THREADS", n.to_string());
+    }
+    let out = cmd.output().context("running tippecanoe")?;
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     if !out.status.success() {
         bail!("tippecanoe failed ({}):\n{stderr}", out.status);
@@ -140,11 +170,18 @@ pub fn run(op: &Op) -> Result<Vec<String>> {
         "tippecanoe wrote no {}",
         op.output.display()
     );
-    Ok(stderr
+    Ok(warnings(&stderr))
+}
+
+/// tippecanoe's stderr lines, less the note it prints for the relative
+/// temporary directory we pass on purpose.
+fn warnings(stderr: &str) -> Vec<String> {
+    stderr
         .lines()
         .filter(|l| !l.trim().is_empty())
+        .filter(|l| l.trim() != "Warning: temp directory . doesn't begin with /")
         .map(str::to_owned)
-        .collect())
+        .collect()
 }
 
 #[cfg(test)]
@@ -167,11 +204,39 @@ mod tests {
         };
         let a = args(&op).expect("args");
         assert!(a.contains(&"--maximum-zoom=12".to_owned()));
+        // temporary files beside the output (the store disk), by a relative
+        // path so the recorded command line is the same on every host
+        assert!(a.contains(&"--temporary-directory=.".to_owned()));
+        assert!(a.iter().all(|x| !x.contains("/tmp")));
         assert!(a.iter().any(|x| x.starts_with("--named-layer={")));
         op.layers[0].name = "bad name; rm".into();
         assert!(args(&op).is_err());
         op.layers[0].name = "ok".into();
         op.output = "/tmp/x.mbtiles".into();
         assert!(args(&op).is_err());
+    }
+
+    #[test]
+    fn the_relative_temp_directory_note_is_not_a_warning() {
+        let w = warnings(
+            "Warning: temp directory . doesn't begin with /\n\nfoo.geojsonl:3: Warning: bad geometry\n",
+        );
+        assert_eq!(w, vec!["foo.geojsonl:3: Warning: bad geometry"]);
+    }
+
+    #[test]
+    fn thread_limit_parses_or_falls_back() {
+        assert_eq!(parse_threads(Some("2")), Some(2));
+        assert_eq!(parse_threads(Some(" 4 ")), Some(4));
+        for v in [
+            None,
+            Some(""),
+            Some("0"),
+            Some("-1"),
+            Some("two"),
+            Some("1000"),
+        ] {
+            assert_eq!(parse_threads(v), None, "{v:?}");
+        }
     }
 }

@@ -138,7 +138,13 @@ pub async fn load_extract(
     store: &dyn BlobStore,
     id: i64,
 ) -> Result<(ExtractRow, ExtractOut, Vec<ExtractArtifact>)> {
-    let row = extract_row(pool, id).await?;
+    let (row, artifacts) = extract_meta(pool, id).await?;
+    let data = extract_data(store, &row).await?;
+    Ok((row, data, artifacts))
+}
+
+/// The rows of a stored extract (decoded from its Parquet file).
+pub async fn extract_data(store: &dyn BlobStore, row: &ExtractRow) -> Result<ExtractOut> {
     let blob = BlobRef {
         ns: Ns::Extract,
         key: row.store_key.clone(),
@@ -146,7 +152,12 @@ pub async fn load_extract(
         bytes: 0,
     };
     let bytes = store.get(&blob).await?;
-    let data = tokio::task::spawn_blocking(move || from_parquet(bytes)).await??;
+    tokio::task::spawn_blocking(move || from_parquet(bytes)).await?
+}
+
+/// An extract's row and its artifact list, without decoding its rows.
+pub async fn extract_meta(pool: &PgPool, id: i64) -> Result<(ExtractRow, Vec<ExtractArtifact>)> {
+    let row = extract_row(pool, id).await?;
     let arts: Vec<(i64, String, String, Vec<u8>)> = sqlx::query_as(
         "SELECT x.artifact_id, x.key, x.url, a.sha256
          FROM ops.extract_artifacts x JOIN ops.artifacts a ON a.id = x.artifact_id
@@ -166,7 +177,7 @@ pub async fn load_extract(
             })
         })
         .collect::<Result<_>>()?;
-    Ok((row, data, artifacts))
+    Ok((row, artifacts))
 }
 
 /// Value cells (not headers, not labels) of a cells extract, by row index.

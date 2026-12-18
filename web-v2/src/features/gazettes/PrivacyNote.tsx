@@ -23,7 +23,7 @@ export function WhyButton({ className }: { className?: string }) {
         <p>{t('privacy.way')}</p>
         <p>{t('privacy.designation')}</p>
         <p className="flex flex-wrap gap-x-4 gap-y-1.5 pt-1">
-          <Link to="/terms#privacy" className="link-draw text-ink">
+          <Link to="/privacy#safeguards" className="link-draw text-ink">
             {t('privacy.rules')}
           </Link>
           <Link to="/gazettes?kind=land_acquisition,land_title_settlement" className="link-draw text-ink">

@@ -98,21 +98,68 @@ pub fn routes() -> Router<AppState> {
 /// Connects the analysis pool: `LANKA_ANALYSIS_DATABASE_URL`, or the
 /// server's own connection options with `SET ROLE lanka_analysis`.
 pub async fn connect(fallback: &sqlx::postgres::PgConnectOptions) -> anyhow::Result<sqlx::PgPool> {
-    use sqlx::Executor;
-    let (opts, set_role) = match std::env::var("LANKA_ANALYSIS_DATABASE_URL")
-        .ok()
-        .filter(|s| !s.is_empty())
-    {
-        Some(u) => (u.parse::<sqlx::postgres::PgConnectOptions>()?, false),
+    let url = std::env::var("LANKA_ANALYSIS_DATABASE_URL").ok();
+    connect_to(url.as_deref(), fallback).await
+}
+
+/// [`connect`] with the URL given: an empty or absent `url` falls back to
+/// `fallback` plus `SET ROLE lanka_analysis`.
+///
+/// One connection is opened and checked before the pool exists, because a
+/// pool reports a failing `after_connect` (a refused `SET ROLE`) only as
+/// "pool timed out while waiting for an open connection" once its acquire
+/// timeout has passed; this way the refusal itself is the error, at once.
+/// The pool then opens its connections on demand.
+pub async fn connect_to(
+    url: Option<&str>,
+    fallback: &sqlx::postgres::PgConnectOptions,
+) -> anyhow::Result<sqlx::PgPool> {
+    use anyhow::Context;
+    use sqlx::{Connection, Executor};
+    let (opts, set_role) = match url.filter(|s| !s.is_empty()) {
+        Some(u) => (
+            u.parse::<sqlx::postgres::PgConnectOptions>()
+                .context("LANKA_ANALYSIS_DATABASE_URL is not a valid PostgreSQL URL")?,
+            false,
+        ),
         None => (fallback.clone(), true),
     };
     let opts = opts
         .application_name("lanka-analysis")
         .options([("statement_timeout", "30s"), ("timezone", "UTC")]);
-    let pool = sqlx::postgres::PgPoolOptions::new()
+    let mut probe = sqlx::PgConnection::connect_with(&opts)
+        .await
+        .with_context(|| {
+            if set_role {
+                "connecting with the server's own login".to_owned()
+            } else {
+                format!("connecting as {ANALYSIS_ROLE} (LANKA_ANALYSIS_DATABASE_URL)")
+            }
+        })?;
+    if set_role {
+        probe
+            .execute("SET ROLE lanka_analysis")
+            .await
+            .with_context(|| {
+                format!(
+                    "SET ROLE {ANALYSIS_ROLE} as {}: set LANKA_ANALYSIS_DATABASE_URL to a login as {ANALYSIS_ROLE}",
+                    opts.get_username()
+                )
+            })?;
+    }
+    let who: String = sqlx::query_scalar("SELECT current_user::text")
+        .fetch_one(&mut probe)
+        .await?;
+    probe.close().await.ok();
+    anyhow::ensure!(
+        who == ANALYSIS_ROLE,
+        "the analysis engine must run as {ANALYSIS_ROLE}, not {who} (set LANKA_ANALYSIS_DATABASE_URL)"
+    );
+    Ok(sqlx::postgres::PgPoolOptions::new()
         .max_connections(6)
         .min_connections(0)
         .acquire_timeout(std::time::Duration::from_secs(5))
+        .idle_timeout(lanka_core::db::IDLE_TIMEOUT)
         .after_connect(move |conn, _| {
             Box::pin(async move {
                 if set_role {
@@ -121,16 +168,7 @@ pub async fn connect(fallback: &sqlx::postgres::PgConnectOptions) -> anyhow::Res
                 Ok(())
             })
         })
-        .connect_with(opts)
-        .await?;
-    let who: String = sqlx::query_scalar("SELECT current_user::text")
-        .fetch_one(&pool)
-        .await?;
-    anyhow::ensure!(
-        who == ANALYSIS_ROLE,
-        "the analysis engine must run as {ANALYSIS_ROLE}, not {who}"
-    );
-    Ok(pool)
+        .connect_lazy_with(opts))
 }
 
 /// `{data, meta, links}` around already-serialized `data` bytes.
@@ -777,6 +815,94 @@ mod tests {
                 .and_then(|v| v.to_str().ok()),
             Some("no-store")
         );
+    }
+
+    /// The pool's login: the server's own role with `SET ROLE lanka_analysis`
+    /// works only for a member of `lanka_analysis`; anyone else gets the
+    /// refusal itself (not "pool timed out") and the setting to fix it; a URL
+    /// that logs in as another role is refused; a member gets a working pool.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_analysis_pool_reports_why_it_cannot_start() {
+        use sqlx::{Connection, Executor, PgConnection};
+        let Ok(admin_url) = std::env::var("LANKA_TEST_DATABASE_URL") else {
+            eprintln!("skipping: LANKA_TEST_DATABASE_URL not set");
+            return;
+        };
+        let pid = std::process::id();
+        let db = format!("lanka_it_an_connect_{pid}");
+        let role = format!("lanka_it_an_nomember_{pid}");
+        let mut admin = PgConnection::connect(&admin_url).await.expect("admin");
+        let teardown = [
+            format!("DROP DATABASE IF EXISTS {db} WITH (FORCE)"),
+            format!("DROP ROLE IF EXISTS {role}"),
+        ];
+        for sql in teardown.iter().cloned().chain([
+            format!("CREATE DATABASE {db}"),
+            format!("CREATE ROLE {role} LOGIN PASSWORD 'it-{pid}'"),
+        ]) {
+            admin
+                .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(sql.clone())))
+                .await
+                .expect(&sql);
+        }
+        let base = admin_url
+            .rsplit_once('/')
+            .map_or(admin_url.as_str(), |(b, _)| b);
+        let url = format!("{base}/{db}");
+        let result = tokio::spawn(run_connect_checks(url, role.clone(), pid)).await;
+        for sql in teardown {
+            admin
+                .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(sql.clone())))
+                .await
+                .expect(&sql);
+        }
+        if let Err(e) = result {
+            std::panic::resume_unwind(e.into_panic());
+        }
+    }
+
+    async fn run_connect_checks(url: String, role: String, pid: u32) {
+        // migrations create lanka_analysis (cluster-wide) if it is missing
+        let pool = lanka_core::db::connect(&url, lanka_core::db::PoolRole::Ingest)
+            .await
+            .expect("pool");
+        lanka_core::db::migrate(&pool).await.expect("migrate");
+        pool.close().await;
+        let admin: sqlx::postgres::PgConnectOptions = url.parse().expect("url");
+
+        // the production case: a login role that is not a member of lanka_analysis
+        let nomember = admin.clone().username(&role).password(&format!("it-{pid}"));
+        let started = std::time::Instant::now();
+        let err = connect_to(None, &nomember)
+            .await
+            .expect_err("a non-member cannot SET ROLE");
+        let msg = format!("{err:#}");
+        assert!(msg.contains("permission denied to set role"), "{msg}");
+        assert!(msg.contains("LANKA_ANALYSIS_DATABASE_URL"), "{msg}");
+        assert!(!msg.contains("timed out"), "{msg}");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "the refusal must not wait for the acquire timeout: {:?}",
+            started.elapsed()
+        );
+
+        // an explicit URL that logs in as some other role
+        let (_, host_db) = url.split_once('@').expect("credentials in the test URL");
+        let other = format!("postgres://{role}:it-{pid}@{host_db}");
+        let err = connect_to(Some(&other), &admin)
+            .await
+            .expect_err("not lanka_analysis");
+        let msg = format!("{err:#}");
+        assert!(msg.contains(&format!("not {role}")), "{msg}");
+
+        // an empty URL is no URL: the admin (superuser) may SET ROLE
+        let pool = connect_to(Some(""), &admin).await.expect("analysis pool");
+        let who: String = sqlx::query_scalar("SELECT current_user::text")
+            .fetch_one(&pool)
+            .await
+            .expect("query");
+        assert_eq!(who, ANALYSIS_ROLE);
+        pool.close().await;
     }
 
     /// A stored result whose input dataset is withdrawn: 410 with the reason

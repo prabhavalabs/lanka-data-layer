@@ -37,7 +37,7 @@ fn row(ind: &str, geo: &str, period: &str, dims: &str, v: f64) -> ObsRow {
 }
 
 fn exp(yaml: &str) -> Expectation {
-    let v: serde_json::Value = serde_yaml_ng::from_str(yaml).expect("yaml");
+    let v: serde_json::Value = lanka_core::yaml::from_str(yaml).expect("yaml");
     Expectation::parse(&v).expect("parses")
 }
 
@@ -78,7 +78,7 @@ fn gdp(vals: &[(&str, f64)]) -> Vec<ObsRow> {
 #[test]
 fn parse_rejects_unknown_checks_and_fields() {
     let bad = |y: &str| {
-        let v: serde_json::Value = serde_yaml_ng::from_str(y).expect("yaml");
+        let v: serde_json::Value = lanka_core::yaml::from_str(y).expect("yaml");
         Expectation::parse(&v).is_err()
     };
     assert!(bad("{check: nope}"));

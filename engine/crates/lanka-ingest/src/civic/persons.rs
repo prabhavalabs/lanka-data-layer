@@ -185,14 +185,15 @@ impl Registry {
             std::fs::read_to_string(&p).with_context(|| format!("reading {}", p.display()))
         };
         let persons: Vec<PersonDef> =
-            serde_yaml_ng::from_str(&read("persons.yaml")?).context("persons.yaml")?;
+            lanka_core::yaml::from_str(&read("persons.yaml")?).context("persons.yaml")?;
         let terms: TermsFile =
-            serde_yaml_ng::from_str(&read("terms-seed.yaml")?).context("terms-seed.yaml")?;
+            lanka_core::yaml::from_str(&read("terms-seed.yaml")?).context("terms-seed.yaml")?;
         let portraits: PortraitsFile =
-            serde_yaml_ng::from_str(&read("portraits.yaml")?).context("portraits.yaml")?;
+            lanka_core::yaml::from_str(&read("portraits.yaml")?).context("portraits.yaml")?;
         let approved_keys = if dir.join("person-suggestions.yaml").exists() {
-            let v: Vec<SuggestionKey> = serde_yaml_ng::from_str(&read("person-suggestions.yaml")?)
-                .context("person-suggestions.yaml")?;
+            let v: Vec<SuggestionKey> =
+                lanka_core::yaml::from_str(&read("person-suggestions.yaml")?)
+                    .context("person-suggestions.yaml")?;
             v.into_iter()
                 .filter(|s| s.decision == "approve")
                 .map(|s| s.key)
@@ -770,11 +771,11 @@ mod tests {
     }
 
     fn reg(terms: &str) -> Registry {
-        let persons: Vec<PersonDef> = serde_yaml_ng::from_str(
+        let persons: Vec<PersonDef> = lanka_core::yaml::from_str(
             "- {person_key: a, name: A One, short_name: A, aliases: [Hon. A. One]}\n- {person_key: b, name: B Two, short_name: B}\n",
         )
         .expect("persons");
-        let terms: TermsFile = serde_yaml_ng::from_str(terms).expect("terms");
+        let terms: TermsFile = lanka_core::yaml::from_str(terms).expect("terms");
         Registry {
             persons,
             terms: terms.terms,
@@ -815,7 +816,7 @@ mod tests {
     #[test]
     fn portraits_may_name_approved_suggestions() {
         let portrait = |key: &str| -> PortraitDef {
-            serde_yaml_ng::from_str(&format!("{{person_key: {key}, skip: none found}}"))
+            lanka_core::yaml::from_str(&format!("{{person_key: {key}, skip: none found}}"))
                 .expect("portrait")
         };
         let mut r = reg("terms: []\n");
@@ -832,7 +833,7 @@ mod tests {
     #[test]
     fn a_portrait_names_exactly_one_source() {
         let portrait = |body: &str| -> PortraitDef {
-            serde_yaml_ng::from_str(&format!("{{person_key: a, {body}}}")).expect("portrait")
+            lanka_core::yaml::from_str(&format!("{{person_key: a, {body}}}")).expect("portrait")
         };
         let mut r = reg("terms: []\n");
         for ok in [
@@ -855,7 +856,7 @@ mod tests {
         }
         // one member photo cannot be two people, and one person is pinned once
         let mut b: PortraitDef =
-            serde_yaml_ng::from_str("{person_key: b, parliament_member_id: 3560}").expect("b");
+            lanka_core::yaml::from_str("{person_key: b, parliament_member_id: 3560}").expect("b");
         r.portraits = vec![portrait("parliament_member_id: 3560"), b.clone()];
         assert!(
             r.problems().iter().any(|m| m.contains("pinned to both")),
@@ -870,14 +871,14 @@ mod tests {
 
     #[test]
     fn the_official_switch_defaults_to_withdrawn() {
-        let f: PortraitsFile = serde_yaml_ng::from_str("portraits: []").expect("file");
+        let f: PortraitsFile = lanka_core::yaml::from_str("portraits: []").expect("file");
         assert_eq!(f.official_portraits, OfficialPortraits::Withdrawn);
         assert!(!f.official_portraits.shown());
         let f: PortraitsFile =
-            serde_yaml_ng::from_str("official_portraits: shown\nportraits: []").expect("file");
+            lanka_core::yaml::from_str("official_portraits: shown\nportraits: []").expect("file");
         assert!(f.official_portraits.shown());
         assert!(
-            serde_yaml_ng::from_str::<PortraitsFile>("official_portraits: maybe\nportraits: []")
+            lanka_core::yaml::from_str::<PortraitsFile>("official_portraits: maybe\nportraits: []")
                 .is_err()
         );
     }

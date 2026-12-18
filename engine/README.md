@@ -520,6 +520,22 @@ LANKA_TEST_DATABASE_URL=postgres://lanka:<password>@127.0.0.1:55432/postgres car
 LANKA_TEST_CENSUS_DIR=$PWD/../../lanka-data-layer/foundry/data/raw/census-2024 cargo test -p lanka-ingest
 ```
 
+### Dependency audit
+
+```bash
+cargo install cargo-audit --locked   # once
+cd engine
+cargo audit                          # RustSec advisories against Cargo.lock
+```
+
+The audit must report no vulnerabilities. Its one remaining warning is RUSTSEC-2026-0543 (`chrono` is
+unmaintained): `arrow-array` and `parquet` require `chrono` in every release so far, and the move to
+`jiff` is open upstream ([apache/arrow-rs#9183](https://github.com/apache/arrow-rs/issues/9183)); the
+engine's own date handling moves with it. Other unmaintained or unsound crates are replaced at the source,
+not ignored: YAML goes through `lanka_core::yaml` (serde-saphyr, safe Rust, set to the `serde_yaml` rules
+the registry was written for; `tests/registry_yaml_parity.rs` reads every registry file), and OSM PBF
+through `lanka_ingest::drivers::pbf` (prost messages; `osmpbf` pinned an unsound `memmap2 0.5`).
+
 ## Declarative drivers and expectations (WP-07)
 
 Design: [03 §2.2, §5.2](../docs/architecture-v2/03-ingestion.md#22-declarative-drivers--the-default-path),
@@ -827,7 +843,7 @@ curl -s -H 'Range: bytes=0-126' localhost:8601/dl/tiles/admin/<sha16>.pmtiles   
 - **Registry**: `fields: [{name, type: string|integer|number|boolean, unit, measure_type, enum}]` (only declared
   attributes are stored and served), `tiles: {tileset?, layer?, minzoom, maxzoom, attrs[], minzoom_by_kind, drop_densest}`
   and `searchable` on `features` datasets (schema `registry/schema/dataset.schema.json`, checks in `registry.rs`).
-- **Drivers**: `osm_pbf` (`drivers/osm_pbf.rs`; pure Rust `osmpbf`, `LANKA_EXTRACT_THREADS` default ≤ 4;
+- **Drivers**: `osm_pbf` (`drivers/osm_pbf.rs`; PBF read by `drivers/pbf.rs` (prost), `LANKA_EXTRACT_THREADS` default ≤ 4;
   multipolygon/boundary relations assembled by node id into rings, inner rings to the smallest containing outer;
   route relations as multi-lines) and `geo_file` (`drivers/geo_file.rs`: GeoJSON FeatureCollections and text
   sequences, verbatim geometry in L1; shapefile/GPKG/KML need GDAL in the WP-08 sandbox). Both use one rule engine
@@ -838,7 +854,10 @@ curl -s -H 'Range: bytes=0-126' localhost:8601/dl/tiles/admin/<sha16>.pmtiles   
   dataset with `tiles:` (`key`, `kind`, `name`, declared `tiles.attrs`, `flags`; per-kind minzoom). GeoJSON text
   sequences streamed from Postgres → `tippecanoe` (`lanka-export::tippecanoe`: one typed op, fixed flags, runs in
   the work directory so no path enters the file) → `tiles/<id>/<sha16>.pmtiles` (named, immutable). A build is
-  skipped when the input hash (spec + every input dsv + tippecanoe version + export format) is the newest build's.
+  skipped when the input hash (spec + every input dsv + tippecanoe version + export format) is the newest build's
+  (`lanka tiles status` lists what a build would rebuild, and why). tippecanoe's temporary files go to the work
+  directory (`--temporary-directory=.`, under the store's `tmp/`), never `/tmp`. One build runs at a time (session
+  lock `lanka-tiles-build`); a tileset that fails keeps its previous build and the others are still built.
   The layer index (`geo.tilesets.layers`, listed by `/v2/tiles`) records each layer's dataset, fields, zooms,
   feature count and exact geometry counts (`geometry_types`, `geometry_types_by_kind`; `Multi*` folded into point,
   line or polygon), tallied while the layer is exported.
@@ -936,9 +955,15 @@ bytes (`tests/pmtiles_reader.rs`).
   adds the official status later.
 - *BOI zones*: OSM `landuse=industrial` polygons whose name says export processing zone / industrial zone or park
   (23 of the BOI's zones); class B (reviewed), `UNOFFICIAL_GEOM` on every feature, licence ODbL (geometry is OSM).
-- *Tiles are built by the CLI* (`lanka tiles build` after a train), not yet by a `tiles` job the train enqueues
-  (WP-09 adds export/tiles jobs). tippecanoe runs as a subprocess with a fixed argument list; WP-08 moves the same op
-  into the sandbox. `--read-parallel` is off: it made builds non-deterministic.
+- *Tiles are built by the worker* when `LANKA_TILES_BUILD=1` (production): every finished release train enqueues
+  one `tiles` job (dedupe key `tiles:build`, weight 2), which runs `lanka tiles build` of the stale tilesets
+  (07 §9.12), then removes old builds past the retention (`lanka tiles prune`), and skips a tileset with
+  `insufficient_disk` when the store has less than max(2 GiB, 3 × its previous build) free. Without it,
+  `lanka tiles build` by hand. tippecanoe runs as a subprocess with a fixed argument list;
+  WP-08 moves the same op into the sandbox. `--read-parallel` is off: it made builds non-deterministic. Without it
+  the output is byte-identical across runs and thread counts on one host; across hosts of the same tippecanoe version
+  every tile and the metadata are equal once decompressed, while the gzip bytes (and so the sha16) follow the host's
+  zlib (checked 2026-12-18: the Mac's Homebrew build and the worker image's source build, `osm-road-network`).
 - *`/v2/tiles/{id}/{z}/{x}/{y}` serves the current build* (floating, 300 s + SWR); the immutable form is the
   `/dl/tiles/{id}/{sha16}.pmtiles` file. TileJSON carries both.
 - *Not in this package*: OGC API Features/Tiles (WP-13), columnar points `/v2/features/{ds}/points` (WP-27), the
@@ -948,7 +973,12 @@ bytes (`tests/pmtiles_reader.rs`).
 | Variable | Default | Purpose |
 |---|---|---|
 | `LANKA_EXTRACT_THREADS` | min(4, cores) | PBF decoding threads |
-| `LANKA_TIPPECANOE` | `tippecanoe` on PATH | tippecanoe binary for `lanka tiles build` |
+| `LANKA_TIPPECANOE` | `tippecanoe` on PATH | tippecanoe binary for `lanka tiles build` (leave it unset: the binary's name is recorded in the file's metadata) |
+| `LANKA_TIPPECANOE_THREADS` | every core of the host | threads per tippecanoe run (`TIPPECANOE_MAX_THREADS`); the output does not depend on it |
+| `LANKA_TILES_BUILD` | `0` | `1`: the batch worker runs `tiles` jobs and enqueues one after every release train (`1` in production) |
+| `LANKA_TILES_PRUNE` | `1` | `0`: the worker's `tiles` job keeps every old build (`lanka tiles prune [--dry-run] [--json]` still removes them by hand) |
+| `LANKA_TILES_KEEP_PREVIOUS` | `1` | old builds kept before each tileset's current one, whatever their age |
+| `LANKA_TILES_KEEP_DAYS` | `7` | old builds superseded less than this many days ago are kept too; never under 1 day + 5 min (the TileJSON's cache lifetime, 07 §9.12) |
 | `LANKA_TEST_OSM_PBF`, `LANKA_TEST_V1_DIR` | — | the parity test (`--release -p lanka-ingest --test osm_parity`) and the extract smoke test |
 | `LANKA_TEST_PMTILES` | — | also compare a real archive with go-pmtiles in `tests/pmtiles_reader.rs` |
 

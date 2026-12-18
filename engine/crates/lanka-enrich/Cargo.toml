@@ -17,7 +17,6 @@ hex.workspace = true
 jsonschema.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-serde_yaml_ng.workspace = true
 sha2.workspace = true
 sqlx.workspace = true
 tokio.workspace = true

@@ -94,7 +94,12 @@ pub fn render_tile<V: CellValues + ?Sized>(
 
 /// Builds the `dem` tileset unless the elevation layer is unchanged.
 #[allow(clippy::too_many_lines)]
-pub async fn build(pool: &PgPool, store: &dyn BlobStore, force: bool) -> Result<Built> {
+pub async fn build(
+    pool: &PgPool,
+    store: &dyn BlobStore,
+    force: bool,
+    guard: &crate::tiles::DiskGuard,
+) -> Result<Built> {
     let row: Option<(String, String, String, String, Option<i64>)> = sqlx::query_as(
         "SELECT l.period, l.bin_path, encode(l.sha256, 'hex'), l.dataset_id, l.version_id
          FROM geo.grid_layers l JOIN catalog.datasets d ON d.id = l.dataset_id
@@ -139,8 +144,14 @@ pub async fn build(pool: &PgPool, store: &dyn BlobStore, force: bool) -> Result<
             warnings: Vec::new(),
         });
     }
+    let previous: Option<i64> =
+        sqlx::query_scalar("SELECT bytes FROM geo.current_tilesets WHERE id = $1")
+            .bind(DEM)
+            .fetch_optional(pool)
+            .await?;
+    guard.check(store, previous.and_then(|b| u64::try_from(b).ok()))?;
     let root = lanka_ingest::grid::local_root(store)?;
-    let work: PathBuf = store.tmp_file("tiles-dem")?;
+    let work: PathBuf = store.tmp_file(&format!("{}{DEM}", crate::tiles::SCRATCH_HINT))?;
     tokio::fs::create_dir_all(&work).await?;
     let out = work.join("dem.pmtiles");
     let out2 = out.clone();

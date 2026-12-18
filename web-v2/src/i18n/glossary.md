@@ -117,6 +117,26 @@ Try again නැවත උත්සාහ කරන්න / மீண்டு�
 | Machine-translated | යන්ත්‍ර පරිවර්තනය | இயந்திர மொழிபெயர்ப்பு | |
 | Correlation / Regression / Significance | සහසම්බන්ධතාව / ප්‍රතිගමනය / වැදගත්කම (සාර්ථකත්වය) | ஒட்டுறவு / பிற்செலவு / முக்கியத்துவம் | **(?)** Statistical terms in the analysis panel keep the Latin symbols (r, ρ, p, n); the words follow Sri Lankan statistics usage |
 
+## Privacy notice and Terms (legal text)
+
+Used by the privacy notice (`privacy` namespace, full translation) and the Terms summaries (`terms`). Both files are headed
+`// TRANSLATION REVIEW PENDING (native speaker): legal text`: the owner's review list for legal text. The English text prevails on both pages.
+All **(?)**: a native reviewer with legal Sinhala or Tamil should check them first; where the official Sinhala or Tamil text of the PDPA uses another term, that term wins.
+
+| English | Sinhala | Tamil | Note |
+| --- | --- | --- | --- |
+| Privacy notice | පෞද්ගලිකත්ව නිවේදනය | தனியுரிமை அறிவித்தல் | **(?)** |
+| Controller (PDPA) | පාලකයා | கட்டுப்பாட்டாளர் | **(?)** |
+| Processor (PDPA) | සකසන්නා | செயலாக்குநர் | **(?)** |
+| Data protection officer | දත්ත ආරක්ෂණ නිලධාරී | தரவுப் பாதுகாப்பு அலுவலர் | **(?)** |
+| Data Protection Authority | දත්ත ආරක්ෂණ අධිකාරිය | தரவுப் பாதுகாப்பு அதிகாரசபை | **(?)** |
+| Legitimate interests | නීත්‍යානුකූල අභිලාෂයන් | நியாயமான நலன்கள் | **(?)** Schedule I (f) |
+| Legal basis | නෛතික පදනම | சட்ட அடிப்படை | **(?)** |
+| Access / Rectification / Erasure / Objection | ප්‍රවේශය / නිවැරදි කිරීම / මකා දැමීම / විරෝධය | அணுகல் / திருத்தம் / அழித்தல் / ஆட்சேபனை | **(?)** the four rights |
+| Special categories of personal data | විශේෂ ප්‍රවර්ගවල පුද්ගලික දත්ත | சிறப்பு வகைத் தனிப்பட்ட தரவு | **(?)** Schedule II |
+| Designation lists (and freezing orders) | නම් කිරීම් සහ තහනම් ලැයිස්තු (මුදල් අත්හිටුවීමේ නියෝග) | பெயர்குறிப்பு, தடைப் பட்டியல்கள் (சொத்து முடக்கக் கட்டளைகள்) | **(?)** as the gazette kind |
+| Court of Appeal | අභියාචනාධිකරණය | மேன்முறையீட்டு நீதிமன்றம் | |
+
 ## Public finances
 
 Used by the Public finances page (`finances` namespace). All **(?)**: machine-translated, a native reviewer should check them first.

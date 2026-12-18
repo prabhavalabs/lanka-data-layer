@@ -24,7 +24,6 @@ futures.workspace = true
 bytes.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-serde_yaml_ng.workspace = true
 jsonschema.workspace = true
 sqlx.workspace = true
 chrono.workspace = true
@@ -40,7 +39,7 @@ flate2.workspace = true
 tar.workspace = true
 tracing.workspace = true
 nix.workspace = true
-osmpbf.workspace = true
+prost.workspace = true
 rayon.workspace = true
 
 [lints]

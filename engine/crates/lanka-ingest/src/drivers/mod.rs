@@ -20,6 +20,7 @@ pub mod geo_file;
 pub mod http_json;
 pub mod json_path;
 pub mod osm_pbf;
+pub mod pbf;
 pub mod pdf_table;
 pub mod raster;
 pub mod table;
