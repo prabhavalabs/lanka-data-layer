@@ -25,13 +25,16 @@ time_coverage:
 method: HDX CSV with market lat/lon and admin names.
 limits:
 - Market coverage changes over time.
-- Per-kg series only (commodities priced per unit, litre or pack are not loaded); geography is the district of the market (National Average rows at the country level).
+- Per-kg series only (commodities priced per unit, litre or pack are not loaded); geography is the district of the market.
+  WFP's computed National Average rows are not loaded.
+- 'One series per market: a market lies in one district, so one series fills one district of a district map. The
+  district and national medians over the markets, one price per district, are derived-wfp-district-prices.'
 enrichment:
   joins:
   - 'point-in-polygon: each feature gets its ADM4 p-code (and ADM3/ADM2/ADM1 by hierarchy) via the grid lookup'
   - admin1/admin2 names -> p-codes
   aggregations:
-  - district median prices
+  - 'district and national median prices: derived-wfp-district-prices (median_over the market dimension)'
   - 'time series derivations: year-on-year change, 3-period moving average, index to base year'
   - 'derive: price dispersion as market-access signal'
 publication_class: A

@@ -63,6 +63,7 @@ datasets:
 - derived-budget-sector-totals
 - derived-census-2024-rollups
 - derived-facility-counts
+- derived-wfp-district-prices
 priority: P1
 effort: L
 status: planned

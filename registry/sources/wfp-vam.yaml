@@ -25,6 +25,7 @@ themes:
 datasets:
 - wfp-food-prices
 - wfp-rainfall-ndvi-subnational
+- derived-wfp-district-prices
 priority: P0
 effort: S
 status: planned

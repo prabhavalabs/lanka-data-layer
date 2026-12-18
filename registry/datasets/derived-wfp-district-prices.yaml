@@ -1,0 +1,44 @@
+id: derived-wfp-district-prices
+title: Food prices by district (median of the WFP markets)
+description: Monthly retail and wholesale prices of rice, lentils, vegetables, fish and other foods (Rs per kg) for each
+  district and for Sri Lanka, as the median of the prices WFP records at the district's markets. One value per district,
+  so the prices can be mapped and ranked across the country; the market-by-market prices are in wfp-food-prices.
+source_ids:
+- lanka-data-layer-derived
+- wfp-vam
+indicators:
+- id: price.wfp_median
+  label: Median commodity price across markets
+  unit: LKR/kg
+  measure_type: median
+  aggregation: none
+  class: derived
+  dims:
+  - commodity
+  - pricetype
+  geo_levels:
+  - national
+  - adm2
+  period_type: month
+time_coverage:
+  from: 2004-01
+  to: 2025-09
+method: >-
+  For each month, commodity and price type, the median (middle value; the mean of the two middle values for an even
+  count) of the prices wfp-food-prices holds for the markets of a district, and, for Sri Lanka, of every market in the
+  country. A market without a price that month is left out. Each value lists the market prices it is the median of.
+limits:
+- 'Most districts have one WFP market, so their median is that market''s price. Colombo, Gampaha, Anuradhapura and
+  Badulla have had up to five over the years (city markets, dedicated economic centres and fish markets), but no more
+  than three price the same commodity in the same month, so a district''s value is at most a median of three and can
+  move when a market joins or leaves the series.'
+- 'The national value is the median of the markets reporting that month, not WFP''s own "National Average" series and not
+  weighted by population or trade.'
+- Per-kg series only, as in wfp-food-prices. Market coverage changes over time; Colombo and the northern and eastern
+  markets start in 2004, the others in 2015 or later.
+enrichment:
+  derived_from:
+  - wfp-food-prices
+  aggregations:
+  - market -> district (median) and market -> Sri Lanka (median)
+publication_class: A

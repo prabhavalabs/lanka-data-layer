@@ -1,0 +1,23 @@
+id: derived-wfp-district-prices
+output: derived-wfp-district-prices
+title: Food prices by district, the median of the WFP markets
+stability: experimental
+inputs:
+  prices:
+    dataset: wfp-food-prices
+    indicators: [price.wfp_market]
+steps:
+  # Each market is in one district, so a market series lights up one district on a map. The median over the
+  # markets gives every district (and the country) one price per commodity, price type and month.
+  - id: medians
+    method: median_over@^1
+    with:
+      input: prices
+      dim: market
+      national: true
+emit:
+  - from: medians
+    map:
+      price.wfp_market: price.wfp_median
+qa:
+  - { check: non_negative }
