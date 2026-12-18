@@ -588,10 +588,13 @@ fn extract_inner(
 /// Applies every output's rules to extracted features; returns the features
 /// per output (in `outputs` order) and the count of attribute values that
 /// did not fit their declared type.
-pub fn standardise_features<'a>(
+///
+/// `features` may yield references or owned rows (each owned row is dropped
+/// once standardised: see [`Connector::standardise_owned`]).
+pub fn standardise_features<F: std::borrow::Borrow<Feature>>(
     outputs: &[Output],
     fields_of: impl Fn(&str) -> Vec<FieldSpec>,
-    features: impl Iterator<Item = (usize, u32, &'a Feature)>,
+    features: impl Iterator<Item = (usize, u32, F)>,
 ) -> Result<(Vec<Vec<FeatureIn>>, usize)> {
     let fields: Vec<Vec<FieldSpec>> = outputs.iter().map(|o| fields_of(&o.spec.dataset)).collect();
     let field_maps: Vec<BTreeMap<&str, &FieldSpec>> = fields
@@ -601,6 +604,7 @@ pub fn standardise_features<'a>(
     let mut per: Vec<Vec<FeatureIn>> = outputs.iter().map(|_| Vec::new()).collect();
     let mut dropped = 0usize;
     for (extract, row, f) in features {
+        let f: &Feature = f.borrow();
         if f.source_key == HEADER_KEY {
             continue;
         }
@@ -790,27 +794,7 @@ impl Connector for OsmPbf {
         extracts: &[ExtractRef],
         sink: &mut dyn OutputSink,
     ) -> Result<()> {
-        let mut vintage: Option<String> = None;
-        for e in extracts {
-            if let Some(h) = e
-                .data
-                .features()
-                .first()
-                .filter(|h| h.source_key == HEADER_KEY)
-            {
-                vintage = h
-                    .tags
-                    .get("replication_timestamp")
-                    .and_then(|t| t.parse::<i64>().ok())
-                    .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
-                    .map(|d| d.format("%Y-%m-%d").to_string());
-                if let Some(b) = h.tags.get("broken_relations").filter(|b| *b != "0") {
-                    ctx.warn(format!(
-                        "{b} relation(s) could not be assembled (open rings)"
-                    ));
-                }
-            }
-        }
+        let vintage = header_vintage(ctx, extracts);
         let rows = extracts.iter().enumerate().flat_map(|(ei, e)| {
             e.data
                 .features()
@@ -818,6 +802,95 @@ impl Connector for OsmPbf {
                 .enumerate()
                 .map(move |(ri, f)| (ei, u32::try_from(ri).unwrap_or(u32::MAX), f))
         });
+        self.emit(ctx, vintage, rows, sink)
+    }
+
+    /// As `standardise`, draining each extract it holds alone: a feature's
+    /// tags and geometry are freed once it is standardised.
+    fn standardise_owned(
+        &self,
+        ctx: &StdCtx<'_>,
+        extracts: Vec<ExtractRef>,
+        sink: &mut dyn OutputSink,
+    ) -> Result<()> {
+        let vintage = header_vintage(ctx, &extracts);
+        let rows = extracts.into_iter().enumerate().flat_map(|(ei, e)| {
+            OwnedFeatures::new(e.data)
+                .enumerate()
+                .map(move |(ri, f)| (ei, u32::try_from(ri).unwrap_or(u32::MAX), f))
+        });
+        self.emit(ctx, vintage, rows, sink)
+    }
+}
+
+/// The features of an extract by value: moved out when the caller holds the
+/// only reference, else cloned one at a time.
+enum OwnedFeatures {
+    Owned(std::vec::IntoIter<Feature>),
+    Shared(std::sync::Arc<ExtractOut>, usize),
+}
+
+impl OwnedFeatures {
+    fn new(data: std::sync::Arc<ExtractOut>) -> Self {
+        match std::sync::Arc::try_unwrap(data) {
+            Ok(ExtractOut::Features(v)) => Self::Owned(v.into_iter()),
+            Ok(_) => Self::Owned(Vec::new().into_iter()),
+            Err(shared) => Self::Shared(shared, 0),
+        }
+    }
+}
+
+impl Iterator for OwnedFeatures {
+    type Item = Feature;
+
+    fn next(&mut self) -> Option<Feature> {
+        match self {
+            Self::Owned(it) => it.next(),
+            Self::Shared(data, i) => {
+                let f = data.features().get(*i)?.clone();
+                *i += 1;
+                Some(f)
+            }
+        }
+    }
+}
+
+/// The edition of the extracts' header row (`osm/header`), warning about
+/// relations that could not be assembled.
+fn header_vintage(ctx: &StdCtx<'_>, extracts: &[ExtractRef]) -> Option<String> {
+    let mut vintage: Option<String> = None;
+    for e in extracts {
+        if let Some(h) = e
+            .data
+            .features()
+            .first()
+            .filter(|h| h.source_key == HEADER_KEY)
+        {
+            vintage = h
+                .tags
+                .get("replication_timestamp")
+                .and_then(|t| t.parse::<i64>().ok())
+                .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
+                .map(|d| d.format("%Y-%m-%d").to_string());
+            if let Some(b) = h.tags.get("broken_relations").filter(|b| *b != "0") {
+                ctx.warn(format!(
+                    "{b} relation(s) could not be assembled (open rings)"
+                ));
+            }
+        }
+    }
+    vintage
+}
+
+impl OsmPbf {
+    /// Standardises `rows` and writes every output to `sink`.
+    fn emit<F: std::borrow::Borrow<Feature>>(
+        &self,
+        ctx: &StdCtx<'_>,
+        vintage: Option<String>,
+        rows: impl Iterator<Item = (usize, u32, F)>,
+        sink: &mut dyn OutputSink,
+    ) -> Result<()> {
         let (per, dropped) = standardise_features(
             &self.outputs,
             |ds| {
@@ -961,6 +1034,47 @@ standardise:
         assert!(h.attrs.is_empty());
         assert_eq!(dropped, 1, "beds=12;30 is not an integer");
         assert_eq!(h.prov, Some(CellProv { extract: 0, row: 3 }));
+
+        // Owned rows (standardise_owned) give exactly the borrowed outputs.
+        let owned = std::sync::Arc::new(ExtractOut::Features(rows.to_vec()));
+        let (per_owned, dropped_owned) = standardise_features(
+            c.outputs(),
+            fields,
+            OwnedFeatures::new(owned)
+                .enumerate()
+                .map(|(i, f)| (0, i as u32, f)),
+        )
+        .expect("standardise owned");
+        assert_eq!(format!("{per_owned:?}"), format!("{per:?}"));
+        assert_eq!(dropped_owned, dropped);
+    }
+
+    #[test]
+    fn owned_features_move_when_unique_and_clone_when_shared() {
+        let f = |k: &str| Feature {
+            source_key: k.into(),
+            kind: "node".into(),
+            tags: BTreeMap::new(),
+            geojson: String::new(),
+            artifact_idx: 0,
+        };
+        let rows = vec![f("node/1"), f("node/2"), f("node/3")];
+        let unique = std::sync::Arc::new(ExtractOut::Features(rows.clone()));
+        let it = OwnedFeatures::new(unique);
+        assert!(matches!(it, OwnedFeatures::Owned(_)));
+        assert_eq!(it.collect::<Vec<_>>(), rows);
+        let shared = std::sync::Arc::new(ExtractOut::Features(rows.clone()));
+        let keep = std::sync::Arc::clone(&shared);
+        let it = OwnedFeatures::new(shared);
+        assert!(matches!(it, OwnedFeatures::Shared(..)));
+        assert_eq!(it.collect::<Vec<_>>(), rows);
+        assert_eq!(
+            keep.features(),
+            rows.as_slice(),
+            "the shared extract is untouched"
+        );
+        let cells = std::sync::Arc::new(ExtractOut::Cells(Vec::new()));
+        assert_eq!(OwnedFeatures::new(cells).count(), 0);
     }
 
     /// discover: one HEAD of `-latest`, the redirect target is the candidate

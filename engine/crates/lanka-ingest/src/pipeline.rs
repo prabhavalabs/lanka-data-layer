@@ -408,7 +408,7 @@ async fn execute(
     .await;
 
     let artifact_ids: Vec<i64> = fetched.iter().map(|f| f.artifact_id).collect();
-    let mut report = standardise_and_publish(env, run, c, &extracts, &artifact_ids).await?;
+    let mut report = standardise_and_publish(env, run, c, extracts, &artifact_ids).await?;
     if report.published.iter().any(|p| p.outcome == "held") {
         // Nothing was staged for the held dataset(s); clear change keys so the
         // run after the release train does not short-circuit on these inputs.
@@ -447,7 +447,7 @@ async fn restandardise_inner(
         None,
     )
     .await;
-    standardise_and_publish(env, run, c, &extracts, &artifact_ids).await
+    standardise_and_publish(env, run, c, extracts, &artifact_ids).await
 }
 
 /// `(id, sha256, store_key, extractor, extractor_ver)` of a stored extract.
@@ -591,7 +591,7 @@ pub async fn publish_extract(env: &Env<'_>, extract_id: i64) -> Result<RunReport
             row.extractor_ver.clone(),
         )];
         let (extracts, artifact_ids) = load_stored(env, &run, c.as_ref(), ids).await?;
-        standardise_and_publish(env, &run, c.as_ref(), &extracts, &artifact_ids).await
+        standardise_and_publish(env, &run, c.as_ref(), extracts, &artifact_ids).await
     }
     .await;
     close(run, result).await
@@ -717,17 +717,22 @@ pub async fn load_lookup(pool: &PgPool, profile: &Profile) -> Result<Lookup> {
     })
 }
 
+/// Takes the extracts by value and hands them to
+/// [`Connector::standardise_owned`]: their rows are freed as soon as they are
+/// standardised, so a large extract (the OSM features) is not held next to
+/// its standardised rows, nor kept while those are published.
 async fn standardise_and_publish(
     env: &Env<'_>,
     run: &RunTracker,
     c: &dyn Connector,
-    extracts: &[ExtractRef],
+    extracts: Vec<ExtractRef>,
     artifact_ids: &[i64],
 ) -> Result<RunReport> {
     let lookup = load_lookup(env.pool, env.profile).await?;
     let sctx = StdCtx::new(env.registry, env.profile, &lookup);
     let mut sink = CollectSink::default();
-    c.standardise(&sctx, extracts, &mut sink)
+    let extract_ids: Vec<i64> = extracts.iter().map(|e| e.id).collect();
+    c.standardise_owned(&sctx, extracts, &mut sink)
         .context("standardise")?;
     for w in sctx.take_warnings() {
         run.warn(Stage::Standardise, &w, None).await;
@@ -748,7 +753,6 @@ async fn standardise_and_publish(
         None,
     )
     .await;
-    let extract_ids: Vec<i64> = extracts.iter().map(|e| e.id).collect();
     // Grid unit assignment for features (WP-05 lookups), when built.
     let grid_units = if outputs.iter().any(|o| matches!(o, Output::Features { .. })) {
         match crate::features::load_grid_units(env.pool, env.store, env.profile).await {
@@ -920,7 +924,7 @@ async fn standardise_and_publish(
         status,
         artifacts: artifact_ids.len(),
         fetched: 0,
-        extracts: extracts.len(),
+        extracts: extract_ids.len(),
         published,
         crosswalks,
         short_circuit: None,
