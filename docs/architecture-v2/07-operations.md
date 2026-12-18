@@ -138,7 +138,7 @@ Threat model (public data plane): the platform is public, read-only and anonymou
 
 ### 5.3 Abuse and availability
 
-nginx `limit_req` zones keyed on `$binary_remote_addr`: `api` 20 r/s burst 60; `heavy` (`/v2/data`, `/v2/radius`, OGC items, grid PNG tiles) 5 r/s burst 20; `mcp` 60 r/min; `dl` connection limit 4 per IP and `limit_rate_after 50m` → `limit_rate 5m`. Responses are cacheable by construction, so the cache absorbs repeated load. `lanka serve` adds a global concurrency limit (`tower::limit`, 64 in flight) and per-route timeouts; over the limit it sheds with 503 + `Retry-After` rather than queueing.
+nginx `limit_req` zones keyed on `$binary_remote_addr`: `api` 20 r/s burst 60; `heavy` (`/v2/data`, `/v2/radius`, OGC items, grid PNG tiles) 5 r/s burst 20; `mcp` 60 r/min; `dl` connection limit 4 per IP and `limit_rate_after 50m` → `limit_rate 5m`. Responses are cacheable by construction, so the cache absorbs repeated load. `lanka serve` has no in-process concurrency limit or per-route timeout: its API database pool (9.2a) bounds how many queries run at once, each statement stops at the API role's 5 s `statement_timeout` (504 `timeout`), and a request that waits more than 5 s for a pool connection (`acquire_timeout`) gets 503 `unavailable`.
 
 ### 5.4 Secrets
 
@@ -246,7 +246,7 @@ Hard container limits (`infra/v2/docker-compose.prod.yml`); typical use is far b
 
 | Container | Limit | Notes |
 |---|---|---|
-| `db` | 3 GB, 4 CPUs | `shared_buffers` 1 GB, `effective_cache_size` 3 GB, `maintenance_work_mem` 256 MB, `work_mem` 16 MB, 60 connections (`postgres/postgresql.prod.conf`, loaded last through `include_if_exists`) |
+| `db` | 3 GB, 4 CPUs | `shared_buffers` 1 GB, `effective_cache_size` 3 GB, `maintenance_work_mem` 256 MB, `work_mem` 16 MB, 60 connections (`postgres/postgresql.prod.conf`, loaded last through `include_if_exists`; see 9.2a) |
 | `serve` / `serve-green` | 768 MB, 2 CPUs each | two run for the minute a switch overlaps |
 | `worker` | 2 GB, 3 CPUs | `LANKA_WORKER_SLOTS=2` |
 | `tools` | 1.5 GB, 2 CPUs | no network |
@@ -261,6 +261,45 @@ FROM ops.run_events e LEFT JOIN ops.jobs j ON j.id = e.job_id
 WHERE e.kind IN ('job_succeeded', 'job_failed') AND e.at > now() - interval '7 days'
 GROUP BY 1 ORDER BY 2 DESC NULLS LAST LIMIT 20;
 ```
+
+### 9.2a Database connections
+
+Each process sizes its own pool (`lanka_core::db`); compose sets the size per service, and the variables in `/etc/lanka/v2.env` override it.
+
+| Pool | Default | Setting | Notes |
+|---|---|---|---|
+| `serve` API (`lanka-api`) | 16 | `LANKA_API_POOL_MAX` | one connection is held for the catalog `LISTEN`; request queries borrow one per statement (5 s `statement_timeout`); a few handlers run two or three statements at once, and the cached `/v2/status` build nine |
+| `serve` analysis (`lanka-analysis`) | 6 | — | only when the analysis engine starts |
+| `serve` app plane (`lanka-app`) | 8 | — | only with `LANKA_APP_PLANE=on` (off in production) |
+| `worker` (`lanka-worker`) | 16 | `LANKA_WORKER_POOL_MAX` | leader, job listener, the release export watcher (its `LISTEN` and build lock) and two sessions per running job: at least 4 + 2 × `LANKA_WORKER_SLOTS` |
+| CLI ingest (`lanka-ingest`) | 8 | `LANKA_INGEST_POOL_MAX` | `compose.sh run --rm worker lanka …`, the migrate service |
+| archive snapshot | 1 + `pg_dump` 1 | — | weekly, when `LANKA_ARCHIVE_SNAPSHOT_EVERY` is set |
+
+Idle connections go back to Postgres after 120 s (`min_connections` 2 for the API pool stay open). sqlx hands idle connections out oldest-first, so a steady trickle of requests keeps a burst's connections warm until `max_lifetime` (30 min) recycles them; the pool maximum, not the idle timeout, is what bounds the total.
+
+`max_connections` is 60 in production, 3 of them reserved for superusers, so 57 for the application roles. The worst case today, with the analysis engine off:
+
+```
+serve 16 x 2 (blue and green overlap)  32
+worker                                 16
+CLI ingest                              8
+snapshot pool + pg_dump                 2
+                                       --
+                                       58  > 57 usable
+```
+
+That needs every pool full at the same moment during a switch, so it is unlikely, but with the analysis engine on (16 + 6 per `serve`) it is 70. **Recommendation: raise `max_connections` to 100 at the next planned database restart** (2 × 22 + 16 + 8 + 2 = 70, plus 3 reserved, plus room for `psql`, the migrate service and the app plane if it is switched on). Changing it restarts Postgres, so it is not done by a routine deploy: edit `postgres/postgresql.prod.conf`, then restart `db` in a maintenance window. At 100 connections the worst-case `work_mem` (16 MB each) still fits the 3 GB limit beside `shared_buffers` 1 GB, since the pools, not `max_connections`, cap how many are open.
+
+Check usage (read-only):
+
+```bash
+docker exec lanka-v2-db psql -U lanka -d lanka -Atc "show max_connections"
+docker exec lanka-v2-db psql -U lanka -d lanka -c \
+  "select usename, application_name, state, count(*) from pg_stat_activity
+   where backend_type = 'client backend' group by 1, 2, 3 order by 4 desc"
+```
+
+`lanka-api` should stay at or under 16 per `serve` container (32 during a switch) and `lanka-worker` at or under 16. A connection that is `idle` for days is the API's `LISTEN` session, which is expected. `remaining connection slots are reserved` in the `serve` or worker logs means the sum was hit.
 
 ### 9.3 First deploy
 

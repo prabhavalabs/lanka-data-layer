@@ -165,7 +165,7 @@ pub async fn connect(cfg: &AppConfig, fallback: &PgConnectOptions) -> anyhow::Re
         .max_connections(8)
         .min_connections(1)
         .acquire_timeout(Duration::from_secs(5))
-        .idle_timeout(Duration::from_secs(600))
+        .idle_timeout(lanka_core::db::IDLE_TIMEOUT)
         .after_connect(move |conn, _| {
             Box::pin(async move {
                 if set_role {

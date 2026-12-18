@@ -45,6 +45,8 @@ x-serve: &serve
     DATABASE_URL: postgres://lanka_api:${LANKA_API_PASSWORD:?set LANKA_API_PASSWORD}@db:5432/${POSTGRES_DB:-lanka}
     LANKA_STORE_DIR: /store
     LANKA_GIT_REV: ${LANKA_GIT_REV:-unknown}
+    # API pool size per serve instance; two run during a blue/green switch (07 §9.2)
+    LANKA_API_POOL_MAX: ${LANKA_API_POOL_MAX:-16}
     LANKA_ARCHIVE_COLLECTION: ${LANKA_ARCHIVE_COLLECTION:-lk-gazette-extraordinary}
     LANKA_ARCHIVE_EXTRA: ${LANKA_ARCHIVE_EXTRA:-}
   volumes:
@@ -151,6 +153,8 @@ services:
       LANKA_REGISTRY_DIR: /app/registry
       LANKA_GIT_REV: ${LANKA_GIT_REV:-unknown}
       LANKA_WORKER_SLOTS: ${LANKA_WORKER_SLOTS:-4}
+      # worker pool: leader + job listener + export watcher (2) + two sessions per running job (07 §9.2a)
+      LANKA_WORKER_POOL_MAX: ${LANKA_WORKER_POOL_MAX:-16}
       LANKA_TRAIN_AT: ${LANKA_TRAIN_AT:-20:30}
       LANKA_LIVE_TRAINS: ${LANKA_LIVE_TRAINS:-true}
       # sources that read local exports for now, e.g. hdx-cod-ab-lka=/inputs/layers
