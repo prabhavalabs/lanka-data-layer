@@ -138,7 +138,7 @@ Threat model (public data plane): the platform is public, read-only and anonymou
 
 ### 5.3 Abuse and availability
 
-nginx `limit_req` zones keyed on `$binary_remote_addr`: `api` 20 r/s burst 60; `heavy` (`/v2/data`, `/v2/radius`, OGC items, grid PNG tiles) 5 r/s burst 20; `mcp` 60 r/min; `dl` connection limit 4 per IP and `limit_rate_after 50m` → `limit_rate 5m`. Responses are cacheable by construction, so the cache absorbs repeated load. `lanka serve` adds a global concurrency limit (`tower::limit`, 64 in flight) and per-route timeouts; over the limit it sheds with 503 + `Retry-After` rather than queueing.
+nginx `limit_req` zones keyed on `$binary_remote_addr`: `api` 20 r/s burst 60; `heavy` (`/v2/data`, `/v2/radius`, OGC items, grid PNG tiles) 5 r/s burst 20; `mcp` 60 r/min; `dl` connection limit 4 per IP and `limit_rate_after 50m` → `limit_rate 5m`. Responses are cacheable by construction, so the cache absorbs repeated load. `lanka serve` has no in-process concurrency limit or per-route timeout: its API database pool (9.2a) bounds how many queries run at once, each statement stops at the API role's 5 s `statement_timeout` (504 `timeout`), and a request that waits more than 5 s for a pool connection (`acquire_timeout`) gets 503 `unavailable`.
 
 ### 5.4 Secrets
 
@@ -259,10 +259,10 @@ Each process sizes its own pool (`lanka_core::db`); compose sets the size per se
 
 | Pool | Default | Setting | Notes |
 |---|---|---|---|
-| `serve` API (`lanka-api`) | 16 | `LANKA_API_POOL_MAX` | one connection is held for the catalog `LISTEN`; request queries borrow one per statement (5 s `statement_timeout`) |
+| `serve` API (`lanka-api`) | 16 | `LANKA_API_POOL_MAX` | one connection is held for the catalog `LISTEN`; request queries borrow one per statement (5 s `statement_timeout`); a few handlers run two or three statements at once, and the cached `/v2/status` build nine |
 | `serve` analysis (`lanka-analysis`) | 6 | — | only when the analysis engine starts |
 | `serve` app plane (`lanka-app`) | 8 | — | only with `LANKA_APP_PLANE=on` (off in production) |
-| `worker` (`lanka-worker`) | 16 | `LANKA_WORKER_POOL_MAX` | leader, job listener and two sessions per running job: at least 2 + 2 × `LANKA_WORKER_SLOTS` |
+| `worker` (`lanka-worker`) | 16 | `LANKA_WORKER_POOL_MAX` | leader, job listener, the release export watcher (its `LISTEN` and build lock) and two sessions per running job: at least 4 + 2 × `LANKA_WORKER_SLOTS` |
 | CLI ingest (`lanka-ingest`) | 8 | `LANKA_INGEST_POOL_MAX` | `compose.sh run --rm worker lanka …`, the migrate service |
 | archive snapshot | 1 + `pg_dump` 1 | — | weekly, when `LANKA_ARCHIVE_SNAPSHOT_EVERY` is set |
 

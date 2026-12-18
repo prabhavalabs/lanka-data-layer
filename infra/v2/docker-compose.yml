@@ -153,7 +153,7 @@ services:
       LANKA_REGISTRY_DIR: /app/registry
       LANKA_GIT_REV: ${LANKA_GIT_REV:-unknown}
       LANKA_WORKER_SLOTS: ${LANKA_WORKER_SLOTS:-4}
-      # worker pool: leader + job listener + two sessions per running job (07 §9.2)
+      # worker pool: leader + job listener + export watcher (2) + two sessions per running job (07 §9.2a)
       LANKA_WORKER_POOL_MAX: ${LANKA_WORKER_POOL_MAX:-16}
       LANKA_TRAIN_AT: ${LANKA_TRAIN_AT:-20:30}
       LANKA_LIVE_TRAINS: ${LANKA_LIVE_TRAINS:-true}
