@@ -132,9 +132,13 @@ from_archive() {
   trap drill_cleanup EXIT
   trap 'exit 130' INT TERM
 
-  # nothing may answer on the port before our server does
-  if curl -s -o /dev/null --max-time 2 "$base/"; then
-    log "something already answers on $base: set LANKA_DRILL_PORT to a free port"; exit 1
+  # nothing may listen on the port before our server does: only a refused
+  # connection (curl exit 7) means free; an answer, a timeout or a reset
+  # means another process holds it and would answer the checks instead
+  local probe=0
+  curl -s -o /dev/null --max-time 2 "$base/" || probe=$?
+  if [[ $probe -ne 7 ]]; then
+    log "something already listens on $base (curl exit $probe): set LANKA_DRILL_PORT to a free port"; exit 1
   fi
   if [[ $(dbadmin "select count(*) from pg_database where datname = '$DRILL_DB'") != 0 ]]; then
     log "database $DRILL_DB already exists (an earlier drill?): drop it by hand first; the drill drops only what it created"
