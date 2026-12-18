@@ -80,6 +80,15 @@ pub const TITLE_ONLY_KINDS: &[&str] = &[
 /// the search API's `restricted` flag, which marks every title-only gazette.
 pub const RESTRICTED_KINDS: &[&str] = &["designation_lists"];
 
+/// [`RESTRICTED_KINDS`] as an SQL array literal (`ARRAY['designation_lists']::text[]`),
+/// for queries built with `format!`. The kinds are compile-time constants of
+/// `[a-z_]` (a test checks it), so the literal cannot inject anything.
+#[must_use]
+pub fn restricted_kinds_sql() -> String {
+    let items: Vec<String> = RESTRICTED_KINDS.iter().map(|k| format!("'{k}'")).collect();
+    format!("ARRAY[{}]::text[]", items.join(", "))
+}
+
 /// Whether the PDFs of gazettes of this kind are restricted ([`RESTRICTED_KINDS`]).
 #[must_use]
 pub fn is_pdf_restricted(kind: &str) -> bool {
@@ -701,10 +710,13 @@ pub struct GazetteFile {
     pub status: String,
     pub pages: Option<i32>,
     pub bytes: Option<i64>,
-    /// Where the PDF is: `github` (verified, stable URL in `url`), `local`
-    /// (served by this API) or null (not archived).
+    /// Where the PDF is: `github` (verified, stable URL in `url`), `publisher`
+    /// (a designation or freezing-order list: its PDF is not published here;
+    /// `url` is the copy at documents.gov.lk), `local` (served by this API) or
+    /// null (not archived).
     pub host: Option<String>,
-    /// The stable GitHub URL of the PDF, once GitHub verified it (13 §1.4).
+    /// The stable GitHub URL of the PDF, once GitHub verified it (13 §1.4); for
+    /// `host = publisher`, the publisher's URL (null when it is not known).
     pub url: Option<String>,
     /// How the text was read: `text`, `ocr`, `none`, or `too_large` (the PDF is
     /// archived but over the text extractor's size limit; its text is not read).
@@ -712,7 +724,8 @@ pub struct GazetteFile {
     /// The text of this file is searchable (a readable excerpt exists and the
     /// gazette is not title-only).
     pub searchable: bool,
-    /// `/v2/documents/{doc_id}/{lang}.pdf` (always works for an `ok` file; redirects to GitHub).
+    /// `/v2/documents/{doc_id}/{lang}.pdf` (always works for an `ok` file; redirects to GitHub,
+    /// or to the publisher for `host = publisher`).
     #[serde(default)]
     pub href: Option<String>,
 }
@@ -752,6 +765,12 @@ struct RawHit {
     title_headline: Option<String>,
     places: Option<Vec<GazettePlace>>,
     files: Vec<GazetteFile>,
+    /// A restricted gazette only ([`RESTRICTED_KINDS`]): the collection's
+    /// file proxy and each file's upstream path, to build the publisher's URL.
+    #[serde(default)]
+    file_proxy: Option<String>,
+    #[serde(default)]
+    source_paths: Option<std::collections::BTreeMap<String, String>>,
     cited_by: Vec<CitedBy>,
     first_seen_at: chrono::DateTime<chrono::Utc>,
     upstream_updated_at: Option<chrono::DateTime<chrono::Utc>>,
@@ -963,6 +982,7 @@ fn lang_clause(lang: Option<&str>) -> &'static str {
 /// `ranked`: the order is by score, so the score (title and excerpt ranks) is computed;
 /// otherwise it is 0 and the date orders the results.
 fn build_sql(s: &Search, has_place: bool, ranked: bool) -> String {
+    let rk = restricted_kinds_sql();
     let lang = s.lang;
     let has_q = s.q.is_some();
     let rank_col = format!("d.title_tsv_{}", lang.unwrap_or("en"));
@@ -1086,11 +1106,19 @@ fn build_sql(s: &Search, has_place: bool, ranked: bool) -> String {
                       'snippet', CASE WHEN ex.r > 0 THEN ts_headline('simple', ex.search_excerpt, {TQ}, $14::text) END,
                       'snippet_lang', CASE WHEN ex.r > 0 THEN ex.xl END,
                       'title_headline', {title_headline},
+                      'file_proxy', CASE WHEN d.kind = ANY({rk})
+                                         THEN (SELECT c.harvest ->> 'fileProxy' FROM docs.collections c
+                                                WHERE c.id = d.collection) END,
+                      'source_paths', CASE WHEN d.kind = ANY({rk})
+                                           THEN (SELECT jsonb_object_agg(f.lang, f.upstream_path)
+                                                   FROM docs.files f WHERE f.doc_id = d.doc_id) END,
                       'files', (SELECT coalesce(jsonb_agg(jsonb_build_object(
                                   'lang', f.lang, 'status', f.status, 'pages', f.pages, 'bytes', f.bytes,
-                                  'host', CASE WHEN f.mirror_verified_at IS NOT NULL THEN 'github'
+                                  'host', CASE WHEN d.kind = ANY({rk}) THEN 'publisher'
+                                               WHEN f.mirror_verified_at IS NOT NULL THEN 'github'
                                                WHEN f.status = 'ok' AND f.local THEN 'local' END,
-                                  'url', CASE WHEN f.mirror_verified_at IS NOT NULL THEN f.mirror_url END,
+                                  'url', CASE WHEN d.kind = ANY({rk}) THEN NULL
+                                              WHEN f.mirror_verified_at IS NOT NULL THEN f.mirror_url END,
                                   'text', CASE WHEN f.text_status IN ('text', 'ocr', 'too_large') THEN f.text_status ELSE 'none' END,
                                   'searchable', f.search_excerpt IS NOT NULL)
                                   ORDER BY CASE f.lang WHEN 'en' THEN 0 WHEN 'si' THEN 1 ELSE 2 END), '[]'::jsonb)
@@ -1201,12 +1229,23 @@ fn gazette(h: RawHit, s: &Search, has_place: bool) -> Gazette {
     } else {
         None
     };
+    // a restricted gazette's PDFs are not ours to publish: every file points
+    // at the publisher (the SQL already withholds the mirror URL)
+    let pdf_restricted = h.kind.as_deref().is_some_and(is_pdf_restricted);
     let files: Vec<GazetteFile> = h
         .files
         .into_iter()
         .map(|mut f| {
             f.href =
                 (f.status == "ok").then(|| format!("/v2/documents/{}/{}.pdf", h.doc_id, f.lang));
+            if pdf_restricted {
+                f.host = Some("publisher".to_owned());
+                f.url = h
+                    .file_proxy
+                    .as_deref()
+                    .zip(h.source_paths.as_ref().and_then(|m| m.get(&f.lang)))
+                    .map(|(proxy, path)| format!("{proxy}{}", crate::civic::percent_encode(path)));
+            }
             f
         })
         .collect();
@@ -1490,18 +1529,27 @@ pub async fn get_gazette(pool: &PgPool, raw: &str) -> CoreResult<Option<GazetteD
         Some((n, s)) => (Some(n.as_str()), Some(s.as_str())),
         None => (None, None),
     };
-    let row: Option<DetailRow> = sqlx::query_as(
+    let rk = restricted_kinds_sql();
+    let row: Option<DetailRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT jsonb_build_object(
                   'doc_id', d.doc_id, 'collection', d.collection, 'number', d.number, 'sub_number', d.sub_number,
                   'issued_on', d.issued_on, 'title', d.title, 'kind', d.kind,
                   'body_searchable', d.body_searchable, 'score', 0, 'th', false,
                   'places', d.places,
                   'first_seen_at', d.first_seen_at, 'upstream_updated_at', d.upstream_updated_at,
+                  'file_proxy', CASE WHEN d.kind = ANY({rk})
+                                     THEN (SELECT c.harvest ->> 'fileProxy' FROM docs.collections c
+                                            WHERE c.id = d.collection) END,
+                  'source_paths', CASE WHEN d.kind = ANY({rk})
+                                       THEN (SELECT jsonb_object_agg(f.lang, f.upstream_path)
+                                               FROM docs.files f WHERE f.doc_id = d.doc_id) END,
                   'files', (SELECT coalesce(jsonb_agg(jsonb_build_object(
                               'lang', f.lang, 'status', f.status, 'pages', f.pages, 'bytes', f.bytes,
-                              'host', CASE WHEN f.mirror_verified_at IS NOT NULL THEN 'github'
+                              'host', CASE WHEN d.kind = ANY({rk}) THEN 'publisher'
+                                           WHEN f.mirror_verified_at IS NOT NULL THEN 'github'
                                            WHEN f.status = 'ok' AND f.local THEN 'local' END,
-                              'url', CASE WHEN f.mirror_verified_at IS NOT NULL THEN f.mirror_url END,
+                              'url', CASE WHEN d.kind = ANY({rk}) THEN NULL
+                                          WHEN f.mirror_verified_at IS NOT NULL THEN f.mirror_url END,
                               'text', CASE WHEN f.text_status IN ('text', 'ocr') THEN f.text_status ELSE 'none' END,
                               'searchable', f.search_excerpt IS NOT NULL)
                               ORDER BY CASE f.lang WHEN 'en' THEN 0 WHEN 'si' THEN 1 ELSE 2 END), '[]'::jsonb)
@@ -1521,8 +1569,8 @@ pub async fn get_gazette(pool: &PgPool, raw: &str) -> CoreResult<Option<GazetteD
             AND (d.doc_id = $2
                  OR (d.collection = $1 AND d.number = $3::text AND ltrim(d.sub_number, '0') = ltrim($4::text, '0')))
           ORDER BY (d.doc_id = $2) DESC, d.doc_id
-          LIMIT 1",
-    )
+          LIMIT 1"
+    )))
     .bind(COLLECTION)
     .bind(&doc_id)
     .bind(n)
@@ -2046,6 +2094,13 @@ mod tests {
             assert!(is_pdf_restricted(k) && !is_body_searchable(k), "{k}");
         }
         assert!(is_pdf_restricted("designation_lists"));
+        for k in RESTRICTED_KINDS {
+            assert!(
+                k.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'),
+                "{k}"
+            );
+        }
+        assert_eq!(restricted_kinds_sql(), "ARRAY['designation_lists']::text[]");
         for k in ["land_acquisition", "appointments", "weekly_legal", "act"] {
             assert!(!is_pdf_restricted(k), "{k}");
         }

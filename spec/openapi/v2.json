@@ -2520,7 +2520,7 @@
             "type": "string"
           },
           "url": {
-            "description": "The stable GitHub URL of the PDF (13 §1.4): present once GitHub's own\ndigest matched `sha256`. Redirects to a time-limited download.",
+            "description": "The stable GitHub URL of the PDF (13 §1.4): present once GitHub's own\ndigest matched `sha256`. Redirects to a time-limited download. For a\ndesignation or freezing-order list (its PDF is not published here) the\npublisher's URL of the file instead, or null when it is not known.",
             "type": [
               "string",
               "null"
@@ -8518,14 +8518,14 @@
             ]
           },
           "host": {
-            "description": "Where the PDF is: `github` (verified, stable URL in `url`), `local`\n(served by this API) or null (not archived).",
+            "description": "Where the PDF is: `github` (verified, stable URL in `url`), `publisher`\n(a designation or freezing-order list: its PDF is not published here;\n`url` is the copy at documents.gov.lk), `local` (served by this API) or\nnull (not archived).",
             "type": [
               "string",
               "null"
             ]
           },
           "href": {
-            "description": "`/v2/documents/{doc_id}/{lang}.pdf` (always works for an `ok` file; redirects to GitHub).",
+            "description": "`/v2/documents/{doc_id}/{lang}.pdf` (always works for an `ok` file; redirects to GitHub,\nor to the publisher for `host = publisher`).",
             "type": [
               "string",
               "null"
@@ -8554,7 +8554,7 @@
             "type": "string"
           },
           "url": {
-            "description": "The stable GitHub URL of the PDF, once GitHub verified it (13 §1.4).",
+            "description": "The stable GitHub URL of the PDF, once GitHub verified it (13 §1.4); for\n`host = publisher`, the publisher's URL (null when it is not known).",
             "type": [
               "string",
               "null"
@@ -17518,7 +17518,7 @@
     },
     "/v2/documents/{doc_id}/{lang}.pdf": {
       "get": {
-        "description": "The archived PDF of one language: streamed from the blob store while the\nstore has it, otherwise a `302` to the file's stable GitHub URL, where the\npublic PDFs live (13 §1.4). 404 `not_found` when the file is neither in the store\nnor mirrored.",
+        "description": "The archived PDF of one language: streamed from the blob store while the\nstore has it, otherwise a `302` to the file's stable GitHub URL, where the\npublic PDFs live (13 §1.4). 404 `not_found` when the file is neither in the store\nnor mirrored. A designation or freezing-order list is never served from the\nstore or GitHub: it is always a `302` to the publisher's copy at\ndocuments.gov.lk, or 404 `not_found` when that URL is not known.",
         "operationId": "document_pdf",
         "parameters": [
           {
@@ -17559,7 +17559,7 @@
             "description": "The PDF, from the store; `Link: <publisher URL>; rel=\"via\"`"
           },
           "302": {
-            "description": "The PDF is not in the store: redirect to its stable GitHub release-asset URL (`Location`)"
+            "description": "The PDF is not in the store: redirect to its stable GitHub release-asset URL (`Location`). A designation or freezing-order list: always a redirect to the publisher's copy at documents.gov.lk (`Cache-Control: public, max-age=3600`)"
           },
           "304": {
             "description": "Not modified (`If-None-Match`)"

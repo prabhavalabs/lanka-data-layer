@@ -21,9 +21,9 @@ export type GazetteFile = {
   status: string
   pages: number | null
   bytes: number | null
-  /** `github` (a release asset of the public archive), `publisher` (documents.gov.lk) or `local` (only on our server so far) */
-  host: string
-  /** the direct address of the copy; null while the file is only on our server */
+  /** `github` (a release asset of the public archive), `publisher` (documents.gov.lk: designation and freezing-order lists, whose PDFs we do not publish) or `local` (only on our server so far); null when not archived */
+  host: 'github' | 'publisher' | 'local' | null
+  /** the direct address of the copy (the publisher's for `publisher`); null while the file is only on our server */
   url: string | null
   text: 'text' | 'ocr' | 'none' | 'too_large'
   searchable: boolean

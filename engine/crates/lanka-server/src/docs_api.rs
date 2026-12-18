@@ -11,7 +11,10 @@
 //! Documents of the categories that carry private personal data (land
 //! acquisition, land title settlement, designation lists, and most sections
 //! of the weekly gazette) are found by title, number, date and place only,
-//! never by body text (the published Terms).
+//! never by body text (the published Terms). Designation and freezing-order
+//! lists (`RESTRICTED_KINDS`) go further: their files carry `host:
+//! "publisher"` and the documents.gov.lk URL, and the feeds link the API's PDF
+//! route, which redirects to the publisher, never to a copy of ours.
 //! Nothing here stores or logs who asks: a feed is a plain cacheable GET.
 
 use std::fmt::Write as _;
@@ -439,12 +442,15 @@ impl Links<'_> {
             .iter()
             .filter(|f| f.status == "ok")
             .map(|f| {
-                (
-                    f.lang.clone(),
-                    f.url.clone().unwrap_or_else(|| {
-                        format!("{}/v2/documents/{}/{}.pdf", self.api, h.doc_id, f.lang)
-                    }),
-                )
+                // the GitHub copy when there is one; otherwise (only on our
+                // server, or a restricted list served by its publisher) the
+                // API's own address, which redirects
+                let api = || format!("{}/v2/documents/{}/{}.pdf", self.api, h.doc_id, f.lang);
+                let url = match f.host.as_deref() {
+                    Some("github") => f.url.clone().unwrap_or_else(api),
+                    _ => api(),
+                };
+                (f.lang.clone(), url)
             })
             .collect()
     }
@@ -1213,6 +1219,56 @@ mod tests {
         assert_eq!(ids(&p), ["gze-2500-01"]);
         let (_, p) = search("/v2/gazettes?q=consolidated+list").await;
         assert_eq!(ids(&p), ["gze-2400-02"]);
+        // a designation list: every file names the publisher, never a copy of
+        // ours, even when one is verified on GitHub (PDPA safeguard); a land
+        // notice keeps its GitHub link
+        q("UPDATE docs.files SET mirror_verified_at = now(), mirror_sha256 = repeat('a', 64), sha256 = repeat('a', 64),
+                  mirror_repo = 'test-org/archive', mirror_tag = 't', mirror_asset = doc_id || '_en.pdf',
+                  mirror_asset_id = 1, mirror_url = 'https://github.com/test-org/archive/x/' || doc_id || '.pdf'
+            WHERE doc_id IN ('gze-2400-02', 'gze-2500-01')")
+        .execute(&pool)
+        .await
+        .expect("mirrored");
+        let publisher = "https://documents.gov.lk/api/content-file-proxy?file=p%2Fx.pdf";
+        let (_, p) = search("/v2/gazettes?kind=designation_lists").await;
+        assert_eq!(ids(&p), ["gze-2400-02"]);
+        for f in p["items"][0]["files"].as_array().expect("files") {
+            assert_eq!(
+                (&f["host"], &f["url"]),
+                (&"publisher".into(), &publisher.into()),
+                "{f}"
+            );
+            assert_eq!(f["href"], "/v2/documents/gze-2400-02/en.pdf");
+        }
+        assert!(!p.to_string().contains("github.com"), "{p}");
+        let (status, _, body) = get(&app, "/v2/gazettes/gze-2400-02", &[]).await;
+        assert_eq!(status, StatusCode::OK);
+        let d = json(&body);
+        assert_eq!(d["data"]["files"][0]["host"], "publisher", "{d}");
+        assert_eq!(d["data"]["files"][0]["url"], publisher);
+        assert!(!d.to_string().contains("github.com"), "{d}");
+        let (_, _, body) = get(&app, "/v2/gazettes/feed.atom?kind=designation_lists", &[]).await;
+        let feed = String::from_utf8_lossy(&body);
+        assert!(feed.contains("/v2/documents/gze-2400-02/en.pdf"), "{feed}");
+        assert!(
+            !feed.contains("test-org/archive") && !feed.contains("documents.gov.lk/api"),
+            "{feed}"
+        );
+        let (_, p) = search("/v2/gazettes?kind=land_acquisition").await;
+        assert_eq!(p["items"][0]["files"][0]["host"], "github");
+        assert_eq!(
+            p["items"][0]["files"][0]["url"],
+            "https://github.com/test-org/archive/x/gze-2500-01.pdf"
+        );
+        q(
+            "UPDATE docs.files SET mirror_verified_at = NULL, mirror_sha256 = NULL, sha256 = NULL,
+                  mirror_repo = NULL, mirror_tag = NULL, mirror_asset = NULL,
+                  mirror_asset_id = NULL, mirror_url = NULL
+            WHERE doc_id IN ('gze-2400-02', 'gze-2500-01')",
+        )
+        .execute(&pool)
+        .await
+        .expect("unmirrored");
         // an unclassified gazette is title-only too
         let (_, p) = search("/v2/gazettes?no=2510/09").await;
         assert_eq!(p["items"][0]["restricted_reason"], "unclassified");
