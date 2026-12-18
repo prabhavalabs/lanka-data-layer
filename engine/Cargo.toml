@@ -99,6 +99,8 @@ rayon = "=1.12.0"
 libm = "=0.2.16"
 crc32fast = "=1.5.5"
 # WP-14: the official Rust MCP SDK (server side only: no macros, no client, no OAuth)
+# perf/worker-memory: the `lanka` binary's allocator on Linux (returns freed memory to the system)
+tikv-jemallocator = { version = "=0.7.0", features = ["background_threads"] }
 rmcp = { version = "=3.9.0", default-features = false, features = ["server", "transport-io", "transport-streamable-http-server"] }
 
 [profile.release]
