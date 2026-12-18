@@ -26,6 +26,7 @@ const DeveloperErrors = lazy(() => import('@/pages/DeveloperErrors'))
 const SharedMap = lazy(() => import('@/pages/SharedMap'))
 const Credits = lazy(() => import('@/pages/Credits'))
 const Terms = lazy(() => import('@/pages/Terms'))
+const Privacy = lazy(() => import('@/pages/Privacy'))
 const Status = lazy(() => import('@/pages/Status'))
 const Glossary = lazy(() => import('@/pages/Glossary'))
 const EmbedMap = lazy(() => import('@/pages/SharedMap').then((m) => ({ default: m.EmbedMap })))
@@ -139,6 +140,7 @@ export function App() {
             <Route path="developers/errors" element={<DeveloperErrors />} />
             <Route path="credits" element={<Credits />} />
             <Route path="terms" element={<Terms />} />
+            <Route path="privacy" element={<Privacy />} />
             <Route path="status" element={<Status />} />
             <Route path="glossary" element={<Glossary />} />
             <Route path="takedown" element={<Navigate to="/terms#takedown" replace />} />

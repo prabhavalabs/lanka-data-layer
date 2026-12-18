@@ -34,7 +34,7 @@ export default function SearchDialog({ close }: { close: () => void }) {
   }
   const pages = [...destinations, ...([
     ['/developers#rest', 'footer.restApi'], ['/developers#mcp', 'footer.mcpServer'], ['/developers#cli', 'footer.cli'],
-    ['/developers#bulk', 'footer.bulkDownloads'], ['/terms#privacy', 'footer.privacy'], ['/terms#licensing', 'footer.licensing'],
+    ['/developers#bulk', 'footer.bulkDownloads'], ['/privacy', 'footer.privacy'], ['/terms#licensing', 'footer.licensing'],
     ['/terms#takedown', 'footer.takedown'],
   ] as const).map(([to, label]) => ({ to, label, icon: FileText }))].filter(({ to, label }) =>
     q ? tokenFilter(t(label), q, [to.split('/LK')[0], shortcuts[to] ?? '']) : !to.includes('#'))
