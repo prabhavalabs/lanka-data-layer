@@ -20,7 +20,7 @@ services:
              # cap_drop ALL · security_opt no-new-privileges
   valhalla:  # profiles: [batch] · ghcr.io/valhalla/valhalla:<pinned> · 127.0.0.1:8602 · mem_limit 3g
              # started/stopped by the operator or by `lanka recipe run` through `docker compose --profile batch`
-  backup:    # profiles: [backup] · pgBackRest + restic image, run by a host systemd timer (the one timer in the system)
+  # no backup service: pgBackRest and restic were never built; recovery is the archive (§6, ADR 0031)
 volumes: { lanka_v2_pgdata: {}, lanka_run: {} }
 ```
 
@@ -142,7 +142,7 @@ nginx `limit_req` zones keyed on `$binary_remote_addr`: `api` 20 r/s burst 60; `
 
 ### 5.4 Secrets
 
-`/etc/lanka/v2.env` (root, 0600), injected by Compose `env_file`; never in the repository, images or registry. Contents: three database passwords, upstream API keys (per source, `LANKA_KEY_<SOURCE_ID>`; only the worker gets them), backup repository credentials (only the backup profile gets them). `LANKA_LLM_*` exists only in the operator's shell when running `lanka extract propose`. Rotation: database passwords by `ALTER ROLE` + env change + restart (documented runbook, twice a year); upstream keys on publisher notice. Logs never print values of `LANKA_KEY_*` (redaction layer in the HTTP client's tracing).
+`/etc/lanka/v2.env` (root, 0600), injected by Compose `env_file`; never in the repository, images or registry. Contents: three database passwords, upstream API keys (per source, `LANKA_KEY_<SOURCE_ID>`; only the worker gets them), `LANKA_ARCHIVE_GITHUB_TOKEN` (only the worker gets it, 9.7). `LANKA_LLM_*` exists only in the operator's shell when running `lanka extract propose`. Rotation: database passwords by `ALTER ROLE` + env change + restart (documented runbook, twice a year); upstream keys on publisher notice. Logs never print values of `LANKA_KEY_*` (redaction layer in the HTTP client's tracing).
 
 ### 5.5 Supply chain
 
@@ -150,43 +150,53 @@ Exact-pinned crate versions (kept) + `Cargo.lock` committed; `cargo deny` (advis
 
 ## 6. Backups and recovery
 
-| What | Tool | Schedule | Retention | Target |
-|---|---|---|---|---|
-| Postgres | **pgBackRest**: weekly full, daily differential, continuous WAL archive (`archive_mode = on`) → point-in-time recovery | 01:00 local | 4 fulls + their diffs/WAL | off-site SSH/SFTP repository (a Hetzner Storage Box or any SSH host the owner controls), client-side encrypted |
-| Blob store (`raw/`, `extract/`, `evidence/`, `datasets/`, `releases/`, `grids/`, `tiles/`) | **restic**, same target, separate repository | 01:30 local | 7 daily, 4 weekly, 12 monthly | same |
-| Registry, code, infra | git (already) | — | — | GitHub + any mirror |
-| Secrets | operator's password manager | on change | — | — |
+There are no conventional backups. The owner declined them: no pgBackRest, no restic, no off-site SSH target, no copy on a Mac. The earlier design for those was never built. Recovery instead rests on the archive ([ADR 0031](adr/0031-archive-first-storage.md)):
 
-`raw/` is the irreplaceable part (documents disappear from government sites); everything else can be rebuilt from raw + extracts + code, so if the off-site quota is tight the order of sacrifice is `tiles/` → `grids/` → `datasets/`.
+- every document, text and source file has its system of record on GitHub: `archive-gazettes` and `archive-sources` (public) and `archive-private` (refused licences, hand-placed inputs, extracts that cannot be rebuilt, and since [ADR 0032](adr/0032-pdpa-interim-safeguards.md) the text of title-only kinds and the restricted PDFs);
+- the database's recovery copy is a state snapshot, a `pg_dump` in parts in release `state-YYYYMMDD` of `archive-private` (`lanka archive snapshot`);
+- everything else on the server is derived (grids, tiles, exports, evidence, deterministic extracts, analysis results) and rebuilt by a named command.
 
-RPO: ≤ 5 min for Postgres (WAL archive timeout 300 s), ≤ 24 h for the store. RTO target: 2 h to a fresh VPS (`infra/v2/restore.sh`: provision → restore pgBackRest → restore restic → `lanka serve rebuild` → deploy).
+So the store on the server is no longer irreplaceable: every blob is staging (not yet verified on GitHub, at most one daily cycle), cache (verified, evictable) or derived. `/v2/status` reports the staging files and bytes and the cache bytes (`archive.staging_files`, `archive.cache_bytes`).
 
-**Restore drill**, quarterly, scripted (`infra/v2/restore-drill.sh`): restore the latest backup into a scratch container, run `lanka rebuild --verify` on three datasets and the conformance corpus against it, record the outcome with `lanka ops record-backup --kind drill`. `/v2/status.backups` exposes last-ok times; a stale backup becomes an incident.
+| What | System of record | How it comes back |
+|---|---|---|
+| Gazette PDFs and text, open-licence source files | `archive-gazettes`, `archive-sources` | read-through on demand, by stable URL, hash checked |
+| Refused-licence source files, inputs, extracts that cannot be rebuilt, private text and restricted PDFs | `archive-private` | read-through through the authenticated API (needs `LANKA_ARCHIVE_GITHUB_TOKEN`, [9.7](#97-the-archive-token)); inputs by `lanka sources fetch-inputs` |
+| Database | live on the VPS; recovery copy in `archive-private` `state-*` | `lanka archive restore-snapshot` |
+| Grids, tiles, portraits, exports, serving projections | derived | the steps of `rebuild-from-archive.sh` ([9.13](#913-rebuilding-a-server-from-the-archive)); tiles also by the worker after every train ([9.12](#912-vector-tiles-built-on-the-server)) |
+| Registry, code, infra | git | GitHub |
+| Secrets | operator's password manager | re-entered in `/etc/lanka/v2.env` |
 
-**Production status (2026-12-07).** Production currently runs no backups by the owner's decision. `infra/v2/docker-compose.prod.yml` sets `LANKA_BACKUPS_ENABLED=${LANKA_BACKUPS_ENABLED:-0}` on `serve`, `serve-green` and `worker`: when `0` or `false`, `/v2/status` reports `backups.enabled: false` and `backups.configured: false` with component state `unknown` (`backups_off`) regardless of older rows in `ops.backups`, and the worker stops opening `backup_stale` incidents. To turn backups back on in production, enable scheduled backup jobs, set `LANKA_BACKUPS_ENABLED=1` in `/etc/lanka/v2.env` (or remove the override from `docker-compose.prod.yml`), and recreate the live `serve` slot (`serve` or `serve-green`) and `worker`.
+**The state snapshot.** The archive job takes one every `LANKA_ARCHIVE_SNAPSHOT_EVERY` (an ISO 8601 duration such as `P7D`). It is **off by default** (empty in `docker-compose.yml` and `docker-compose.prod.yml`). It needs `LANKA_ARCHIVE_PRIVATE_REPO`, the archive token and free space on the store of 1.5 × the database size. The rows of `ops.run_events` are left out. Parts are at most 1.9 GiB and each is verified by GitHub's digest before `state.json` goes up. The newest `LANKA_ARCHIVE_SNAPSHOT_KEEP` complete releases are kept (default 4), and older ones are deleted only after the new one lists back complete. Set `LANKA_ARCHIVE_SNAPSHOT_DATABASE_URL` to the read-only role `lanka_snapshot` (migration 0030). Each upload is a row in `ops.backups` (`kind = 'pg'`, `detail.target = "archive-private"`).
 
-### 6.1 Single-host form (built; the off-site copy above is still to come)
+**What is lost when the VPS dies.** With a snapshot: everything since that snapshot. The next harvest brings the documents back, but the operations history of that interval is gone. Without one, a full harvest and ingest from the registry, GitHub and the publishers brings back the documents, files, text and open datasets, which takes days, and the following are lost for good: review decisions, OCR, LLM and manual extracts not yet mirrored, release and version history, revised high-frequency values, the sighting history of gazettes, shared map snapshots, analysis records and all operations history ([ADR 0031, Consequences](adr/0031-archive-first-storage.md#consequences)).
 
-The data lives outside the repository, so a `git clean` or a fresh clone never touches it:
+**Not yet recoverable (2026-12-18).** `archive-private` has no releases yet: no `inputs` release and no `state-*` snapshot. Until the owner approves filling it (`lanka sources mirror-inputs`, `lanka archive snapshot`, then `LANKA_ARCHIVE_SNAPSHOT_EVERY=P7D` in `/etc/lanka/v2.env`), a rebuild from GitHub finds nothing to restore, and only drills from a local snapshot directory run ([9.13](#913-rebuilding-a-server-from-the-archive)).
 
-```
-/Volumes/externalSSD/lanka-data/          # LANKA_BACKUP_DIR's parent; on the VPS, /srv/lanka
-  store/                                   # the blob store (LANKA_STORE_DIR); <repo>/data/v2 is a symlink to it
-  backups/pg/<ts>.dump                     # pg_dump -Fc, with .sha256 and .counts (exact rows per table)
-  backups/store/<ts>/                      # dated snapshots, hard-linked to the previous one
-  backups/store/<ts>.sha256                # manifest of every file in that snapshot
-  backups/store/latest -> <ts>
-```
+**Recovery of a lost server.** Provision the host and run `bootstrap.sh`. Then run `infra/v2/rebuild-from-archive.sh --db-url … --store … --replace` against the newest `state-*` release: restore, migrate, inputs, lookups, rasters, tiles, portraits, analyses, serve, exports. Then deploy (9.5). The steps, their options and what a partial rebuild leaves out are in [9.13](#913-rebuilding-a-server-from-the-archive); nothing is copied from a Mac.
+
+**The drill.** `infra/v2/restore-drill.sh --from-archive` runs that rebuild into a scratch database and an empty store, starts `lanka serve` and checks it ([9.13](#913-rebuilding-a-server-from-the-archive)). The outcome is recorded with `lanka ops record-backup --kind drill`.
+
+**Production status (2026-12-07).** Production runs no backup jobs, by the owner's decision. `infra/v2/docker-compose.prod.yml` sets `LANKA_BACKUPS_ENABLED=${LANKA_BACKUPS_ENABLED:-0}` on `serve`, `serve-green` and `worker`: when `0` or `false`, `/v2/status` reports `backups.enabled: false` and `backups.configured: false` with component state `unknown` (`backups_off`) regardless of older rows in `ops.backups`, and the worker stops opening `backup_stale` incidents. To report backups again, for example once the state snapshot runs, set `LANKA_BACKUPS_ENABLED=1` in `/etc/lanka/v2.env` (or remove the override from `docker-compose.prod.yml`), and recreate the live `serve` slot (`serve` or `serve-green`) and `worker`.
+
+### 6.1 Scripts
 
 | Script | Does |
 |---|---|
-| `infra/v2/backup.sh [all\|pg\|store\|verify]` | Dumps the database inside its container, where `pg_dump` matches the server, and reads the dump back before it counts. Then snapshots the store with `rsync --link-dest`, so unchanged files cost nothing and deleted or overwritten files survive in older snapshots. Only new files are hashed. Keeps 14 of each (`LANKA_KEEP`). `verify` re-checks the newest dump and every file of the newest snapshot. |
+| `infra/v2/verify-archive.sh [--psql local\|vps] [--inputs DIR] [--sample N]` | The gate before any irreversible local removal (`prune-mac-archive.sh`, `finish-archive.sh`, a manual clean-up of the inputs). Strictly read-only. It checks that every PDF, text, source file and extract is verified on GitHub (`archive-gazettes`, `archive-sources` or `archive-private`) or proven rebuildable, and that every file of `--inputs` is in the private `inputs.jsonl`. It dispatches and watches the public `verify` workflows and downloads a sample of assets to check them. Exit 0 only when every check ran and found nothing; 1 a check failed; 2 an error; 3 a check was skipped. Only a full run that exits 0 permits removing anything. |
+| `infra/v2/rebuild-from-archive.sh --db-url URL --store DIR [--release state-YYYYMMDD] [--snapshot-dir DIR] [--replace] [--skip STEP,...] [--plan]` | Rebuilds a server's database and store from the archive alone ([9.13](#913-rebuilding-a-server-from-the-archive)). |
+| `infra/v2/restore-drill.sh --from-archive [--release T] [--snapshot-dir DIR] [--skip STEP,...] [--plan]` | Runs that rebuild into `lanka_drill` and an empty `mktemp -d` store, starts `lanka serve` on `127.0.0.1:8611` and checks health, reverse geocoding, a tile, a portrait and a gazette PDF redirect; then drops the database and removes the store, also on failure ([9.13](#913-rebuilding-a-server-from-the-archive)). |
+
+**Development hosts only.** The single-host scripts below predate archive-first and are not part of recovery. They keep local dumps and store snapshots on a development machine, outside the repository (on the Mac, `/Volumes/externalSSD/lanka-data/backups/`), so a `git clean` or a fresh clone never touches them. Production does not run them.
+
+| Script | Does |
+|---|---|
+| `infra/v2/backup.sh [all\|pg\|store\|verify]` | Dumps the database inside its container, where `pg_dump` matches the server, and reads the dump back before it counts. Then snapshots the store with `rsync --link-dest`, so unchanged files cost nothing. Keeps 14 of each (`LANKA_KEEP`). `verify` re-checks the newest dump and every file of the newest snapshot. |
 | `infra/v2/restore.sh pg --db NAME [--dump F] [--replace]` | Restores into a named database. An existing database is only dropped with `--replace`, so overwriting the live one takes its name and the flag. |
 | `infra/v2/restore.sh store --to DIR [--snapshot TS]` | Copies a snapshot into an empty directory and checks it against the manifest. |
-| `infra/v2/restore-drill.sh` | Restores the newest dump into `lanka_drill` and runs `lanka db migrate`, `release list` and `serve rebuild` against it. Compares every table's row count with the dump-time counts; drift fails the drill unless `LANKA_DRILL_TOLERATE_DRIFT=1`. Re-hashes the snapshot, then drops the scratch database. |
-| `infra/v2/restore-drill.sh --from-archive` | Rebuilds a whole server from the archive into `lanka_drill` and an empty `mktemp -d` store with `rebuild-from-archive.sh`, starts `lanka serve` on `127.0.0.1:8611` and checks health, reverse geocoding, a tile, a portrait and a gazette PDF redirect; then drops the database and removes the store, also on failure ([9.13](#913-rebuilding-a-server-from-the-archive)). |
+| `infra/v2/restore-drill.sh` (without `--from-archive`) | Restores the newest local dump into `lanka_drill` and runs `lanka db migrate`, `release list` and `serve rebuild` against it. Compares every table's row count with the dump-time counts; drift fails the drill unless `LANKA_DRILL_TOLERATE_DRIFT=1`. Re-hashes the snapshot, then drops the scratch database. |
 
-All three record their outcome with `lanka ops record-backup`. First run on this host: a 352 MB dump in 24 s and an 8.2 GB store snapshot in 83 s. The next snapshot took 1 s with 0 new files. The drill passed in 40 s, with all 658 tables matching and 1,452 files verified.
+They record their outcome with `lanka ops record-backup`. First run on the Mac: a 352 MB dump in 24 s and an 8.2 GB store snapshot in 83 s; the drill passed in 40 s, with all 658 tables matching and 1,452 files verified.
 
 ## 7. CI/CD
 
@@ -304,11 +314,13 @@ docker exec lanka-v2-db psql -U lanka -d lanka -c \
 
 ### 9.3 First deploy
 
+*History.* The first server was seeded from the Mac as below. That is no longer how a server is built: a new server is rebuilt from the archive, with nothing copied from a Mac ([9.13](#913-rebuilding-a-server-from-the-archive), [ADR 0031](adr/0031-archive-first-storage.md)). Steps 1 to 3 are kept as a record.
+
 On the Mac, with the local database up:
 
 1. Finish the gazette mirror (`lanka docs mirror`) so the PDFs are on GitHub. Anything not verified there is not copied to the server (`sync-store.sh` prints how many).
 2. `infra/v2/backup.sh pg`, then copy the newest dump and its checksum: `rsync -avP /Volumes/externalSSD/lanka-data/backups/pg/<ts>.dump{,.sha256} vps:/root/`.
-3. `infra/v2/sync-store.sh --dry-run`, then `infra/v2/sync-store.sh` (about 7.4 GB; `--lean` about 5.7 GB). This is how the first server was seeded; a new server is now rebuilt from the archive instead ([9.13](#913-rebuilding-a-server-from-the-archive)), with nothing copied from the Mac.
+3. `infra/v2/sync-store.sh --dry-run`, then `infra/v2/sync-store.sh` (about 7.4 GB; `--lean` about 5.7 GB).
 
 On the server, as root, once this change is merged (the merge itself deploys v1 as before and publishes `web-v2-dist`; v2 is skipped while `/etc/lanka/v2.env` is missing):
 
@@ -390,7 +402,7 @@ This resets the checkout to that commit, pulls `ghcr.io/prabhavalabs/lanka*:<12-
 
 ### 9.7 The archive token
 
-The daily `maintenance` job (harvest, text, mirror to GitHub, optional prune) runs every day whether or not a token is set. Without `LANKA_ARCHIVE_GITHUB_TOKEN` it does everything except the GitHub steps (mirror of PDFs, text and dataset sources, and the prune): its result records `"mirror": {"skipped": "no_token"}`, the job still succeeds and `/v2/status` shows `archive.mirror: "off"`. `LANKA_ARCHIVE_ENABLED=0` switches the whole job off. The worker image carries `git` and `gh` for it, and commits to the archive clones under `/store/archive-gazettes` and `/store/archive-sources` as `Lanka Data Layer archive`. The token must be a fine-grained personal access token whose resource owner is the `lanka-data-layer` organisation, for the repositories `archive-gazettes` and `archive-sources` (and `archive-private` later, plus one per collection named in `LANKA_ARCHIVE_EXTRA`, such as weekly gazettes, acts and bills; 13 §1.6), with Contents read/write and Workflows read/write.
+The daily `maintenance` job (harvest, text, mirror to GitHub, optional prune) runs every day whether or not a token is set. Without `LANKA_ARCHIVE_GITHUB_TOKEN` it does everything except the GitHub steps (mirror of PDFs, text and dataset sources, and the prune): its result records `"mirror": {"skipped": "no_token"}`, the job still succeeds and `/v2/status` shows `archive.mirror: "off"`. `LANKA_ARCHIVE_ENABLED=0` switches the whole job off. The worker image carries `git` and `gh` for it, and commits to the archive clones under `/store/archive-gazettes` and `/store/archive-sources` as `Lanka Data Layer archive`. The token must be a fine-grained personal access token whose resource owner is the `lanka-data-layer` organisation, for the repositories `archive-gazettes`, `archive-sources` and `archive-private` (plus one per collection named in `LANKA_ARCHIVE_EXTRA`, such as weekly gazettes, acts and bills; 13 §1.6), with Contents read/write and Workflows read/write.
 
 ```bash
 infra/v2/set-archive-token.sh          # prompts, hidden; stores it in /etc/lanka/v2.env; recreates the worker (--no-build)
@@ -404,6 +416,8 @@ infra/v2/set-archive-token.sh --clear  # GitHub mirror off again (harvest keeps 
 1. Set `LANKA_ARCHIVE_AUTOPRUNE=0` while enabling the token and confirming nightly mirror runs succeed cleanly.
 2. Switch to `LANKA_ARCHIVE_AUTOPRUNE=1` with a wider cap `LANKA_STORE_CACHE_MAX_GB=10`, run `lanka archive sweep --dry-run` first, and observe `sweep` in the job result and `archive.cache_bytes` / `archive.staging_files` in `/v2/status` over a couple of nights.
 3. Lower `LANKA_STORE_CACHE_MAX_GB=2` (or remove the override to use the default `2` GiB cap) once eviction and read-through look healthy.
+
+**Reading back private files needs the token.** Everything evicted from the store after it was verified in the private archive (`LANKA_ARCHIVE_PRIVATE_REPO`) can only be read back from that repository, through GitHub's authenticated API, and only with `LANKA_ARCHIVE_GITHUB_TOKEN`; there is no public fallback. That covers the extracts that cannot be rebuilt, the source files whose licence keeps them out of the public archive, the hand-placed inputs, and since ADR 0032 the text of title-only kinds and the restricted PDFs. Host CLI paths that read such a file, for example `lanka extract propose` or `lanka review open`, fail without a token once the local copy is gone; run them in the worker container (which has the token) or export the token in the shell first. (When no token is set, the engine also asks `gh auth token`, so a shell where `gh` is logged in to an account that can read `archive-private` works too; the worker has no such login.) The same reads fail in the worker after `set-archive-token.sh --clear`: clearing the token stops the mirror and the sweep, and also every read-back from the private archive. The public archives are unaffected: their read-through uses the stable URLs.
 
 The clone under `/store/archive-gazettes` is a cache and is reset (`git reset --hard`) to origin at the start of every run; never edit it by hand. To run the job now outside its daily schedule, enqueue it with `lanka jobs enqueue archive`. A `403 … personal access token` error stops the mirror run and means `LANKA_ARCHIVE_GITHUB_TOKEN` lacks Contents write permission on that repository.
 
@@ -510,7 +524,7 @@ Production was restored from a dump taken while the gazette backfill was still r
 
 **Manual sweep.** `lanka archive sweep [--dry-run] [--json]` runs (or previews) the same store-wide cache sweep as the daily job, over PDFs, text, dataset source files and the extracts mirrored to the private archive (its `extract` row is the sweep's own extract eviction). A manual sweep **ignores `LANKA_ARCHIVE_AUTOPRUNE`**: that switch only gates the daily job, so `lanka archive sweep` without `--dry-run` deletes whenever the token check passes (`LANKA_ARCHIVE_GITHUB_TOKEN` set). `--dry-run` needs no token and changes nothing. Mirrored extracts are only evicted (or their `local` flags repaired) while `extract/` under the store root exists, is readable and is non-empty, the same rule as `raw/` and `text/`; otherwise the `extract` row reports `skipped: store_not_ready` and the other classes still run.
 
-**Reading back private files needs the token.** Extracts evicted after mirroring to the private archive (`LANKA_ARCHIVE_PRIVATE_REPO`), and source artifacts the licence keeps out of the public archive (denied), can only be read back from that private repository, and only with `LANKA_ARCHIVE_GITHUB_TOKEN`; there is no public fallback. Host CLI paths that read such a file, for example `lanka extract propose` or `lanka review open`, fail without the token once the local copy is gone; run them in the worker container (which has the token) or export the token in the shell first.
+Reading back what was evicted after mirroring to the private archive needs the token ([9.7](#97-the-archive-token)).
 
 **Rollback and re-runs.** Everything here is repeatable: the import is idempotent (a second run writes nothing), and a pruned blob can be read back from GitHub at any time (`lanka docs text`, the PDF `302`, `sources` read-through). The export file on the server (`/srv/lanka/store/tmp/archive-state-*.jsonl.gz`) is removed by the script when it ends.
 

@@ -44,7 +44,7 @@ pub struct FsStore { root: PathBuf }      // now
 pub struct S3Store { /* endpoint, bucket-per-namespace */ }   // WP-23, Garage
 ```
 
-Why the filesystem: one host, one disk, no network hop, `sendfile` for downloads, `mmap` for grids, restic for backup, zero processes to run. An S3 daemon on the same disk adds a failure mode and buys nothing until there is a second machine.
+Why the filesystem: one host, one disk, no network hop, `sendfile` for downloads, `mmap` for grids, plain files to back up, zero processes to run. (The restic backup planned here was never built; recovery is the GitHub archive, [ADR 0031](adr/0031-archive-first-storage.md).) An S3 daemon on the same disk adds a failure mode and buys nothing until there is a second machine.
 
 Why Garage when the time comes: it is built for small self-hosted clusters (1–3 nodes, heterogeneous disks), one static binary, low memory, S3 API sufficient for our use (PUT/GET/HEAD/range/multipart/static-website). MinIO is rejected: the community edition has been reduced to a maintenance-mode, source-only distribution and its operational model targets larger erasure-coded clusters **[A: re-check MinIO's licence/packaging status at WP-23]**. SeaweedFS is rejected: master + volume + filer is three roles for a problem we do not have.
 
