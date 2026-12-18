@@ -29,9 +29,11 @@
 #   portraits  lanka civic portraits fetch --allow-partial   the portrait
 #              images; a pin whose person the snapshot does not hold (yet) is
 #              counted and warned about, any other failure fails
-#   analyses   lanka ops prune-analyses          deletes the stored analysis
+#   analyses   lanka ops prune-analyses --force  deletes the stored analysis
 #              results, whose files are not archived, so each is computed
-#              again on its next request instead of failing
+#              again on its next request instead of failing (--force: in the
+#              new store every file is missing, which the command otherwise
+#              refuses as a wrong store; it runs on --db-url and --store only)
 #   serve      lanka serve rebuild               the serving projections
 #   exports    lanka export build                the bulk downloads (/dl:
 #              datasets/, releases/<version>/, releases/latest.json for
@@ -195,6 +197,7 @@ need_flag() { # flag, lanka subcommand words...
 }
 need_flag --allow-partial civic portraits fetch
 need_flag --skip-missing-dem tiles build
+need_flag --force ops prune-analyses
 if [[ -n $SNAPSHOT_DIR ]]; then
   grep -q -- '--from-dir' <<<"$("$LANKA" archive restore-snapshot --help 2>/dev/null)" \
     || die "$LANKA's restore-snapshot has no --from-dir: use a build of this checkout"
@@ -292,7 +295,7 @@ tiles=("$LANKA" tiles build)
 [[ $RASTER_SKIPPED -eq 1 ]] && tiles+=(--skip-missing-dem)
 if skipped tiles; then skip_row tiles; else run tiles "${tiles[@]}"; fi
 if skipped portraits; then skip_row portraits; else run portraits "$LANKA" civic portraits fetch --allow-partial; fi
-run analyses "$LANKA" ops prune-analyses
+run analyses "$LANKA" ops prune-analyses --force
 run serve "$LANKA" serve rebuild
 if skipped exports; then skip_row exports; else run exports "$LANKA" export build; fi
 

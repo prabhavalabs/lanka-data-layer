@@ -396,11 +396,18 @@ enum OpsCmd {
     /// the store) are missing, as after a rebuild from the archive: the
     /// database snapshot brings the rows back, not the files, and a row
     /// without its file errors on every request. A deleted result is computed
-    /// again, under the same id, on the next request for it.
+    /// again, under the same id, on the next request for it. Refuses (deleting
+    /// nothing) when the store has no `analysis/` files or when more than 10%
+    /// of the rows would go, unless `--force`: a wrong store makes every row
+    /// look missing.
     PruneAnalyses {
         /// List them; delete nothing.
         #[arg(long)]
         dry_run: bool,
+        /// Delete even when the store has no analysis files or more than 10%
+        /// would go (a rebuild into a new store, where every file is missing).
+        #[arg(long)]
+        force: bool,
     },
 }
 
@@ -1119,11 +1126,11 @@ async fn run(cli: Cli) -> Result<()> {
                 if ok { "ok" } else { "failed" }
             );
         }
-        Cmd::Ops(OpsCmd::PruneAnalyses { dry_run }) => {
+        Cmd::Ops(OpsCmd::PruneAnalyses { dry_run, force }) => {
             let dir = find_registry(g.registry.as_deref())?;
             let root = store(g, &dir).root().to_path_buf();
             let pool = pool(g, PoolRole::Ingest).await?;
-            let r = lanka_analysis::prune::prune_missing(&pool, &root, dry_run).await?;
+            let r = lanka_analysis::prune::prune_missing(&pool, &root, dry_run, force).await?;
             for id in &r.missing {
                 println!("{id}\tfiles missing");
             }
@@ -1143,6 +1150,12 @@ async fn run(cli: Cli) -> Result<()> {
                     "deleted (computed again on the next request)"
                 }
             );
+            if dry_run
+                && !force
+                && let Some(why) = &r.refusal
+            {
+                println!("a run without --force would refuse: {why}");
+            }
         }
         Cmd::Reverse(a) => user_cmd::reverse(g, a).await?,
         Cmd::Area(a) => user_cmd::area(g, a).await?,

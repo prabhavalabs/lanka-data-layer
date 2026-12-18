@@ -33,7 +33,7 @@ cat >"$stub" <<'STUB'
 printf '%s\n' "$*" >>"$LANKA_STUB_LOG"
 for a in "$@"; do
   if [[ $a == --help ]]; then
-    echo "usage: lanka $* (stub) --from-dir --allow-partial --skip-missing-dem"
+    echo "usage: lanka $* (stub) --from-dir --allow-partial --skip-missing-dem --force"
     exit 0
   fi
 done
@@ -83,7 +83,7 @@ want="restore migrate inputs lookups rasters/copernicus-dem rasters/jrc-gsw tile
 want: $want"
 ok "--plan lists every step in order, one per raster source"
 has "$out" "portraits                  lanka civic portraits fetch --allow-partial" "portraits step"
-has "$out" "analyses                   lanka ops prune-analyses" "analyses step"
+has "$out" "analyses                   lanka ops prune-analyses --force" "analyses step"
 has "$out" "exports                    lanka export build" "exports step"
 has "$out" "rasters/jrc-gsw            lanka ingest run jrc-gsw --force" "raster step"
 tiles=$(grep '^tiles ' <<<"$out")
@@ -162,7 +162,7 @@ grid lookups
 ingest run copernicus-dem --force
 tiles build --skip-missing-dem
 civic portraits fetch --allow-partial
-ops prune-analyses
+ops prune-analyses --force
 serve rebuild
 export build"
 [[ $seq == "$want_seq" ]] || bad "the steps run in order" "got:

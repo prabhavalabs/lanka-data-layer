@@ -353,7 +353,7 @@ lanka dataset withdraw <id> --reason TEXT [--by NAME] [--dry-run] [--no-files]  
 lanka dataset restore <id> [--reason TEXT] [--by NAME] [--dry-run] [--no-files]  # serve it again from the current release
 lanka ops tick                                        # one scheduler tick by hand
 lanka ops record-backup --kind pg|store|drill --ok    # backup scripts end with this (WP-25)
-lanka ops prune-analyses [--dry-run]                  # drop stored analyses whose files are gone (after a rebuild, 07 §9.13)
+lanka ops prune-analyses [--dry-run] [--force]        # drop stored analyses whose files are gone (after a rebuild, 07 §9.13)
 lanka serve rebuild                                   # regenerate serve.area_latest
 lanka probe http://127.0.0.1:8601/v2/health           # container health check (no curl in the image)
 docker compose -f infra/v2/docker-compose.yml --env-file infra/v2/.env up -d --build
