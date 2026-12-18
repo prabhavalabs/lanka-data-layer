@@ -23,6 +23,10 @@ pub const SAMPLE: Duration = Duration::from_millis(250);
 /// Jobs currently measured in this process.
 static RUNNING: AtomicUsize = AtomicUsize::new(0);
 
+/// Jobs measured in this process so far: a job that started after this one
+/// and before it finished overlapped it, however short it was.
+static STARTED: AtomicUsize = AtomicUsize::new(0);
+
 /// Memory figures of this process, in bytes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Snapshot {
@@ -100,7 +104,10 @@ pub struct JobMem {
     start: Snapshot,
     exact: bool,
     peak: Arc<AtomicU64>,
-    overlap: Arc<AtomicUsize>,
+    /// Jobs running when this one started.
+    others: usize,
+    /// [`STARTED`] when this job started (itself included).
+    started: usize,
     sampler: Option<tokio::task::JoinHandle<()>>,
     done: bool,
 }
@@ -110,12 +117,12 @@ impl JobMem {
     #[must_use]
     pub fn start() -> Self {
         let others = RUNNING.fetch_add(1, Ordering::SeqCst);
+        let started = STARTED.fetch_add(1, Ordering::SeqCst) + 1;
         let exact = others == 0 && reset_hwm();
         let start = snapshot();
         let peak = Arc::new(AtomicU64::new(start.rss.unwrap_or(0)));
-        let overlap = Arc::new(AtomicUsize::new(others));
         let sampler = start.rss.is_some().then(|| {
-            let (peak, overlap) = (Arc::clone(&peak), Arc::clone(&overlap));
+            let peak = Arc::clone(&peak);
             tokio::spawn(async move {
                 let mut every = tokio::time::interval(SAMPLE);
                 every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -124,10 +131,6 @@ impl JobMem {
                     if let Some(rss) = snapshot().rss {
                         peak.fetch_max(rss, Ordering::Relaxed);
                     }
-                    overlap.fetch_max(
-                        RUNNING.load(Ordering::Relaxed).saturating_sub(1),
-                        Ordering::Relaxed,
-                    );
                 }
             })
         });
@@ -135,7 +138,8 @@ impl JobMem {
             start,
             exact,
             peak,
-            overlap,
+            others,
+            started,
             sampler,
             done: false,
         }
@@ -148,7 +152,9 @@ impl JobMem {
     pub fn finish(mut self) -> serde_json::Value {
         self.stop();
         let end = snapshot();
-        let overlap = self.overlap.load(Ordering::Relaxed);
+        // The jobs running when this one started, and every job started
+        // since (counted even when it ended between two samples).
+        let overlap = self.others + STARTED.load(Ordering::SeqCst).saturating_sub(self.started);
         let sampled = self.peak.load(Ordering::Relaxed).max(end.rss.unwrap_or(0));
         let rose = match (self.start.hwm, end.hwm) {
             (Some(a), Some(b)) if b > a => Some(b),
@@ -227,6 +233,16 @@ mod tests {
             assert!(v["end_rss_mb"].as_f64().unwrap_or(0.0) > 0.0, "{v}");
         }
         drop(JobMem::start());
+        assert_eq!(RUNNING.load(Ordering::SeqCst), before);
+
+        // A job that starts and ends inside another (between two samples)
+        // still counts as an overlap of it, and neither peak is exact.
+        let long = JobMem::start();
+        let short = JobMem::start().finish();
+        let long = long.finish();
+        assert!(short["overlap"].as_u64().unwrap_or(0) >= 1, "{short}");
+        assert!(long["overlap"].as_u64().unwrap_or(0) >= 1, "{long}");
+        assert_eq!(long["exact"], json!(false), "{long}");
         assert_eq!(RUNNING.load(Ordering::SeqCst), before);
     }
 }
