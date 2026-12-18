@@ -9,10 +9,12 @@
 #
 #   --target serve   (the default, last stage) distroless cc: `lanka serve`,
 #                    `lanka db migrate`
-#   --target worker  slim Debian + git + gh + PostgreSQL 18 client: `lanka
-#                    worker`, whose daily `maintenance` job (harvest, text,
-#                    mirror, prune, state snapshot) runs `git`, `gh` and
-#                    `pg_dump` against the GitHub archive (ADR 0028)
+#   --target worker  slim Debian + git + gh + PostgreSQL 18 client +
+#                    tippecanoe: `lanka worker`, whose daily `maintenance`
+#                    job (harvest, text, mirror, prune, state snapshot) runs
+#                    `git`, `gh` and `pg_dump` against the GitHub archive
+#                    (ADR 0028), and whose `tiles` job (`lanka tiles build`)
+#                    runs tippecanoe
 #
 #   docker build -f infra/v2/Dockerfile --target worker -t lanka-worker:dev engine
 #
@@ -38,6 +40,14 @@ ARG GH_SHA256_ARM64=ee32df2323c8847f5fac6cb6b4b69ca75828e9329a8f22f677021f7b3306
 #   curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sha256sum
 ARG PG_CLIENT_MAJOR=18
 ARG PGDG_KEY_SHA256=0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76
+# tippecanoe for the worker's tile builds, compiled from the felt/tippecanoe
+# release tarball, verified against the hash pinned here. It must be the
+# version the tiles were built with so far (`tippecanoe --version` on the Mac,
+# Homebrew): the version is part of every tileset's input hash, so another one
+# would rebuild every tileset on the first run. Debian trixie ships 2.53.0.
+#   curl -fsSL https://github.com/felt/tippecanoe/archive/refs/tags/$V.tar.gz | sha256sum
+ARG TIPPECANOE_VERSION=2.79.0
+ARG TIPPECANOE_SHA256=b0fd9df49b6efc988288ea48774822c6de19eb48428017f27ee0b3b01d44f05d
 
 # ── dependency caching (cargo-chef) ──────────────────────────────────────────
 # CI builds these images on GitHub-hosted runners and caches them with the
@@ -84,6 +94,24 @@ RUN --mount=type=cache,id=lanka-cargo-registry,target=/usr/local/cargo/registry,
  && cargo build --release --locked -p lanka-cli \
  && install -D -m 0755 target/release/lanka /out/lanka
 
+# ── tippecanoe (worker only) ─────────────────────────────────────────────────
+# Its own stage, so the C++ compile is a cached layer that changes only with
+# the version. Only the `tippecanoe` binary is built and kept.
+FROM ${WORKER_BASE_IMAGE} AS tippecanoe
+ARG TIPPECANOE_VERSION
+ARG TIPPECANOE_SHA256
+ARG TIPPECANOE_BUILD_JOBS=3
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl g++ make libsqlite3-dev zlib1g-dev \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+RUN curl -fsSL -o tippecanoe.tgz "https://github.com/felt/tippecanoe/archive/refs/tags/${TIPPECANOE_VERSION}.tar.gz" \
+ && echo "${TIPPECANOE_SHA256}  tippecanoe.tgz" | sha256sum -c - \
+ && tar -xzf tippecanoe.tgz --strip-components=1 \
+ && make -j"${TIPPECANOE_BUILD_JOBS}" tippecanoe \
+ && install -D -m 0755 tippecanoe /out/tippecanoe \
+ && /out/tippecanoe --version 2>&1 | grep -qx "tippecanoe v${TIPPECANOE_VERSION}"
+
 FROM ${WORKER_BASE_IMAGE} AS worker
 ARG TARGETARCH
 ARG GH_VERSION
@@ -91,13 +119,15 @@ ARG GH_SHA256_AMD64
 ARG GH_SHA256_ARM64
 ARG PG_CLIENT_MAJOR
 ARG PGDG_KEY_SHA256
+ARG TIPPECANOE_VERSION
 ARG GIT_REV=unknown
 # libssl3 backs the OpenSSL path for fetch.legacy_tls_hosts, as in the
 # distroless image; ca-certificates for HTTPS; the archive clone and push use https only.
 # postgresql-client-18 (PGDG) gives pg_dump/pg_restore for the state snapshot;
 # the build fails unless `pg_dump --version` is that major version.
+# libsqlite3-0 and zlib1g are tippecanoe's run-time libraries.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl git libssl3 tzdata \
+ && apt-get install -y --no-install-recommends ca-certificates curl git libssl3 tzdata libsqlite3-0 zlib1g \
  && install -d -m 0755 /usr/share/postgresql-common/pgdg \
  && curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc \
  && echo "${PGDG_KEY_SHA256}  /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc" | sha256sum -c - \
@@ -121,9 +151,13 @@ RUN apt-get update \
  && apt-get purge -y --auto-remove curl \
  && useradd --uid 10001 --user-group --no-create-home --home-dir /tmp/home --shell /usr/sbin/nologin lanka
 LABEL org.opencontainers.image.title="lanka-worker" \
-      org.opencontainers.image.description="Lanka Data Layer v2 engine: worker with git, gh and the PostgreSQL client for the documents archive" \
+      org.opencontainers.image.description="Lanka Data Layer v2 engine: worker with git, gh and the PostgreSQL client for the documents archive, and tippecanoe for tile builds" \
       org.opencontainers.image.source="https://github.com/prabhavalabs/lanka-data-layer" \
       org.opencontainers.image.revision="${GIT_REV}"
+COPY --from=tippecanoe /out/tippecanoe /usr/local/bin/tippecanoe
+# The build fails unless the copied binary runs (its libraries are here) and
+# is the pinned version.
+RUN tippecanoe --version 2>&1 | grep -x "tippecanoe v${TIPPECANOE_VERSION}"
 COPY --from=build /out/lanka /usr/local/bin/lanka
 # The root filesystem is read-only at run time: git and gh keep their config
 # and credentials under /tmp (a tmpfs); the token arrives as an environment variable.
