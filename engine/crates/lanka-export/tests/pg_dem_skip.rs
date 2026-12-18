@@ -269,6 +269,21 @@ async fn run(pool: &PgPool) {
     assert_eq!(report.failed[0].id, "dem");
     assert_eq!(report.failed[0].reason, FailReason::MissingInput);
 
+    // other tilesets only: dem was not asked for, so it is not reported
+    let report = build_all(pool, &store, &reg, &profile, &["admin".to_owned()], false)
+        .await
+        .expect("an admin-only run with a missing grid");
+    assert!(report.failed.is_empty(), "{report:?}");
+    assert_eq!(
+        report
+            .tilesets
+            .iter()
+            .map(|b| b.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["admin"],
+        "{report:?}"
+    );
+
     // with --skip-missing-dem: dem is neither built nor failed
     let report = build_all_with(pool, &store, &reg, &profile, &[], false, &skip)
         .await
