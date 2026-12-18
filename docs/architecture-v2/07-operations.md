@@ -256,8 +256,9 @@ Worst case 7.3 GB (8.1 GB during a switch); typically 2 to 3 GB resident plus pa
 On Linux `lanka` allocates through jemalloc: its background threads give the memory a finished job freed back to the system within about a second (`_RJEM_MALLOC_CONF` in the worker image), where glibc malloc kept the largest job's heap for good. Every `job_succeeded`, `job_retry` and `job_failed` event carries the job's memory under `data.mem` (megabytes): `peak_rss_mb` (the process's peak while the job ran, `exact` when no other job overlapped), `start_rss_mb`, `end_rss_mb`, `end_anon_mb`, `process_peak_mb`, `overlap`. The largest jobs measured (perf/worker-memory, 2026-12-18) are the OSM extract with a new edition, its restandardise and the release train after it (derived recipes over the OSM features), 1.1 to 1.4 GB each in a 2 GiB container; the idle worker then returns to about 120 MB. To see the week's peaks:
 
 ```sql
-SELECT coalesce(source_id, split_part(split_part(message, ': ', 2), ':', 1)) AS job, max((data->'mem'->>'peak_rss_mb')::float) AS peak_mb, count(*)
-FROM ops.run_events WHERE kind IN ('job_succeeded', 'job_failed') AND at > now() - interval '7 days'
+SELECT coalesce(e.source_id, j.kind) AS job, max((e.data->'mem'->>'peak_rss_mb')::float) AS peak_mb, count(*)
+FROM ops.run_events e LEFT JOIN ops.jobs j ON j.id = e.job_id
+WHERE e.kind IN ('job_succeeded', 'job_failed') AND e.at > now() - interval '7 days'
 GROUP BY 1 ORDER BY 2 DESC NULLS LAST LIMIT 20;
 ```
 
