@@ -3272,7 +3272,7 @@
   },
   {
    "name": "vite",
-   "version": "7.3.7",
+   "version": "7.3.8",
    "license": "MIT",
    "homepage": "https://vite.dev",
    "scope": "tool"
