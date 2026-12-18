@@ -15,7 +15,7 @@
 //! lanka release cut [--note TEXT] | list
 //! lanka dataset withdraw <id> --reason TEXT [--by NAME] [--dry-run] | restore <id> [--reason TEXT] [--by NAME] [--dry-run]
 //! lanka worker [--lane batch|interactive] [--slots 4] [--once]
-//! lanka jobs list | show <id> | enqueue ingest|restandardise|release|recipe|archive … | cancel <id>
+//! lanka jobs list | show <id> | enqueue ingest|restandardise|release|recipe|archive|tiles … | cancel <id>
 //! lanka ops tick | record-backup --kind pg|store|drill (--ok|--failed)
 //! lanka serve [--bind 127.0.0.1:8601] | serve rebuild
 //! lanka mcp [--pack DIR]      (MCP over stdio; DATABASE_URL like serve)
@@ -28,7 +28,7 @@
 //! lanka geocode-csv <in.csv> --lat <col> --lon <col> [--levels 1,2,3,4] [--lang en|si|ta] [-o out.csv]
 //!
 //! lanka map validate <file>… | hash <file> | refs <file> | resolve <file> [--freeze] | types
-//! lanka tiles build [--tileset ID]… [--force] | list
+//! lanka tiles build [--tileset ID]… [--force] | status [--stale] | list | prune [--dry-run] [--json]
 //! lanka docs harvest <collection> [--mode incremental|sweep|files|text|gaps] [--limit N] [--since YYYY-MM-DD] [--max-pages N] [--skip-files]
 //! lanka docs mirror [<collection>] --repo-dir DIR [--month YYYY-MM]... [--limit N] [--dry-run] [--concurrency 3] [--per-minute 80] [--per-hour 500]
 //! lanka docs prune-local [<collection>] [--month YYYY-MM]... [--limit N] [--dry-run]
@@ -374,6 +374,17 @@ enum EnqueueCmd {
     },
     /// Run the documents archive job now (harvest, mirror, prune).
     Archive,
+    /// Build the stale vector tilesets now (the worker must run with
+    /// `LANKA_TILES_BUILD=1`). Refused, naming it, while another tile job
+    /// that does not already cover these options is queued or running.
+    Tiles {
+        /// Only these tilesets (repeatable).
+        #[arg(long = "tileset")]
+        tilesets: Vec<String>,
+        /// Rebuild even when the inputs are unchanged.
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -980,6 +991,12 @@ async fn run(cli: Cli) -> Result<()> {
                     if report.outcome == "released" {
                         export_cmd::after_cut(g, &pool).await;
                     }
+                    if report.outcome != "failed" && tiles_cmd::server_builds_enabled() {
+                        match jobs::enqueue(&pool, &NewJob::tiles("train", &[], false)).await {
+                            Ok((id, _)) => eprintln!("tiles: job {id} rebuilds the stale tilesets"),
+                            Err(e) => eprintln!("warning: tile build not enqueued: {e:#}"),
+                        }
+                    }
                 }
                 ReleaseCmd::List { limit } => release_list(&pool, limit).await?,
             }
@@ -1003,6 +1020,7 @@ async fn run(cli: Cli) -> Result<()> {
                 grace: std::time::Duration::from_secs(w.grace),
                 once: w.once,
                 tick_cfg: scheduler::TickConfig::from_env(),
+                tiles: tiles_cmd::server_builds_enabled().then(tiles_cmd::builder),
             };
             let res = worker::run(pool, cfg, shutdown_signal()).await;
             if let Some(h) = exports {
@@ -1076,8 +1094,15 @@ async fn run(cli: Cli) -> Result<()> {
                             let day = chrono::Utc::now().format("%Y%m%d").to_string();
                             NewJob::docs_archive(&day, "manual")
                         }
+                        EnqueueCmd::Tiles { tilesets, force } => {
+                            NewJob::tiles("manual", &tilesets, force)
+                        }
                     };
-                    let (id, created) = jobs::enqueue(&pool, &job).await?;
+                    let (id, created) = if job.kind == "tiles" {
+                        jobs::enqueue_tiles(&pool, &job).await?
+                    } else {
+                        jobs::enqueue(&pool, &job).await?
+                    };
                     println!(
                         "job {id} {} ({})",
                         if created { "queued" } else { "already live" },

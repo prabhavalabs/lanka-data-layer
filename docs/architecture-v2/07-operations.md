@@ -248,7 +248,7 @@ Hard container limits (`infra/v2/docker-compose.prod.yml`); typical use is far b
 |---|---|---|
 | `db` | 3 GB, 4 CPUs | `shared_buffers` 1 GB, `effective_cache_size` 3 GB, `maintenance_work_mem` 256 MB, `work_mem` 16 MB, 60 connections (`postgres/postgresql.prod.conf`, loaded last through `include_if_exists`; see 9.2a) |
 | `serve` / `serve-green` | 768 MB, 2 CPUs each | two run for the minute a switch overlaps |
-| `worker` | 2 GB, 3 CPUs | `LANKA_WORKER_SLOTS=2` |
+| `worker` | 2 GB, 3 CPUs | `LANKA_WORKER_SLOTS=2`; tippecanoe (up to about 0.5 GB) runs inside it during a tile build, which runs alone (9.12) |
 | `tools` | 1.5 GB, 2 CPUs | no network |
 
 Worst case 7.3 GB (8.1 GB during a switch); typically 2 to 3 GB resident plus page cache. Nothing is compiled on the host: GitHub Actions builds the images (9.5). Only the emergency fallback `LANKA_BUILD_LOCAL=1` compiles there (`CARGO_BUILD_JOBS=3`, a few GB of RAM for the final link).
@@ -426,7 +426,7 @@ The clone under `/store/archive-gazettes` is a cache and is reset (`git reset --
 | `.github/workflows/deploy.yml` | test, engine lint, `images` (build and push to GHCR), deploy |
 | `infra/v2/compose.sh` | `docker compose` with the right files and env file; `registry_auth` for a private package |
 | `infra/v2/bootstrap.sh` | one-time server preparation, with an optional dump restore |
-| `infra/v2/sync-store.sh` | Mac to server copy of the part of the store the server needs |
+| `infra/v2/sync-store.sh` | Mac to server copy of the part of the store the server needs (tiles are built on the server since 9.12; the copy only seeds a new server) |
 | `infra/v2/set-archive-token.sh` | archive job on or off |
 | `infra/v2/finish-archive.sh`, `infra/v2/prune-mac-archive.sh` | copy the verified-on-GitHub state to production and prune the server; free the Mac's copies (9.11) |
 | `infra/v2/docker-compose.prod.yml`, `postgres/postgresql.prod.conf` | memory and CPU limits, small PostgreSQL |
@@ -511,6 +511,46 @@ Production was restored from a dump taken while the gazette backfill was still r
 **Reading back private files needs the token.** Extracts evicted after mirroring to the private archive (`LANKA_ARCHIVE_PRIVATE_REPO`), and source artifacts the licence keeps out of the public archive (denied), can only be read back from that private repository, and only with `LANKA_ARCHIVE_GITHUB_TOKEN`; there is no public fallback. Host CLI paths that read such a file, for example `lanka extract propose` or `lanka review open`, fail without the token once the local copy is gone; run them in the worker container (which has the token) or export the token in the shell first.
 
 **Rollback and re-runs.** Everything here is repeatable: the import is idempotent (a second run writes nothing), and a pruned blob can be read back from GitHub at any time (`lanka docs text`, the PDF `302`, `sources` read-through). The export file on the server (`/srv/lanka/store/tmp/archive-state-*.jsonl.gz`) is removed by the script when it ends.
+
+### 9.12 Vector tiles: built on the server
+
+The worker builds the vector tilesets (PMTiles under `/srv/lanka/store/tiles/`) itself. Nothing is built on the Mac and nothing is copied for tiles any more: the old procedure (`lanka tiles build` on the Mac against production through an SSH tunnel, then an upload of `tiles/`) is retired.
+
+**How it runs.** With `LANKA_TILES_BUILD=1` (the default in `docker-compose.prod.yml`) every release train that finishes, daily or live, released or not, enqueues one `tiles` job (dedupe key `tiles:build`, priority 160, weight 2: on the server's two slots it runs alone; at most one is queued or running). The job is `lanka tiles build`: it compares each tileset's input hash (spec, the released version of every input dataset, the tippecanoe version, the export format) with the newest build in `geo.tilesets` and rebuilds only the tilesets that differ, are new or whose file is missing. A quiet day costs a few queries. The daily train makes it the nightly check as well, so a new `tiles:` block in the registry or a failed build is picked up the next night.
+
+**Safety.**
+
+- One build at a time: the session lock `lanka-tiles-build` covers the whole run, the job's and a hand-run `lanka tiles build`'s alike; the second is refused with "another tile build is running".
+- Atomic: a build exports and runs tippecanoe in a scratch directory under `/store/tmp` (the store disk; tippecanoe's own temporary files go there too, never to the worker's 512 MB `/tmp` tmpfs), copies the result to its content-named file `tiles/<id>/<sha16>.pmtiles` (temporary file, then rename), and only then, under the `lanka-release` lock, inserts the `geo.tilesets` row that makes it current. Files are never overwritten. `serve` sees the new build within 30 s (TileJSON and tile ETags carry the sha16).
+- A failed build changes nothing that is served: the previous build stays current with its file, the scratch directory is removed, the other tilesets are still built. The job then fails with the list (`tiles: 1 tileset(s) not built, their previous builds stay current: <id>: <error>; built: [...]`), is retried once after 15 minutes, and logs a `tiles_failed` event (`/v2/status/events?level=error`); a successful job logs `tiles_built`.
+- Limits: tippecanoe runs with `LANKA_TIPPECANOE_THREADS=2` threads (otherwise one per host core) inside the worker's 3 CPUs and 2 GB. Measured 2026-12-18 on the Mac's copy of the data: the largest build is `osm-foot-network` (338,503 features, 149 MB of GeoJSON: 61 s with two threads, natively on the Mac; a container capped at 2 CPUs peaked at 0.21 to 0.24 GB), then `admin` (177 MB of GeoJSON, 22 to 38 s, 0.42 GB resident) and `osm-road-network` (237,794 features, 103 MB, 11 to 16 s, 0.41 to 0.48 GB). Expect the server, with two threads, to take a few minutes for a full rebuild of everything. Scratch space is the GeoJSON plus tippecanoe's temporary files, about twice the GeoJSON, under 0.5 GB for the largest.
+
+- Free space: before each build the worker checks the free space of the store's filesystem. Below `max(2 GiB, 3 × the previous build's size)` the tileset is not built: it is reported with `reason: insufficient_disk` (`insufficient_disk: <free> MiB free …, a build needs <need> MiB`), a `tiles_insufficient_disk` error event names it with `free_bytes` and `need_bytes`, its previous build stays current, the other tilesets are still tried, and the job fails like any failed build.
+- Leftover scratch: a worker stopped mid-build (a deploy) leaves its scratch directory `/store/tmp/.<pid>-<seq>-tiles_<id>`. Every tile run, after taking the build lock, removes directories of exactly that pattern older than 24 hours (nothing else in `tmp/`, never through a symlink) and lists them in `scratch_removed`.
+
+**Retention of old builds.** A rebuild writes a new file and row and leaves the old ones (about 85 MB a day if every tileset were rebuilt daily). After every tiles job (`LANKA_TILES_PRUNE=1`, the default) the worker runs the same prune as `lanka tiles prune`: for each tileset it keeps the current build, the `LANKA_TILES_KEEP_PREVIOUS` builds before it (default 1) and every build superseded less than `LANKA_TILES_KEEP_DAYS` ago (default 7). The age counts from when a build stopped being current (the next build's `built_at`), not from when it was built. The days can be lowered but never below one day and five minutes: `/v2/tiles` and `/v2/tiles/{id}.json`, the documents that name a build's `/dl/tiles/<id>/<sha16>.pmtiles`, are sent with `max-age=300, stale-while-revalidate=86400`, so a browser or CDN may use one for that long; nginx's proxy cache keeps entries 7 days (`inactive=7d`) and may serve them stale while the API is down, which the 7-day default covers. The files themselves are `max-age=31536000, immutable` and content-named, so a cached copy never asks again. The prune runs after a job even when a tileset failed (it never touches a current build, and a full disk is when the space is needed); a failed prune does not fail the job (`prune_error` in its result, an error log). The job result carries `prune.pruned` and `prune.bytes_freed`, and the `tiles_built` event says `pruned N old build(s), X MB freed`.
+
+Prune safety: one transaction under the `lanka-release` lock, the lock that publishing a build and `lanka dataset withdraw | restore` take, and the files are deleted before it is released. It never removes a current build; it leaves alone a build of a tileset that carries a withdrawn dataset (withdraw/restore move those); it keeps a file that any remaining `geo.tilesets` row still names, compared by resolved path (another spelling or a symlink inside `tiles/` does not hide it); and it deletes a file only when its canonical path is a regular file inside the store's canonical `tiles/` directory (a `..` path or a symlink out is reported under `refused` and left, row and file). A row whose file is already gone is removed (`file: missing`).
+
+**Manual jobs while one is queued.** Every tile job shares one dedupe key, so only one is queued or running. `lanka jobs enqueue tiles` returns the existing job when it already does what was asked (it builds every stale tileset or a superset of the named ones, and is forced if the request is), and otherwise refuses, naming it: `not queued: tile job 812 (train, queued) builds every stale tileset, not osm-foot-network, forced; … Run this again when job 812 has finished (lanka jobs show 812), or cancel it first (lanka jobs cancel 812)`. Nothing is merged into the queued job. The worker's own enqueue after a train keeps the plain dedupe: if a narrower manual job is queued or running then, the other stale tilesets wait for the next train (the daily one at the latest).
+
+**Same bytes as the Mac.** The worker image compiles tippecanoe 2.79.0, the version the Mac has (`tippecanoe --version`), from the pinned felt/tippecanoe release (Debian trixie ships 2.53.0); the image build fails on any other version. The version is part of every input hash, so an upgrade rebuilds every tileset once, and must change `TIPPECANOE_VERSION` and its hash in `infra/v2/Dockerfile` together. The output depends only on the arguments and the inputs, not on the thread count: two builds on one host are byte-identical. A server build and a Mac build of the same inputs hold the same tiles and the same metadata once decompressed (checked tile by tile for `osm-road-network`, 13,330 tiles), but their gzip bytes differ (Debian's zlib, Apple's zlib), so the file's sha16 differs; nothing depends on it beyond the file name, and staleness is decided by the input hash, not the file hash. Builds made before this change also lack `--temporary-directory=.` in their `generator_options` metadata; their input hashes are the same, so none is rebuilt for it.
+
+**Operator commands** (on the server, in a one-off container of the running worker's image):
+
+```bash
+cd /opt/lanka-data-layer
+infra/v2/compose.sh run --rm --no-deps -T worker tiles status --stale    # what a build would rebuild, and why (reads only)
+infra/v2/compose.sh run --rm --no-deps -T worker jobs enqueue tiles      # build the stale tilesets now, through the worker
+infra/v2/compose.sh run --rm --no-deps -T worker jobs enqueue tiles --tileset osm-foot-network --force   # one tileset, rebuilt
+infra/v2/compose.sh run --rm --no-deps -T worker tiles build --tileset admin   # build in the foreground instead (same lock)
+infra/v2/compose.sh run --rm --no-deps -T worker tiles list              # the current build of every tileset
+infra/v2/compose.sh run --rm --no-deps -T worker jobs list --state failed  # a failed tiles job shows here, with its error
+infra/v2/compose.sh run --rm --no-deps -T worker tiles prune --dry-run   # old builds the retention would remove, and the bytes
+infra/v2/compose.sh run --rm --no-deps -T worker tiles prune --json      # remove them now (the job does this after every build)
+```
+
+A foreground `tiles build` runs in the one-off container, outside the worker's memory limit; prefer `jobs enqueue tiles`. `LANKA_TILES_BUILD=0` in `/etc/lanka/v2.env` (then `bash infra/deploy.sh main`, or recreate the worker) stops the automatic builds; nothing else changes and the tiles already built stay served. `LANKA_TILES_PRUNE=0` keeps every old build (the job then never prunes; `tiles prune` by hand still does).
 
 ## 10. Monitoring and alerting
 

@@ -150,6 +150,26 @@ impl NewJob {
         }
     }
 
+    /// A vector tile build of every stale tileset (`lanka tiles build` in
+    /// the worker, `LANKA_TILES_BUILD=1`): priority 160, after recipes;
+    /// weight 2, so on the server's two slots it runs alone (tippecanoe
+    /// takes the CPU and a few hundred MB). One dedupe key for every
+    /// trigger: at most one tile job is queued or running.
+    #[must_use]
+    pub fn tiles(trigger: &str, only: &[String], force: bool) -> Self {
+        Self {
+            kind: "tiles".into(),
+            lane: "batch".into(),
+            dedupe_key: "tiles:build".into(),
+            payload: json!({ "only": only, "force": force }),
+            priority: 160,
+            weight: 2,
+            max_attempts: 2,
+            trigger: trigger.into(),
+            run_after: None,
+        }
+    }
+
     /// A recipe run outside the train (priority 150, weight 4: the heavy
     /// slot is exclusive). `recipe = None` recomputes every stale recipe.
     #[must_use]
@@ -221,6 +241,81 @@ pub async fn enqueue(pool: &PgPool, job: &NewJob) -> Result<(i64, bool)> {
     .await?
     .with_context(|| format!("job {} vanished while enqueuing", job.dedupe_key))?;
     Ok((id, false))
+}
+
+/// Whether a queued or running `tiles` job's payload (`have`) already does
+/// what another (`want`) asks: it builds a superset of the tilesets (`only`
+/// empty = every stale one) and forces at least as much.
+#[must_use]
+pub fn tiles_payload_covers(have: &serde_json::Value, want: &serde_json::Value) -> bool {
+    let only = |v: &serde_json::Value| -> Vec<String> {
+        v.get("only")
+            .and_then(|o| o.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let force = |v: &serde_json::Value| {
+        v.get("force")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    };
+    let (h, w) = (only(have), only(want));
+    let tilesets = h.is_empty() || (!w.is_empty() && w.iter().all(|t| h.contains(t)));
+    tilesets && (force(have) || !force(want))
+}
+
+/// Enqueues a `tiles` job ([`NewJob::tiles`]). All tile jobs share one
+/// dedupe key, so while one is queued or running another is not added: when
+/// that one already does what `job` asks ([`tiles_payload_covers`]) its id
+/// is returned (`created` false), otherwise this refuses, naming the job, so
+/// the options (`--tileset`, `--force`) are never dropped silently.
+pub async fn enqueue_tiles(pool: &PgPool, job: &NewJob) -> Result<(i64, bool)> {
+    anyhow::ensure!(job.kind == "tiles", "not a tiles job: {:?}", job.kind);
+    let (id, created) = enqueue(pool, job).await?;
+    if created {
+        return Ok((id, true));
+    }
+    let (state, trigger, payload): (String, String, serde_json::Value) =
+        sqlx::query_as("SELECT state, trigger, payload FROM ops.jobs WHERE id = $1")
+            .bind(id)
+            .fetch_one(pool)
+            .await?;
+    if tiles_payload_covers(&payload, &job.payload) {
+        return Ok((id, false));
+    }
+    let describe = |v: &serde_json::Value| {
+        let only: Vec<&str> = v
+            .get("only")
+            .and_then(|o| o.as_array())
+            .map(|a| a.iter().filter_map(|x| x.as_str()).collect())
+            .unwrap_or_default();
+        let what = if only.is_empty() {
+            "every stale tileset".to_owned()
+        } else {
+            only.join(", ")
+        };
+        if v.get("force").and_then(serde_json::Value::as_bool) == Some(true) {
+            format!("{what}, forced")
+        } else {
+            what
+        }
+    };
+    anyhow::bail!(
+        "not queued: tile job {id} ({trigger}, {state}) builds {}, not {}; only one tile job is \
+         queued or running at a time. Run this again when job {id} has finished \
+         (`lanka jobs show {id}`){}",
+        describe(&payload),
+        describe(&job.payload),
+        if state == "queued" {
+            format!(", or cancel it first (`lanka jobs cancel {id}`)")
+        } else {
+            String::new()
+        }
+    )
 }
 
 /// A claimed job with the connection that holds its advisory lock.
@@ -687,6 +782,43 @@ pub async fn get(pool: &PgPool, id: i64) -> Result<Option<Job>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tiles_job_covers_a_subset_and_no_more_force() {
+        let p = |only: &[&str], force: bool| {
+            NewJob::tiles(
+                "t",
+                &only.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>(),
+                force,
+            )
+            .payload
+        };
+        // every stale tileset covers one stale tileset, not a forced one
+        assert!(tiles_payload_covers(&p(&[], false), &p(&[], false)));
+        assert!(tiles_payload_covers(&p(&[], false), &p(&["admin"], false)));
+        assert!(!tiles_payload_covers(&p(&[], false), &p(&["admin"], true)));
+        assert!(!tiles_payload_covers(&p(&[], false), &p(&[], true)));
+        // forced everything covers anything
+        assert!(tiles_payload_covers(&p(&[], true), &p(&["admin"], true)));
+        assert!(tiles_payload_covers(&p(&[], true), &p(&[], false)));
+        // named tilesets cover only their subsets, never "every stale one"
+        assert!(tiles_payload_covers(
+            &p(&["admin", "roads"], false),
+            &p(&["roads"], false)
+        ));
+        assert!(!tiles_payload_covers(
+            &p(&["admin"], false),
+            &p(&["roads"], false)
+        ));
+        assert!(!tiles_payload_covers(&p(&["admin"], true), &p(&[], false)));
+        assert!(tiles_payload_covers(
+            &p(&["admin"], true),
+            &p(&["admin"], false)
+        ));
+        // a payload without the fields reads as every stale tileset, unforced
+        assert!(tiles_payload_covers(&json!({}), &p(&[], false)));
+        assert!(!tiles_payload_covers(&json!({}), &p(&[], true)));
+    }
 
     #[test]
     fn backoff_follows_the_documented_ladder() {

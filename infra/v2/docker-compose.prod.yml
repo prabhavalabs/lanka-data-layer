@@ -49,6 +49,16 @@ services:
       # weekly database state snapshot to the private archive: off until the owner sets P7D and
       # LANKA_ARCHIVE_SNAPSHOT_DATABASE_URL to the read-only role lanka_snapshot (migration 0030)
       LANKA_ARCHIVE_SNAPSHOT_EVERY: ${LANKA_ARCHIVE_SNAPSHOT_EVERY:-}
+      # the server builds its own vector tiles: a `tiles` job after every release train rebuilds the
+      # stale tilesets, one at a time, scratch files under /store/tmp (07 §9.12)
+      LANKA_TILES_BUILD: ${LANKA_TILES_BUILD:-1}
+      # tippecanoe would otherwise start a thread per host core (8), past the worker's 3 CPUs
+      LANKA_TIPPECANOE_THREADS: ${LANKA_TIPPECANOE_THREADS:-2}
+      # old tile builds are removed after every tiles job: each tileset keeps its current build, the
+      # previous one and every build superseded less than 7 days ago (at least a day; 07 §9.12)
+      LANKA_TILES_PRUNE: ${LANKA_TILES_PRUNE:-1}
+      LANKA_TILES_KEEP_PREVIOUS: ${LANKA_TILES_KEEP_PREVIOUS:-1}
+      LANKA_TILES_KEEP_DAYS: ${LANKA_TILES_KEEP_DAYS:-7}
     deploy:
       resources:
         limits: { memory: 2g, cpus: "3" }

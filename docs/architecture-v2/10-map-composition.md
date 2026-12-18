@@ -559,7 +559,7 @@ The decision is made from the engine, never from a list kept in the web client (
 | `features` with a tileset in `/v2/tiles` | vector tiles; GeoJSON when ≤ 2,000 features; columnar points when points only and light (≤ 25,000, tiles from zoom 8 or lower), or for a cluster or heatmap layer (≤ 250,000) | — |
 | `features` without a tileset, ≤ 2,000 released features | GeoJSON from `GET /v2/features/{id}` | — |
 | `features` without a tileset, > 2,000 features, points only, ≤ 250,000 | columnar points from `GET /v2/features/{id}/points` | — |
-| `features` without a tileset, > 2,000 features with lines or polygons (or > 250,000 points) | — | "Map tiles not built yet": declare `tiles:` in the registry entry and run `lanka tiles build --tileset {id}` |
+| `features` without a tileset, > 2,000 features with lines or polygons (or > 250,000 points) | — | "Map tiles not built yet": declare `tiles:` in the registry entry; the server builds it after the next release train (07 §9.12), or now with `lanka jobs enqueue tiles --tileset {id}` |
 | `boundaries` whose levels are layers (`adm1`–`adm4`) of a tileset | outlines and names from the boundary tiles, districts first | "Map tiles not built yet" |
 | `indicators` with values on an admin level (`adm1`–`adm4`) in this release | choropleth on the admin tiles, at DS divisions where there are values, else the finest level that has them | — |
 | `indicators` declared at admin levels that hold no values in this release | — | "No mapped values yet" |
@@ -585,7 +585,7 @@ A dataset without hand-tuned presets is styled from its own data. Hand-tuned pre
 
 ### 8.3 A dataset without a tileset
 
-Up to 2,000 features are served whole as GeoJSON, which is the engine's own threshold (`GEOJSON_MAX`). A larger dataset that the record's exact counts show to be points only comes whole as columnar points, up to the engine's cap of 250,000 a response. Any other larger dataset is not approximated by a sample. It needs a `tiles:` block in its registry entry and a tile build (`lanka tiles build --tileset {id}`). Until then its page says "Map tiles not built yet".
+Up to 2,000 features are served whole as GeoJSON, which is the engine's own threshold (`GEOJSON_MAX`). A larger dataset that the record's exact counts show to be points only comes whole as columnar points, up to the engine's cap of 250,000 a response. Any other larger dataset is not approximated by a sample. It needs a `tiles:` block in its registry entry and a tile build, which the server runs after the next release train (07 §9.12; at once: `lanka jobs enqueue tiles --tileset {id}`). Until then its page says "Map tiles not built yet".
 
 The same counts route each feature source of a map on the public plane (`resolvePublic` in `web-v2/src/api/real/layers.ts`, `routeOf` in `geometry.ts`): whole as GeoJSON when the dataset or the kinds the source asks for number at most 2,000; columnar points when they are points only and at most 250,000 and either the dataset has no tileset, a cluster or heatmap layer draws the source, or the set is light (at most 25,000 points whose tiles start by zoom 8); else the dataset's tiles. Columnar points can be clustered; tiles cannot. A light set loaded whole keeps its tiles' minzoom on a plain point layer, so nothing appears that the tiles would hide.
 

@@ -20,7 +20,27 @@
 //!
 //! A build is skipped when its input hash (spec, every input dataset
 //! version, tippecanoe version, export format) equals the newest build's,
-//! so `lanka tiles build` after a release rebuilds only changed tilesets.
+//! so `lanka tiles build` after a release rebuilds only changed tilesets
+//! ([`staleness`]; `lanka tiles status` reports it without building).
+//!
+//! A build never replaces anything in place: it exports and runs tippecanoe
+//! in a scratch directory under the store's `tmp/` (the store disk), copies
+//! the result to its content name `tiles/<id>/<sha16>.pmtiles` (written to a
+//! temporary file and renamed), and only then, under the `lanka-release`
+//! lock, inserts the `geo.tilesets` row that makes it current. A build that
+//! fails at any step leaves the previous build current and its file served,
+//! and removes its scratch directory. [`build_all`] holds a session lock
+//! (`lanka-tiles-build`) for its whole run, so one build runs at a time
+//! (the worker's `tiles` job or `lanka tiles build`), and keeps going past a
+//! tileset that fails, reporting it in [`Report::failed`].
+//!
+//! Before each build a [`DiskGuard`] checks the free space of the store's
+//! filesystem: below `max(2 GiB, 3 × the previous build's size)` the tileset
+//! is not built (`insufficient_disk`, an error event) and its previous build
+//! stays current. [`build_all`] first removes scratch directories of tile
+//! builds older than a day that a killed process left in the store's `tmp/`
+//! ([`clean_scratch`]). Old builds are removed by
+//! [`crate::tile_retention::prune`].
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -103,6 +123,249 @@ pub struct Built {
     pub export_ms: u128,
     pub tippecanoe_ms: u128,
     pub warnings: Vec<String>,
+}
+
+/// Why a tileset was not built.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailReason {
+    /// The export, tippecanoe or the publish failed.
+    Error,
+    /// Not started: the store's filesystem has less free space than
+    /// [`DiskGuard::need`].
+    InsufficientDisk,
+}
+
+/// A tileset that failed to build; its previous build stays current.
+#[derive(Debug, Clone, Serialize)]
+pub struct Failed {
+    pub id: String,
+    pub reason: FailReason,
+    pub error: String,
+}
+
+/// Free space a tile build needs on the store's filesystem before it starts:
+/// the export, tippecanoe's temporary files and the copy into `tiles/` take
+/// up to about three times the finished file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiskGuard {
+    /// Never start with less than this free (2 GiB).
+    pub min_free: u64,
+    /// Nor with less than this many times the previous build's size (3).
+    pub factor: u64,
+}
+
+impl Default for DiskGuard {
+    fn default() -> Self {
+        Self {
+            min_free: 2 << 30,
+            factor: 3,
+        }
+    }
+}
+
+/// The error of a build the [`DiskGuard`] did not start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InsufficientDisk {
+    pub free: u64,
+    pub need: u64,
+}
+
+impl std::fmt::Display for InsufficientDisk {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "insufficient_disk: {} MiB free on the store's filesystem, a build needs {} MiB \
+             (max(2 GiB, 3 × the previous build)); not built, the previous build stays current",
+            self.free >> 20,
+            self.need >> 20
+        )
+    }
+}
+
+impl std::error::Error for InsufficientDisk {}
+
+impl DiskGuard {
+    /// The free bytes a build needs, given the previous build's size.
+    #[must_use]
+    pub fn need(&self, previous: Option<u64>) -> u64 {
+        self.min_free
+            .max(previous.unwrap_or(0).saturating_mul(self.factor))
+    }
+
+    /// `Ok` when `free` bytes are enough, else [`InsufficientDisk`].
+    pub fn allows(&self, free: u64, previous: Option<u64>) -> Result<(), InsufficientDisk> {
+        let need = self.need(previous);
+        if free < need {
+            Err(InsufficientDisk { free, need })
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Checks the filesystem of the store (its `tmp/`, where builds work).
+    pub fn check(&self, store: &dyn BlobStore, previous: Option<u64>) -> Result<()> {
+        let root = store.local_root().context("tiles need a local store")?;
+        let free = lanka_ingest::srcarchive::snapshot::free_bytes(&root.join(Ns::Tmp.dir()))?;
+        self.allows(free, previous)?;
+        Ok(())
+    }
+}
+
+/// What [`build_all`] did: every tileset built or found unchanged, and the
+/// ones that failed.
+#[derive(Debug, Clone, Serialize)]
+pub struct Report {
+    /// `tippecanoe v2.79.0`.
+    pub tool: String,
+    pub tilesets: Vec<Built>,
+    pub failed: Vec<Failed>,
+    /// Leftover scratch directories of killed builds removed first.
+    pub scratch_removed: Vec<String>,
+}
+
+impl Report {
+    /// Tilesets written by this run (not skipped as unchanged).
+    #[must_use]
+    pub fn built(&self) -> Vec<&str> {
+        self.tilesets
+            .iter()
+            .filter(|b| b.built)
+            .map(|b| b.id.as_str())
+            .collect()
+    }
+}
+
+/// Whether a tileset needs a build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Staleness {
+    /// The newest build has this input hash and its file is in the store.
+    Fresh,
+    /// No build at all (a new `tiles:` block, a first deploy).
+    NeverBuilt,
+    /// The newest build was made from other inputs: a dataset version, the
+    /// tileset's spec, the tippecanoe version or the export format changed.
+    InputsChanged,
+    /// The newest build matches but its file is missing from the store.
+    FileMissing,
+}
+
+/// Compares the newest build of a tileset (its input hash, `None` when it
+/// has none, and whether its file exists) with the input hash it would be
+/// built from now.
+#[must_use]
+pub fn staleness(newest: Option<&[u8]>, want: &[u8; 32], file_exists: bool) -> Staleness {
+    match newest {
+        None => Staleness::NeverBuilt,
+        Some(h) if h != want.as_slice() => Staleness::InputsChanged,
+        Some(_) if !file_exists => Staleness::FileMissing,
+        Some(_) => Staleness::Fresh,
+    }
+}
+
+/// The input datasets whose released version is not the one the newest
+/// build recorded (`recorded`: its `dataset_ids` and `version_ids`); a
+/// dataset new to the tileset counts as changed. Empty while the input hash
+/// still differs means the spec, the tool or the export format changed.
+#[must_use]
+pub fn changed_inputs(plan: &Plan, recorded: &[(String, i64)]) -> Vec<String> {
+    plan.inputs
+        .iter()
+        .filter(|(id, vid, _)| !recorded.iter().any(|(r, rv)| r == id && rv == vid))
+        .map(|(id, _, _)| id.clone())
+        .collect()
+}
+
+/// The newest build of a tileset.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct Newest {
+    sha16: String,
+    path: String,
+    bytes: i64,
+    input_hash: Option<Vec<u8>>,
+    dataset_ids: Vec<String>,
+    version_ids: Vec<i64>,
+    built_at: chrono::DateTime<chrono::Utc>,
+}
+
+async fn newest(pool: &PgPool, id: &str) -> Result<Option<Newest>> {
+    Ok(sqlx::query_as(
+        "SELECT sha16, path, bytes, input_hash, dataset_ids, version_ids, built_at
+           FROM geo.current_tilesets WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?)
+}
+
+async fn newest_state(
+    store: &dyn BlobStore,
+    newest: Option<&Newest>,
+    hash: &[u8; 32],
+) -> Result<Staleness> {
+    let exists = match newest {
+        Some(n) => {
+            store
+                .exists(Ns::Tile, n.path.trim_start_matches("tiles/"))
+                .await?
+        }
+        None => false,
+    };
+    Ok(staleness(
+        newest.and_then(|n| n.input_hash.as_deref()),
+        hash,
+        exists,
+    ))
+}
+
+/// One tileset in `lanka tiles status`.
+#[derive(Debug, Clone, Serialize)]
+pub struct TilesetState {
+    pub id: String,
+    pub state: Staleness,
+    /// The current build (what is served), if any.
+    pub sha16: Option<String>,
+    pub built_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// Input datasets released since the current build.
+    pub changed: Vec<String>,
+}
+
+/// Every plannable vector tileset and whether it needs a build (the `dem`
+/// raster tileset is not listed). Reads only; needs tippecanoe for its version.
+pub async fn status(
+    pool: &PgPool,
+    store: &dyn BlobStore,
+    registry: &Registry,
+    profile: &Profile,
+) -> Result<Vec<TilesetState>> {
+    let tool = tippecanoe::version()?;
+    let mut out = Vec::new();
+    for plan in plans(pool, registry, profile).await? {
+        let hash = input_hash(&plan, &tool)?;
+        let n = newest(pool, &plan.id).await?;
+        let state = newest_state(store, n.as_ref(), &hash).await?;
+        let changed = n.as_ref().map_or_else(
+            || plan.inputs.iter().map(|i| i.0.clone()).collect(),
+            |n| {
+                let rec: Vec<(String, i64)> = n
+                    .dataset_ids
+                    .iter()
+                    .cloned()
+                    .zip(n.version_ids.iter().copied())
+                    .collect();
+                changed_inputs(&plan, &rec)
+            },
+        );
+        out.push(TilesetState {
+            id: plan.id.clone(),
+            state,
+            sha16: n.as_ref().map(|n| n.sha16.clone()),
+            built_at: n.as_ref().map(|n| n.built_at),
+            changed,
+        });
+    }
+    Ok(out)
 }
 
 /// `(version id, seq, dsv)` of a dataset's released version; `None` when it
@@ -385,8 +648,8 @@ async fn attribution(pool: &PgPool, datasets: &[String]) -> Result<Option<String
     .await?)
 }
 
-/// Builds one tileset unless its inputs are unchanged (`force` rebuilds).
-#[allow(clippy::too_many_lines)]
+/// Builds one tileset unless its inputs are unchanged (`force` rebuilds),
+/// with the default [`DiskGuard`].
 pub async fn build(
     pool: &PgPool,
     store: &dyn BlobStore,
@@ -394,26 +657,31 @@ pub async fn build(
     plan: &Plan,
     force: bool,
 ) -> Result<Built> {
+    build_guarded(pool, store, profile, plan, force, &DiskGuard::default()).await
+}
+
+/// [`build`] with a given [`DiskGuard`]: a build it refuses fails with
+/// [`InsufficientDisk`] before anything is written.
+pub async fn build_guarded(
+    pool: &PgPool,
+    store: &dyn BlobStore,
+    profile: &Profile,
+    plan: &Plan,
+    force: bool,
+    guard: &DiskGuard,
+) -> Result<Built> {
     let tool = tippecanoe::version()?;
     let hash = input_hash(plan, &tool)?;
-    let prev: Option<(String, String, i64)> = sqlx::query_as(
-        "SELECT sha16, path, bytes FROM geo.current_tilesets WHERE id = $1 AND input_hash = $2",
-    )
-    .bind(&plan.id)
-    .bind(hash.as_slice())
-    .fetch_optional(pool)
-    .await?;
-    if let Some((sha16, path, bytes)) = prev
+    let prev = newest(pool, &plan.id).await?;
+    if let Some(p) = &prev
         && !force
-        && store
-            .exists(Ns::Tile, path.trim_start_matches("tiles/"))
-            .await?
+        && newest_state(store, Some(p), &hash).await? == Staleness::Fresh
     {
         return Ok(Built {
             id: plan.id.clone(),
-            sha16,
-            path,
-            bytes: u64::try_from(bytes)?,
+            sha16: p.sha16.clone(),
+            path: p.path.clone(),
+            bytes: u64::try_from(p.bytes)?,
             built: false,
             features: BTreeMap::new(),
             export_ms: 0,
@@ -421,8 +689,29 @@ pub async fn build(
             warnings: Vec::new(),
         });
     }
-    let work: PathBuf = store.tmp_file(&format!("tiles-{}", plan.id))?;
+    guard.check(
+        store,
+        prev.as_ref().and_then(|p| u64::try_from(p.bytes).ok()),
+    )?;
+    let work: PathBuf = store.tmp_file(&format!("{SCRATCH_HINT}{}", plan.id))?;
     tokio::fs::create_dir_all(&work).await?;
+    // The scratch directory goes whether the build is published or not.
+    let r = build_in(pool, store, profile, plan, &work, &tool, &hash).await;
+    let _ = tokio::fs::remove_dir_all(&work).await;
+    r
+}
+
+/// Exports, runs tippecanoe and publishes one build from `work`.
+#[allow(clippy::too_many_lines)]
+async fn build_in(
+    pool: &PgPool,
+    store: &dyn BlobStore,
+    profile: &Profile,
+    plan: &Plan,
+    work: &Path,
+    tool: &str,
+    hash: &[u8; 32],
+) -> Result<Built> {
     let t0 = Instant::now();
     let mut layers = Vec::new();
     let mut features = BTreeMap::new();
@@ -456,13 +745,7 @@ pub async fn build(
     let (sha, bytes) = lanka_store::FsStore::hash_file(&out).await?;
     let sha16 = hex::encode(&sha[..8]);
     let key = format!("{}/{sha16}.pmtiles", plan.id);
-    let mut tx = match publish_lock(pool, &datasets).await {
-        Ok(tx) => tx,
-        Err(e) => {
-            let _ = tokio::fs::remove_dir_all(&work).await;
-            return Err(e);
-        }
-    };
+    let mut tx = publish_lock(pool, &datasets).await?;
     let blob = store.put_named(Ns::Tile, &key, &out).await?;
     let local = store
         .local_path(Ns::Tile, &key)
@@ -518,13 +801,12 @@ pub async fn build(
     .bind(&datasets)
     .bind(plan.inputs.iter().map(|i| i.1).collect::<Vec<i64>>())
     .bind(hash.as_slice())
-    .bind(&tool)
+    .bind(tool)
     .bind(meta.get("attribution").and_then(|a| a.as_str()))
     .bind(i64::try_from(export_ms + tippecanoe_ms)?)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    let _ = tokio::fs::remove_dir_all(&work).await;
     Ok(Built {
         id: plan.id.clone(),
         sha16,
@@ -538,7 +820,106 @@ pub async fn build(
     })
 }
 
-/// Builds every plannable tileset (or the named ones).
+/// The session lock that keeps tile builds one at a time.
+const BUILD_LOCK: &str = "lanka-tiles-build";
+
+/// Takes [`BUILD_LOCK`] on a connection of its own (detached from the pool,
+/// so the lock goes when the connection is closed or dropped).
+async fn build_lock(pool: &PgPool) -> Result<sqlx::PgConnection> {
+    let mut conn = pool.acquire().await?.detach();
+    let got: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock(hashtext($1))")
+        .bind(BUILD_LOCK)
+        .fetch_one(&mut conn)
+        .await?;
+    ensure!(
+        got,
+        "another tile build is running (the worker's `tiles` job or `lanka tiles build`); \
+         run this again when it has finished"
+    );
+    Ok(conn)
+}
+
+/// The store scratch hint of a tile build: [`BlobStore::tmp_file`] names
+/// its directory `.<pid>-<seq>-tiles_<tileset>` (`dem` included).
+pub(crate) const SCRATCH_HINT: &str = "tiles-";
+
+/// A scratch directory older than this is left over from a killed build.
+pub const SCRATCH_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
+
+/// Whether `name` (an entry of the store's `tmp/`) is the scratch directory
+/// of a tile build: `.<pid>-<seq>-tiles_<tileset>`, nothing else.
+#[must_use]
+pub fn is_tile_scratch(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix('.') else {
+        return false;
+    };
+    let mut parts = rest.splitn(3, '-');
+    let digits =
+        |p: Option<&str>| p.is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    if !(digits(parts.next()) && digits(parts.next())) {
+        return false;
+    }
+    parts.next().is_some_and(|hint| {
+        hint.strip_prefix("tiles_").is_some_and(|id| {
+            !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        })
+    })
+}
+
+/// Removes the tile builds' scratch directories in the store's `tmp/` last
+/// modified more than `max_age` ago (a build killed with its process leaves
+/// its directory behind); only directories named like [`is_tile_scratch`],
+/// never a symlink or any other entry. Returns the names removed. Call it
+/// with the build lock held, so no running build's directory is touched.
+pub fn clean_scratch(store: &dyn BlobStore, max_age: std::time::Duration) -> Result<Vec<String>> {
+    let Some(root) = store.local_root() else {
+        return Ok(Vec::new());
+    };
+    let tmp = root.join(Ns::Tmp.dir());
+    let entries = match std::fs::read_dir(&tmp) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", tmp.display())),
+    };
+    let now = std::time::SystemTime::now();
+    let mut removed = Vec::new();
+    for e in entries {
+        let e = e?;
+        let name = e.file_name().to_string_lossy().into_owned();
+        if !is_tile_scratch(&name) {
+            continue;
+        }
+        // symlink_metadata: a symlink is never followed or removed
+        let meta = e.path().symlink_metadata()?;
+        if !meta.is_dir() {
+            continue;
+        }
+        let old = meta
+            .modified()
+            .ok()
+            .and_then(|m| now.duration_since(m).ok())
+            .is_some_and(|age| age > max_age);
+        if old {
+            std::fs::remove_dir_all(e.path())
+                .with_context(|| format!("removing {}", e.path().display()))?;
+            tracing::info!(dir = %name, "removed a tile build's leftover scratch directory");
+            removed.push(name);
+        }
+    }
+    removed.sort();
+    Ok(removed)
+}
+
+/// What a [`build_all`] run may do besides building.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct BuildOptions {
+    pub guard: DiskGuard,
+}
+
+/// Builds every plannable tileset (or the named ones) whose inputs changed,
+/// one at a time (`force` rebuilds them all). A tileset that fails is
+/// reported in [`Report::failed`] and keeps its previous build; the others
+/// are still built. Refused while another build runs.
 pub async fn build_all(
     pool: &PgPool,
     store: &dyn BlobStore,
@@ -546,7 +927,31 @@ pub async fn build_all(
     profile: &Profile,
     only: &[String],
     force: bool,
-) -> Result<Vec<Built>> {
+) -> Result<Report> {
+    build_all_with(
+        pool,
+        store,
+        registry,
+        profile,
+        only,
+        force,
+        &BuildOptions::default(),
+    )
+    .await
+}
+
+/// [`build_all`] with given [`BuildOptions`].
+#[allow(clippy::too_many_lines)]
+pub async fn build_all_with(
+    pool: &PgPool,
+    store: &dyn BlobStore,
+    registry: &Registry,
+    profile: &Profile,
+    only: &[String],
+    force: bool,
+    opts: &BuildOptions,
+) -> Result<Report> {
+    let tool = tippecanoe::version()?;
     let plans = plans(pool, registry, profile).await?;
     // The raster-dem tileset (WP-27) is built from the elevation grid layer,
     // when there is one.
@@ -573,23 +978,272 @@ pub async fn build_all(
             );
         }
     }
-    let mut out = Vec::new();
+    let lock = build_lock(pool).await?;
+    // With the lock held no other build is running: what is left is a
+    // killed build's.
+    let scratch_removed = match clean_scratch(store, SCRATCH_MAX_AGE) {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::warn!(error = %format!("{e:#}"), "tile scratch cleanup failed");
+            Vec::new()
+        }
+    };
+    let mut report = Report {
+        tool,
+        tilesets: Vec::new(),
+        failed: Vec::new(),
+        scratch_removed,
+    };
     for p in plans
         .iter()
         .filter(|p| only.is_empty() || only.contains(&p.id))
     {
-        let b = build(pool, store, profile, p, force)
-            .await
-            .with_context(|| format!("tileset {}", p.id))?;
-        tracing::info!(tileset = %b.id, sha16 = %b.sha16, bytes = b.bytes, built = b.built, "tileset");
-        out.push(b);
+        let r = build_guarded(pool, store, profile, p, force, &opts.guard).await;
+        record(pool, &mut report, &p.id, r).await;
     }
     if has_dem && (only.is_empty() || only.iter().any(|o| o == crate::dem::DEM)) {
-        let b = crate::dem::build(pool, store, force)
-            .await
-            .context("tileset dem")?;
-        tracing::info!(tileset = %b.id, sha16 = %b.sha16, bytes = b.bytes, built = b.built, "tileset");
-        out.push(b);
+        let r = crate::dem::build(pool, store, force, &opts.guard).await;
+        record(pool, &mut report, crate::dem::DEM, r).await;
     }
-    Ok(out)
+    let _ = sqlx::Connection::close(lock).await;
+    Ok(report)
+}
+
+/// Logs one tileset's outcome and adds it to the report; a build the disk
+/// guard refused is also an error event in the feed.
+async fn record(pool: &PgPool, report: &mut Report, id: &str, r: Result<Built>) {
+    match r {
+        Ok(b) => {
+            tracing::info!(tileset = %b.id, sha16 = %b.sha16, bytes = b.bytes, built = b.built,
+                export_ms = b.export_ms as u64, tippecanoe_ms = b.tippecanoe_ms as u64, "tileset");
+            report.tilesets.push(b);
+        }
+        Err(e) => {
+            let error = format!("{e:#}");
+            let disk = e.downcast_ref::<InsufficientDisk>().copied();
+            tracing::error!(tileset = %id, error = %error, "tileset not built; the previous build stays current");
+            if let Some(d) = disk {
+                lanka_ingest::run::emit(
+                    pool,
+                    lanka_ingest::run::Level::Error,
+                    lanka_ingest::run::Stage::Export,
+                    &format!("tiles: {id} not built, {error}"),
+                    lanka_ingest::run::Event {
+                        kind: Some("tiles_insufficient_disk"),
+                        data: Some(
+                            json!({ "tileset": id, "free_bytes": d.free, "need_bytes": d.need }),
+                        ),
+                        ..lanka_ingest::run::Event::default()
+                    },
+                )
+                .await;
+            }
+            report.failed.push(Failed {
+                id: id.to_owned(),
+                reason: if disk.is_some() {
+                    FailReason::InsufficientDisk
+                } else {
+                    FailReason::Error
+                },
+                error,
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plan(inputs: &[(&str, i64)]) -> Plan {
+        Plan {
+            id: "t".into(),
+            layers: Vec::new(),
+            minzoom: 0,
+            maxzoom: 12,
+            drop_densest: false,
+            inputs: inputs
+                .iter()
+                .map(|(d, v)| ((*d).to_owned(), *v, format!("{d}@{v}")))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn staleness_compares_the_newest_build() {
+        let want = [7u8; 32];
+        assert_eq!(staleness(None, &want, false), Staleness::NeverBuilt);
+        // no build: never built, whatever the store holds
+        assert_eq!(staleness(None, &want, true), Staleness::NeverBuilt);
+        assert_eq!(
+            staleness(Some(&[1u8; 32]), &want, true),
+            Staleness::InputsChanged
+        );
+        assert_eq!(
+            staleness(Some(&[1u8; 32]), &want, false),
+            Staleness::InputsChanged
+        );
+        assert_eq!(staleness(Some(&want), &want, false), Staleness::FileMissing);
+        assert_eq!(staleness(Some(&want), &want, true), Staleness::Fresh);
+        assert_eq!(staleness(Some(&[]), &want, true), Staleness::InputsChanged);
+    }
+
+    #[test]
+    fn the_input_hash_follows_versions_spec_and_tool() {
+        let a = plan(&[("roads", 10)]);
+        let h = input_hash(&a, "tippecanoe v2.79.0").expect("hash");
+        assert_eq!(h, input_hash(&a, "tippecanoe v2.79.0").expect("hash"));
+        // a new dataset version
+        assert_ne!(
+            h,
+            input_hash(&plan(&[("roads", 11)]), "tippecanoe v2.79.0").expect("hash")
+        );
+        // another tool version (a Linux build of another release would rebuild everything)
+        assert_ne!(h, input_hash(&a, "tippecanoe v2.80.0").expect("hash"));
+        // the spec
+        let mut z = a.clone();
+        z.maxzoom = 14;
+        assert_ne!(h, input_hash(&z, "tippecanoe v2.79.0").expect("hash"));
+    }
+
+    #[test]
+    fn changed_inputs_names_the_new_versions() {
+        let p = plan(&[("roads", 11), ("rail", 5), ("new", 1)]);
+        let recorded = vec![("roads".to_owned(), 10), ("rail".to_owned(), 5)];
+        assert_eq!(changed_inputs(&p, &recorded), vec!["roads", "new"]);
+        let same = vec![
+            ("roads".to_owned(), 11),
+            ("rail".to_owned(), 5),
+            ("new".to_owned(), 1),
+        ];
+        assert!(changed_inputs(&p, &same).is_empty());
+    }
+
+    #[test]
+    fn report_lists_what_was_built() {
+        let b = |id: &str, built| Built {
+            id: id.into(),
+            sha16: "0".repeat(16),
+            path: String::new(),
+            bytes: 0,
+            built,
+            features: BTreeMap::new(),
+            export_ms: 0,
+            tippecanoe_ms: 0,
+            warnings: Vec::new(),
+        };
+        let r = Report {
+            tool: "tippecanoe v2.79.0".into(),
+            tilesets: vec![b("admin", false), b("roads", true)],
+            failed: vec![Failed {
+                id: "rail".into(),
+                reason: FailReason::Error,
+                error: "boom".into(),
+            }],
+            scratch_removed: Vec::new(),
+        };
+        assert_eq!(r.built(), vec!["roads"]);
+        let v = serde_json::to_value(&r).expect("json");
+        assert_eq!(v["failed"][0]["id"], "rail");
+        assert_eq!(v["failed"][0]["reason"], "error");
+    }
+
+    #[test]
+    fn the_disk_guard_wants_two_gib_or_three_builds() {
+        let g = DiskGuard::default();
+        assert_eq!(g.need(None), 2 << 30);
+        assert_eq!(g.need(Some(100 << 20)), 2 << 30);
+        assert_eq!(g.need(Some(1 << 30)), 3 << 30);
+        assert_eq!(g.need(Some(u64::MAX)), u64::MAX);
+        assert!(g.allows(2 << 30, None).is_ok());
+        let e = g.allows((2 << 30) - 1, None).expect_err("refused");
+        assert_eq!(e.need, 2 << 30);
+        assert!(e.to_string().starts_with("insufficient_disk: "), "{e}");
+        assert!(g.allows(3 << 30, Some(1 << 30)).is_ok());
+        assert!(g.allows((3 << 30) - 1, Some(1 << 30)).is_err());
+        // the typed error survives anyhow, so build_all can tell it apart
+        let any: anyhow::Error = e.into();
+        assert!(any.downcast_ref::<InsufficientDisk>().is_some());
+    }
+
+    #[test]
+    fn only_tile_build_scratch_directories_match() {
+        for ok in [
+            ".123-0-tiles_admin",
+            ".9-41-tiles_osm_foot_network",
+            ".1-2-tiles_dem",
+        ] {
+            assert!(is_tile_scratch(ok), "{ok}");
+        }
+        for no in [
+            ".123-0-copy",
+            ".123-0-tiles",
+            ".123-0-tiles_",
+            "123-0-tiles_admin",
+            ".x-0-tiles_admin",
+            ".1--tiles_admin",
+            ".1-2-tiles_ad/min",
+            ".1-2-tiles_ad.min",
+            ".1-2-export_tiles_admin",
+            "tiles_admin",
+            ".1-2-tiles-admin",
+        ] {
+            assert!(!is_tile_scratch(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn scratch_cleanup_removes_only_old_tile_build_directories() {
+        let root = std::env::temp_dir().join(format!("lanka-scratch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let tmp = root.join("tmp");
+        std::fs::create_dir_all(&tmp).expect("tmp");
+        let fs = lanka_store::FsStore::new(&root);
+        // a real build's name, from the store itself
+        let real = fs
+            .tmp_file(&format!("{SCRATCH_HINT}admin"))
+            .expect("tmp name");
+        std::fs::create_dir_all(real.join("sub")).expect("scratch");
+        std::fs::write(real.join("sub/a.geojsonl"), b"x").expect("file");
+        let real_name = real
+            .file_name()
+            .expect("name")
+            .to_string_lossy()
+            .into_owned();
+        assert!(is_tile_scratch(&real_name), "{real_name}");
+        let other_dir = tmp.join(".1-2-copy");
+        std::fs::create_dir_all(&other_dir).expect("other dir");
+        let file_like = tmp.join(".1-3-tiles_admin");
+        std::fs::write(&file_like, b"not a directory").expect("file");
+        let outside = root.join("outside");
+        std::fs::create_dir_all(&outside).expect("outside");
+        let link = tmp.join(".1-4-tiles_admin");
+        std::os::unix::fs::symlink(&outside, &link).expect("symlink");
+
+        // nothing is a day old yet
+        assert!(
+            clean_scratch(&fs, SCRATCH_MAX_AGE)
+                .expect("clean")
+                .is_empty()
+        );
+        assert!(real.is_dir());
+        // everything is "old" with a zero age: only the build directory goes
+        let removed = clean_scratch(&fs, std::time::Duration::ZERO).expect("clean");
+        assert_eq!(removed, vec![real_name]);
+        assert!(!real.exists());
+        assert!(other_dir.is_dir(), "another tmp directory stays");
+        assert!(file_like.is_file(), "a file of the same name stays");
+        assert!(
+            link.symlink_metadata().is_ok() && outside.is_dir(),
+            "a symlink is not followed"
+        );
+        // no tmp directory at all: nothing to do
+        let empty = lanka_store::FsStore::new(root.join("none"));
+        assert!(
+            clean_scratch(&empty, std::time::Duration::ZERO)
+                .expect("clean")
+                .is_empty()
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

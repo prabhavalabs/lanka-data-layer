@@ -52,7 +52,27 @@ pub fn executable_kinds(lane: &str) -> &'static [&'static str] {
     }
 }
 
-#[derive(Debug, Clone)]
+/// What a `tiles` job is given: the vector tile build itself lives in
+/// `lanka-export`, which depends on this crate, so the binary supplies it
+/// ([`WorkerConfig::tiles`]).
+pub struct TilesRequest {
+    pub pool: PgPool,
+    pub store: FsStore,
+    pub registry: Registry,
+    pub profile: Profile,
+    /// Only these tilesets (empty = every stale one).
+    pub only: Vec<String>,
+    pub force: bool,
+}
+
+/// Runs a `tiles` job; its value is the job result.
+pub type TilesBuilder = Arc<
+    dyn Fn(TilesRequest) -> futures::future::BoxFuture<'static, Result<serde_json::Value>>
+        + Send
+        + Sync,
+>;
+
+#[derive(Clone)]
 pub struct WorkerConfig {
     /// `batch` (ingest, release, …) or `interactive` (analysis, uploads; WP-29+).
     pub lane: String,
@@ -67,6 +87,26 @@ pub struct WorkerConfig {
     /// One tick, drain the runnable queue, exit (tests, cron-less one-shots).
     pub once: bool,
     pub tick_cfg: TickConfig,
+    /// The vector tile build (`LANKA_TILES_BUILD=1`): with it the batch lane
+    /// runs `tiles` jobs and enqueues one after every release train.
+    pub tiles: Option<TilesBuilder>,
+}
+
+impl std::fmt::Debug for WorkerConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WorkerConfig")
+            .field("lane", &self.lane)
+            .field("slots", &self.slots)
+            .field("tick", &self.tick)
+            .field("registry_dir", &self.registry_dir)
+            .field("profile_path", &self.profile_path)
+            .field("store_root", &self.store_root)
+            .field("grace", &self.grace)
+            .field("once", &self.once)
+            .field("tick_cfg", &self.tick_cfg)
+            .field("tiles", &self.tiles.is_some())
+            .finish()
+    }
 }
 
 struct Shared {
@@ -76,6 +116,7 @@ struct Shared {
     store: FsStore,
     /// Registry syncs are serialised inside the process.
     sync_lock: Mutex<()>,
+    tiles: Option<TilesBuilder>,
 }
 
 impl Shared {
@@ -118,13 +159,21 @@ pub async fn run(
         "{host}:{pid}:{}",
         chrono::Utc::now().format("%Y%m%dT%H%M%S")
     );
-    let kinds = executable_kinds(&cfg.lane);
+    let mut kinds: Vec<&'static str> = executable_kinds(&cfg.lane).to_vec();
+    if cfg.lane == "batch" && cfg.tiles.is_some() {
+        kinds.push("tiles");
+    }
     let shared = Arc::new(Shared {
         pool: pool.clone(),
         registry_dir: cfg.registry_dir.clone(),
         profile_path: cfg.profile_path.clone(),
         store: FsStore::new(&cfg.store_root),
         sync_lock: Mutex::new(()),
+        tiles: if cfg.lane == "batch" {
+            cfg.tiles.clone()
+        } else {
+            None
+        },
     });
     sqlx::query(
         "INSERT INTO ops.workers (id, lane, role, host, pid, engine_version, git_rev, slots, detail)
@@ -260,7 +309,7 @@ pub async fn run(
         // ── fill the slots ──
         while is_leader && used < cfg.slots {
             let claimed =
-                match jobs::claim(&pool, &worker_id, &cfg.lane, cfg.slots - used, kinds).await {
+                match jobs::claim(&pool, &worker_id, &cfg.lane, cfg.slots - used, &kinds).await {
                     Ok(Some(c)) => c,
                     Ok(None) => break,
                     Err(e) => {
@@ -285,7 +334,7 @@ pub async fn run(
                                 AND run_after <= now() AND kind = ANY($2))",
             )
             .bind(&cfg.lane)
-            .bind(kinds)
+            .bind(&kinds)
             .fetch_one(&pool)
             .await?;
             if !more {
@@ -557,7 +606,23 @@ async fn execute(sh: &Shared, job: &Job) -> Result<serde_json::Value> {
                 env.as_ref(),
             )
             .await?;
-            Ok(serde_json::to_value(&r)?)
+            let mut v = serde_json::to_value(&r)?;
+            // Every train that finished (daily, live or manual, released or
+            // not) is followed by a tile build: it rebuilds only the stale
+            // tilesets, so a quiet day costs a few queries.
+            if sh.tiles.is_some() && r.outcome != "failed" {
+                match jobs::enqueue(&sh.pool, &jobs::NewJob::tiles("train", &[], false)).await {
+                    Ok((id, _)) => {
+                        if let Some(o) = v.as_object_mut() {
+                            o.insert("tiles_job".into(), json!(id));
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %format!("{e:#}"), "tile build not enqueued after the train");
+                    }
+                }
+            }
+            Ok(v)
         }
         "recipe" => {
             let (reg, profile) = sh.load().await?;
@@ -597,6 +662,90 @@ async fn execute(sh: &Shared, job: &Job) -> Result<serde_json::Value> {
                 anyhow::bail!("recipe failed: {}", serde_json::to_string(&r.results)?);
             }
             Ok(r.to_json())
+        }
+        "tiles" => {
+            let build = sh.tiles.clone().context(
+                "job kind \"tiles\" is not executable by this worker (LANKA_TILES_BUILD is off)",
+            )?;
+            let (reg, profile) = sh.load().await?;
+            let only: Vec<String> = job
+                .payload
+                .get("only")
+                .and_then(|o| o.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let force = job
+                .payload
+                .get("force")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let event = |kind| Event {
+                kind: Some(kind),
+                job_id: Some(job.id),
+                ..Event::default()
+            };
+            match build(TilesRequest {
+                pool: sh.pool.clone(),
+                store: sh.store.clone(),
+                registry: reg,
+                profile,
+                only,
+                force,
+            })
+            .await
+            {
+                Ok(v) => {
+                    let built: Vec<&str> = v["tilesets"]
+                        .as_array()
+                        .map(|a| {
+                            a.iter()
+                                .filter(|b| b["built"].as_bool() == Some(true))
+                                .filter_map(|b| b["id"].as_str())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let mut msg = if built.is_empty() {
+                        "tiles: every tileset is current".to_owned()
+                    } else {
+                        format!("tiles: built {}", built.join(", "))
+                    };
+                    if let Some(p) = v.get("prune") {
+                        let n = p["pruned"].as_array().map_or(0, Vec::len);
+                        if n > 0 {
+                            #[allow(clippy::cast_precision_loss)]
+                            let mb = p["bytes_freed"].as_u64().unwrap_or(0) as f64 / 1e6;
+                            msg.push_str(&format!("; pruned {n} old build(s), {mb:.1} MB freed"));
+                        }
+                    }
+                    if let Some(e) = v.get("prune_error").and_then(|e| e.as_str()) {
+                        msg.push_str(&format!("; old builds not pruned: {e}"));
+                    }
+                    emit(
+                        &sh.pool,
+                        Level::Info,
+                        Stage::Job,
+                        &msg,
+                        event("tiles_built"),
+                    )
+                    .await;
+                    Ok(v)
+                }
+                Err(e) => {
+                    emit(
+                        &sh.pool,
+                        Level::Error,
+                        Stage::Job,
+                        &format!("tiles: {e:#}"),
+                        event("tiles_failed"),
+                    )
+                    .await;
+                    Err(e)
+                }
+            }
         }
         "maintenance" => match job.payload.get("task").and_then(|t| t.as_str()) {
             Some("docs_archive") => {
