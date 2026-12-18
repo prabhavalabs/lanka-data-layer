@@ -1592,6 +1592,68 @@ mod tests {
         );
     }
 
+    /// The connector's own rules on the labels the OCR read from the draft
+    /// 2027 book (Vol. I, table 4.4, p. 38). The recurrent Human Rights
+    /// Commission row is read "0135", which the head pattern alone takes for
+    /// head 135, the Ministry of Plantation; the connector's exact-label line
+    /// puts it back under 013. Every head stays in one block.
+    #[test]
+    fn the_connector_attributes_the_2027_ocr_rows_to_one_block_per_head() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
+        let connector: serde_json::Value = serde_yaml_ng::from_str(
+            &std::fs::read_to_string(format!(
+                "{root}/registry/connectors/treasury-budget-estimates.yaml"
+            ))
+            .expect("connector"),
+        )
+        .expect("connector yaml");
+        let labels: Vec<String> = serde_json::from_str(
+            &std::fs::read_to_string(format!(
+                "{root}/engine/crates/lanka-ingest/tests/fixtures/treasury-budget-estimates/be-2027-table-4.4-labels.json"
+            ))
+            .expect("labels"),
+        )
+        .expect("labels json");
+        let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+        let outputs = connector["standardise"]["outputs"]
+            .as_array()
+            .expect("outputs");
+        let be_2027: Vec<_> = outputs.iter().filter(|o| o["table"] == "be_2027").collect();
+        assert_eq!(be_2027.len(), 3, "estimate, revised and actual");
+        for o in be_2027 {
+            let rules: super::RowRules =
+                serde_json::from_value(o["rows_from_label"].clone()).expect("rules");
+            let rows = rules
+                .dims_of(&labels)
+                .expect("every label is a head or a line");
+            let at = |label: &str| {
+                let i = labels.iter().position(|l| *l == label).expect(label);
+                dims(&rows[i])
+            };
+            assert_eq!(
+                at("0135 Human Rights Commission of Sri Lanka"),
+                "expenditure_type=recurrent;head=013;head_type=ssu"
+            );
+            assert_eq!(
+                at("135 Ministry of Plantation and Community Infrastructure"),
+                "expenditure_type=recurrent;head=135;head_type=ministry"
+            );
+            let mut block: BTreeMap<&str, &str> = BTreeMap::new();
+            for r in &rows {
+                let (Some(head), Some(kind)) = (r.get("head"), r.get("head_type")) else {
+                    continue;
+                };
+                if head == "total" {
+                    continue;
+                }
+                let first = *block.entry(head).or_insert(kind);
+                assert_eq!(first, kind, "head {head} is in two blocks");
+            }
+            assert_eq!(block.get("013"), Some(&"ssu"));
+            assert_eq!(block.get("135"), Some(&"ministry"));
+        }
+    }
+
     #[test]
     fn a_row_that_is_neither_a_head_nor_a_listed_line_is_an_error() {
         let e = rules()

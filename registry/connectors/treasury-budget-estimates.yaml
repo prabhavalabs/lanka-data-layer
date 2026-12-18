@@ -120,3 +120,20 @@ expect:
       note: "Blocks sum to their section total (Recurrent, Capital, Public Debt Amortization)." }
   - { check: sum_dims, dim: expenditure_type, tol: 6, tol_pct: 0.00001,
       note: "Recurrent + capital + public debt amortization = Total Expenditure." }
+  # The sums above cannot see a head number misread inside its own block: the
+  # row still adds up where it is printed. One book (one indicator and period)
+  # lists each head in one block only, so a head found in two blocks is a
+  # misread. The 2027 draft's OCR read the recurrent "013 Human Rights
+  # Commission" row as 0135 (the Ministry of Plantation) until 1.0.1.
+  - check: sql
+    severity: error
+    note: "Each head sits in one block (special spending unit, ministry, provincial council, ...) of a book."
+    query: >-
+      SELECT indicator_id, period_start, head, array_agg(DISTINCT head_type ORDER BY head_type) AS blocks
+      FROM (SELECT indicator_id, period_start,
+                   substring(dims FROM '(?:^|;)head=([^;]*)') AS head,
+                   substring(dims FROM '(?:^|;)head_type=([^;]*)') AS head_type
+            FROM stage_obs) h
+      WHERE head <> 'total'
+      GROUP BY indicator_id, period_start, head
+      HAVING count(DISTINCT head_type) > 1
