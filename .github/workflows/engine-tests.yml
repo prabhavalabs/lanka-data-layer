@@ -24,8 +24,20 @@ env:
 
 jobs:
   test:
+    name: ${{ matrix.part }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    # two machines: the one test that takes as long as all the others together
+    # (the archive's failure-injection harness) runs on its own. Between them
+    # the two selections cover every test of the workspace.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: archive-invariants
+            select: -p lanka-ingest --test pg_text_split_invariants
+          - part: everything-else
+            select: --workspace -E 'not binary(=pg_text_split_invariants)'
     defaults:
       run:
         working-directory: engine
@@ -46,7 +58,7 @@ jobs:
         with:
           workspaces: engine
           # the cargo-ci.toml settings are part of what is cached
-          shared-key: engine-tests-${{ hashFiles('.github/cargo-ci.toml') }}
+          shared-key: engine-tests-${{ matrix.part }}-${{ hashFiles('.github/cargo-ci.toml') }}
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest@0.9.154
@@ -86,7 +98,7 @@ jobs:
           echo ~/tippecanoe-bin >> "$GITHUB_PATH"
           ~/tippecanoe-bin/tippecanoe --version
       - name: Compile the tests
-        run: cargo nextest run --config ../.github/cargo-ci.toml --workspace --locked --no-run
+        run: cargo nextest run --config ../.github/cargo-ci.toml ${{ matrix.select }} --locked --no-run
       - name: Wait for Postgres
         run: timeout 60 bash -c 'until docker exec pg pg_isready -q -h 127.0.0.1 -U lanka; do sleep 0.5; done'
       - name: Run the tests
@@ -94,7 +106,7 @@ jobs:
           LANKA_TEST_DATABASE_URL: postgres://lanka:ci@127.0.0.1:5432/postgres
         run: |
           set -o pipefail
-          cargo nextest run --config ../.github/cargo-ci.toml --workspace --locked --no-fail-fast --success-output final --failure-output final 2>&1 | tee "$RUNNER_TEMP/tests.log"
+          cargo nextest run --config ../.github/cargo-ci.toml ${{ matrix.select }} --locked --no-fail-fast --success-output final --failure-output final 2>&1 | tee "$RUNNER_TEMP/tests.log"
       - name: No database or tile test may have skipped itself
         run: |
           grep -h 'skipping' "$RUNNER_TEMP/tests.log" | sort | uniq -c || true
