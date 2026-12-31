@@ -205,12 +205,40 @@ pub async fn tick(pool: &PgPool, cfg: &TickConfig) -> Result<TickReport> {
     Ok(rep)
 }
 
+/// Closes the `job_failed` incidents whose own dedupe key never runs again:
+///
+/// - a dated slot (`maintenance:docs-archive:20261206`,
+///   `release:daily:20261206`) once a later slot of the same series succeeded;
+/// - an ingest of a source that is paused and has no job waiting: the
+///   scheduler will not run it, and a run by hand (`--from`) is not a job.
+async fn close_unreachable_job_incidents(pool: &PgPool) -> Result<Vec<(i64, String, String)>> {
+    Ok(sqlx::query_as(
+        "UPDATE ops.incidents i SET closed_at = now()
+         WHERE i.closed_at IS NULL AND i.kind = 'job_failed'
+           AND ((i.subject ~ ':[0-9]{8,10}$'
+                 AND EXISTS (SELECT 1 FROM ops.jobs j
+                             WHERE j.state = 'succeeded' AND j.finished_at > i.last_seen_at
+                               AND j.dedupe_key ~ ':[0-9]{8,10}$'
+                               AND regexp_replace(j.dedupe_key, '[0-9]+$', '')
+                                 = regexp_replace(i.subject, '[0-9]+$', '')))
+             OR (EXISTS (SELECT 1 FROM catalog.sources s
+                         WHERE s.paused AND i.subject = 'ingest:' || s.id)
+                 AND NOT EXISTS (SELECT 1 FROM ops.jobs j
+                                 WHERE j.dedupe_key = i.subject AND j.state IN ('queued', 'running'))))
+         RETURNING i.id, i.kind, i.subject",
+    )
+    .fetch_all(pool)
+    .await?)
+}
+
 /// (kind, subject, detail) of a condition that holds right now.
 type Condition = (String, String, serde_json::Value);
 
 /// Opens incidents for conditions that hold and closes the ones that no
 /// longer do. Kinds managed here: source_failing, expected_missing,
-/// default_partition_rows, disk_pressure, backup_stale.
+/// default_partition_rows, disk_pressure, backup_stale. A `job_failed`
+/// incident is closed by the job's next success ([`jobs::succeed`]); the ones
+/// that no success can reach are closed here ([`close_unreachable_job_incidents`]).
 pub async fn sync_incidents(pool: &PgPool, cfg: &TickConfig) -> Result<(usize, usize)> {
     let mut holding: Vec<Condition> = sqlx::query_as(
         "SELECT CASE state WHEN 'failing' THEN 'source_failing' ELSE 'expected_missing' END, source_id,
@@ -297,7 +325,7 @@ pub async fn sync_incidents(pool: &PgPool, cfg: &TickConfig) -> Result<(usize, u
     }
     let kinds: Vec<&str> = holding.iter().map(|h| h.0.as_str()).collect();
     let subjects: Vec<&str> = holding.iter().map(|h| h.1.as_str()).collect();
-    let closed: Vec<(i64, String, String)> = sqlx::query_as(
+    let mut closed: Vec<(i64, String, String)> = sqlx::query_as(
         "UPDATE ops.incidents i SET closed_at = now()
          WHERE closed_at IS NULL AND kind = ANY($1)
            AND NOT EXISTS (SELECT 1 FROM unnest($2::text[], $3::text[]) AS h(k, s)
@@ -309,6 +337,7 @@ pub async fn sync_incidents(pool: &PgPool, cfg: &TickConfig) -> Result<(usize, u
     .bind(&subjects)
     .fetch_all(pool)
     .await?;
+    closed.extend(close_unreachable_job_incidents(pool).await?);
     for (id, kind, subject) in &closed {
         emit(
             pool,

@@ -26,5 +26,5 @@ priority: P2
 effort: S
 status: planned
 verified_at: '2026-11-21'
-notes: 'ilostat.ilo.org returns 403 to scripts; rplumber.ilo.org API answers 200. Verification 2026-11-21: https://ilostat.ilo.org/
+notes: 'Since 2027-01-01 the connector reads the bulk service (rplumber.ilo.org), not sdmx.ilo.org. ilostat.ilo.org returns 403 to scripts; rplumber.ilo.org API answers 200. Verification 2026-11-21: https://ilostat.ilo.org/
   -> HTTP 403 to scripted clients (bot protection). Other access point(s) reachable.'

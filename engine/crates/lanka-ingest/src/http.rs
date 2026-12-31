@@ -243,6 +243,46 @@ pub fn error_envelope(body: &[u8]) -> Option<(i64, String)> {
     Some((code, message))
 }
 
+/// Extensions of files that are never a web page (`.xls` is left out: some
+/// offices publish an HTML table under that name).
+const DATA_EXTENSIONS: [&str; 12] = [
+    "csv", "geojson", "gz", "json", "nc", "parquet", "pbf", "pdf", "tif", "tiff", "xlsx", "zip",
+];
+
+/// How much of a body [`web_page_for_data`] needs: the opening tag and the title.
+pub const WEB_PAGE_HEAD: usize = 8192;
+
+/// A publisher in maintenance often answers a file's URL with 200 and a web
+/// page (usually after a redirect). When `url` names a data file and `head`,
+/// the start of the body, is an HTML document, returns the page's title (or
+/// `untitled`); the body must then not be archived as the file.
+#[must_use]
+pub fn web_page_for_data(url: &str, head: &[u8]) -> Option<String> {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    let ext = path.rsplit('/').next()?.rsplit_once('.')?.1;
+    if !DATA_EXTENSIONS.iter().any(|e| ext.eq_ignore_ascii_case(e)) {
+        return None;
+    }
+    let text = String::from_utf8_lossy(head);
+    let text = text.trim_start_matches('\u{feff}').trim_start();
+    // ASCII lowercase keeps byte offsets, so positions hold in `text` too
+    let lower = text.to_ascii_lowercase();
+    if !(lower.starts_with("<!doctype html")
+        || lower
+            .strip_prefix("<html")
+            .is_some_and(|r| r.starts_with(['>', ' ', '\t', '\r', '\n'])))
+    {
+        return None;
+    }
+    let title = lower
+        .find("<title")
+        .and_then(|t| Some(t + lower[t..].find('>')? + 1))
+        .and_then(|from| Some(&text[from..from + lower[from..].find("</title")?]))
+        .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|t| !t.is_empty());
+    Some(title.unwrap_or_else(|| "untitled".to_owned()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -380,5 +420,47 @@ mod tests {
         assert_eq!(error_envelope(b""), None);
         assert_eq!(error_envelope(b"[]"), None);
         assert_eq!(error_envelope(b"{not json"), None);
+    }
+
+    #[test]
+    fn a_web_page_is_not_a_data_file() {
+        let page = b"\xef\xbb\xbf\n<!DOCTYPE html>\n<html lang=\"en\"><head>\n<title>Temporary\n  unavailability of services</title>";
+        let tif = "https://example.org/flood/RP10/ID186_depth.tif";
+        assert_eq!(
+            web_page_for_data(tif, page).as_deref(),
+            Some("Temporary unavailability of services")
+        );
+        assert_eq!(
+            web_page_for_data("https://example.org/a.PDF?v=2#p", b"<HTML><body>x").as_deref(),
+            Some("untitled")
+        );
+        // a cut-off title, and one with a letter whose lowercase is longer
+        assert_eq!(
+            web_page_for_data(tif, b"<html><title>Down").as_deref(),
+            Some("untitled")
+        );
+        assert_eq!(
+            web_page_for_data(tif, "<html><title>\u{130}stanbul</title>".as_bytes()).as_deref(),
+            Some("\u{130}stanbul")
+        );
+        // the real file, a page that is meant to be one, and an API without an extension
+        assert_eq!(web_page_for_data(tif, b"II*\0\x08\0\0\0"), None);
+        assert_eq!(
+            web_page_for_data("https://example.org/statistics", page),
+            None
+        );
+        assert_eq!(
+            web_page_for_data("https://example.org/index.html", page),
+            None
+        );
+        assert_eq!(
+            web_page_for_data("https://example.org/table.xls", page),
+            None
+        );
+        assert_eq!(
+            web_page_for_data("https://example.org/a.csv", b"<html_id,b\n1,2"),
+            None
+        );
+        assert_eq!(web_page_for_data("https://example.org/a.json", b""), None);
     }
 }

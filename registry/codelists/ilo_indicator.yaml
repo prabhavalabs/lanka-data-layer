@@ -1,6 +1,6 @@
 # ILOSTAT measure (indicator) code
-# Source/authority: ILO Department of Statistics, ILOSTAT SDMX API (sdmx.ilo.org), MEASURE dimension.
-# Note: The measures of the dataflows the ilostat connector fetches (registry/connectors/ilostat.yaml); add a code here when adding a dataflow there.
+# Source/authority: ILO Department of Statistics, ILOSTAT SDMX MEASURE codes; the bulk service names the indicator (UNE_DEAP_SEX_AGE_RT), which the connector maps to them.
+# Note: The measures of the indicators the ilostat connector fetches (registry/connectors/ilostat.yaml); add a code here when adding an indicator there.
 # No total member: the dimension is a non-additive selector; every observation carries an explicit code.
 # Labels: English only.
 # Used by: ilostat-lka
