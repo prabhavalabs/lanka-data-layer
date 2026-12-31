@@ -35,8 +35,7 @@ jobs:
 
   # Format and clippy (-D warnings) cover the whole engine workspace without
   # a database; the cargo cache keeps it to a couple of minutes after the
-  # first run. The test suite is NOT run here: it needs Postgres and is
-  # slower; the `images` job compiles the release binary anyway.
+  # first run. The test suite is the `engine-tests` job.
   engine:
     runs-on: ubuntu-latest
     defaults:
@@ -56,10 +55,15 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+  # The whole engine test suite against a real Postgres, next to `images`: a
+  # failing test stops the deploy, a green one adds no waiting time.
+  engine-tests:
+    uses: ./.github/workflows/engine-tests.yml
+
   # The engine images are built HERE, on a GitHub runner, and pushed to
   # GHCR; the production server only pulls them (infra/deploy.sh). Runs next
   # to `engine` (not after it): both need only the source, and a failed lint
-  # still blocks the deploy because `deploy` needs both. Nothing is deployed
+  # or test still blocks the deploy because `deploy` needs them all. Nothing is deployed
   # from an image whose commit failed a check.
   #
   # Caching: the buildx `type=gha` exporter keeps image layers, not
@@ -151,7 +155,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=tools
 
   deploy:
-    needs: [test, engine, images]
+    needs: [test, engine, engine-tests, images]
     runs-on: ubuntu-latest
     environment: production
     steps:

@@ -1,0 +1,11 @@
+# Cargo settings of the engine test job (engine-tests.yml, `--config`).
+# Dependencies are optimised, the workspace crates are not: the heavy tests
+# spend their time in dependencies (hashing, gzip, tar, the Postgres driver),
+# which the cargo cache keeps between runs, while the workspace crates are
+# compiled on every run and compile about three times faster unoptimised.
+[profile.dev]
+debug = false
+incremental = false
+
+[profile.dev.package."*"]
+opt-level = 2
