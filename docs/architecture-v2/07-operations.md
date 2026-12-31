@@ -257,7 +257,7 @@ Hard container limits (`infra/v2/docker-compose.prod.yml`); typical use is far b
 
 | Container | Limit | Notes |
 |---|---|---|
-| `db` | 3 GB, 4 CPUs | `shared_buffers` 1 GB, `effective_cache_size` 3 GB, `maintenance_work_mem` 256 MB, `work_mem` 16 MB, 60 connections (`postgres/postgresql.prod.conf`, loaded last through `include_if_exists`; see 9.2a) |
+| `db` | 3 GB, 4 CPUs | `shared_buffers` 1 GB, `effective_cache_size` 3 GB, `maintenance_work_mem` 256 MB, `work_mem` 16 MB, 100 connections (`postgres/postgresql.prod.conf`, loaded last through `include_if_exists`; see 9.2a) |
 | `serve` / `serve-green` | 768 MB, 2 CPUs each | two run for the minute a switch overlaps |
 | `worker` | 2 GB, 3 CPUs | `LANKA_WORKER_SLOTS=2`; tippecanoe (up to about 0.5 GB) runs inside it during a tile build, which runs alone (9.12) |
 | `tools` | 1.5 GB, 2 CPUs | no network |
@@ -288,18 +288,20 @@ Each process sizes its own pool (`lanka_core::db`); compose sets the size per se
 
 Idle connections go back to Postgres after 120 s (`min_connections` 2 for the API pool stay open). sqlx hands idle connections out oldest-first, so a steady trickle of requests keeps a burst's connections warm until `max_lifetime` (30 min) recycles them; the pool maximum, not the idle timeout, is what bounds the total.
 
-`max_connections` is 60 in production, 3 of them reserved for superusers, so 57 for the application roles. The worst case today, with the analysis engine off:
+`max_connections` is 100 in production, 3 of them reserved for superusers, so 97 for the application roles. The worst case, with the analysis engine on:
 
 ```
-serve 16 x 2 (blue and green overlap)  32
-worker                                 16
-CLI ingest                              8
-snapshot pool + pg_dump                 2
-                                       --
-                                       58  > 57 usable
+serve (16 + 6) x 2 (blue and green overlap)  44
+worker                                       16
+CLI ingest                                    8
+snapshot pool + pg_dump                       2
+                                             --
+                                             70  of 97 usable
 ```
 
-That needs every pool full at the same moment during a switch, so it is unlikely, but with the analysis engine on (16 + 6 per `serve`) it is 70. **Recommendation: raise `max_connections` to 100 at the next planned database restart** (2 × 22 + 16 + 8 + 2 = 70, plus 3 reserved, plus room for `psql`, the migrate service and the app plane if it is switched on). Changing it restarts Postgres, so it is not done by a routine deploy: edit `postgres/postgresql.prod.conf`, then restart `db` in a maintenance window. At 100 connections the worst-case `work_mem` (16 MB each) still fits the 3 GB limit beside `shared_buffers` 1 GB, since the pools, not `max_connections`, cap how many are open.
+That needs every pool full at the same moment during a switch. The rest is room for `psql`, the migrate service and the app plane if it is switched on. The worst-case `work_mem` (16 MB each) still fits the 3 GB limit beside `shared_buffers` 1 GB, since the pools, not `max_connections`, cap how many are open.
+
+A change to `max_connections` needs a database restart, which a routine deploy does not do: edit `postgres/postgresql.prod.conf`, deploy, then run `docker restart lanka-v2-db` when no job is running, and check `/v2/health`.
 
 Check usage (read-only):
 

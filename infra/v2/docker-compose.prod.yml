@@ -22,7 +22,7 @@ services:
 
   serve:
     environment:
-      # 16 per instance, 32 while blue and green overlap (07 §9.2, max_connections 60)
+      # 16 per instance, 32 while blue and green overlap (07 §9.2a, max_connections 100)
       LANKA_API_POOL_MAX: ${LANKA_API_POOL_MAX:-16}
       # Production runs no backups by owner decision (07-operations §6).
       LANKA_BACKUPS_ENABLED: ${LANKA_BACKUPS_ENABLED:-0}
