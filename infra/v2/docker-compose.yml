@@ -170,7 +170,9 @@ services:
       LANKA_STORE_CACHE_DAYS: ${LANKA_STORE_CACHE_DAYS:-2}
       LANKA_STORE_CACHE_MAX_GB: ${LANKA_STORE_CACHE_MAX_GB:-2}
       LANKA_ARCHIVE_AT: ${LANKA_ARCHIVE_AT:-01:30}
-      LANKA_ARCHIVE_REPO: ${LANKA_ARCHIVE_REPO:-}
+      # never empty: an empty value would override the CLI's own default, and `lanka docs restrict` and
+      # `text-split` run in this container would then look for files in a repository with no name
+      LANKA_ARCHIVE_REPO: ${LANKA_ARCHIVE_REPO:-lanka-data-layer/archive-gazettes}
       LANKA_ARCHIVE_DIR: /store/archive-gazettes
       LANKA_ARCHIVE_COLLECTION: ${LANKA_ARCHIVE_COLLECTION:-lk-gazette-extraordinary}
       # weekly gazettes, acts and bills, each to its own repository (13 §1.6): empty = only the collection above
