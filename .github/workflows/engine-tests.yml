@@ -1,0 +1,103 @@
+name: Engine tests
+
+# The whole engine suite, database tests included. Called by deploy.yml on
+# every push to main, next to the image build, so a failing test stops the
+# deploy without making a green one slower. It never runs on a pull request.
+#
+# Fast: dependencies come from the cargo cache, nextest runs every test in
+# its own process on all cores, and Postgres keeps its data in memory with
+# durability off (each test creates and drops its own database).
+# Reliable: Postgres, its client tools and tippecanoe are the versions
+# production runs, nothing is retried, and the run fails when a database or
+# tile test skipped itself instead of running.
+on:
+  workflow_call:
+  push:
+    branches: [ci/engine-tests] # trial only, removed before merge
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  POSTGIS_IMAGE: imresamu/postgis:18-3.6.1-trixie # as infra/v2/docker-compose.yml
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start Postgres (in memory, in the background)
+        run: |
+          docker run -d --name pg -p 127.0.0.1:5432:5432 --shm-size 1g \
+            --tmpfs /var/lib/postgresql:rw,size=6g \
+            -e POSTGRES_USER=lanka -e POSTGRES_PASSWORD=ci -e POSTGRES_DB=postgres \
+            "$POSTGIS_IMAGE" postgres -c fsync=off -c synchronous_commit=off \
+            -c full_page_writes=off -c max_connections=300 -c shared_buffers=1GB
+      - name: Install Rust (the version the Dockerfile builds with)
+        run: |
+          rustup toolchain install 1.94 --profile minimal
+          rustup default 1.94
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+          shared-key: engine-tests
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - name: PostgreSQL 18 client
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/pgdg.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "$(sed -n 's/^ARG PGDG_KEY_SHA256=//p' ../infra/v2/Dockerfile)  /usr/share/postgresql-common/pgdg/pgdg.asc" | sha256sum -c -
+          . /etc/os-release
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/pgdg.asc] https://apt.postgresql.org/pub/repos/apt $VERSION_CODENAME-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update -q -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/pgdg.list -o Dir::Etc::sourceparts=-
+          sudo apt-get install -yq --no-install-recommends postgresql-client-18
+          echo /usr/lib/postgresql/18/bin >> "$GITHUB_PATH"
+      - name: tippecanoe version
+        id: tippecanoe
+        run: |
+          sed -n 's/^ARG TIPPECANOE_VERSION=\(.\+\)/version=\1/p; s/^ARG TIPPECANOE_SHA256=\(.\+\)/sha256=\1/p' ../infra/v2/Dockerfile | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        id: tippecanoe-cache
+        with:
+          path: ~/tippecanoe-bin
+          key: tippecanoe-${{ runner.os }}-${{ steps.tippecanoe.outputs.sha256 }}
+      - name: Build tippecanoe (only when its version changes)
+        if: steps.tippecanoe-cache.outputs.cache-hit != 'true'
+        env:
+          VERSION: ${{ steps.tippecanoe.outputs.version }}
+          SHA256: ${{ steps.tippecanoe.outputs.sha256 }}
+        run: |
+          sudo apt-get install -yq --no-install-recommends libsqlite3-dev zlib1g-dev
+          mkdir -p "$RUNNER_TEMP/tippecanoe" ~/tippecanoe-bin && cd "$RUNNER_TEMP/tippecanoe"
+          curl -fsSL -o ../tippecanoe.tgz "https://github.com/felt/tippecanoe/archive/refs/tags/$VERSION.tar.gz"
+          echo "$SHA256  ../tippecanoe.tgz" | sha256sum -c -
+          tar -xzf ../tippecanoe.tgz --strip-components=1
+          make -j4 tippecanoe
+          install -m 0755 tippecanoe ~/tippecanoe-bin/
+      - run: |
+          echo ~/tippecanoe-bin >> "$GITHUB_PATH"
+          ~/tippecanoe-bin/tippecanoe --version
+      - name: Compile the tests
+        run: cargo nextest run --workspace --locked --no-run
+      - name: Wait for Postgres
+        run: timeout 60 bash -c 'until docker exec pg pg_isready -q -h 127.0.0.1 -U lanka; do sleep 0.5; done'
+      - name: Run the tests
+        env:
+          LANKA_TEST_DATABASE_URL: postgres://lanka:ci@127.0.0.1:5432/postgres
+        run: |
+          set -o pipefail
+          cargo nextest run --workspace --locked --no-fail-fast --success-output final --failure-output final 2>&1 | tee "$RUNNER_TEMP/tests.log"
+      - name: No database or tile test may have skipped itself
+        run: |
+          grep -h 'skipping' "$RUNNER_TEMP/tests.log" | sort | uniq -c || true
+          ! grep -E 'skipping: LANKA_TEST_DATABASE_URL|no tippecanoe|skipping: pg_(dump|restore)' "$RUNNER_TEMP/tests.log"
