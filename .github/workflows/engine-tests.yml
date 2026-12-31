@@ -107,6 +107,11 @@ jobs:
         run: |
           set -o pipefail
           cargo nextest run --config ../.github/cargo-ci.toml ${{ matrix.select }} --locked --no-fail-fast --success-output final --failure-output final 2>&1 | tee "$RUNNER_TEMP/tests.log"
+      - name: TRIAL ONLY repeat the fixed test
+        if: matrix.part == 'everything-else'
+        env:
+          LANKA_TEST_DATABASE_URL: postgres://lanka:ci@127.0.0.1:5432/postgres
+        run: cargo nextest run --config ../.github/cargo-ci.toml --workspace -E 'test(=documents_are_upserted_versioned_and_withdrawn)' --locked --stress-count 25 2>&1 | tail -5
       - name: No database or tile test may have skipped itself
         run: |
           grep -h 'skipping' "$RUNNER_TEMP/tests.log" | sort | uniq -c || true
