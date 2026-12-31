@@ -6,10 +6,8 @@ export const OPERATOR = 'Prabhava Labs'
 const FORMS = 'https://github.com/lanka-data-layer/archive-gazettes/issues/new'
 /** Where to start: the issue-form chooser. The forms are public GitHub issues, for corrections of fact and licence or credit questions: never for personal data. */
 export const CONTACT_URL = `${FORMS}/choose`
-/** Report a mistake in a record or an extraction. */
+/** Report a mistake in a record or an extraction, including a wrong licence or credit. The only public form. */
 export const CORRECTION_URL = `${FORMS}?template=1-correction.yml`
-/** A publisher or rights holder corrects a credit or a licence, or asks us to remove their dataset. Not for personal data. */
-export const LICENCE_REQUEST_URL = `${FORMS}?template=2-licence-or-credit.yml`
 /**
  * The private channel for every request about personal data (access, rectification, erasure, objection, complaints).
  * The single source of the address: everything else imports it, and scripts/check-legal.mjs fails on any other address in src/.

@@ -5,7 +5,7 @@ import { Trans, useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 import { Eyebrow } from '@/components/common/bits'
 import { Button } from '@/components/ui/button'
-import { ACKNOWLEDGE_BUSINESS_DAYS, ARCHIVE_URL, CONTACT_URL, CORRECTION_URL, DPA_URL, GOVERNMENT_PRINTER_URL, LEGAL_UPDATED, LICENCE_REQUEST_URL, OPERATOR, PRIVACY_EMAIL, PRIVACY_MAILTO } from '@/lib/legal'
+import { ACKNOWLEDGE_BUSINESS_DAYS, ARCHIVE_URL, CONTACT_URL, CORRECTION_URL, DPA_URL, GOVERNMENT_PRINTER_URL, LEGAL_UPDATED, OPERATOR, PRIVACY_EMAIL, PRIVACY_MAILTO } from '@/lib/legal'
 import { LegalLanguageNotice } from '@/features/i18n/LegalLanguageNotice'
 import { Bullets, LegalNav, Part, Sub, num, useHashScroll } from '@/features/legal/layout'
 import { i18n, useLang } from '@/i18n'
@@ -134,11 +134,6 @@ function ContactCard({ en }: { en?: boolean }) {
         <Button variant="outline" asChild>
           <a href={CORRECTION_URL} target="_blank" rel="noreferrer noopener">
             {t('contact.correction')}<span className="sr-only"> {t('contact.newTab')}</span>
-          </a>
-        </Button>
-        <Button variant="outline" asChild>
-          <a href={LICENCE_REQUEST_URL} target="_blank" rel="noreferrer noopener">
-            {t('contact.licence')}<span className="sr-only"> {t('contact.newTab')}</span>
           </a>
         </Button>
         <Button variant="ghost" asChild>
@@ -419,7 +414,7 @@ function ChangesBody() {
       <strong>Changes to these terms.</strong> We may update these terms as the platform and the law change. The “Updated” date at the top shows the latest revision. When a change affects your rights in a material way, we will say so on this page. Continuing to use the platform after a change means you accept it.
     </p>
     <p>
-      <strong>Who we are.</strong> Lanka Data Layer is operated by {OPERATOR}. Requests about personal data go by email to <MailLink />, privately. For mistakes of fact, use the <A href={CORRECTION_URL}>correction form</A>; for licences and credits, the <A href={LICENCE_REQUEST_URL}>licence or credit form</A>; or start at the <A href={CONTACT_URL}>form chooser</A>. The forms are public GitHub issues, so keep private details out of them.
+      <strong>Who we are.</strong> Lanka Data Layer is operated by {OPERATOR}. Requests about personal data go by email to <MailLink />, privately. For mistakes of fact, and for licences and credits, use the <A href={CORRECTION_URL}>correction form</A>; or start at the <A href={CONTACT_URL}>form chooser</A>. The forms are public GitHub issues, so keep private details out of them.
     </p>
     </>
   )
@@ -514,7 +509,7 @@ function Summary({ id }: { id: (typeof NAV)[number] }) {
         <>
           <p>{t('summary.changes.p1')}</p>
           <p>
-            <Trans t={t} i18nKey="summary.changes.p2" values={{ operator: OPERATOR, email: PRIVACY_EMAIL }} components={[Mail2, ext2(CORRECTION_URL), ext2(LICENCE_REQUEST_URL), ext2(CONTACT_URL)]} />
+            <Trans t={t} i18nKey="summary.changes.p2" values={{ operator: OPERATOR, email: PRIVACY_EMAIL }} components={[Mail2, ext2(CORRECTION_URL), ext2(CONTACT_URL)]} />
           </p>
         </>
       )
