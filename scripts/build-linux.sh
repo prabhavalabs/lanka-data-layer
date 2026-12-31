@@ -48,5 +48,5 @@ export PATH=$TOOLS:$PATH
 # Without the release profile's whole-program optimisation (thin LTO, one
 # codegen unit): the final link then takes minutes on one core after every
 # change. Measured on the server on 2026-12-31, both builds answer alike (p50
-# within 1 ms; the 1 MB OpenAPI document 3 to 5 ms slower).
+# within 1 ms; the 350 kB OpenAPI document 3 to 5 ms slower).
 cargo +1.94 zigbuild --config 'profile.release.lto="off"' --config profile.release.codegen-units=16 --release --locked -p lanka-cli -p lanka-extractd --target x86_64-unknown-linux-gnu.2.41
