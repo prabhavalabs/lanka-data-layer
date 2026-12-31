@@ -63,7 +63,7 @@ jobs:
           echo "$(sed -n 's/^ARG PGDG_KEY_SHA256=//p' ../infra/v2/Dockerfile)  /usr/share/postgresql-common/pgdg/pgdg.asc" | sha256sum -c -
           . /etc/os-release
           echo "deb [signed-by=/usr/share/postgresql-common/pgdg/pgdg.asc] https://apt.postgresql.org/pub/repos/apt $VERSION_CODENAME-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
-          sudo apt-get update -q -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/pgdg.list -o Dir::Etc::sourceparts=-
+          sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends postgresql-client-18 poppler-utils tesseract-ocr
           echo /usr/lib/postgresql/18/bin >> "$GITHUB_PATH"
       - name: tippecanoe version
