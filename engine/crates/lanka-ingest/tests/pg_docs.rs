@@ -9,7 +9,7 @@
 //! replaced file going back to `pending`, withdrawal and reappearance, and
 //! full-text search over `docs.search`.
 
-use chrono::{Duration, Utc};
+use chrono::{Duration, SubsecRound, Utc};
 use lanka_core::db::{self, PoolRole};
 use lanka_ingest::docs::harvest::{self, upsert_record};
 use lanka_ingest::docs::record::{Kind, normalise};
@@ -95,7 +95,9 @@ async fn run(url: String) {
     assert_eq!(recs.len(), 3);
 
     // ── first pass: everything is new ──
-    let t0 = Utc::now() - Duration::hours(3);
+    // whole microseconds, as Postgres stores them: a Linux clock has nanoseconds,
+    // and the comparisons with last_seen_at below would then fail at random
+    let t0 = Utc::now().trunc_subsecs(6) - Duration::hours(3);
     let mut tx = pool.begin().await.expect("tx");
     for r in &recs {
         let u = upsert_record(&mut tx, COLLECTION, r, t0)
