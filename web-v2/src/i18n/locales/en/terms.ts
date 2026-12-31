@@ -37,7 +37,6 @@ const terms = {
     body: 'Requests about personal data go by email to <0>{{email}}</0>, privately. Corrections of fact, and licence or credit questions from publishers and rights holders, go through public forms on GitHub.',
     privacy: 'Email a privacy request',
     correction: 'Report a correction',
-    licence: 'Licence or credit request',
     findId: 'Find the dataset id',
     newTab: '(opens in a new tab)',
     publicStrong: 'The forms are public.',
@@ -94,7 +93,7 @@ const terms = {
     },
     changes: {
       p1: 'We may update these terms as the platform and the law change. The “Updated” date shows the latest revision, and when a change affects your rights in a material way we will say so on this page. Continuing to use the platform after a change means you accept it.',
-      p2: 'Lanka Data Layer is operated by {{operator}}. Requests about personal data go by email to <0>{{email}}</0>, privately. For mistakes of fact use the <1>correction form</1>; for licences and credits, the <2>licence or credit form</2>; or start at the <3>form chooser</3>. The forms are public GitHub issues, so keep private details out of them.',
+      p2: 'Lanka Data Layer is operated by {{operator}}. Requests about personal data go by email to <0>{{email}}</0>, privately. For mistakes of fact, and for licences and credits, use the <1>correction form</1>; or start at the <2>form chooser</2>. The forms are public GitHub issues, so keep private details out of them.',
     },
   },
 }
