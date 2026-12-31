@@ -1,6 +1,6 @@
 # ADR 0029: GitHub also holds the gazette text and the open source files; extracts are rebuilt
 
-Status: proposed · 2026-12-04 · Extends: [ADR 0028](0028-github-sole-home-of-public-pdfs.md) · Detail: [13 §1.4](../13-civic-record.md#14-github-is-the-home-of-the-public-pdfs-adr-0028)
+Status: accepted · 2026-12-18 (proposed 2026-12-04) · Extends: [ADR 0028](0028-github-sole-home-of-public-pdfs.md) · Extended by: [ADR 0031](0031-archive-first-storage.md) · Detail: [13 §1.4](../13-civic-record.md#14-github-is-the-home-of-the-public-pdfs-adr-0028)
 
 ## Context
 

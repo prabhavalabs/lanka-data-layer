@@ -192,7 +192,7 @@ Materialised views are used for exactly one thing: `ops.source_health_mv` (fresh
 - **COPY everywhere.** Binary `COPY` into `stage.*` unlogged tables (no WAL, no indexes), then one `INSERT … SELECT` into the partition. Target ≥ 300k rows/s for staging and ≥ 100k rows/s for the indexed insert on this hardware **[A]**; a 7 M-row first load of an ADM4 series in ~1–2 minutes.
 - Large first loads (> 5 M rows into an empty partition): create the partition without secondary indexes, load, build indexes with `maintenance_work_mem = 1GB` and 3 parallel workers, `ANALYZE`, then attach. `ensure_obs_partition` gets a `deferred_indexes` flag for this.
 - Per-table autovacuum settings on observation partitions: `autovacuum_vacuum_scale_factor = 0.02`, `autovacuum_vacuum_insert_scale_factor = 0.1`, `autovacuum_freeze_min_age` default; the release job runs `VACUUM (ANALYZE)` on partitions where it closed more than 5 % of rows.
-- `postgresql.conf` (kept from `infra/v2/postgres/postgresql.conf`, with changes): `max_connections 60` (was 80), `shared_buffers 3GB` (kept), `effective_cache_size 8GB`, `work_mem 32MB` (kept; recipe sessions `SET LOCAL work_mem = '256MB'`), `max_wal_size 8GB` (kept), `wal_level replica` + `archive_mode on` (new, for pgBackRest), `default_toast_compression lz4` (new), `track_io_timing on` (new), `idle_in_transaction_session_timeout 5min` (new), `statement_timeout` set per role (§7), partition-wise join/aggregate on (kept), `jit off` (kept).
+- `postgresql.conf` (kept from `infra/v2/postgres/postgresql.conf`, with changes): `max_connections 60` (was 80), `shared_buffers 3GB` (kept), `effective_cache_size 8GB`, `work_mem 32MB` (kept; recipe sessions `SET LOCAL work_mem = '256MB'`), `max_wal_size 8GB` (kept), `wal_level replica` (kept, so `pg_basebackup` stays possible; `archive_mode` is off: there is no WAL archive and no pgBackRest, and the database's recovery copy is the state snapshot of [ADR 0031](adr/0031-archive-first-storage.md)), `default_toast_compression lz4` (new), `track_io_timing on` (new), `idle_in_transaction_session_timeout 5min` (new), `statement_timeout` set per role (§7), partition-wise join/aggregate on (kept), `jit off` (kept).
 
 ## 7. Roles, pooling, timeouts
 
@@ -299,8 +299,8 @@ Peak (tools + Valhalla never run together: both use the single heavy slot): 6 + 
 | Consumer | Year 1 budget **[A]** | Basis |
 |---|---|---|
 | Postgres data (observations ~150 M rows × ~85 B heap + ~1.3× indexes ≈ 30 GB; features + geometry 8 GB; ops/catalog/serve 5 GB; bloat/headroom 30 %) | 55 GB | §2 |
-| WAL + pgBackRest spool | 10 GB | `max_wal_size 8GB` |
-| `store/raw` (documents ~6 GB; rasters + PBF under retention ~14 GB) | 20 GB | [01 retention](01-layers.md#retention) |
+| WAL | 10 GB | `max_wal_size 8GB` (no archive spool: no WAL archiving, [ADR 0031](adr/0031-archive-first-storage.md)) |
+| `store/raw` (documents ~6 GB; rasters + PBF under retention ~14 GB) | 20 GB | [01 retention](01-layers.md#retention); since [ADR 0031](adr/0031-archive-first-storage.md) the documents and source files are a bounded cache (`LANKA_STORE_CACHE_MAX_GB`, default 2 GiB) once verified on GitHub, so this is an upper bound |
 | `store/extract`, `store/evidence` | 3 GB | |
 | `store/grids` (300 layer-periods + COGs) | 12 GB | §8 |
 | `store/datasets`, `store/releases`, `store/tiles` | 20 GB | dsv-keyed, 24-month retention |
