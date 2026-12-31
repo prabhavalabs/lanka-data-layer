@@ -21,17 +21,17 @@ The architectural decision is [ADR 0032](../architecture-v2/adr/0032-pdpa-interi
 
 ## The safeguards, and their state
 
-The assessments rely on these measures. Each document refers to them by number.
+The assessments rely on these measures. Each document refers to them by number. Where another document still calls one of them in progress, this table is the current state.
 
-| # | Safeguard | State on 8 December 2026 |
+| # | Safeguard | State on 31 December 2026 |
 |---|---|---|
 | M1 | **No search by person.** Gazettes of the title-only kinds (land acquisition, title settlement, designation lists, and the weekly gazette's local, advertising, trade-mark, legal, lands and unknown sections) are found by title, number, date and place only. Their body text is not in the search index, gets no snippet, and is not used by the feeds or the API. A database constraint prevents it from being marked searchable. | In place |
-| M2 | **No public text of title-only kinds.** Their extracted text leaves the public monthly text tarballs on GitHub and is kept in a private archive. The checksums of that text are no longer published. | In progress; due before 1 January 2027 |
-| M3 | **Designation and freezing-order lists by title and official link only.** The 59 gazettes of this kind are shown as metadata with a link to the copy on documents.gov.lk. Their PDFs leave the public archive. | In progress; due before 1 January 2027 |
-| M4 | **Search engines.** The API, app and download routes are excluded by `robots.txt` and `X-Robots-Tag: noindex`. The gazette pages of the website carry `noindex, nofollow`. | API routes: in place. Gazette pages: in progress |
-| M5 | **A private request channel.** Requests about personal data go to the privacy email address, privacy-lanka-data-layer@prabhavalabs.com, not to public issue forms. The public GitHub forms are kept for corrections only. | In progress; due before 1 January 2027 |
-| M6 | **Answers within one month**, extendable by two further months with notice, free of charge, with the reasons for any refusal recorded (s.17 as amended by Act No. 22 of 2025 [2]). | In progress (the updated Terms and the privacy notice are in review) |
-| M7 | **A privacy notice** covering the items of Schedule V, at `/privacy` on the website. | In progress (in review); due before 1 January 2027 |
+| M2 | **No public text of title-only kinds.** Their extracted text leaves the public monthly text tarballs on GitHub and is kept in a private archive. The checksums of that text are no longer published. | In place since 31 December 2026: 69,045 texts moved, every private copy verified |
+| M3 | **Designation and freezing-order lists by title and official link only.** The gazettes of this kind (62 on 31 December 2026) are shown as metadata with a link to the copy on documents.gov.lk. Their PDFs leave the public archive. | In place since 31 December 2026: 177 PDFs moved, every private copy verified |
+| M4 | **Search engines.** The API, app and download routes are excluded by `robots.txt` and `X-Robots-Tag: noindex`. The gazette pages of the website carry `noindex, nofollow`. | In place since 31 December 2026 |
+| M5 | **A private request channel.** Requests about personal data go to the privacy email address, privacy-lanka-data-layer@prabhavalabs.com, not to public issue forms. The public GitHub forms are kept for corrections only. | In place since 31 December 2026 |
+| M6 | **Answers within one month**, extendable by two further months with notice, free of charge, with the reasons for any refusal recorded (s.17 as amended by Act No. 22 of 2025 [2]). | In place since 31 December 2026: stated in the Terms and the privacy notice |
+| M7 | **A privacy notice** covering the items of Schedule V, at `/privacy` on the website. | In place since 31 December 2026 |
 | M8 | **Person pages for public office holders only**, acting in their official role. | In place |
 | M9 | **Withdrawn gazettes are marked** when documents.gov.lk stops listing them. | In place |
 | M10 | **Processor terms** with Hetzner and GitHub reviewed, or their adequacy recorded. | Open: owner action |
