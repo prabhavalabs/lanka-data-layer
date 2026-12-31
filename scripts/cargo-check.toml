@@ -1,0 +1,15 @@
+# Cargo settings of the engine tests in scripts/check.sh (`--config`).
+# Dependencies are optimised, the workspace crates are not: the heavy tests
+# spend their time in dependencies (hashing, gzip, tar, the Postgres driver),
+# which are compiled once, while the workspace crates are compiled after every
+# change and compile about three times faster unoptimised.
+[profile.dev]
+debug = false
+incremental = false
+
+[profile.dev.package."*"]
+opt-level = 2
+
+# hashes every row in the million-row staging test; small and quick to compile
+[profile.dev.package.lanka-core]
+opt-level = 2

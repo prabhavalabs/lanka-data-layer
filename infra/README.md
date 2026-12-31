@@ -20,25 +20,26 @@ https://lanka-data-layer.prabhavalabs.com.
 - **Data artifacts** (`lanka.sqlite`, `tiles/*.pmtiles`, downloads) are NOT
   built on the server and NOT in git — see "Data releases" below.
 
-## CI/CD
+## Deploying
 
-Every merge to `main` triggers [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml):
+Nothing is tested or deployed on GitHub when you merge. After a merge, from an
+up-to-date `main`:
 
-1. `test` job: full workspace test suites + web production builds.
-2. `engine` job: `cargo fmt --check` and clippy for the v2 engine.
-3. `images` job (after `test`): builds the v2 engine images on the GitHub runner
-   and pushes `ghcr.io/prabhavalabs/lanka`, `lanka-worker` and `lanka-tools`,
-   tagged with the full and the 12-character commit sha. The server compiles
-   nothing.
-4. `deploy` job (after all of the above): SSH to the server and run
-   [`deploy.sh`](deploy.sh), which resets the server checkout to
-   `origin/main`, pulls the three images for that commit, rebuilds the web
-   bundles in a throwaway Node container, publishes them, rebuilds + restarts
-   the v1 API (health check `127.0.0.1:8600/v1/health`), then does the v2
-   blue/green switch with the pulled images.
-5. A final public health check against the live domain.
+```bash
+scripts/ship.sh
+```
 
-Rollback: `bash infra/deploy.sh <sha>` (pulls that commit's images from GHCR).
+It runs every check on your machine, builds the web bundles and the engine's
+Linux binaries there, uploads them and runs [`deploy.sh`](deploy.sh) on the
+server: v1 API, then the v2 migrate and blue/green switch. Nothing on the server
+changes until every check has passed. `scripts/check.sh` runs the checks alone.
+
+[`deploy.yml`](../.github/workflows/deploy.yml) is a manual workflow for the
+case where the runtime images themselves changed (`gh workflow run deploy.yml`);
+`ship.sh` says when it is needed.
+
+Quick rollback: `scripts/ship.sh --rollback <sha>` (one of the last 3 shipped).
+Older: `bash infra/deploy.sh <sha>` (pulls that commit's images from GHCR).
 Emergency, when GHCR or the `images` job is down: `LANKA_BUILD_LOCAL=1 bash
 infra/deploy.sh <ref>` builds the images on the server as before; it is never
 used automatically. Pull access to the packages (make them public once, or put
