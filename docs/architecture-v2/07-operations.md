@@ -200,15 +200,14 @@ They record their outcome with `lanka ops record-backup`. First run on the Mac: 
 
 ## 7. CI/CD
 
-GitHub Actions is used for build and test only (never as the production scheduler).
+Tests run on the developer's machine, not in CI (owner decision, 2026-12-31): `scripts/check.sh` runs every check in parallel, and `scripts/ship.sh` runs it, builds and deploys (9.5). A push or a merge deploys nothing and tests nothing on GitHub. GitHub Actions keeps the monitor (10), the package and CLI releases, and a manual full image build; it is never the production scheduler.
 
 | Workflow | Trigger | Does |
 |---|---|---|
-| `engine-tests` (called by `deploy.yml`) | push to `main` | the whole engine suite with `cargo nextest` against Postgres 18 with PostGIS in memory, with the PostgreSQL 18 client, tippecanoe and the PDF text tools installed; no retries, and a database or tile test that skips itself fails the run. The deploy job waits for it. Nothing runs on a pull request (owner decision, 2026-12-31): run the checks locally before opening one |
-| `engine` (a job of `deploy.yml`) | push to `main` | `cargo fmt --check`, `clippy -D warnings` |
+| `scripts/check.sh` (local) | by hand, and by `scripts/ship.sh` | the whole engine suite with `cargo nextest` against a throwaway Postgres 18 with PostGIS, `cargo fmt --check`, `clippy -D warnings`, every package's tests, the v1 and v2 web builds, web-v2 lint. No Docker. No retries, and a database or tile test that skips itself fails the run |
 | `registry-ci` | PR touching `registry/` | `lanka registry validate`, `lanka recipe check`, `lanka connector test` for every changed connector with fixtures, licence-computation check, DAG acyclicity |
 | `conformance` | PR, nightly | corpus against PgBackend and PackBackend; OGC ETS (Features Core), DCAT SHACL, Frictionless, STAC, COG validators on a fixture release |
-| `images` (a job of `deploy.yml`) | push to `main` | build `lanka`, `lanka-worker` and `lanka-tools` (linux/amd64, buildx, `type=gha` cache, cargo-chef dependency layers), push to GHCR tagged with the full and 12-character commit sha; the deploy job waits for it (9.5). SBOM and provenance attestation are still to come |
+| `images` (a job of `deploy.yml`) | by hand, when a runtime image changed | build `lanka`, `lanka-worker` and `lanka-tools` (linux/amd64, buildx, `type=gha` cache, cargo-chef dependency layers), push to GHCR tagged with the full and 12-character commit sha; the deploy job waits for it (9.5). SBOM and provenance attestation are still to come |
 | `bench` | nightly on `develop` | benchmark suite on a fixed fixture database; fails on > 30 % regression |
 
 Deploy: `infra/v2/deploy.sh <tag>` over SSH (extends the existing `infra/deploy.sh` pattern): pull images by digest → `lanka db migrate` (as `lanka_owner`) → sync `/srv/lanka/registry` to the tag → `lanka registry sync` → blue/green `serve` → restart `worker`. Migrations are forward-only and backward-compatible with the previous binary for one release (expand → migrate → contract), so a rollback is "redeploy the previous tag".
@@ -366,21 +365,30 @@ The same command rolls back a swap that loaded but misbehaves; v1 keeps working 
 
 ### 9.5 Routine deploys
 
-Every merge to `main` runs `.github/workflows/deploy.yml`:
+After merging, from an up-to-date `main` on the developer's Mac:
 
-1. `test`: web tests and builds, web-v2 lint and build.
-2. `engine`: `cargo fmt --check` and clippy (its tests are step 4).
-3. `images` (needs `test`, runs next to `engine`): builds `serve`, `worker` and `tools.Dockerfile` for linux/amd64 and pushes `ghcr.io/prabhavalabs/lanka`, `lanka-worker` and `lanka-tools`, each tagged with the full commit sha and its first 12 characters, with the OCI `source` label that links the package to this repository. It logs in with `GITHUB_TOKEN` (`packages: write`). Expect about 15 to 20 minutes with a cold cache (every dependency compiled) and 6 to 10 with a warm one (only the workspace crates and the runtime layers; estimates, check the first runs).
-4. `engine-tests` (runs next to `images`): the engine test suite against a real Postgres (§7).
-5. `deploy` (needs all four): `infra/deploy.sh main` over SSH.
+```bash
+scripts/ship.sh                      # check, build, deploy
+scripts/ship.sh --rollback <sha>     # back to one of the last 3 commits shipped (9.6)
+```
+
+1. It refuses a checkout with changes or one that is not `origin/main`.
+2. `scripts/check.sh` runs every check (§7). A tree that already passed is not tested again. At the same time `scripts/build-linux.sh` cross-compiles `lanka` and `lanka-extractd` for the server (x86_64, glibc 2.41) with cargo-zigbuild. When nothing under `engine/` changed since the live commit, that build is skipped and the live images are reused.
+3. Only when all of it passed, the web bundles and the binaries go to `/srv/lanka/ship/<sha>/`.
+4. `infra/deploy.sh` runs there with `LANKA_SHIP` set: it makes `lanka:<sha>`, `lanka-worker:<sha>` and `lanka-tools:<sha>` from the `lanka-base` images plus the new binary (`infra/v2/ship.Dockerfile`), starts the binary once in its image, and then does the usual migrate and blue/green switch. No engine code is compiled or pulled on the host.
+5. It checks that the public site answers with the new commit.
+
+Needed on the Mac: `brew install postgresql@18 postgis tippecanoe poppler tesseract cargo-nextest zig`, `cargo install cargo-zigbuild --locked`, and the `vps` ssh alias.
+
+**When a runtime image changes.** The `lanka-base` images are the last ones GitHub built in full. When `infra/v2/Dockerfile` or `tools.Dockerfile` changes (a Debian package, tippecanoe, `gh`), `ship.sh` stops and says so. Run the manual workflow once: `gh workflow run deploy.yml`. It builds the full images, pushes them to GHCR tagged with the commit sha, deploys them, and makes them the new bases. It runs no tests, so run `scripts/check.sh` first.
 
 Why cargo-chef: the buildx `type=gha` cache exports image layers, not `RUN --mount=type=cache` contents, so the old cache-mount trick would start cold on every runner. The Dockerfiles therefore compile the dependencies in a layer of their own (`cargo chef prepare` then `cook`); that layer is reused until `Cargo.lock` or a manifest changes. This needs no third-party cache-dance action and works the same for a local `docker build`.
 
 `infra/deploy.sh` on the host:
 
-1. resets the checkout to `origin/main`;
-2. pulls the three images for the commit's 12-character sha, before anything else is touched (a commit without images stops here);
-3. builds both web bundles in a throwaway node container and publishes `web-dist/` and `web-v2-dist/`;
+1. resets the checkout to the commit;
+2. makes the three images from the shipped binaries, or, from the manual workflow, pulls them for the commit's 12-character sha, before anything that serves is touched (a commit without images stops here);
+3. publishes the shipped web bundles as `web-dist/` and `web-v2-dist/` (the manual workflow has them built in a throwaway node container);
 4. rebuilds the v1 API and checks `/v1/health`;
 5. when `/etc/lanka/v2.env` exists: installs the nginx pieces (reloading nginx only after `nginx -t` passes, restoring the old files if it fails), then `infra/v2/deploy.sh <sha>`: database up, `lanka db migrate`, new colour started and health-checked, nginx upstream switched, old colour stopped, tools and worker recreated (the worker re-queues what it was running);
 6. keeps the newest 3 images of each repository.
@@ -396,7 +404,7 @@ Without the env file the v2 steps are skipped and the deploy is the v1 deploy it
 
 ### 9.6 Rollback
 
-Migrations are forward-only and compatible with the previous binary for one release, so a rollback is a redeploy of an earlier commit whose images are in GHCR (every merge to `main` pushed its own, so any recent commit qualifies; the packages keep them):
+Migrations are forward-only and compatible with the previous binary for one release, so a rollback is a redeploy of an earlier commit. For one of the last 3 commits shipped, `scripts/ship.sh --rollback <sha>` reuses the images and bundles that are still on the server. For an older commit whose images are in GHCR (every commit the workflow built):
 
 ```bash
 cd /opt/lanka-data-layer && bash infra/deploy.sh <sha>     # short or full sha of the commit to return to
@@ -432,7 +440,7 @@ The clone under `/store/archive-gazettes` is a cache and is reset (`git reset --
 | Engine, worker, tools | JSON on stdout: `infra/v2/compose.sh logs -f --tail 200 serve serve-green worker tools` (Docker json-file, 20 MB x 5 per container) |
 | Database | `docker logs lanka-v2-db` (slow queries over 250 ms, checkpoints, autovacuum) |
 | nginx | `/var/log/nginx/access.log` and `error.log` (the host's, shared) |
-| Deploy | the GitHub Actions run log; nothing is kept on the host |
+| Deploy | the terminal that ran `scripts/ship.sh` (check logs in `engine/target/checks/`); nothing is kept on the host |
 | Platform state | `curl -s http://127.0.0.1:8601/v2/status` (or `:8611`), the endpoint the owner's monitor polls |
 
 ### 9.9 Files
@@ -442,7 +450,8 @@ The clone under `/store/archive-gazettes` is a cache and is reset (`git reset --
 | `infra/deploy.sh` | the whole deploy (v1 and v2) |
 | `infra/v2/deploy.sh` | blue/green switch for v2 only (pulls `<tag>` from GHCR; `local` uses images built on the host) |
 | `infra/v2/Dockerfile`, `infra/v2/tools.Dockerfile` | the three images (targets `serve`, `worker`; cargo-chef dependency layers) |
-| `.github/workflows/deploy.yml` | test, engine lint, `images` (build and push to GHCR), deploy |
+| `scripts/check.sh`, `scripts/build-linux.sh`, `scripts/ship.sh` | local checks, Linux build, deploy (9.5) |
+| `.github/workflows/deploy.yml` | by hand: full `images` build, push to GHCR, deploy |
 | `infra/v2/compose.sh` | `docker compose` with the right files and env file; `registry_auth` for a private package |
 | `infra/v2/bootstrap.sh` | one-time server preparation, with an optional dump restore |
 | `infra/v2/rebuild-from-archive.sh` | rebuild a server's database and store from the GitHub archive alone (9.13) |

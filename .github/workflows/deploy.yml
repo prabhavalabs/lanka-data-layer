@@ -1,8 +1,12 @@
-name: Deploy
+name: Deploy (full image build)
 
+# Run by hand only. The normal way to deploy is scripts/ship.sh: it runs every
+# check on the developer's machine, builds there and deploys directly. This
+# workflow builds the complete runtime images, and is needed when
+# infra/v2/Dockerfile or infra/v2/tools.Dockerfile changed (ship.sh says so),
+# or as a way to deploy without a developer machine. It runs no tests: run
+# scripts/check.sh first.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 concurrency:
@@ -10,61 +14,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: Run test suites
-        run: pnpm -r test
-      - name: Build npm packages
-        run: pnpm --filter ./packages/admin --filter ./packages/postal --filter ./packages/electoral --filter ./packages/census run build
-      - name: Build web bundle (v1)
-        run: pnpm --filter @lanka-data-layer/web run build
-      # web-v2 replaces the v1 site at the main domain: type-check, then the
-      # production build (it runs scripts/build-credits.mjs first).
-      - name: Lint web-v2
-        run: pnpm --filter @lanka-data-layer/web-v2 run lint
-      - name: Build web-v2
-        run: pnpm --filter @lanka-data-layer/web-v2 run build
-
-  # Format and clippy (-D warnings) cover the whole engine workspace without
-  # a database; the cargo cache keeps it to a couple of minutes after the
-  # first run. The test suite is the `engine-tests` job.
-  engine:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: engine
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install Rust (the version the Dockerfile builds with)
-        run: |
-          rustup toolchain install 1.94 --profile minimal --component rustfmt,clippy
-          rustup default 1.94
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: engine
-      - name: Format
-        run: cargo fmt --check
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-
-  # The whole engine test suite against a real Postgres, next to `images`: a
-  # failing test stops the deploy, a green one adds no waiting time.
-  engine-tests:
-    uses: ./.github/workflows/engine-tests.yml
-
   # The engine images are built HERE, on a GitHub runner, and pushed to
-  # GHCR; the production server only pulls them (infra/deploy.sh). Runs next
-  # to `engine` (not after it): both need only the source, and a failed lint
-  # or test still blocks the deploy because `deploy` needs them all. Nothing is deployed
-  # from an image whose commit failed a check.
+  # GHCR; the production server only pulls them (infra/deploy.sh).
   #
   # Caching: the buildx `type=gha` exporter keeps image layers, not
   # `RUN --mount=type=cache` contents, so the Dockerfiles compile the cargo
@@ -73,7 +24,6 @@ jobs:
   # the workspace crates. serve and worker share one `build` stage (and one
   # cache scope), so the second image costs only its runtime layers.
   images:
-    needs: [test]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -155,7 +105,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=tools
 
   deploy:
-    needs: [test, engine, engine-tests, images]
+    needs: [images]
     runs-on: ubuntu-latest
     environment: production
     steps:

@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Server-side deploy: run on the VPS as /opt/lanka-data-layer/infra/deploy.sh.
-# Invoked by the GitHub Actions workflow on every merge to main, and safe to
-# run by hand:
+# Normally started by scripts/ship.sh from the developer's machine, which has
+# run every check, built everything and uploaded it (LANKA_SHIP, below). The
+# manual GitHub workflow (deploy.yml) runs it without LANKA_SHIP:
 #
+#   LANKA_SHIP=/srv/lanka/ship/<sha> bash infra/deploy.sh <sha>   # scripts/ship.sh
 #   bash infra/deploy.sh            # origin/main
 #   bash infra/deploy.sh <sha>      # a specific commit (this is the rollback)
 #   LANKA_BUILD_LOCAL=1 bash infra/deploy.sh [ref]   # EMERGENCY: build on this host
@@ -25,6 +27,11 @@
 # job is unavailable: it builds lanka:<sha>, lanka-worker:<sha> and
 # lanka-tools:<sha> on this host as before. It is never chosen automatically.
 #
+# LANKA_SHIP=<dir> holds the web bundles (web/, web-v2/) and, when the engine
+# changed, its Linux binaries (bin/): the bundles are published as they are
+# and the images are lanka-base:<name> plus the new binary, so nothing is
+# compiled or pulled here. An existing lanka:<sha> is reused (a rollback).
+#
 # Deploys CODE only: data (the database, the store) is never touched here
 # (see infra/README.md and docs/architecture-v2/07-operations.md).
 #
@@ -38,6 +45,7 @@ NGINX_DIR=${NGINX_DIR:-/etc/nginx}
 KEEP_IMAGES=${KEEP_IMAGES:-3}
 GHCR=${GHCR:-ghcr.io/prabhavalabs}
 BUILD_LOCAL=${LANKA_BUILD_LOCAL:-0}
+SHIP=${LANKA_SHIP:-}
 # BuildKit cache records that belong to lanka's own builds: the cargo-chef
 # and cargo steps (-p lanka-cli, -p lanka-extractd) and the cache mounts with
 # the explicit ids lanka-cargo-registry and lanka-cargo-git. `docker builder
@@ -140,6 +148,38 @@ pull_images() (
   done
 )
 
+# runtime_hash: what the runtime images are made of. A thin image may only be
+# built on a base from the same Dockerfiles.
+runtime_hash() { cat "$REPO_DIR/infra/v2/Dockerfile" "$REPO_DIR/infra/v2/tools.Dockerfile" | sha256sum | cut -c1-16; }
+
+# tag_bases SHA: remember the full images GitHub built as the bases of the
+# next thin ones.
+tag_bases() {
+  local name
+  for name in lanka lanka-worker lanka-tools; do docker tag "$GHCR/$name:$1" "lanka-base:$name"; done
+  runtime_hash >/etc/lanka/image-base
+}
+
+# ship_images SHA: lanka:<sha>, lanka-worker:<sha> and lanka-tools:<sha> from
+# the uploaded binaries. Fails before anything on the host has been changed.
+ship_images() {
+  local sha=$1 name bin
+  for name in lanka lanka-worker lanka-tools; do
+    if docker image inspect "$name:$sha" >/dev/null 2>&1; then log "image $name:$sha exists"; continue; fi
+    if [[ $(cat /etc/lanka/image-base 2>/dev/null) != "$(runtime_hash)" ]]; then
+      log "the runtime images (infra/v2/Dockerfile, tools.Dockerfile) changed: run the Deploy workflow on GitHub once"
+      return 1
+    fi
+    if [[ $name == lanka-tools ]]; then bin=lanka-extractd; else bin=lanka; fi
+    [[ -f $SHIP/bin/$bin ]] || { log "no $SHIP/bin/$bin and no image $name:$sha"; return 1; }
+    log "image $name:$sha"
+    docker build -q -f infra/v2/ship.Dockerfile -t "$name:$sha" --build-arg "BASE=lanka-base:$name" \
+      --build-arg "BIN=$bin" --build-arg "GIT_REV=$sha" "$SHIP/bin" >/dev/null || return 1
+  done
+  # the binary starts in its image: a wrong build stops here, not in production
+  docker run --rm --network none "lanka:$sha" --version && docker run --rm --network none "lanka-worker:$sha" --version
+}
+
 # prune_lanka_cache [UNTIL]: remove lanka's BuildKit cache records (see
 # LANKA_CACHE_RE), only those, optionally only ones older than UNTIL (24h,
 # 168h ...). Other projects' cache on this shared host is never matched.
@@ -163,7 +203,11 @@ deploy_v2() {
   local sha=$1
   sync_nginx
 
-  if [[ $BUILD_LOCAL == 1 ]]; then
+  if [[ -n $SHIP ]]; then
+    log "v2: migrate and blue/green switch (shipped images)"
+    LANKA_IMAGE=lanka:$sha LANKA_WORKER_IMAGE=lanka-worker:$sha LANKA_TOOLS_IMAGE=lanka-tools:$sha \
+      LANKA_GIT_REV=$sha ENV_FILE=$V2_ENV bash infra/v2/deploy.sh local
+  elif [[ $BUILD_LOCAL == 1 ]]; then
     log "LANKA_BUILD_LOCAL=1: building the images on this host (emergency path)"
     build_image lanka "$sha" infra/v2/Dockerfile --target serve
     build_image lanka-worker "$sha" infra/v2/Dockerfile --target worker
@@ -175,6 +219,7 @@ deploy_v2() {
     log "v2: migrate and blue/green switch (images from $GHCR)"
     LANKA_IMAGE=$GHCR/lanka:$sha LANKA_WORKER_IMAGE=$GHCR/lanka-worker:$sha LANKA_TOOLS_IMAGE=$GHCR/lanka-tools:$sha \
       LANKA_GIT_REV=$sha ENV_FILE=$V2_ENV bash infra/v2/deploy.sh "$sha"
+    tag_bases "$sha"
   fi
 
   local colour port
@@ -206,19 +251,28 @@ main() {
   sha=$(git rev-parse --short=12 HEAD)
 
   # v2 images first: when they are missing nothing on the host has been changed
-  if [[ -f $V2_ENV && $BUILD_LOCAL != 1 ]]; then pull_images "$sha" || exit 1; fi
+  if [[ -n $SHIP ]]; then
+    [[ -f $SHIP/web/index.html && -f $SHIP/web-v2/index.html ]] || { log "no web bundles in $SHIP"; exit 1; }
+    ship_images "$sha" || exit 1
+  elif [[ -f $V2_ENV && $BUILD_LOCAL != 1 ]]; then pull_images "$sha" || exit 1; fi
 
-  log "Building web bundles (throwaway node container)"
-  docker run --rm \
-    -v "$REPO_DIR":/repo -w /repo \
-    -e CI=1 \
-    node:22-slim \
-    sh -c "corepack enable && corepack prepare pnpm@10.0.0 --activate \
-      && pnpm install --frozen-lockfile \
-      && pnpm --filter ./packages/admin --filter ./packages/postal \
-         --filter ./packages/electoral --filter ./packages/census run build \
-      && pnpm --filter @lanka-data-layer/web run build \
-      && pnpm --filter @lanka-data-layer/web-v2 run build"
+  if [[ -n $SHIP ]]; then
+    mkdir -p web/dist web-v2/dist
+    rsync -a --delete "$SHIP/web/" web/dist/
+    rsync -a --delete "$SHIP/web-v2/" web-v2/dist/
+  else
+    log "Building web bundles (throwaway node container)"
+    docker run --rm \
+      -v "$REPO_DIR":/repo -w /repo \
+      -e CI=1 \
+      node:22-slim \
+      sh -c "corepack enable && corepack prepare pnpm@10.0.0 --activate \
+        && pnpm install --frozen-lockfile \
+        && pnpm --filter ./packages/admin --filter ./packages/postal \
+           --filter ./packages/electoral --filter ./packages/census run build \
+        && pnpm --filter @lanka-data-layer/web run build \
+        && pnpm --filter @lanka-data-layer/web-v2 run build"
+  fi
 
   log "Publishing static bundles"
   mkdir -p web-dist web-v2-dist
