@@ -1298,27 +1298,25 @@ impl<'a> Fetcher<'a> {
                     return Ok(Got::NotModified);
                 }
                 Ok(resp) if resp.status().is_success() => match self.stream_body(c, resp).await {
-                    Ok(b) => {
-                        match inspect_200_body(&b.tmp, b.bytes, wait, self.max_retry_after).await {
-                            Ok(EnvelopeDecision::Accept) => return Ok(Got::Body(b)),
-                            Ok(EnvelopeDecision::Reject {
-                                error,
-                                wait: next_wait,
-                                stop,
-                            }) => {
-                                let _ = tokio::fs::remove_file(&b.tmp).await;
-                                last_err = anyhow!("{error}");
-                                wait = next_wait;
-                                if stop {
-                                    break;
-                                }
-                            }
-                            Err(e) => {
-                                let _ = tokio::fs::remove_file(&b.tmp).await;
-                                last_err = e;
+                    Ok(b) => match inspect_body(&c.url, &b, wait, self.max_retry_after).await {
+                        Ok(EnvelopeDecision::Accept) => return Ok(Got::Body(b)),
+                        Ok(EnvelopeDecision::Reject {
+                            error,
+                            wait: next_wait,
+                            stop,
+                        }) => {
+                            let _ = tokio::fs::remove_file(&b.tmp).await;
+                            last_err = anyhow!("{error}");
+                            wait = next_wait;
+                            if stop {
+                                break;
                             }
                         }
-                    }
+                        Err(e) => {
+                            let _ = tokio::fs::remove_file(&b.tmp).await;
+                            last_err = e;
+                        }
+                    },
                     Err(e) => last_err = e,
                 },
                 Ok(resp) => {
@@ -1433,6 +1431,34 @@ fn decide_error_envelope(
         wait,
         stop,
     }
+}
+
+/// Everything a 200 answer must pass before it is archived: it is not a web
+/// page sent in place of a data file, and not a JSON error envelope.
+async fn inspect_body(
+    url: &str,
+    b: &Body,
+    default_wait: Duration,
+    max_retry_after: Duration,
+) -> Result<EnvelopeDecision> {
+    use tokio::io::AsyncReadExt;
+    let mut head = Vec::with_capacity(crate::http::WEB_PAGE_HEAD);
+    tokio::fs::File::open(&b.tmp)
+        .await
+        .with_context(|| format!("opening {} to check what it is", b.tmp.display()))?
+        .take(crate::http::WEB_PAGE_HEAD as u64)
+        .read_to_end(&mut head)
+        .await?;
+    if let Some(title) = crate::http::web_page_for_data(url, &head) {
+        return Ok(EnvelopeDecision::Reject {
+            error: format!(
+                "the publisher answered with a web page instead of the file (\"{title}\"): {url}"
+            ),
+            wait: default_wait,
+            stop: false,
+        });
+    }
+    inspect_200_body(&b.tmp, b.bytes, default_wait, max_retry_after).await
 }
 
 /// Reads `path` only when `bytes <= ERROR_ENVELOPE_MAX_BYTES` and runs
@@ -1847,6 +1873,30 @@ mod tests {
                 0,
                 "rejected 400 temp file must be deleted"
             );
+
+            // A maintenance page in place of a file: refused, never archived, and the file is
+            // taken when it is back.
+            let page = b"<!DOCTYPE html><html><head><title>Temporary unavailability of services</title>".to_vec();
+            let (page_url, page_hits) = serve_sequence(vec![page.clone(), page.clone(), page]).await;
+            let page_cand = Candidate {
+                key: "rp10".to_owned(),
+                url: format!("{page_url}/RP10_depth.tif"),
+                ..Default::default()
+            };
+            let err = fetcher
+                .fetch(&page_cand, false)
+                .await
+                .expect_err("a web page is not a TIFF");
+            assert_eq!(
+                page_hits.load(Ordering::SeqCst),
+                usize::try_from(FETCH_ATTEMPTS).expect("attempts")
+            );
+            assert!(
+                format!("{err:#}").contains("web page instead of the file (\"Temporary unavailability of services\")"),
+                "unexpected error: {err:#}"
+            );
+            assert_eq!(count_files(&store_dir.join("raw")), 1, "the page is not archived");
+            assert_eq!(count_files(&store_dir.join("tmp")), 0);
 
             // 3. A 5 KB valid JSON body succeeds cleanly on attempt 1.
             let mut big = String::from(r#"{"type":"FeatureCollection","features":[],"pad":""#);

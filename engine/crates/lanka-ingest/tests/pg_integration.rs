@@ -2043,6 +2043,53 @@ async fn run_operations(url: String) {
     let t = scheduler::tick(&pool, &cfg).await.expect("tick 4");
     assert_eq!(t.incidents_closed, 1);
 
+    // ── job_failed incidents that no success of the same key can close ──
+    sqlx::raw_sql(
+        "INSERT INTO ops.incidents (kind, subject, opened_at, last_seen_at) VALUES
+           ('job_failed', 'maintenance:docs-archive:20200106', now() - interval '3 days', now() - interval '3 days'),
+           ('job_failed', 'maintenance:other:20200106', now() - interval '3 days', now() - interval '3 days'),
+           ('job_failed', 'ingest:it-src', now() - interval '3 days', now() - interval '3 days');
+         INSERT INTO ops.jobs (kind, lane, dedupe_key, payload, state, trigger, finished_at) VALUES
+           ('maintenance', 'batch', 'maintenance:docs-archive:20200105', '{}', 'succeeded', 'schedule', now() - interval '4 days'),
+           ('maintenance', 'batch', 'maintenance:docs-archive:20200107', '{}', 'failed', 'schedule', now() - interval '2 days');",
+    )
+    .execute(&pool)
+    .await
+    .expect("old incidents");
+    let open = || async {
+        sqlx::query_scalar::<_, String>(
+            "SELECT subject FROM ops.incidents WHERE kind = 'job_failed' AND closed_at IS NULL ORDER BY subject",
+        )
+        .fetch_all(&pool)
+        .await
+        .expect("open")
+    };
+    // an earlier success, a later failure and an active source close nothing
+    scheduler::sync_incidents(&pool, &cfg).await.expect("sync");
+    assert_eq!(open().await.len(), 3);
+    // a later slot of the same series succeeded, and the source was paused
+    sqlx::raw_sql(
+        "INSERT INTO ops.jobs (kind, lane, dedupe_key, payload, state, trigger, finished_at) VALUES
+           ('maintenance', 'batch', 'maintenance:docs-archive:20200108', '{}', 'succeeded', 'schedule', now());
+         UPDATE catalog.sources SET paused = true WHERE id = 'it-src';",
+    )
+    .execute(&pool)
+    .await
+    .expect("recovered");
+    let (_, closed) = scheduler::sync_incidents(&pool, &cfg)
+        .await
+        .expect("sync 2");
+    assert_eq!(closed, 2);
+    assert_eq!(open().await, ["maintenance:other:20200106"]);
+    sqlx::raw_sql(
+        "UPDATE catalog.sources SET paused = false WHERE id = 'it-src';
+         DELETE FROM ops.incidents WHERE kind = 'job_failed';
+         DELETE FROM ops.jobs WHERE dedupe_key LIKE 'maintenance:docs-archive:2020%';",
+    )
+    .execute(&pool)
+    .await
+    .expect("clean up");
+
     // ── the event feed is strictly ordered and resumable ──
     let all = status::events(&pool, 0, None, None, 1000)
         .await

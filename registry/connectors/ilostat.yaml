@@ -1,39 +1,41 @@
-# ILOSTAT SDMX REST API (sdmx.ilo.org), SDMX-CSV: one dataflow per request, the profile's
-# country, annual. Ages: the youth/adult aggregate bands (AGE_YTHADULT_*); the 5- and 10-year
-# bands are not loaded. OBS_STATUS B (break in series) and U (unreliable) are kept as
-# statuses. Harmonised ILO estimates may differ from DCS LFS definitions (dataset limits).
+# ILOSTAT bulk service (rplumber.ilo.org, the API behind ILO's own Rilostat package): one CSV per
+# indicator, the profile's country, annual (`_A`). It replaced the SDMX API (sdmx.ilo.org), which has
+# answered database timeouts and 403 since 2026-12-25; on the switch all 1,003 series points matched
+# (48 of them within 0.001, rounding). Ages: the youth/adult aggregate bands (AGE_YTHADULT_*); the
+# 5- and 10-year bands are not loaded. obs_status B (break in series) and U (unreliable) are kept as
+# statuses. The service gives no confidence bounds (the SDMX files had none for these series either).
+# Harmonised ILO estimates may differ from DCS LFS definitions (dataset limits).
 source: ilostat
-driver: sdmx
-version: 1.0.0
-description: ILOSTAT labour-market rates by sex and age band (SDMX-CSV).
+driver: csv
+version: 1.1.0
+description: ILOSTAT labour-market rates by sex and age band (bulk CSV).
 discover:
   kind: keys
-  url: https://sdmx.ilo.org/rest/data/ILO,DF_{key},1.0/{alpha3}.A...?format=csvfile
+  url: https://rplumber.ilo.org/data/indicator/?id={key}_A&ref_area={alpha3}&format=.csv
   keys: [UNE_DEAP_SEX_AGE_RT, EAP_DWAP_SEX_AGE_RT, EMP_DWAP_SEX_AGE_RT]
 standardise:
   dataset: ilostat-lka
   tables:
-    - { id: sdmx }      # every dataflow file, columns from the SDMX-CSV header
+    - { id: rates }      # every indicator file, columns from the CSV header
   outputs:
-    - table: sdmx
+    - table: rates
       method: api
       filter:
-        - { column: FREQ, eq: A }
-        - { column: AGE, regex: "^AGE_YTHADULT_" }
+        - { column: classif1, regex: "^AGE_YTHADULT_" }
       indicator: { value: ilo.value }
-      geo: { column: REF_AREA, map: { LKA: LK } }
-      period: { column: TIME_PERIOD, freq: A, parse: year }
+      geo: { column: ref_area, map: { LKA: LK } }
+      period: { column: time, freq: A, parse: year }
       dims:
-        indicator: MEASURE
-        sex: { column: SEX, map: { SEX_T: total, SEX_M: male, SEX_F: female }, unmapped: drop }
+        indicator:
+          column: indicator
+          map: { UNE_DEAP_SEX_AGE_RT: UNE_DEAP_RT, EAP_DWAP_SEX_AGE_RT: EAP_DWAP_RT, EMP_DWAP_SEX_AGE_RT: EMP_DWAP_RT }
+        sex: { column: sex, map: { SEX_T: total, SEX_M: male, SEX_F: female }, unmapped: drop }
         age:
-          column: AGE
+          column: classif1
           map: { AGE_YTHADULT_YGE15: "15+", AGE_YTHADULT_Y15-64: "15-64", AGE_YTHADULT_Y15-24: "15-24", AGE_YTHADULT_YGE25: "25+" }
           unmapped: drop
-      value: { column: OBS_VALUE }
-      lo: { column: LOWER_BOUND }
-      hi: { column: UPPER_BOUND }
-      status: { column: OBS_STATUS, codes: { B: [reported, break], U: [reported, low_reliability], E: [estimated, normal], P: [reported, provisional] } }
+      value: { column: obs_value }
+      status: { column: obs_status, codes: { B: [reported, break], U: [reported, low_reliability], E: [estimated, normal], P: [reported, provisional] } }
 expect:
   - { check: range, min: 0, max: 100 }
   - { check: no_future }
