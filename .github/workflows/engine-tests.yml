@@ -20,13 +20,6 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  CARGO_INCREMENTAL: "0"
-  CARGO_PROFILE_DEV_DEBUG: "0"
-  CARGO_PROFILE_TEST_DEBUG: "0"
-  # the two heaviest tests hash and compress about a million rows: minutes in
-  # an unoptimised build, seconds with light optimisation
-  CARGO_PROFILE_DEV_OPT_LEVEL: "1"
-  CARGO_PROFILE_TEST_OPT_LEVEL: "1"
   POSTGIS_IMAGE: imresamu/postgis:18-3.6.1-trixie # as infra/v2/docker-compose.yml
 
 jobs:
@@ -52,7 +45,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: engine
-          shared-key: engine-tests
+          # the cargo-ci.toml settings are part of what is cached
+          shared-key: engine-tests-${{ hashFiles('.github/cargo-ci.toml') }}
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest@0.9.154
@@ -92,7 +86,7 @@ jobs:
           echo ~/tippecanoe-bin >> "$GITHUB_PATH"
           ~/tippecanoe-bin/tippecanoe --version
       - name: Compile the tests
-        run: cargo nextest run --workspace --locked --no-run
+        run: cargo nextest run --config ../.github/cargo-ci.toml --workspace --locked --no-run
       - name: Wait for Postgres
         run: timeout 60 bash -c 'until docker exec pg pg_isready -q -h 127.0.0.1 -U lanka; do sleep 0.5; done'
       - name: Run the tests
@@ -100,7 +94,7 @@ jobs:
           LANKA_TEST_DATABASE_URL: postgres://lanka:ci@127.0.0.1:5432/postgres
         run: |
           set -o pipefail
-          cargo nextest run --workspace --locked --no-fail-fast --success-output final --failure-output final 2>&1 | tee "$RUNNER_TEMP/tests.log"
+          cargo nextest run --config ../.github/cargo-ci.toml --workspace --locked --no-fail-fast --success-output final --failure-output final 2>&1 | tee "$RUNNER_TEMP/tests.log"
       - name: No database or tile test may have skipped itself
         run: |
           grep -h 'skipping' "$RUNNER_TEMP/tests.log" | sort | uniq -c || true

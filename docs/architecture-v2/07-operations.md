@@ -204,7 +204,8 @@ GitHub Actions is used for build and test only (never as the production schedule
 
 | Workflow | Trigger | Does |
 |---|---|---|
-| `engine-ci` | PR, push | `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (unit, property, golden), `cargo deny`; Postgres service container for integration tests; OpenAPI diff against `spec/openapi/v2.json` |
+| `engine-tests` (called by `deploy.yml`) | push to `main` | the whole engine suite with `cargo nextest` against Postgres 18 with PostGIS in memory, with the PostgreSQL 18 client, tippecanoe and the PDF text tools installed; no retries, and a database or tile test that skips itself fails the run. The deploy job waits for it. Nothing runs on a pull request (owner decision, 2026-12-31): run the checks locally before opening one |
+| `engine` (a job of `deploy.yml`) | push to `main` | `cargo fmt --check`, `clippy -D warnings` |
 | `registry-ci` | PR touching `registry/` | `lanka registry validate`, `lanka recipe check`, `lanka connector test` for every changed connector with fixtures, licence-computation check, DAG acyclicity |
 | `conformance` | PR, nightly | corpus against PgBackend and PackBackend; OGC ETS (Features Core), DCAT SHACL, Frictionless, STAC, COG validators on a fixture release |
 | `images` (a job of `deploy.yml`) | push to `main` | build `lanka`, `lanka-worker` and `lanka-tools` (linux/amd64, buildx, `type=gha` cache, cargo-chef dependency layers), push to GHCR tagged with the full and 12-character commit sha; the deploy job waits for it (9.5). SBOM and provenance attestation are still to come |
@@ -368,9 +369,10 @@ The same command rolls back a swap that loaded but misbehaves; v1 keeps working 
 Every merge to `main` runs `.github/workflows/deploy.yml`:
 
 1. `test`: web tests and builds, web-v2 lint and build.
-2. `engine`: `cargo fmt --check` and clippy (the engine's tests need Postgres and are not run there).
+2. `engine`: `cargo fmt --check` and clippy (its tests are step 4).
 3. `images` (needs `test`, runs next to `engine`): builds `serve`, `worker` and `tools.Dockerfile` for linux/amd64 and pushes `ghcr.io/prabhavalabs/lanka`, `lanka-worker` and `lanka-tools`, each tagged with the full commit sha and its first 12 characters, with the OCI `source` label that links the package to this repository. It logs in with `GITHUB_TOKEN` (`packages: write`). Expect about 15 to 20 minutes with a cold cache (every dependency compiled) and 6 to 10 with a warm one (only the workspace crates and the runtime layers; estimates, check the first runs).
-4. `deploy` (needs all three): `infra/deploy.sh main` over SSH.
+4. `engine-tests` (runs next to `images`): the engine test suite against a real Postgres (§7).
+5. `deploy` (needs all four): `infra/deploy.sh main` over SSH.
 
 Why cargo-chef: the buildx `type=gha` cache exports image layers, not `RUN --mount=type=cache` contents, so the old cache-mount trick would start cold on every runner. The Dockerfiles therefore compile the dependencies in a layer of their own (`cargo chef prepare` then `cook`); that layer is reused until `Cargo.lock` or a manifest changes. This needs no third-party cache-dance action and works the same for a local `docker build`.
 
