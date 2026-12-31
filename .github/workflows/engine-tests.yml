@@ -23,6 +23,10 @@ env:
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
+  # the two heaviest tests hash and compress about a million rows: minutes in
+  # an unoptimised build, seconds with light optimisation
+  CARGO_PROFILE_DEV_OPT_LEVEL: "1"
+  CARGO_PROFILE_TEST_OPT_LEVEL: "1"
   POSTGIS_IMAGE: imresamu/postgis:18-3.6.1-trixie # as infra/v2/docker-compose.yml
 
 jobs:
@@ -51,8 +55,8 @@ jobs:
           shared-key: engine-tests
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-nextest
-      - name: PostgreSQL 18 client
+          tool: cargo-nextest@0.9.154
+      - name: PostgreSQL 18 client and the PDF text tools
         run: |
           sudo install -d /usr/share/postgresql-common/pgdg
           sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/pgdg.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
@@ -60,7 +64,7 @@ jobs:
           . /etc/os-release
           echo "deb [signed-by=/usr/share/postgresql-common/pgdg/pgdg.asc] https://apt.postgresql.org/pub/repos/apt $VERSION_CODENAME-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
           sudo apt-get update -q -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/pgdg.list -o Dir::Etc::sourceparts=-
-          sudo apt-get install -yq --no-install-recommends postgresql-client-18
+          sudo apt-get install -yq --no-install-recommends postgresql-client-18 poppler-utils tesseract-ocr
           echo /usr/lib/postgresql/18/bin >> "$GITHUB_PATH"
       - name: tippecanoe version
         id: tippecanoe
