@@ -611,6 +611,11 @@ pub async fn publish_features(
         .review
         .as_ref()
         .map_or(&[], |r| r.live_attrs.as_slice());
+    let max_removed = dataset
+        .review
+        .as_ref()
+        .and_then(|r| r.max_removed_pct)
+        .map_or(MAX_REMOVED_SHARE, |p| p / 100.0);
     let (kept, outside) = validate(registry, profile, &input)?;
     let n_rows = i64::try_from(kept.len())?;
     let n = u64::try_from(kept.len())?;
@@ -813,11 +818,11 @@ pub async fn publish_features(
                     "{gate_changed} features changed (> {:.0}%)",
                     MAX_CHANGED_SHARE * 100.0
                 ))
-            } else if diff.rows_removed as f64 / prev > MAX_REMOVED_SHARE {
+            } else if diff.rows_removed as f64 / prev > max_removed {
                 Some(format!(
                     "{} features removed (> {:.0}%)",
                     diff.rows_removed,
-                    MAX_REMOVED_SHARE * 100.0
+                    max_removed * 100.0
                 ))
             } else {
                 None

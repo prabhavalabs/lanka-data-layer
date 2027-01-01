@@ -219,6 +219,11 @@ pub struct ReviewSpec {
     /// not count toward the class-A changed-share gate.
     #[serde(default)]
     pub live_attrs: Vec<String>,
+    /// Share of features (percent) that may be missing from a run without a
+    /// review, in place of the class-A removed-share limit: a live layer
+    /// drops a station while it sends no readings.
+    #[serde(default)]
+    pub max_removed_pct: Option<f64>,
 }
 
 /// A declared feature field.
@@ -908,6 +913,20 @@ impl Registry {
                         "dataset {:?}: review.live_attrs needs kind: features",
                         ds.id
                     ));
+                }
+                if let Some(p) = r.max_removed_pct {
+                    if !is_features {
+                        errors.push(format!(
+                            "dataset {:?}: review.max_removed_pct needs kind: features",
+                            ds.id
+                        ));
+                    }
+                    if !(p > 0.0 && p <= 50.0) {
+                        errors.push(format!(
+                            "dataset {:?}: review.max_removed_pct {p} is not above 0 and at most 50",
+                            ds.id
+                        ));
+                    }
                 }
                 for a in &r.live_attrs {
                     if !names.contains(a.as_str()) {
@@ -1703,6 +1722,18 @@ review:
             msg.contains("not_a_field") && msg.contains("not a declared field"),
             "{msg}"
         );
+
+        let tolerant = format!("{feat_ds}  max_removed_pct: 20\n");
+        std::fs::write(dir.join("datasets/test-ds.yaml"), &tolerant).expect("write");
+        let reg = Registry::load(&dir).expect("valid max_removed_pct");
+        let review = reg.dataset("test-ds").and_then(|d| d.review.clone());
+        assert_eq!(review.and_then(|r| r.max_removed_pct), Some(20.0));
+        std::fs::write(
+            dir.join("datasets/test-ds.yaml"),
+            tolerant.replace("max_removed_pct: 20", "max_removed_pct: 80"),
+        )
+        .expect("write");
+        assert!(Registry::load(&dir).is_err(), "80 % is no longer a check");
 
         let on_indicators = format!("{DATASET}review:\n  live_attrs: [water_level_m]\n");
         std::fs::write(dir.join("datasets/test-ds.yaml"), on_indicators).expect("write");

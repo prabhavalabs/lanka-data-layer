@@ -1245,6 +1245,49 @@ async fn run_live_gate(url: &str) {
     let r5 = stage_gauges(v5).await;
     assert_eq!(r5.outcome, "approved", "{}", r5.note);
     assert_eq!(r5.rows_written, 38);
+    release(&pool).await;
+
+    // 5. `review.max_removed_pct: 20`: 4 of 38 silent gauges (11 %) are
+    //    published without a review, 12 of 34 (35 %) are not.
+    let path = dir.join("datasets/ft-gauges.yaml");
+    let yaml = std::fs::read_to_string(&path).expect("gauges dataset");
+    std::fs::write(
+        &path,
+        yaml.replace("review: {", "review: {max_removed_pct: 20, "),
+    )
+    .expect("gauges dataset");
+    let reg = Registry::load(&dir).expect("registry");
+    let cov = load_coverage(&pool, &profile).await.expect("cov");
+    for (gauges, outcome) in [(34, "approved"), (22, "in_review")] {
+        let rows: Vec<FeatureIn> = (0..gauges).map(|i| gauge(i, 20 + gauges)).collect();
+        let run_id = RunTracker::start(&pool, "ft-src", "test")
+            .await
+            .expect("run")
+            .run_id;
+        let r = publish_features(
+            &pool,
+            &reg,
+            &profile,
+            FeatureStageInput {
+                run_id,
+                dataset_id: "ft-gauges",
+                vintage: Some("2026-12-07"),
+                rows: &rows,
+                artifact_ids: &[],
+                extract_ids: &[],
+                coverage: cov.as_deref(),
+                grid_units: None,
+            },
+        )
+        .await
+        .expect("publish_features");
+        assert_eq!(r.outcome, outcome, "{gauges} gauges: {}", r.note);
+        if outcome == "approved" {
+            release(&pool).await;
+        } else {
+            assert!(r.note.contains("12 features removed (> 20%)"), "{}", r.note);
+        }
+    }
 }
 
 /// Runs `f` against a fresh database (dropped afterwards), or skips.
