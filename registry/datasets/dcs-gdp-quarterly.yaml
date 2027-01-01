@@ -1,0 +1,38 @@
+id: dcs-gdp-quarterly
+title: GDP by quarter and economic activity
+description: Gross domestic product of Sri Lanka for every quarter since 2015, by 49 economic activities, the three
+  sectors and taxes less subsidies, at current and constant (2015) prices.
+source_ids:
+- dcs-national-accounts
+indicators:
+- id: econ.gva_activity_quarterly
+  label: GDP and gross value added by activity (quarterly)
+  unit: LKR
+  unit_mult: 6
+  measure_type: sum
+  aggregation: sum
+  class: official
+  definition: Value added by each activity in the quarter, in Rs. million, at the prices of the quarter (current) or of
+    2015 (constant). Activities add up to gross value added; with taxes less subsidies on products they make GDP.
+  dims:
+  - id: activity
+    codelist: gdp_activity_detail
+  - price_basis
+  geo_levels:
+  - national
+  period_type: quarter
+time_coverage:
+  from: 2015-Q1
+  to: 2026-Q3
+method: The quarterly time series workbooks of the Department of Census and Statistics (base year 2015), read cell by cell.
+  Each release replaces the whole series, so earlier quarters carry the latest revisions.
+limits:
+- Provisional. The Department revises earlier quarters at later releases.
+- Not seasonally adjusted. Compare a quarter with the same quarter of another year, not with the quarter before it.
+- National figures only.
+enrichment:
+  joins:
+  - 'national series: no spatial join; joins to other national series by period'
+  aggregations:
+  - 'derived: change on the same quarter of the year before (derived-gdp-growth)'
+publication_class: B

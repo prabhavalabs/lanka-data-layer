@@ -22,6 +22,8 @@ themes:
 - ECON
 datasets:
 - dcs-gdp-by-industry
+- dcs-gdp-quarterly
+- derived-gdp-growth
 - dcs-gdp-expenditure
 - dcs-provincial-gdp
 priority: P1

@@ -1,0 +1,32 @@
+id: imf-weo-income-comparison
+title: 'Income per person: Sri Lanka and comparison countries (IMF)'
+description: GDP per person at purchasing power parity in Sri Lanka and 25 other countries, with the IMF's projections,
+  from the World Economic Outlook.
+source_ids:
+- imf-data
+indicators:
+- id: imf.gdp_per_person_ppp
+  label: GDP per person at purchasing power parity
+  unit: '{int_dollar}'
+  measure_type: ratio
+  aggregation: none
+  class: third_party
+  definition: The value of everything produced in a year divided by the number of people, in international dollars, which
+    buy the same goods in every country.
+  dims:
+  - country
+  geo_levels:
+  - national
+  period_type: year
+time_coverage:
+  from: '1980'
+  to: '2031'
+method: DataMapper API, subject PPPPC (World Economic Outlook). The newest edition replaces the series.
+limits:
+- Current prices. A change over time includes inflation, so compare countries in one year and not one country across years.
+- Values from the year of the edition onwards are IMF projections (October 2026 edition, 2026 onwards).
+- An average. It does not show how income is shared inside a country.
+enrichment:
+  joins:
+  - 'national series: no spatial join; joins to other national series by period'
+publication_class: A

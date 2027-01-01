@@ -1,0 +1,35 @@
+id: derived-gdp-growth
+title: Economic growth by quarter and activity
+description: Real growth of GDP, the three sectors and 49 economic activities in each quarter, against the same quarter
+  of the year before.
+source_ids:
+- lanka-data-layer-derived
+- dcs-national-accounts
+indicators:
+- id: econ.gva_activity_growth
+  label: Real growth on the same quarter of the year before
+  unit: '%'
+  measure_type: share
+  aggregation: none
+  class: derived
+  dims:
+  - id: activity
+    codelist: gdp_activity_detail
+  - price_basis
+  geo_levels:
+  - national
+  period_type: quarter
+time_coverage:
+  from: 2016-Q1
+  to: 2026-Q3
+method: Value added at constant (2015) prices in the quarter divided by that of the same quarter a year earlier, minus one,
+  in per cent. GDP growth computed this way equals the rate the Department of Census and Statistics publishes.
+limits:
+- Provisional. Growth rates change when the Department revises either quarter.
+- Small activities can show very large rates, because the base is small.
+enrichment:
+  joins:
+  - 'national series: no spatial join; joins to other national series by period'
+  derived_from:
+  - dcs-gdp-quarterly
+publication_class: A

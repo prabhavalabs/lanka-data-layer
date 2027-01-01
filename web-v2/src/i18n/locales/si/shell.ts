@@ -60,6 +60,8 @@ const shell: Namespace<'shell'> = {
     exploreMap: 'සිතියම ගවේෂණය',
     dataCatalogue: 'දත්ත නාමාවලිය',
     searchGazettes: 'ගැසට් පත්‍ර සොයන්න',
+    economy: 'ආර්ථිකය',
+    economyKeywords: 'වර්ධනය දළ දේශීය නිෂ්පාදිතය ආදායම growth GDP sectors income',
     publicFinances: 'රාජ්‍ය මූල්‍ය',
     financesKeywords: 'අයවැය වියදම ආදායම ණය අමාත්‍යාංශ budget spending revenue debt ministry',
     openGazette: 'ගැසට් පත්‍රය {{number}} විවෘත කරන්න',

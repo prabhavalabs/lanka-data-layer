@@ -21,6 +21,7 @@ themes:
 - ECON
 datasets:
 - imf-weo-lka
+- imf-weo-income-comparison
 priority: P2
 effort: S
 status: planned

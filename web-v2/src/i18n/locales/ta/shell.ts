@@ -60,6 +60,8 @@ const shell: Namespace<'shell'> = {
     exploreMap: 'வரைபடத்தை ஆராய்க',
     dataCatalogue: 'தரவுப் பட்டியல்',
     searchGazettes: 'வர்த்தமானிகளைத் தேடுக',
+    economy: 'பொருளாதாரம்',
+    economyKeywords: 'வளர்ச்சி மொத்த உள்நாட்டு உற்பத்தி வருமானம் growth GDP sectors income',
     publicFinances: 'பொது நிதி',
     financesKeywords: 'வரவுசெலவு செலவு வருமானம் கடன் அமைச்சு budget spending revenue debt ministry',
     openGazette: 'வர்த்தமானி {{number}} ஐத் திறக்க',

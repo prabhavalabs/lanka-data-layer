@@ -542,6 +542,8 @@
    },
    "datasets": [
     "dcs-gdp-by-industry",
+    "dcs-gdp-quarterly",
+    "derived-gdp-growth",
     "dcs-gdp-expenditure",
     "dcs-provincial-gdp"
    ]
@@ -1355,7 +1357,8 @@
     "attribution": "International Monetary Fund"
    },
    "datasets": [
-    "imf-weo-lka"
+    "imf-weo-lka",
+    "imf-weo-income-comparison"
    ]
   },
   {

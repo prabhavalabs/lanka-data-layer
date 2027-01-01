@@ -60,6 +60,8 @@ const shell = {
     dataCatalogue: 'Data catalogue',
     developers: 'Developers: REST, MCP, CLI',
     searchGazettes: 'Search gazettes',
+    economy: 'Economy',
+    economyKeywords: 'growth GDP sectors income',
     publicFinances: 'Public finances',
     financesKeywords: 'budget spending revenue debt ministry',
     openGazette: 'Open Gazette {{number}}',

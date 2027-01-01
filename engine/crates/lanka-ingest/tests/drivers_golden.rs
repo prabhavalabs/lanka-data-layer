@@ -267,11 +267,24 @@ async fn imf_projections_follow_the_edition_year() {
     assert_eq!(basis_of(&r, "2025"), "reported");
     assert_eq!(basis_of(&r, "2026"), "forecast");
     assert_eq!(basis_of(&r, "2031"), "forecast");
+    // Income per person: one answer for every country, of which the compared ones are kept (not Sudan).
+    let income = r
+        .outputs
+        .iter()
+        .find(|o| o.dataset == "imf-weo-income-comparison")
+        .expect("income output");
+    assert_eq!(income.rows, 24);
+    let thailand = |year| find(&income.first, &[("dims", "country=TH"), ("period", year)]);
+    assert_eq!(thailand("2026")["value"], 27724.338);
+    assert_eq!(thailand("2026")["basis"], "forecast");
+    assert_eq!(thailand("2025")["basis"], "reported");
     // The next edition moves the boundary without a registry edit.
     let dir = std::env::temp_dir().join(format!("lanka-golden-imf-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("dir");
     let src = root().join("engine/crates/lanka-ingest/tests/fixtures/imf-data");
-    std::fs::copy(src.join("NGDP_RPCH.json"), dir.join("NGDP_RPCH.json")).expect("copy");
+    for file in ["NGDP_RPCH.json", "PPPPC.json"] {
+        std::fs::copy(src.join(file), dir.join(file)).expect("copy");
+    }
     let cat = std::fs::read_to_string(src.join("indicators.json"))
         .expect("catalogue")
         .replace("(October 2026)", "(April 2027)");

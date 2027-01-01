@@ -1,0 +1,66 @@
+# GDP by detailed economic activity (DCS national accounts, 49 activities)
+# Source/authority: Department of Census and Statistics (DCS), quarterly GDP time series (base 2015), SLSIC activities.
+# Status: complete for the publication as cited.
+# Labels: English only; si/ta pending native-speaker review (not machine-translated).
+# Order: codes are listed in the order of the publication.
+# Used by: dcs-gdp-quarterly, derived-gdp-growth
+id: gdp_activity_detail
+title: "GDP by detailed economic activity (DCS, 49 activities)"
+codes:
+  - { code: gdp, label: "Gross domestic product at market prices", total: true, sdmx: _T }
+  - { code: gva, label: "Gross value added at basic prices", parent: gdp }
+  - { code: agriculture, label: "Agriculture, forestry and fishing", parent: gva }
+  - { code: cereals, label: "Cereals other than rice", parent: agriculture }
+  - { code: rice, label: "Rice", parent: agriculture }
+  - { code: vegetables, label: "Vegetables", parent: agriculture }
+  - { code: sugar_tobacco_other, label: "Sugar cane, tobacco and other non-perennial crops", parent: agriculture }
+  - { code: fruits, label: "Fruits", parent: agriculture }
+  - { code: coconut_oil_palm, label: "Coconut, king coconut and oil palm", parent: agriculture }
+  - { code: tea, label: "Tea (green leaves)", parent: agriculture }
+  - { code: coffee_cocoa, label: "Coffee, cocoa and other beverage crops", parent: agriculture }
+  - { code: spices, label: "Spices, aromatic and medicinal crops", parent: agriculture }
+  - { code: rubber, label: "Rubber", parent: agriculture }
+  - { code: other_perennial, label: "Other perennial crops", parent: agriculture }
+  - { code: animal_production, label: "Animal production", parent: agriculture }
+  - { code: plant_propagation, label: "Plant propagation", parent: agriculture }
+  - { code: agricultural_support, label: "Agricultural support activities", parent: agriculture }
+  - { code: forestry, label: "Forestry and logging", parent: agriculture }
+  - { code: marine_fishing, label: "Marine fishing and aquaculture", parent: agriculture }
+  - { code: freshwater_fishing, label: "Freshwater fishing and aquaculture", parent: agriculture }
+  - { code: industries, label: "Industries", parent: gva }
+  - { code: mining, label: "Mining and quarrying", parent: industries }
+  - { code: food_beverages_tobacco, label: "Food, beverages and tobacco", parent: industries }
+  - { code: textiles_apparel, label: "Textiles, clothing and leather", parent: industries }
+  - { code: wood, label: "Wood and wood products", parent: industries }
+  - { code: paper_printing, label: "Paper and printing", parent: industries }
+  - { code: petroleum_refining, label: "Refined petroleum", parent: industries }
+  - { code: chemicals_pharma, label: "Chemicals and pharmaceuticals", parent: industries }
+  - { code: rubber_plastics, label: "Rubber and plastic products", parent: industries }
+  - { code: non_metallic_minerals, label: "Cement, glass and other non-metallic minerals", parent: industries }
+  - { code: metals, label: "Metals and metal products", parent: industries }
+  - { code: machinery, label: "Machinery and equipment", parent: industries }
+  - { code: furniture, label: "Furniture", parent: industries }
+  - { code: other_manufacturing, label: "Other manufacturing and repair of machinery", parent: industries }
+  - { code: electricity_gas, label: "Electricity, gas and steam", parent: industries }
+  - { code: water_supply, label: "Water supply", parent: industries }
+  - { code: waste, label: "Sewerage and waste", parent: industries }
+  - { code: construction, label: "Construction", parent: industries }
+  - { code: services, label: "Services", parent: gva }
+  - { code: trade, label: "Wholesale and retail trade", parent: services }
+  - { code: transport_storage, label: "Transport and warehousing", parent: services }
+  - { code: postal, label: "Postal and courier", parent: services }
+  - { code: accommodation_food, label: "Accommodation, food and drink", parent: services }
+  - { code: broadcasting, label: "Broadcasting, film and audio", parent: services }
+  - { code: telecommunication, label: "Telecommunication", parent: services }
+  - { code: it_services, label: "Computer programming and information services", parent: services }
+  - { code: financial, label: "Banking and financial services", parent: services }
+  - { code: insurance, label: "Insurance and pension funding", parent: services }
+  - { code: real_estate, label: "Real estate, including ownership of dwellings", parent: services }
+  - { code: professional, label: "Professional services", parent: services }
+  - { code: public_administration, label: "Public administration and defence", parent: services }
+  - { code: education, label: "Education", parent: services }
+  - { code: health_social, label: "Health and social work", parent: services }
+  - { code: other_personal, label: "Other personal services", parent: services }
+  - { code: net_taxes_on_products, label: "Taxes less subsidies on products", parent: gdp }
+  - { code: taxes_on_products, label: "Taxes on products" }
+  - { code: subsidies_on_products, label: "Subsidies on products (subtracted)" }
