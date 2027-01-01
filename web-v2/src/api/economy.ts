@@ -14,8 +14,8 @@ type RawSeries = {
 /** The values of an indicator by one dimension and period. `forecastFrom` is the first period that is a projection. */
 export type ByDim = { lines: Map<string, Map<string, number>>; forecastFrom: string | null; credit: Fin }
 
-async function readBy(indicator: string, dim: string, dims?: string): Promise<ByDim> {
-  const { data, meta } = await getEnvelope<RawSeries>(`/v2/indicators/${indicator}/series`, { geo: 'LK', dims })
+export async function readBy(indicator: string, dim: string, dims?: string, geo = 'LK'): Promise<ByDim> {
+  const { data, meta } = await getEnvelope<RawSeries>(`/v2/indicators/${indicator}/series`, { geo, dims })
   const lines = new Map<string, Map<string, number>>()
   let forecastFrom: string | null = null
   for (const s of data.series) {
