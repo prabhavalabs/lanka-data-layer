@@ -15,8 +15,7 @@ indicators:
   - adm3
   period_type: day
 time_coverage:
-  from: 2026-10-11
-  to: 2026-11-28
+  from: '2026-10-04'
 method: The DMC landslide warning messages (PDF) read cell by cell from the word boxes, the level taken from the column of
   each list of DS divisions; DS names matched to p-codes inside their district through the registry name crosswalk. One value
   per DS division and day, from the last message issued that day; the message id, issue time, validity period (24 hours)
@@ -24,7 +23,7 @@ method: The DMC landslide warning messages (PDF) read cell by cell from the word
 limits:
 - Warnings, not observed landslides. The level is a rainfall-threshold warning for the DS division "and surrounding areas".
 - Only DS divisions under warning appear; no row means no warning that day (or no message), not "level 0".
-- Messages are issued only while rain is forecast, so there are long periods with none (the last was 2026-11-28).
+- Messages are issued only while rain is forecast, so there are long periods with none (none from 29 November to 4 December 2026, for example).
 - A division dropped by a later message the same day is not shown for that day.
 - Two names the messages abbreviate ("Kotmale") cannot be matched to East or West and are skipped with a warning.
 enrichment:

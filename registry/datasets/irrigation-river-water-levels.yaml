@@ -50,3 +50,4 @@ review:
   - water_level_m
   - rainfall_mm
   - observed_at_ms
+  max_removed_pct: 20

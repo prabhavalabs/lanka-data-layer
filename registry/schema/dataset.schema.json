@@ -246,6 +246,12 @@
             "minLength": 1
           },
           "description": "Declared feature fields whose changes are expected on every run and do not count toward the class-A changed-share gate."
+        },
+        "max_removed_pct": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 50,
+          "description": "Share of features (percent) that may be missing from a run without a review, in place of the class-A removed-share limit (1 %). For live layers that drop a station while it sends no readings."
         }
       }
     },

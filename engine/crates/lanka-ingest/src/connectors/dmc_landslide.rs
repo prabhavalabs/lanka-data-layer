@@ -41,20 +41,30 @@ use crate::connector::{
     Candidate, Connector, DiscoverCtx, Discovery, ExtractCtx, Fetched, ObsRow, OutputHeader,
     OutputKind, OutputSink, StdCtx,
 };
-use crate::connectors::dcs_census::NameIndex;
+use crate::connectors::dcs_census::{Match, NameIndex};
 use crate::extract::{ExtractOut, ExtractRef, Record};
 
 pub struct DmcLandslide;
 
 /// Connector version (part of every extract and run record).
-pub const VERSION: &str = "1.0.0";
+pub const VERSION: &str = "1.1.0";
 
 pub const SOURCE: &str = "dmc";
 const DATASET: &str = "dmc-landslide-warnings";
 const INDICATOR: &str = "dis.landslide_warning_level";
 const TABLE: &str = "warning";
-/// DMC "Landslide Warning" reports, newest first; `limit` rows.
-const LISTING: &str = "https://www.dmc.gov.lk/index.php?option=com_dmcreports&view=reports&Itemid=276&report_type_id=5&lang=en&limit=20";
+/// DMC "Landslide Warning" reports, newest first: one page of `PAGE` rows.
+const LISTING: &str = "https://www.dmc.gov.lk/index.php?option=com_dmcreports&view=reports&Itemid=276&report_type_id=5&lang=en&limit=100";
+const PAGE: usize = 100;
+/// Stops a listing that ignores `limitstart` (about 15 years of messages).
+const MAX_PAGES: usize = 50;
+/// The first day read. Every message since then is read on every run: the
+/// dataset is the history of warnings, so a fixed start (not the newest N
+/// messages) keeps an old day from dropping out when a new message arrives.
+const FROM: &str = "2026-10-04";
+/// The newest messages are requested again (the DMC may correct one); older
+/// ones are reused from the archive.
+const RECHECK: usize = 3;
 const SITE: &str = "https://www.dmc.gov.lk";
 
 // ───────────────────────────── the PDF reader ─────────────────────────────
@@ -157,9 +167,32 @@ fn split_names(text: &str) -> Vec<(String, String)> {
                 .split_whitespace()
                 .collect::<Vec<_>>()
                 .join(" ");
+            // "Rideemaliyadda and" at the end of a list whose last name is missing.
+            let name = name.strip_suffix(" and").unwrap_or(&name).to_owned();
             (!name.is_empty()).then_some((marker, name))
         })
         .collect()
+}
+
+/// The DS divisions a printed name stands for: one, or two where the comma
+/// between them is missing ("Passara Soranathota"). Both halves must be
+/// divisions of the district; anything else is no match.
+fn match_divisions(
+    printed: &str,
+    find: impl Fn(&str) -> Option<Match>,
+) -> Vec<(String, &'static str)> {
+    let code = |m: Match| match m {
+        Match::Exact(p) => (p, "name_exact"),
+        Match::Alias(p) => (p, "name_alias"),
+    };
+    if let Some(m) = find(printed) {
+        return vec![code(m)];
+    }
+    printed
+        .match_indices(' ')
+        .find_map(|(i, _)| Some((find(&printed[..i])?, find(&printed[i + 1..])?)))
+        .map(|(a, b)| vec![code(a), code(b)])
+        .unwrap_or_default()
 }
 
 /// The first word on the line right of `w`, if it is within `gap` points.
@@ -491,6 +524,21 @@ pub fn parse_listing(html: &str) -> Result<Vec<(String, String, String)>> {
     Ok(out)
 }
 
+/// Adds the messages of one listing page (newest first) issued since `FROM`,
+/// each once: a message published while the pages are read moves the others
+/// down a row. Returns whether an older page may hold more.
+fn add_page(rows: &mut Vec<(String, String, String)>, page: Vec<(String, String, String)>) -> bool {
+    let full = page.len() >= PAGE;
+    let reached_start = page.iter().any(|(d, _, _)| d.as_str() < FROM);
+    let before = rows.len();
+    for r in page {
+        if r.0.as_str() >= FROM && !rows.iter().any(|(_, _, u)| *u == r.2) {
+            rows.push(r);
+        }
+    }
+    full && !reached_start && rows.len() > before
+}
+
 // ───────────────────────────── the connector ──────────────────────────────
 
 #[async_trait]
@@ -528,20 +576,31 @@ impl Connector for DmcLandslide {
                 ..Discovery::default()
             });
         }
-        let html = ctx
-            .http
-            .get(LISTING)
-            .send()
-            .await
-            .and_then(reqwest::Response::error_for_status)
-            .with_context(|| format!("GET {LISTING}"))?
-            .text()
-            .await
-            .context("reading the DMC listing")?;
-        let rows = parse_listing(&html)?;
+        let mut rows = Vec::new();
+        for page in 0..MAX_PAGES {
+            let url = format!("{LISTING}&limitstart={}", page * PAGE);
+            let html = ctx
+                .http
+                .get(&url)
+                .send()
+                .await
+                .and_then(reqwest::Response::error_for_status)
+                .with_context(|| format!("GET {url}"))?
+                .text()
+                .await
+                .context("reading the DMC listing")?;
+            let found = parse_listing(&html)?;
+            ensure!(
+                page > 0 || !found.is_empty(),
+                "the DMC landslide warning listing has no messages (page layout changed?)"
+            );
+            if !add_page(&mut rows, found) {
+                break;
+            }
+        }
         ensure!(
             !rows.is_empty(),
-            "the DMC landslide warning listing has no messages (page layout changed?)"
+            "the DMC landslide warning listing has no message since {FROM}"
         );
         let mut seen: BTreeMap<String, u32> = BTreeMap::new();
         let mut h = Sha256::new();
@@ -560,10 +619,15 @@ impl Connector for DmcLandslide {
                 ..Candidate::default()
             });
         }
+        let settled = candidates
+            .iter()
+            .skip(RECHECK)
+            .map(|c| c.key.clone())
+            .collect();
         Ok(Discovery {
             candidates,
             fingerprint: Some(h.finalize().into()),
-            ..Discovery::default()
+            settled,
         })
     }
 
@@ -721,20 +785,17 @@ impl Connector for DmcLandslide {
                     continue;
                 };
                 let dcode = match dm {
-                    crate::connectors::dcs_census::Match::Exact(p)
-                    | crate::connectors::dcs_census::Match::Alias(p) => p,
+                    Match::Exact(p) | Match::Alias(p) => p,
                 };
-                let Some(sm) = names.ds(&dcode, f("ds")) else {
+                let matched = match_divisions(f("ds"), |n| names.ds(&dcode, n));
+                if matched.is_empty() {
                     unmatched.push(format!("{id}: {} / {}", f("district"), f("ds")));
-                    continue;
-                };
-                let (code, method) = match sm {
-                    crate::connectors::dcs_census::Match::Exact(p) => (p, "name_exact"),
-                    crate::connectors::dcs_census::Match::Alias(p) => (p, "name_alias"),
-                };
-                let slot = best.entry(code).or_insert((0, r, method));
-                if level > slot.0 {
-                    *slot = (level, r, method);
+                }
+                for (code, method) in matched {
+                    let slot = best.entry(code).or_insert((0, r, method));
+                    if level > slot.0 {
+                        *slot = (level, r, method);
+                    }
                 }
             }
             for (code, (level, r, method)) in best {
@@ -825,6 +886,57 @@ mod tests {
                 .ends_with("LEWM_21-11-2026_05_00-1__1795220098.pdf")
         );
         assert!(parse_listing("<p>no table</p>").expect("empty").is_empty());
+    }
+
+    /// The Badulla list of 2026-12-13: a comma missing between two divisions
+    /// and a closing "and" with no name after it.
+    #[test]
+    fn a_missing_comma_or_last_name_loses_no_division() {
+        let names: Vec<String> = split_names("Haputhale, Passara Soranathota, Rideemaliyadda and")
+            .into_iter()
+            .map(|(_, n)| n)
+            .collect();
+        assert_eq!(
+            names,
+            ["Haputhale", "Passara Soranathota", "Rideemaliyadda"]
+        );
+        let find = |n: &str| {
+            ["Passara", "Soranathota", "Uva Paranagama"]
+                .contains(&n)
+                .then(|| Match::Exact(n.to_owned()))
+        };
+        let codes = |n: &str| -> Vec<String> {
+            match_divisions(n, find)
+                .into_iter()
+                .map(|(c, _)| c)
+                .collect()
+        };
+        assert_eq!(codes("Passara Soranathota"), ["Passara", "Soranathota"]);
+        assert_eq!(codes("Uva Paranagama"), ["Uva Paranagama"]);
+        assert!(codes("Passara Unknown").is_empty());
+    }
+
+    /// Every message since `FROM` is kept, over as many pages as it takes.
+    #[test]
+    fn listing_pages_are_read_back_to_the_first_day() {
+        let msg = |day: &str, n: usize| (day.to_owned(), "16:00".to_owned(), format!("u{n}.pdf"));
+        let mut rows = Vec::new();
+        // A full page of newer messages: an older page may hold more.
+        let first: Vec<_> = (0..PAGE).map(|n| msg("2026-12-01", n)).collect();
+        assert!(add_page(&mut rows, first.clone()));
+        // The last message again (the list moved a row), then the start day
+        // and one before it: done, and the earlier one is left out.
+        let second = vec![
+            msg("2026-12-01", PAGE - 1),
+            msg(FROM, PAGE),
+            msg("2026-10-03", PAGE + 1),
+        ];
+        assert!(!add_page(&mut rows, second));
+        assert_eq!(rows.len(), PAGE + 1);
+        assert_eq!(rows.last().map(|r| r.0.as_str()), Some(FROM));
+        // A site that ignores the page offset does not loop.
+        assert!(!add_page(&mut rows, first));
+        assert_eq!(rows.len(), PAGE + 1);
     }
 
     /// A covering letter (no Level table) is not a message.
