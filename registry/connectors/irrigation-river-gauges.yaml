@@ -3,13 +3,17 @@
 # 7-day view of readings (about 6,400 rows for 40 gauges); queryTopFeatures with
 # topFilter {groupByFields: gauge, topCount: 1, orderByFields: "CreationDate DESC"} returns the newest
 # reading of each gauge, so one small GeoJSON request carries the whole network. The coordinates are
-# WGS84 points. The admin unit of each gauge comes from point-in-polygon at staging.
+# WGS84 points, but they are typed in again with every reading: usually within 10 m, at times kilometres off
+# (Horowpothana once 208 km). `positions` therefore fixes each gauge at its usual place: the median of its
+# readings of 2026-12-25 to 2027-01-01 (88 to 175 a gauge), which differs by at most 32 m between the two
+# halves of that week. A gauge not listed is left out with a warning. The admin unit of each gauge comes
+# from point-in-polygon at staging.
 # Fields: gauge (station), basin, water_level (m), rain_fall (mm), alertpull / minorpull / majorpull
 # (alert, minor-flood and major-flood levels in m; null where not set), CreationDate (reading time,
 # epoch milliseconds UTC). Licence: not stated by the department (permission_unclear).
 source: irrigation-river-gauges
 driver: geo_file
-version: 1.0.0
+version: 1.1.0
 description: Irrigation Department river gauges, latest reading per gauge (ArcGIS FeatureServer queryTopFeatures).
 discover:
   files:
@@ -35,6 +39,48 @@ standardise:
             water_level_m: water_level
             rainfall_mm: rain_fall
             observed_at_ms: CreationDate
+  # [lon, lat] of each gauge, see above.
+  positions:
+    Ampara: [81.670283, 7.290967]
+    Badalgama: [79.984013, 7.300818]
+    Baddegama: [80.175787, 6.173568]
+    Deraniyagala: [80.339422, 6.926040]
+    Dunamale: [80.084044, 7.116397]
+    Ellagawa: [80.217922, 6.731662]
+    Galgamuwa: [80.262400, 7.969387]
+    Giriulla: [80.124190, 7.331622]
+    Glencourse: [80.194107, 6.976602]
+    Hanwella: [80.083167, 6.909435]
+    Holombuwa: [80.265896, 7.188038]
+    Horowpothana: [80.880855, 8.577064]
+    "Kalawellawa (Millakanda)": [80.160655, 6.630627]
+    Katharagama: [81.331242, 6.417542]
+    Kithulgala: [80.419497, 6.991328]
+    Kuda Oya: [81.123152, 6.524096]
+    Magura: [80.244563, 6.513575]
+    Manampitiya: [81.090604, 7.912574]
+    Moragaswewa: [79.996625, 7.700333]
+    Moraketiya: [80.901117, 6.344317]
+    Nagalagam Street: [79.878589, 6.958103]
+    Nakkala: [81.297237, 6.895312]
+    Nawalapitiya: [80.537627, 7.049890]
+    Norwood: [80.611191, 6.840249]
+    Padiyathalawa: [81.195138, 7.382072]
+    Panadugama: [80.483821, 6.111037]
+    Peradeniya: [80.592443, 7.269033]
+    Pitabeddara: [80.476450, 6.213653]
+    Putupaula: [80.062195, 6.614393]
+    Rathnapura: [80.397107, 6.678810]
+    Siyambalanduwa: [81.544913, 6.904608]
+    Thaldena: [81.048934, 7.090551]
+    Thalgahagoda: [80.532352, 6.010282]
+    Thanamalwila: [81.133062, 6.468808]
+    Thanthirimale: [80.280370, 8.590840]
+    Thawalama: [80.330075, 6.340447]
+    Urawa: [80.571763, 6.236672]
+    Wellawaya: [81.112173, 6.695798]
+    Weraganthota: [80.988403, 7.317494]
+    Yaka Wewa: [80.682180, 8.725061]
 expect:
   - { check: geometry, valid: true, within_bbox: true }
   - { check: row_count, min: 30, max: 60 }

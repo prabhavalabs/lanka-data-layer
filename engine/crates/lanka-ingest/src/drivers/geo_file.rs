@@ -11,7 +11,13 @@
 //!   key: road_id           # property holding the upstream id (default: the feature `id`)
 //! standardise:
 //!   outputs: [ {dataset, rules: [...]} ]   # feature_rules.rs; element type `feature`
+//!   positions: { Hanwella: [80.08, 6.91] }   # optional: fixed [lon, lat] by upstream id
 //! ```
+//!
+//! `positions` is for stations whose upstream coordinates are typed in again
+//! with every reading and so move from one run to the next: the feature is
+//! placed at the listed point, and one that is not listed is left out with a
+//! warning (a new station must not stop the others from being published).
 //!
 //! Each file is one artifact (conditional GET and the artifact hash do the
 //! change detection). `extract` writes one `features` extract row per
@@ -21,6 +27,7 @@
 //! sequences (one feature per line) are both read. Shapefile, GeoPackage and
 //! KML go through GDAL in the extraction sandbox (WP-08).
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use anyhow::{Context, Result, ensure};
@@ -88,6 +95,9 @@ pub struct StandardiseSpec {
     /// Edition of the outputs (`vintage`), when the files carry none.
     #[serde(default)]
     pub vintage: Option<String>,
+    /// Fixed `[lon, lat]` by upstream id, in place of the delivered geometry.
+    #[serde(default)]
+    pub positions: BTreeMap<String, [f64; 2]>,
 }
 
 pub struct GeoFile {
@@ -105,6 +115,12 @@ impl GeoFile {
 
     pub fn new(spec: Spec, sha256: [u8; 32]) -> Result<Self> {
         ensure!(!spec.discover.files.is_empty(), "discover.files is empty");
+        for (id, [lon, lat]) in &spec.standardise.positions {
+            ensure!(
+                (-180.0..=180.0).contains(lon) && (-90.0..=90.0).contains(lat),
+                "standardise.positions {id:?}: [{lon}, {lat}] is not [lon, lat]"
+            );
+        }
         let outputs = spec
             .standardise
             .outputs
@@ -127,6 +143,36 @@ impl GeoFile {
             sha256,
         })
     }
+}
+
+/// The features at their listed positions, and the upstream ids of those
+/// that have none. Everything is borrowed when no positions are listed.
+fn place<'f>(
+    features: &'f [Feature],
+    positions: &BTreeMap<String, [f64; 2]>,
+) -> (Vec<(u32, Cow<'f, Feature>)>, Vec<String>) {
+    let mut out = Vec::with_capacity(features.len());
+    let mut unplaced = Vec::new();
+    for (i, f) in features.iter().enumerate() {
+        let row = u32::try_from(i).unwrap_or(u32::MAX);
+        if positions.is_empty() {
+            out.push((row, Cow::Borrowed(f)));
+            continue;
+        }
+        let id = f
+            .source_key
+            .split_once('/')
+            .map_or(f.source_key.as_str(), |(_, id)| id);
+        match positions.get(id) {
+            Some([lon, lat]) => {
+                let mut f = f.clone();
+                f.geojson = format!(r#"{{"type":"Point","coordinates":[{lon},{lat}]}}"#);
+                out.push((row, Cow::Owned(f)));
+            }
+            None => unplaced.push(id.to_owned()),
+        }
+    }
+    (out, unplaced)
 }
 
 #[derive(Deserialize)]
@@ -286,13 +332,19 @@ impl Connector for GeoFile {
         extracts: &[ExtractRef],
         sink: &mut dyn OutputSink,
     ) -> Result<()> {
-        let rows = extracts.iter().enumerate().flat_map(|(ei, e)| {
-            e.data
-                .features()
-                .iter()
-                .enumerate()
-                .map(move |(ri, f)| (ei, u32::try_from(ri).unwrap_or(u32::MAX), f))
-        });
+        let mut placed = Vec::new();
+        for (ei, e) in extracts.iter().enumerate() {
+            let (feats, unplaced) = place(e.data.features(), &self.spec.standardise.positions);
+            if !unplaced.is_empty() {
+                ctx.warn(format!(
+                    "{} feature(s) left out, no position listed (add them to standardise.positions): {}",
+                    unplaced.len(),
+                    unplaced.join("; ")
+                ));
+            }
+            placed.extend(feats.into_iter().map(|(ri, f)| (ei, ri, f)));
+        }
+        let rows = placed.iter().map(|(ei, ri, f)| (*ei, *ri, f.as_ref()));
         let (per, dropped) = standardise_features(
             &self.outputs,
             |ds| {
@@ -354,6 +406,34 @@ mod tests {
                 .map(|r| r.source_key.as_str())
                 .collect::<Vec<_>>(),
             ["pts/7", "pts/1"]
+        );
+    }
+
+    /// A station typed in 200 km away stays where it is; its readings are
+    /// kept, and a station without a listed position is left out and named.
+    #[test]
+    fn listed_positions_replace_the_delivered_ones() {
+        let fc = r#"{"type":"FeatureCollection","features":[
+          {"type":"Feature","properties":{"gauge":"Horowpothana","level":"1.2"},
+           "geometry":{"type":"Point","coordinates":[79.9,6.9]}},
+          {"type":"Feature","properties":{"gauge":"New/one"},
+           "geometry":{"type":"Point","coordinates":[80.1,7.0]}}]}"#;
+        let rows = extract_file(fc.as_bytes(), "gauges", Some("gauge"), 0).expect("extract");
+        let positions = BTreeMap::from([("Horowpothana".to_owned(), [80.8761, 8.5802])]);
+        let (out, unplaced) = place(&rows, &positions);
+        assert_eq!(unplaced, ["New/one"]);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].0, 0);
+        assert_eq!(
+            out[0].1.geojson,
+            r#"{"type":"Point","coordinates":[80.8761,8.5802]}"#
+        );
+        assert_eq!(out[0].1.tags["level"], "1.2");
+        let (all, none) = place(&rows, &BTreeMap::new());
+        assert!(all.len() == 2 && none.is_empty());
+        assert_eq!(
+            all[0].1.geojson, rows[0].geojson,
+            "untouched without a list"
         );
     }
 
