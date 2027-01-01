@@ -54,6 +54,7 @@ limits:
 - Maha production by district covers 1983/84–2007/08 only. The DCS Maha production workbook's district labels do not match its values for 1978/79–1982/83 and 2008/09–2024/25 (cross-checked against yield × harvested extent); those seasons carry the national row only until DCS corrects the workbook.
 - DCS production = yield × net extent; yield × gross harvested extent / production is a stable per-district factor of 1.0–1.8, not 1.
 - Mullaitivu/Kilinochchi missing in conflict years.
+- 'A few printed figures contradict each other and are kept as printed. Two show more land harvested than sown: Ampara, Yala 1987 (45,869 ha against 45,785) and Puttalam, Maha 1983/84 (19,763 ha against 10,559).'
 - Udawalawe, Mahaweli 'H' and highland paddy are DCS reporting areas, not districts; they are included in the national (SRI LANKA) row only. After 2017/18 Maha the districts include them.
 enrichment:
   joins:

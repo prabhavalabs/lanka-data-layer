@@ -14,19 +14,21 @@
 # as "Not relavent"). "Not relavent" in the housing tables counts the units whose structure is
 # "Other" (non-conventional units); in the cooking table it counts households that do not cook.
 #
-# Boundary vintage: COD-AB carries the pre-2024 DS/GN layout. DS divisions created or re-coded since
-# (Kothmale West, Mathurata, Walapane, Nildandahinna, Thalawakelle, Norwood, Wanduramba, Madampagama,
-# Rathgama, Eravur Pattu, Eravur Town, Kalmunai, Kaltota) map to "" in the DS geo map and are dropped,
-# never re-assigned. At GN level the GN rows of 18 re-delimited DS divisions (GN renumbered when the DS
-# was split) are filtered out by DS name (a selection, not a join), plus 9 GN codes absent from COD-AB.
-# Dropped rows stay in the archived workbook; they come back when the boundaries are updated.
+# Area codes: DCS and COD-AB number the divisions split since 2019 differently (census LK2309 is
+# Walapane; COD-AB LK2309 is Nildandahinna). The DS map (`ds_recoded`) sends 12 census codes to the
+# COD-AB division holding the same GN divisions (checked GN by GN by name, 2027-01-01). Kalmunai is one
+# division in COD-AB and two in the census (Kalmunai North LK5221, Kalmunai LK5224): the two rows are
+# summed (`sum_duplicates`). The GN map (`gn_recoded`) does the same for the GN divisions of the
+# re-delimited DS divisions: same number and name, or a name that occurs once in the division. Not
+# loaded at GN level: the 29 GN of census Kalmunai (COD-AB has no names for its counterparts) and 12
+# GN without a certain counterpart (mapped to ""). They are in the DS and district rows.
 #
 # Transport: statistics.gov.lk offers only TLS 1.2 CBC suites (see dcs-agriculture), so the
 # workbooks are fetched over plain HTTP; every artifact is content-addressed.
 # Outputs are spelled out (the engine YAML reader has no merge keys).
 source: dcs-census-2024-tables
 driver: xlsx_table
-version: 1.0.0
+version: 1.1.0
 description: Census 2024 household and housing workbooks (DS and GN codes; district tables A1-A8).
 discover:
   kind: static
@@ -81,6 +83,7 @@ standardise:
     header: {anchor: District\s*$, rows: 3, fill_right: true}
   outputs:
   - table: hh_ds
+    sum_duplicates: true
     indicator: {value: census24.households}
     geo:
       template: '{District Code}-0{DS_Division Code}'
@@ -89,8 +92,9 @@ standardise:
       match: code
       level: 3
       unmapped: keep
-      map: {LK2302: '', LK2307: '', LK2309: '', LK2310: '', LK2313: '', LK2314: '', LK3128: '', LK3135: '', LK3137: '', LK5112: '', LK5115: '',
-        LK5224: '', LK9119: ''}
+      map: &ds_recoded
+        {LK2302: LK2321, LK2307: LK2318, LK2309: LK2324, LK2310: LK2309, LK2313: LK2327, LK2314: LK2330, LK3128:
+        LK3157, LK3135: LK3160, LK3137: LK3163, LK5112: LK5115, LK5115: LK5139, LK5224: LK5221, LK9119: LK9154}
     period: {value: '2024', freq: A}
     value: {column: Number of Households}
   - table: hh_gnd
@@ -102,14 +106,126 @@ standardise:
       match: code
       level: 4
       unmapped: keep
-      map: {LK2206265: '', LK2215150: '', LK2218120: '', LK2221090: '', LK4415095: '', LK8215105: '', LK8218090: '', LK9103210: '', LK9103215: ''}
+      map: &gn_recoded
+        {LK2203110: LK2203145, LK2203145: LK2203155, LK2203150: LK2203160, LK2203155: LK2203110, LK2203160: LK2203150,
+        LK2206265: '', LK2215150: '', LK2218120: '', LK2221090: '', LK2302005: LK2321005, LK2302010: LK2321010,
+        LK2302015: LK2321015, LK2302020: LK2321020, LK2302025: LK2321025, LK2302030: LK2321030, LK2302035: LK2321035,
+        LK2302115: LK2321115, LK2302120: LK2321120, LK2302125: LK2321125, LK2302130: LK2321130, LK2302135: LK2321135,
+        LK2302140: LK2321140, LK2302145: LK2321145, LK2302150: LK2321150, LK2302155: LK2321155, LK2302160: LK2321160,
+        LK2302165: LK2321165, LK2302170: LK2321170, LK2302175: LK2321175, LK2302180: LK2321180, LK2302185: LK2321185,
+        LK2302190: LK2321190, LK2302200: LK2321200, LK2302210: LK2321210, LK2302260: LK2321260, LK2302265: LK2321265,
+        LK2302270: LK2321270, LK2302275: LK2321275, LK2302280: LK2321280, LK2302285: LK2321285, LK2302290: LK2321290,
+        LK2302295: LK2321295, LK2302300: LK2321300, LK2302305: LK2321305, LK2302310: LK2321310, LK2302315: LK2321315,
+        LK2302320: LK2321320, LK2302325: LK2321325, LK2302330: LK2321330, LK2302335: LK2321335, LK2302340: LK2321340,
+        LK2302345: LK2321345, LK2302445: LK2321445, LK2302450: LK2321450, LK2302455: LK2321455, LK2302460: LK2321460,
+        LK2302465: LK2321465, LK2302470: LK2321470, LK2307110: LK2318110, LK2307210: LK2318210, LK2307215: LK2318215,
+        LK2307220: LK2318220, LK2307305: LK2318305, LK2307310: LK2318310, LK2307315: LK2318315, LK2307325: LK2318325,
+        LK2307330: LK2318330, LK2307335: LK2318335, LK2307340: LK2318340, LK2307350: LK2318350, LK2307355: LK2318355,
+        LK2307360: LK2318360, LK2307365: LK2318365, LK2307370: LK2318370, LK2307470: LK2318470, LK2307475: LK2318475,
+        LK2307480: LK2318480, LK2307485: LK2318485, LK2307490: LK2318490, LK2307495: LK2318495, LK2307500: LK2318500,
+        LK2307505: LK2318505, LK2307510: LK2318510, LK2307525: LK2318525, LK2307530: LK2318530, LK2307535: LK2318535,
+        LK2307540: LK2318540, LK2307545: LK2318545, LK2307550: LK2318550, LK2307555: LK2318555, LK2307560: LK2318560,
+        LK2307565: LK2318565, LK2307570: LK2318570, LK2307575: LK2318575, LK2307580: LK2318580, LK2307585: LK2318585,
+        LK2307590: LK2318590, LK2307595: LK2318595, LK2307600: LK2318600, LK2307605: LK2318605, LK2307610: LK2318610,
+        LK2307615: LK2318615, LK2307620: LK2318620, LK2307625: LK2318625, LK2307630: LK2318630, LK2307635: LK2318635,
+        LK2307640: LK2318640, LK2307645: LK2318645, LK2307650: LK2318650, LK2307655: LK2318655, LK2309005: LK2324005,
+        LK2309065: LK2324065, LK2309070: LK2324070, LK2309075: LK2324075, LK2309080: LK2324080, LK2309085: LK2324085,
+        LK2309090: LK2324090, LK2309095: LK2324095, LK2309100: LK2324100, LK2309105: LK2324105, LK2309110: LK2324110,
+        LK2309115: LK2324115, LK2309120: LK2324120, LK2309125: LK2324125, LK2309130: LK2324130, LK2309135: LK2324135,
+        LK2309140: LK2324140, LK2309145: LK2324145, LK2309150: LK2324150, LK2309255: LK2324255, LK2309260: LK2324260,
+        LK2309265: LK2324265, LK2309270: LK2324270, LK2309275: LK2324275, LK2309280: LK2324280, LK2309285: LK2324285,
+        LK2309290: LK2324290, LK2309295: LK2324295, LK2309300: LK2324300, LK2309305: LK2324305, LK2309310: LK2324310,
+        LK2309315: LK2324315, LK2309320: LK2324320, LK2309325: LK2324325, LK2309330: LK2324330, LK2309335: LK2324335,
+        LK2309340: LK2324340, LK2309345: LK2324345, LK2309350: LK2324350, LK2309355: LK2324355, LK2309360: LK2324360,
+        LK2309365: LK2324365, LK2309370: LK2324370, LK2309375: LK2324375, LK2309380: LK2324380, LK2309385: LK2324385,
+        LK2309390: LK2324390, LK2309395: LK2324395, LK2309485: LK2324485, LK2309490: LK2324490, LK2309495: LK2324495,
+        LK2309500: LK2324500, LK2309505: LK2324505, LK2309510: LK2324510, LK2309515: LK2324515, LK2309520: LK2324520,
+        LK2309525: LK2324525, LK2309575: LK2324575, LK2309580: LK2324580, LK2309585: LK2324585, LK2309590: LK2324590,
+        LK2309595: LK2324595, LK2310010: LK2309010, LK2310015: LK2309015, LK2310020: LK2309020, LK2310025: LK2309025,
+        LK2310030: LK2309030, LK2310035: LK2309035, LK2310040: LK2309040, LK2310045: LK2309045, LK2310050: LK2309050,
+        LK2310055: LK2309055, LK2310060: LK2309060, LK2310155: LK2309155, LK2310160: LK2309160, LK2310165: LK2309165,
+        LK2310170: LK2309170, LK2310175: LK2309175, LK2310180: LK2309180, LK2310185: LK2309185, LK2310190: LK2309190,
+        LK2310195: LK2309195, LK2310200: LK2309200, LK2310205: LK2309205, LK2310210: LK2309210, LK2310215: LK2309215,
+        LK2310220: LK2309220, LK2310225: LK2309225, LK2310230: LK2309230, LK2310235: LK2309235, LK2310240: LK2309240,
+        LK2310245: LK2309245, LK2310250: LK2309250, LK2310400: LK2309400, LK2310405: LK2309405, LK2310410: LK2309410,
+        LK2310415: LK2309415, LK2310420: LK2309420, LK2310425: LK2309425, LK2310430: LK2309430, LK2310435: LK2309435,
+        LK2310440: LK2309440, LK2310445: LK2309445, LK2310450: LK2309450, LK2310455: LK2309455, LK2310460: LK2309460,
+        LK2310465: LK2309465, LK2310470: LK2309470, LK2310475: LK2309475, LK2310480: LK2309480, LK2310530: LK2309530,
+        LK2310535: LK2309535, LK2310540: LK2309540, LK2310545: LK2309545, LK2310550: LK2309550, LK2310555: LK2309555,
+        LK2310560: LK2309560, LK2310565: LK2309565, LK2310570: LK2309570, LK2310600: LK2309600, LK2310605: LK2309605,
+        LK2310610: LK2309610, LK2310615: LK2309615, LK2310620: LK2309620, LK2310625: LK2309625, LK2313005: LK2327005,
+        LK2313010: LK2327010, LK2313015: LK2327015, LK2313020: LK2327020, LK2313025: LK2327025, LK2313085: LK2327085,
+        LK2313090: LK2327090, LK2313095: LK2327095, LK2313100: LK2327100, LK2313105: LK2327105, LK2313110: LK2327110,
+        LK2313115: LK2327115, LK2313120: LK2327120, LK2313125: LK2327125, LK2313130: LK2327130, LK2313135: LK2327135,
+        LK2313145: LK2327145, LK2313255: LK2327255, LK2313260: LK2327260, LK2313265: LK2327265, LK2313270: LK2327270,
+        LK2313275: LK2327275, LK2313280: LK2327280, LK2313285: LK2327285, LK2313315: LK2327315, LK2313320: LK2327320,
+        LK2313325: LK2327325, LK2313330: LK2327330, LK2313335: LK2327335, LK2313340: LK2327340, LK2313345: LK2327345,
+        LK2313350: LK2327350, LK2313355: LK2327355, LK2313360: LK2327360, LK2314165: LK2330165, LK2314170: LK2330170,
+        LK2314175: LK2330175, LK2314180: LK2330180, LK2314185: LK2330185, LK2314190: LK2330190, LK2314195: LK2330195,
+        LK2314200: LK2330200, LK2314205: LK2330205, LK2314210: LK2330210, LK2314215: LK2330215, LK2314220: LK2330220,
+        LK2314225: LK2330225, LK2314230: LK2330230, LK2314235: LK2330235, LK2314240: LK2330240, LK2314245: LK2330245,
+        LK2314250: LK2330250, LK2314255: LK2330255, LK2314260: LK2330260, LK2314265: LK2330265, LK2314270: LK2330270,
+        LK2314275: LK2330275, LK2314280: LK2330280, LK2314285: LK2330285, LK2314290: LK2330290, LK2314295: LK2330295,
+        LK2314300: LK2330300, LK2314305: LK2330305, LK2314310: LK2330310, LK2314315: LK2330315, LK2314320: LK2330320,
+        LK2314325: LK2330325, LK2314330: LK2330330, LK2314335: LK2330335, LK3127115: LK3127120, LK3127120: LK3127140,
+        LK3127125: LK3127135, LK3127130: LK3127145, LK3127135: LK3127150, LK3127140: LK3127155, LK3127145: LK3127160,
+        LK3127150: LK3127165, LK3127155: LK3127170, LK3127160: LK3127175, LK3127165: LK3127190, LK3127170: LK3127200,
+        LK3127175: LK3127250, LK3127180: LK3127245, LK3127190: LK3127180, LK3127195: LK3127270, LK3127200: LK3127275,
+        LK3127205: LK3127280, LK3127210: LK3127265, LK3127215: LK3127255, LK3127220: LK3127195, LK3127225: LK3127260,
+        LK3127230: LK3127290, LK3127235: LK3127285, LK3127240: LK3127295, LK3128005: LK3157115, LK3128010: LK3157130,
+        LK3128015: LK3157125, LK3128020: LK3157220, LK3128025: LK3157215, LK3128030: LK3157210, LK3128035: LK3157205,
+        LK3128040: LK3157240, LK3128045: LK3157235, LK3128050: LK3157225, LK3128055: LK3157230, LK3128060: LK3157315,
+        LK3128065: LK3157320, LK3128070: LK3157310, LK3128075: LK3157305, LK3128080: LK3157300, LK3128085: LK3157335,
+        LK3128090: LK3157330, LK3128095: LK3157325, LK3128100: LK3157340, LK3128105: LK3157345, LK3128110: LK3157350,
+        LK3135005: LK3160005, LK3135010: LK3160010, LK3135015: LK3160015, LK3135020: LK3160020, LK3135025: LK3160025,
+        LK3135030: LK3160030, LK3135035: LK3160035, LK3135040: LK3160040, LK3135045: LK3160045, LK3135050: LK3160050,
+        LK3135055: LK3160055, LK3135060: LK3160060, LK3135065: LK3160065, LK3135070: LK3160070, LK3135075: LK3160075,
+        LK3135080: LK3160080, LK3135085: LK3160085, LK3135090: LK3160090, LK3135095: LK3160095, LK3135100: LK3160100,
+        LK3135105: LK3160105, LK3135110: LK3160110, LK3135115: LK3160115, LK3135120: LK3160120, LK3135125: LK3160125,
+        LK3135130: LK3160130, LK3135135: LK3160135, LK3135140: LK3160140, LK3135145: LK3160145, LK3135150: LK3160150,
+        LK3135155: LK3160155, LK3135160: LK3160160, LK3135165: LK3160165, LK3135170: LK3160170, LK3135175: LK3160175,
+        LK3135180: LK3160180, LK3135185: LK3160185, LK3135190: LK3160190, LK3136005: LK3136195, LK3136010: LK3136220,
+        LK3136015: LK3136225, LK3136020: LK3136215, LK3136025: LK3136200, LK3136030: LK3136205, LK3136035: LK3136210,
+        LK3136040: LK3136230, LK3136045: LK3136235, LK3136050: LK3136245, LK3136055: LK3136240, LK3136060: LK3136250,
+        LK3136065: LK3136255, LK3136070: LK3136260, LK3136075: LK3136265, LK3136080: LK3136270, LK3136085: LK3136275,
+        LK3136090: LK3136280, LK3136095: LK3136285, LK3136100: LK3136290, LK3136105: LK3136295, LK3136110: LK3136300,
+        LK3136115: LK3136305, LK3136120: LK3136340, LK3136125: LK3136345, LK3136130: LK3136350, LK3136135: LK3136355,
+        LK3137005: LK3163310, LK3137010: LK3163315, LK3137015: LK3163320, LK3137020: LK3163330, LK3137025: LK3163335,
+        LK3137030: LK3163360, LK3137035: LK3163365, LK3137040: LK3163370, LK3137045: LK3163375, LK3137050: LK3163380,
+        LK3137055: LK3163325, LK3137060: LK3163390, LK3137065: LK3163405, LK3137070: LK3163400, LK3137075: LK3163415,
+        LK3137080: LK3163420, LK3137085: LK3163425, LK3137090: LK3163430, LK3137095: LK3163435, LK3137100: LK3163440,
+        LK3137105: LK3163445, LK3137110: LK3163450, LK3137115: LK3163410, LK3137120: LK3163385, LK3137125: LK3163395,
+        LK3137130: LK3163470, LK3137135: LK3163465, LK3137140: LK3163455, LK3137145: LK3163460, LK3137150: LK3163485,
+        LK3137155: LK3163475, LK3137160: LK3163480, LK4415095: '', LK5112005: LK5115005, LK5112010: LK5115010,
+        LK5112015: LK5115015, LK5112020: LK5115020, LK5112025: LK5115025, LK5112030: LK5115030, LK5112035: LK5115035,
+        LK5112040: LK5115040, LK5112045: LK5115045, LK5112050: LK5115050, LK5112055: LK5115055, LK5112060: LK5115060,
+        LK5112065: LK5115065, LK5112070: LK5115070, LK5112075: LK5115075, LK5112080: LK5115080, LK5112085: LK5115085,
+        LK5112090: LK5115090, LK5112095: LK5115095, LK5112100: LK5115100, LK5112105: LK5115105, LK5112110: LK5115110,
+        LK5112115: LK5115115, LK5112120: LK5115120, LK5112125: LK5115125, LK5112130: LK5115130, LK5112135: LK5115135,
+        LK5112140: LK5115140, LK5112145: LK5115145, LK5112150: LK5115150, LK5112155: LK5115155, LK5112160: LK5115160,
+        LK5112165: LK5115165, LK5112170: LK5115170, LK5112175: LK5115175, LK5112180: LK5115180, LK5112185: LK5115185,
+        LK5112190: LK5115190, LK5112195: LK5115195, LK5115005: '', LK5115010: '', LK5115015: LK5139015, LK5115020:
+        LK5139020, LK5115025: LK5139025, LK5115030: LK5139030, LK5115035: LK5139035, LK5115040: LK5139040, LK5115045:
+        LK5139045, LK5115050: LK5139050, LK5115055: LK5139055, LK5115060: LK5139060, LK5115065: LK5139065, LK5115070:
+        LK5139070, LK5115075: '', LK8215105: '', LK8218090: '', LK9103210: LK9103052, LK9103215: LK9103051, LK9106005:
+        LK9106141, LK9106010: LK9106142, LK9106015: LK9106143, LK9106025: LK9106144, LK9106030: LK9106146, LK9106035:
+        LK9106147, LK9106040: LK9106148, LK9106080: '', LK9106100: LK9106149, LK9118005: '', LK9118060: LK9118105,
+        LK9118065: LK9118110, LK9118070: LK9118115, LK9118075: LK9118120, LK9118080: LK9118125, LK9118085: LK9118130,
+        LK9118090: LK9118135, LK9118095: LK9118140, LK9118100: LK9118145, LK9118105: LK9118150, LK9118110: LK9118155,
+        LK9118115: LK9118160, LK9118120: LK9118165, LK9118125: LK9118170, LK9118130: LK9118175, LK9118135: LK9118180,
+        LK9118140: LK9118185, LK9118145: LK9118190, LK9118150: LK9118195, LK9118155: LK9118200, LK9118160: LK9118205,
+        LK9118165: LK9118210, LK9118170: LK9118230, LK9118175: LK9118235, LK9118180: LK9118240, LK9118185: LK9118245,
+        LK9118190: LK9118250, LK9118195: LK9118255, LK9118200: LK9118260, LK9118205: LK9118265, LK9119005: LK9154060,
+        LK9119010: LK9154065, LK9119015: LK9154070, LK9119020: LK9154075, LK9119025: LK9154080, LK9119030: LK9154085,
+        LK9119035: LK9154090, LK9119040: LK9154095, LK9119045: LK9154100, LK9119050: LK9154215, LK9119055: LK9154220,
+        LK9119060: LK9154225}
     filter:
     - column: DS_Division Name
-      not_in: [Kothmale West, Mathurata, Walapane, Nildandahinna, Thalawakelle, Norwood, Baddegama, Wanduramba, Madampagama, Hikkaduwa, Rathgama,
-        Eravur Pattu, Eravur Town, Kalmunai, Kuruvita, Balangoda, Kaltota, Galewela]
+      not_in: [Kalmunai]
     period: {value: '2024', freq: A}
     value: {column: Number of Households}
   - table: hh_ds
+    sum_duplicates: true
     dataset: dcs-census-2024-basic-services
     indicator: {value: census24.hh_water_source}
     melt: {columns: '^Main Source/way of drinking water '}
@@ -120,8 +236,7 @@ standardise:
       match: code
       level: 3
       unmapped: keep
-      map: {LK2302: '', LK2307: '', LK2309: '', LK2310: '', LK2313: '', LK2314: '', LK3128: '', LK3135: '', LK3137: '', LK5112: '', LK5115: '',
-        LK5224: '', LK9119: ''}
+      map: *ds_recoded
     period: {value: '2024', freq: A}
     dims:
       water_source:
@@ -135,6 +250,7 @@ standardise:
       number:
         missing: ['', '-']
   - table: hh_ds
+    sum_duplicates: true
     dataset: dcs-census-2024-basic-services
     indicator: {value: census24.hh_water_source}
     geo:
@@ -144,13 +260,13 @@ standardise:
       match: code
       level: 3
       unmapped: keep
-      map: {LK2302: '', LK2307: '', LK2309: '', LK2310: '', LK2313: '', LK2314: '', LK3128: '', LK3135: '', LK3137: '', LK5112: '', LK5115: '',
-        LK5224: '', LK9119: ''}
+      map: *ds_recoded
     period: {value: '2024', freq: A}
     dims:
       water_source: {value: total}
     value: {column: Number of Households}
   - table: hh_ds
+    sum_duplicates: true
     dataset: dcs-census-2024-basic-services
     indicator: {value: census24.hh_cooking_fuel}
     melt: {columns: '^Main Source of Energy/Fuel Used for Cooking '}
@@ -161,8 +277,7 @@ standardise:
       match: code
       level: 3
       unmapped: keep
-      map: {LK2302: '', LK2307: '', LK2309: '', LK2310: '', LK2313: '', LK2314: '', LK3128: '', LK3135: '', LK3137: '', LK5112: '', LK5115: '',
-        LK5224: '', LK9119: ''}
+      map: *ds_recoded
     period: {value: '2024', freq: A}
     dims:
       fuel:
@@ -174,6 +289,7 @@ standardise:
       number:
         missing: ['', '-']
   - table: hh_ds
+    sum_duplicates: true
     dataset: dcs-census-2024-basic-services
     indicator: {value: census24.hh_cooking_fuel}
     geo:
@@ -183,13 +299,13 @@ standardise:
       match: code
       level: 3
       unmapped: keep
-      map: {LK2302: '', LK2307: '', LK2309: '', LK2310: '', LK2313: '', LK2314: '', LK3128: '', LK3135: '', LK3137: '', LK5112: '', LK5115: '',
-        LK5224: '', LK9119: ''}
+      map: *ds_recoded
     period: {value: '2024', freq: A}
     dims:
       fuel: {value: total}
     value: {column: Number of Households}
   - table: hh_ds
+    sum_duplicates: true
     dataset: dcs-census-2024-basic-services
     indicator: {value: census24.hh_lighting}
     melt: {columns: '^Main source of Lighting '}
@@ -200,8 +316,7 @@ standardise:
       match: code
       level: 3
       unmapped: keep
-      map: {LK2302: '', LK2307: '', LK2309: '', LK2310: '', LK2313: '', LK2314: '', LK3128: '', LK3135: '', LK3137: '', LK5112: '', LK5115: '',
-        LK5224: '', LK9119: ''}
+      map: *ds_recoded
     period: {value: '2024', freq: A}
     dims:
       lighting:
@@ -213,6 +328,7 @@ standardise:
       number:
         missing: ['', '-']
   - table: hh_ds
+    sum_duplicates: true
     dataset: dcs-census-2024-basic-services
     indicator: {value: census24.hh_lighting}
     geo:
@@ -222,13 +338,13 @@ standardise:
       match: code
       level: 3
       unmapped: keep
-      map: {LK2302: '', LK2307: '', LK2309: '', LK2310: '', LK2313: '', LK2314: '', LK3128: '', LK3135: '', LK3137: '', LK5112: '', LK5115: '',
-        LK5224: '', LK9119: ''}
+      map: *ds_recoded
     period: {value: '2024', freq: A}
     dims:
       lighting: {value: total}
     value: {column: Number of Households}
   - table: hh_ds
+    sum_duplicates: true
     dataset: dcs-census-2024-basic-services
     indicator: {value: census24.hh_toilet}
     melt: {columns: '^Toilet facilities '}
@@ -239,8 +355,7 @@ standardise:
       match: code
       level: 3
       unmapped: keep
-      map: {LK2302: '', LK2307: '', LK2309: '', LK2310: '', LK2313: '', LK2314: '', LK3128: '', LK3135: '', LK3137: '', LK5112: '', LK5115: '',
-        LK5224: '', LK9119: ''}
+      map: *ds_recoded
     period: {value: '2024', freq: A}
     dims:
       toilet_type:
@@ -253,6 +368,7 @@ standardise:
       number:
         missing: ['', '-']
   - table: hh_ds
+    sum_duplicates: true
     dataset: dcs-census-2024-basic-services
     indicator: {value: census24.hh_toilet}
     geo:
@@ -262,8 +378,7 @@ standardise:
       match: code
       level: 3
       unmapped: keep
-      map: {LK2302: '', LK2307: '', LK2309: '', LK2310: '', LK2313: '', LK2314: '', LK3128: '', LK3135: '', LK3137: '', LK5112: '', LK5115: '',
-        LK5224: '', LK9119: ''}
+      map: *ds_recoded
     period: {value: '2024', freq: A}
     dims:
       toilet_type: {value: total}
@@ -279,7 +394,7 @@ standardise:
       match: code
       level: 4
       unmapped: keep
-      map: {LK2206265: '', LK2215150: '', LK2218120: '', LK2221090: '', LK4415095: '', LK8215105: '', LK8218090: '', LK9103210: '', LK9103215: ''}
+      map: *gn_recoded
     period: {value: '2024', freq: A}
     dims:
       water_source:
@@ -291,8 +406,7 @@ standardise:
           Rain water: rain_water, Bottled water: bottled_water, Filter water (R.O. Plant): filtered_ro, Bowser: bowser, Other (specify): other}
     filter:
     - column: DS_Division Name
-      not_in: [Kothmale West, Mathurata, Walapane, Nildandahinna, Thalawakelle, Norwood, Baddegama, Wanduramba, Madampagama, Hikkaduwa, Rathgama,
-        Eravur Pattu, Eravur Town, Kalmunai, Kuruvita, Balangoda, Kaltota, Galewela]
+      not_in: [Kalmunai]
     value:
       number:
         missing: ['', '-']
@@ -306,15 +420,14 @@ standardise:
       match: code
       level: 4
       unmapped: keep
-      map: {LK2206265: '', LK2215150: '', LK2218120: '', LK2221090: '', LK4415095: '', LK8215105: '', LK8218090: '', LK9103210: '', LK9103215: ''}
+      map: *gn_recoded
     period: {value: '2024', freq: A}
     dims:
       water_source: {value: total}
     value: {column: Number of Households}
     filter:
     - column: DS_Division Name
-      not_in: [Kothmale West, Mathurata, Walapane, Nildandahinna, Thalawakelle, Norwood, Baddegama, Wanduramba, Madampagama, Hikkaduwa, Rathgama,
-        Eravur Pattu, Eravur Town, Kalmunai, Kuruvita, Balangoda, Kaltota, Galewela]
+      not_in: [Kalmunai]
   - table: hh_gnd
     dataset: dcs-census-2024-basic-services
     indicator: {value: census24.hh_cooking_fuel}
@@ -326,7 +439,7 @@ standardise:
       match: code
       level: 4
       unmapped: keep
-      map: {LK2206265: '', LK2215150: '', LK2218120: '', LK2221090: '', LK4415095: '', LK8215105: '', LK8218090: '', LK9103210: '', LK9103215: ''}
+      map: *gn_recoded
     period: {value: '2024', freq: A}
     dims:
       fuel:
@@ -336,8 +449,7 @@ standardise:
           Other (Specify bellow ): other, Other (Specify bellow): other, Not relavent: none}
     filter:
     - column: DS_Division Name
-      not_in: [Kothmale West, Mathurata, Walapane, Nildandahinna, Thalawakelle, Norwood, Baddegama, Wanduramba, Madampagama, Hikkaduwa, Rathgama,
-        Eravur Pattu, Eravur Town, Kalmunai, Kuruvita, Balangoda, Kaltota, Galewela]
+      not_in: [Kalmunai]
     value:
       number:
         missing: ['', '-']
@@ -351,15 +463,14 @@ standardise:
       match: code
       level: 4
       unmapped: keep
-      map: {LK2206265: '', LK2215150: '', LK2218120: '', LK2221090: '', LK4415095: '', LK8215105: '', LK8218090: '', LK9103210: '', LK9103215: ''}
+      map: *gn_recoded
     period: {value: '2024', freq: A}
     dims:
       fuel: {value: total}
     value: {column: Number of Households}
     filter:
     - column: DS_Division Name
-      not_in: [Kothmale West, Mathurata, Walapane, Nildandahinna, Thalawakelle, Norwood, Baddegama, Wanduramba, Madampagama, Hikkaduwa, Rathgama,
-        Eravur Pattu, Eravur Town, Kalmunai, Kuruvita, Balangoda, Kaltota, Galewela]
+      not_in: [Kalmunai]
   - table: hh_gnd
     dataset: dcs-census-2024-basic-services
     indicator: {value: census24.hh_lighting}
@@ -371,7 +482,7 @@ standardise:
       match: code
       level: 4
       unmapped: keep
-      map: {LK2206265: '', LK2215150: '', LK2218120: '', LK2221090: '', LK4415095: '', LK8215105: '', LK8218090: '', LK9103210: '', LK9103215: ''}
+      map: *gn_recoded
     period: {value: '2024', freq: A}
     dims:
       lighting:
@@ -381,8 +492,7 @@ standardise:
           Solar power (stand alone): solar_standalone, Bio gas: biogas, Generator: generator, Other (Specify bellow ): other, Other (Specify bellow): other}
     filter:
     - column: DS_Division Name
-      not_in: [Kothmale West, Mathurata, Walapane, Nildandahinna, Thalawakelle, Norwood, Baddegama, Wanduramba, Madampagama, Hikkaduwa, Rathgama,
-        Eravur Pattu, Eravur Town, Kalmunai, Kuruvita, Balangoda, Kaltota, Galewela]
+      not_in: [Kalmunai]
     value:
       number:
         missing: ['', '-']
@@ -396,15 +506,14 @@ standardise:
       match: code
       level: 4
       unmapped: keep
-      map: {LK2206265: '', LK2215150: '', LK2218120: '', LK2221090: '', LK4415095: '', LK8215105: '', LK8218090: '', LK9103210: '', LK9103215: ''}
+      map: *gn_recoded
     period: {value: '2024', freq: A}
     dims:
       lighting: {value: total}
     value: {column: Number of Households}
     filter:
     - column: DS_Division Name
-      not_in: [Kothmale West, Mathurata, Walapane, Nildandahinna, Thalawakelle, Norwood, Baddegama, Wanduramba, Madampagama, Hikkaduwa, Rathgama,
-        Eravur Pattu, Eravur Town, Kalmunai, Kuruvita, Balangoda, Kaltota, Galewela]
+      not_in: [Kalmunai]
   - table: hh_gnd
     dataset: dcs-census-2024-basic-services
     indicator: {value: census24.hh_toilet}
@@ -416,7 +525,7 @@ standardise:
       match: code
       level: 4
       unmapped: keep
-      map: {LK2206265: '', LK2215150: '', LK2218120: '', LK2221090: '', LK4415095: '', LK8215105: '', LK8218090: '', LK9103210: '', LK9103215: ''}
+      map: *gn_recoded
     period: {value: '2024', freq: A}
     dims:
       toilet_type:
@@ -427,8 +536,7 @@ standardise:
           No toilet but sharing with another housing unit/units: shared_other_unit, Common/ Public toilet: public_toilet, 'Not using a toilet (use jungle, beach and open ground)': none}
     filter:
     - column: DS_Division Name
-      not_in: [Kothmale West, Mathurata, Walapane, Nildandahinna, Thalawakelle, Norwood, Baddegama, Wanduramba, Madampagama, Hikkaduwa, Rathgama,
-        Eravur Pattu, Eravur Town, Kalmunai, Kuruvita, Balangoda, Kaltota, Galewela]
+      not_in: [Kalmunai]
     value:
       number:
         missing: ['', '-']
@@ -442,16 +550,16 @@ standardise:
       match: code
       level: 4
       unmapped: keep
-      map: {LK2206265: '', LK2215150: '', LK2218120: '', LK2221090: '', LK4415095: '', LK8215105: '', LK8218090: '', LK9103210: '', LK9103215: ''}
+      map: *gn_recoded
     period: {value: '2024', freq: A}
     dims:
       toilet_type: {value: total}
     value: {column: Number of Households}
     filter:
     - column: DS_Division Name
-      not_in: [Kothmale West, Mathurata, Walapane, Nildandahinna, Thalawakelle, Norwood, Baddegama, Wanduramba, Madampagama, Hikkaduwa, Rathgama,
-        Eravur Pattu, Eravur Town, Kalmunai, Kuruvita, Balangoda, Kaltota, Galewela]
+      not_in: [Kalmunai]
   - table: ohu_ds
+    sum_duplicates: true
     dataset: dcs-census-2024-housing
     indicator: {value: census24.housing_units}
     melt: {columns: '^Type of Housing unit Structure '}
@@ -462,8 +570,7 @@ standardise:
       match: code
       level: 3
       unmapped: keep
-      map: {LK2302: '', LK2307: '', LK2309: '', LK2310: '', LK2313: '', LK2314: '', LK3128: '', LK3135: '', LK3137: '', LK5112: '', LK5115: '',
-        LK5224: '', LK9119: ''}
+      map: *ds_recoded
     period: {value: '2024', freq: A}
     dims:
       structure_type:
@@ -480,6 +587,7 @@ standardise:
       number:
         missing: ['', '-']
   - table: ohu_ds
+    sum_duplicates: true
     dataset: dcs-census-2024-housing
     indicator: {value: census24.housing_units}
     geo:
@@ -489,13 +597,13 @@ standardise:
       match: code
       level: 3
       unmapped: keep
-      map: {LK2302: '', LK2307: '', LK2309: '', LK2310: '', LK2313: '', LK2314: '', LK3128: '', LK3135: '', LK3137: '', LK5112: '', LK5115: '',
-        LK5224: '', LK9119: ''}
+      map: *ds_recoded
     period: {value: '2024', freq: A}
     dims:
       structure_type: {value: total}
     value: {column: Occupied Housing Units}
   - table: ohu_ds
+    sum_duplicates: true
     dataset: dcs-census-2024-housing
     indicator: {value: census24.housing_material}
     melt: {columns: '^Principal material of construction of the Walls '}
@@ -506,8 +614,7 @@ standardise:
       match: code
       level: 3
       unmapped: keep
-      map: {LK2302: '', LK2307: '', LK2309: '', LK2310: '', LK2313: '', LK2314: '', LK3128: '', LK3135: '', LK3137: '', LK5112: '', LK5115: '',
-        LK5224: '', LK9119: ''}
+      map: *ds_recoded
     period: {value: '2024', freq: A}
     dims:
       element: {value: wall}
@@ -525,6 +632,7 @@ standardise:
       number:
         missing: ['', '-']
   - table: ohu_ds
+    sum_duplicates: true
     dataset: dcs-census-2024-housing
     indicator: {value: census24.housing_material}
     melt: {columns: '^Principal material of construction of the Floor '}
@@ -535,8 +643,7 @@ standardise:
       match: code
       level: 3
       unmapped: keep
-      map: {LK2302: '', LK2307: '', LK2309: '', LK2310: '', LK2313: '', LK2314: '', LK3128: '', LK3135: '', LK3137: '', LK5112: '', LK5115: '',
-        LK5224: '', LK9119: ''}
+      map: *ds_recoded
     period: {value: '2024', freq: A}
     dims:
       element: {value: floor}
@@ -554,6 +661,7 @@ standardise:
       number:
         missing: ['', '-']
   - table: ohu_ds
+    sum_duplicates: true
     dataset: dcs-census-2024-housing
     indicator: {value: census24.housing_material}
     melt: {columns: '^Principal material of construction of the Roof '}
@@ -564,8 +672,7 @@ standardise:
       match: code
       level: 3
       unmapped: keep
-      map: {LK2302: '', LK2307: '', LK2309: '', LK2310: '', LK2313: '', LK2314: '', LK3128: '', LK3135: '', LK3137: '', LK5112: '', LK5115: '',
-        LK5224: '', LK9119: ''}
+      map: *ds_recoded
     period: {value: '2024', freq: A}
     dims:
       element: {value: roof}
@@ -583,6 +690,7 @@ standardise:
       number:
         missing: ['', '-']
   - table: ohu_ds
+    sum_duplicates: true
     dataset: dcs-census-2024-housing
     indicator: {value: census24.housing_material}
     geo:
@@ -592,14 +700,14 @@ standardise:
       match: code
       level: 3
       unmapped: keep
-      map: {LK2302: '', LK2307: '', LK2309: '', LK2310: '', LK2313: '', LK2314: '', LK3128: '', LK3135: '', LK3137: '', LK5112: '', LK5115: '',
-        LK5224: '', LK9119: ''}
+      map: *ds_recoded
     period: {value: '2024', freq: A}
     dims:
       element: {value: wall}
       material: {value: total}
     value: {column: Occupied Housing Units}
   - table: ohu_ds
+    sum_duplicates: true
     dataset: dcs-census-2024-housing
     indicator: {value: census24.housing_material}
     geo:
@@ -609,14 +717,14 @@ standardise:
       match: code
       level: 3
       unmapped: keep
-      map: {LK2302: '', LK2307: '', LK2309: '', LK2310: '', LK2313: '', LK2314: '', LK3128: '', LK3135: '', LK3137: '', LK5112: '', LK5115: '',
-        LK5224: '', LK9119: ''}
+      map: *ds_recoded
     period: {value: '2024', freq: A}
     dims:
       element: {value: floor}
       material: {value: total}
     value: {column: Occupied Housing Units}
   - table: ohu_ds
+    sum_duplicates: true
     dataset: dcs-census-2024-housing
     indicator: {value: census24.housing_material}
     geo:
@@ -626,8 +734,7 @@ standardise:
       match: code
       level: 3
       unmapped: keep
-      map: {LK2302: '', LK2307: '', LK2309: '', LK2310: '', LK2313: '', LK2314: '', LK3128: '', LK3135: '', LK3137: '', LK5112: '', LK5115: '',
-        LK5224: '', LK9119: ''}
+      map: *ds_recoded
     period: {value: '2024', freq: A}
     dims:
       element: {value: roof}
@@ -928,24 +1035,22 @@ standardise:
       toilet_type: {value: total}
     value: {index: 1}
 expect:
-- {dataset: dcs-census-2024-households, check: row_count, min: 13500, note: '327 DS + ~13,300 GN divisions'}
+- {dataset: dcs-census-2024-households, check: row_count, min: 14306, max: 14306, note: '339 DS + 13,967 GN divisions'}
 - {dataset: dcs-census-2024-households, check: range, indicator: census24.households, min: 0, max: 200000}
-- {dataset: dcs-census-2024-households, check: completeness, indicator: census24.households, level: 3, min_units: 325}
-- {dataset: dcs-census-2024-households, check: completeness, indicator: census24.households, level: 4, min_units: 13250}
+- {dataset: dcs-census-2024-households, check: completeness, indicator: census24.households, level: 3, min_units: 339}
+- {dataset: dcs-census-2024-households, check: completeness, indicator: census24.households, level: 4, min_units: 13967}
 - {dataset: dcs-census-2024-households, check: sum_to_parent, indicator: census24.households, tol_pct: 1, note: GN sums to DS; Maritimepattu (LK4415)
     loses one GN code absent from COD-AB (0.56 %)}
 - {dataset: dcs-census-2024-basic-services, check: sum_dims, indicator: census24.hh_water_source, dim: water_source, tol: 0}
 - {dataset: dcs-census-2024-basic-services, check: sum_dims, indicator: census24.hh_cooking_fuel, dim: fuel, tol: 0}
 - {dataset: dcs-census-2024-basic-services, check: sum_dims, indicator: census24.hh_lighting, dim: lighting, tol: 0}
 - {dataset: dcs-census-2024-basic-services, check: sum_dims, indicator: census24.hh_toilet, dim: toilet_type, tol: 0}
-- {dataset: dcs-census-2024-basic-services, check: sum_to_parent, indicator: census24.hh_water_source, tol_pct: 1, note: 'fails (warn) for districts
-    with dropped new DS divisions: LK23, LK31, LK51, LK52, LK91'}
+- {dataset: dcs-census-2024-basic-services, check: sum_to_parent, indicator: census24.hh_water_source, tol_pct: 1, note: DS divisions sum to their district (a DS with an unmatched GN division is not compared)}
 - {dataset: dcs-census-2024-basic-services, check: completeness, indicator: census24.hh_toilet, level: 2, min_units: 25}
-- {dataset: dcs-census-2024-basic-services, check: completeness, indicator: census24.hh_toilet, level: 3, min_units: 325}
+- {dataset: dcs-census-2024-basic-services, check: completeness, indicator: census24.hh_toilet, level: 3, min_units: 339}
 - {dataset: dcs-census-2024-basic-services, check: range, min: 0, max: 7000000}
 - {dataset: dcs-census-2024-housing, check: sum_dims, indicator: census24.housing_units, dim: structure_type, tol: 0}
 - {dataset: dcs-census-2024-housing, check: sum_dims, indicator: census24.housing_material, dim: material, tol: 0}
-- {dataset: dcs-census-2024-housing, check: sum_to_parent, indicator: census24.housing_units, tol_pct: 1, note: 'fails (warn) for districts with
-    dropped new DS divisions: LK23, LK31, LK51, LK52, LK91'}
+- {dataset: dcs-census-2024-housing, check: sum_to_parent, indicator: census24.housing_units, tol_pct: 1, note: DS divisions sum to their district (a DS with an unmatched GN division is not compared)}
 - {dataset: dcs-census-2024-housing, check: completeness, indicator: census24.housing_units, level: 2, min_units: 25}
-- {dataset: dcs-census-2024-housing, check: completeness, indicator: census24.housing_material, level: 3, min_units: 325}
+- {dataset: dcs-census-2024-housing, check: completeness, indicator: census24.housing_material, level: 3, min_units: 339}
