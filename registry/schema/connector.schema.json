@@ -1353,6 +1353,11 @@
             "min_width": {
               "type": "integer",
               "minimum": 1
+            },
+            "lead": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Columns left of the anchor that belong to the table (their header cell is empty)."
             }
           }
         },

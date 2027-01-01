@@ -1,0 +1,18 @@
+# HIES 2019 final results, table 07: mean and median household expenditure per month by sector,
+# province and district, 2019 and 2016 (right-hand column of page 7).
+id: dcs-hies/expenditure
+title: Mean and median household expenditure per month by sector, province and district
+editions:
+  - match: { edition: "2019" }
+    locate:
+      page: { find_text: "Table 07: Mean and median household expenditure per" }
+      right_of_anchor: true
+    label: { key: area, header: "Sector/Province" }
+    columns:
+      - { key: mean_2019, header: "2019", nth: 1, under: "(Rs.)" }
+      - { key: mean_2016, header: "2016", nth: 1, under: "(Rs.)" }
+      - { key: median_2019, header: "2019", nth: 2, under: "(Rs.)" }
+      - { key: median_2016, header: "2016", nth: 2, under: "(Rs.)" }
+    checks:
+      - { row_count: { min: 38, max: 38 } }
+      - { rows_present: ["Sri Lanka", "Urban", "Estate", "Western", "Colombo", "Ampara", "Kegalle"] }

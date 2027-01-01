@@ -1,0 +1,35 @@
+# HIES final results bulletins: mean and median household income per month by sector, province
+# and district (2019: table 01, right of the running text; 2016: table 1). The confidence
+# limits and the CV are read to place the columns but not loaded.
+id: dcs-hies/income
+title: Mean and median household income per month by sector, province and district
+editions:
+  - match: { edition: "2019" }
+    locate:
+      page: { find_text: "Table 01: Mean and median household income per month" }
+      right_of_anchor: true
+    label: { key: area, header: "Sector/Province" }
+    columns:
+      - { key: mean, header: "Mean" }
+      - { key: lo, header: "[95%" }
+      - { key: hi, header: "Conf." }
+      - { key: cv, header: "CV" }
+      - { key: median, header: "Median" }
+    rows: { skip: ["/District"] }
+    number: { align: center }
+    checks: &checks
+      - { row_count: { min: 38, max: 38 } }
+      - { rows_present: ["Sri Lanka", "Urban", "Estate", "Western", "Colombo", "Ampara", "Nuwara Eliya", "Kegalle"] }
+  - match: { edition: "2016" }
+    locate:
+      page: { find_text: "Table 1: Mean and median nominal household income per" }
+      right_of_anchor: true
+    label: { key: area, header: "Sector/Province" }
+    columns:
+      - { key: mean, header: "Mean" }
+      - { key: lo, header: "Conf." }
+      - { key: hi, header: "Interval]" }
+      - { key: cv, header: "CV(%)" }
+      - { key: median, header: "Median" }
+    number: { align: center }
+    checks: *checks

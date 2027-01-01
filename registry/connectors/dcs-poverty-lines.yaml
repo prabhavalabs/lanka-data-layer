@@ -1,0 +1,97 @@
+# DCS official poverty lines per person per month, national and by district: two HTML pages of
+# the same layout. Columns: a label without a header, the country, 25 districts; their names are
+# images, read by file name ("kaluthara", "batcaloa"). Rows: survey years ("Survey Year
+# 2012/13 Rs."), whole years ("2020 Rs.") and months ("2025 Jan. Rs."). The page "2021_Rebase" is updated
+# every month; "2022_new" is the closed table of 2020 to 2022. Survey years are on both pages and
+# read from the current one. Licence permission_unclear: published with attribution and the
+# takedown contact (08 §2). Transport: see dcs-agriculture (platform TLS).
+source: dcs-poverty-lines
+driver: html_table
+version: 1.0.0
+description: DCS official poverty lines by district, survey years, 2020-2022 and monthly since 2025.
+discover:
+  kind: static
+  files:
+    - { key: current, file: current.html, url: "https://www.statistics.gov.lk/povertyLine/2021_Rebase" }
+    - { key: y2022, file: y2022.html, url: "https://www.statistics.gov.lk/povertyLine/2022_new" }
+standardise:
+  dataset: dcs-poverty-lines
+  tables:
+    - { id: current, artifact: ^current$, source: "#1$", header: { anchor: "^national$", lead: 1 } }
+    - { id: y2022, artifact: ^y2022$, source: "#1$", header: { anchor: "^national$", lead: 1 } }
+  outputs:
+    - table: current
+      indicator: { value: pov.official_line }
+      filter: [{ column: "#A", regex: &month "^(\\d{4}) ([A-Z][a-z]{2})[a-z]*\\.? Rs\\.$" }]
+      melt: &units { columns: "^[A-Za-z]+$" }
+      geo: &geo
+        match: code
+        melt: true
+        map:
+          national: LK
+          Colombo: LK11
+          gampaha: LK12
+          kaluthara: LK13
+          kandy: LK21
+          matale: LK22
+          nuwaraeliya: LK23
+          galle: LK31
+          matara: LK32
+          hambantota: LK33
+          jaffna: LK41
+          mannar: LK42
+          Vavnia: LK43
+          mulative: LK44
+          Kilinochchi: LK45
+          batcaloa: LK51
+          ampara: LK52
+          Trincomalee: LK53
+          kurunegala: LK61
+          puttalam: LK62
+          anuradhapura: LK71
+          polonnaruwa: LK72
+          badulla: LK81
+          monaragala: LK82
+          ratnapura: LK91
+          Kegalle: LK92
+      period: &m { column: "#A", regex: *month, replace: "$1 $2", parse: "%Y %b", freq: M }
+      value: &num { number: {} }
+    - table: current
+      indicator: { value: pov.official_line_year }
+      filter: [{ column: "#A", regex: "^Survey Year \\d{4}(/\\d{2})? Rs\\.$" }]
+      melt: *units
+      geo: *geo
+      period: { column: "#A", regex: "(\\d{4})", parse: year, freq: A }
+      value: *num
+    - table: y2022
+      indicator: { value: pov.official_line }
+      filter: [{ column: "#A", regex: *month }]
+      melt: *units
+      geo: *geo
+      period: *m
+      value: *num
+    - table: y2022
+      indicator: { value: pov.official_line_year }
+      filter: [{ column: "#A", regex: "^\\d{4} Rs\\.$" }]
+      melt: *units
+      geo: *geo
+      period: { column: "#A", regex: "(\\d{4})", parse: year, freq: A }
+      value: *num
+expect:
+  - { check: no_future }
+  - { check: completeness, indicator: pov.official_line, level: 2, min_units: 25 }
+  - { check: completeness, indicator: pov.official_line_year, level: 2, min_units: 25 }
+  - { check: range, min: 4500, max: 60000 }
+  - { check: row_count, min: 1010, note: "26 areas × (22 months since 2025 + 12 of 2022 + 5 years)" }
+  - check: sql
+    note: Every district line is within 15 % of the national line of the same period (a shifted column would not be).
+    query: >-
+      SELECT d.geo_code, d.period_start, d.value, n.value AS national FROM stage_obs d
+      JOIN stage_obs n ON n.geo_code = 'LK' AND n.indicator_id = d.indicator_id AND n.period_start = d.period_start
+      WHERE abs(d.value / n.value - 1) > 0.15
+  - check: sql
+    note: Districts move with the national index, so Colombo keeps its ratio of 2019 to the national line (0.2 %).
+    query: >-
+      SELECT c.period_start, c.value / n.value AS ratio FROM stage_obs c
+      JOIN stage_obs n ON n.geo_code = 'LK' AND n.indicator_id = c.indicator_id AND n.period_start = c.period_start
+      WHERE c.geo_code = 'LK11' AND c.indicator_id = 'pov.official_line' AND abs(c.value / n.value - 7513.0 / 6966) > 0.002

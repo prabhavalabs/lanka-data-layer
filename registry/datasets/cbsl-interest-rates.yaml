@@ -1,0 +1,36 @@
+id: cbsl-interest-rates
+title: Interest rates by month
+description: Policy, Treasury bill, deposit and bank lending rates of Sri Lanka for every month since 2003, from the
+  Central Bank.
+source_ids:
+- cbsl-interest-rates
+indicators:
+- id: mon.interest_rate
+  label: Interest rate
+  unit: '%'
+  measure_type: rate
+  aggregation: none
+  class: official
+  definition: Per cent a year at the end of the month; the prime lending rate (AWPR) is the mean of the weekly rates of the
+    month. Weighted averages are over the loans or deposits of licensed commercial banks.
+  dims:
+  - interest_rate
+  geo_levels:
+  - national
+  period_type: month
+time_coverage:
+  from: 2003-01
+  to: 2026-10
+method: Statistical table 4.04 of the Central Bank of Sri Lanka, read cell by cell. Only rates printed as one figure.
+limits:
+- Averages over many borrowers. The rate a bank offers one person can be higher or lower, and no official series for housing
+  loans alone is published.
+- The overnight policy rate replaced the two standing facility rates as the policy rate on 27 November 2024.
+- The small business rates start in 2020.
+- Rates printed as a range (fixed deposits by term, loans by security) are not loaded.
+enrichment:
+  joins:
+  - 'national series: no spatial join; joins to other national series by period'
+  aggregations:
+  - 'time series derivations: change on the year before, real rate with the NCPI'
+publication_class: A

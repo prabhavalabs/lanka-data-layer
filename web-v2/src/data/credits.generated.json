@@ -185,6 +185,22 @@
    ]
   },
   {
+   "id": "cbsl-interest-rates",
+   "publisher": "Central Bank of Sri Lanka",
+   "title": "Interest rates, monthly (statistical table 4.04)",
+   "homepage": "https://www.cbsl.gov.lk/en/statistics/statistical-tables/monetary-sector",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Central Bank of Sri Lanka, interest rates"
+   },
+   "datasets": [
+    "cbsl-interest-rates"
+   ]
+  },
+  {
    "id": "cbsl-real-estate",
    "publisher": "Central Bank of Sri Lanka",
    "title": "Land Valuation Indicator and Condominium Market Survey",
@@ -492,7 +508,24 @@
    "datasets": [
     "dcs-hies-poverty",
     "dcs-hies-income-expenditure",
+    "dcs-hies-district",
     "dcs-mpi"
+   ]
+  },
+  {
+   "id": "dcs-lfs-district-pay",
+   "publisher": "Department of Census and Statistics, Sri Lanka",
+   "title": "Monthly pay by district, read from the charts of the Labour Force Survey annual reports",
+   "homepage": "https://www.statistics.gov.lk/LabourForce/StaticalInformation/AnnualReports",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Department of Census and Statistics, Labour Force Survey"
+   },
+   "datasets": [
+    "dcs-lfs-district-pay"
    ]
   },
   {
@@ -631,6 +664,22 @@
    "datasets": [
     "dcs-midyear-population-district",
     "dcs-vital-statistics"
+   ]
+  },
+  {
+   "id": "dcs-poverty-lines",
+   "publisher": "Department of Census and Statistics, Sri Lanka",
+   "title": "Official poverty lines by district",
+   "homepage": "https://www.statistics.gov.lk/Poverty/StaticalInformation",
+   "status": "planned",
+   "licence": {
+    "id": "lk-gov-unstated",
+    "status": "permission_unclear",
+    "url": null,
+    "attribution": "Department of Census and Statistics, official poverty lines"
+   },
+   "datasets": [
+    "dcs-poverty-lines"
    ]
   },
   {

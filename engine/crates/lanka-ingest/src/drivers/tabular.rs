@@ -1096,9 +1096,27 @@ fn xlsx_cells(
     Ok(())
 }
 
+/// What an image cell stands for: its `alt`, else its file name.
+fn image_name(img: &scraper::node::Element) -> Option<String> {
+    let alt = clean(img.attr("alt").unwrap_or_default());
+    if !alt.is_empty() {
+        return Some(alt);
+    }
+    let file = img
+        .attr("src")?
+        .split(['?', '#'])
+        .next()?
+        .rsplit('/')
+        .next()?;
+    let stem = clean(file.rsplit_once('.').map_or(file, |(s, _)| s));
+    (!stem.is_empty()).then_some(stem)
+}
+
 /// Every `<table>` matching `selector`: one cell per non-empty `td`/`th`,
 /// column positions honouring `colspan`/`rowspan`. HTML comments and
-/// markup are dropped; text is whitespace-collapsed.
+/// markup are dropped; text is whitespace-collapsed. A cell that shows only
+/// an image (a name drawn sideways) reads as the image's `alt`, else as its
+/// file name without the extension.
 pub fn html_cells(
     html: &str,
     key: &str,
@@ -1111,6 +1129,7 @@ pub fn html_cells(
         .map_err(|e| anyhow::anyhow!("selector {selector:?}: {e}"))?;
     let rsel = scraper::Selector::parse("tr").map_err(|e| anyhow::anyhow!("{e}"))?;
     let csel = scraper::Selector::parse("td, th").map_err(|e| anyhow::anyhow!("{e}"))?;
+    let isel = scraper::Selector::parse("img").map_err(|e| anyhow::anyhow!("{e}"))?;
     for (ti, table) in doc.select(&tsel).enumerate() {
         // rows of this table only (not of nested tables)
         let mut taken: BTreeMap<(u32, u32), ()> = BTreeMap::new();
@@ -1150,7 +1169,13 @@ pub fn html_cells(
                         taken.insert((r + dr, c + dc), ());
                     }
                 }
-                let text = clean(&td.text().collect::<String>());
+                let mut text = clean(&td.text().collect::<String>());
+                if text.is_empty() {
+                    text = td
+                        .select(&isel)
+                        .find_map(|img| image_name(img.value()))
+                        .unwrap_or_default();
+                }
                 if !text.is_empty() {
                     let num = text.replace(',', "").parse::<f64>().is_ok();
                     out.push(Cell {
@@ -1451,6 +1476,29 @@ mod tests {
         assert_eq!(rows[1], vec!["1", "x, y", "he said \"hi\""]);
         assert_eq!(rows[2], vec!["2", "", "multi\nline"]);
         assert_eq!(parse_csv("a\tb\n1\t2", '\t')[1], vec!["1", "2"]);
+    }
+
+    #[test]
+    fn html_image_cells_read_as_alt_or_file_name() {
+        let html = r#"<table><tr><td>&nbsp;</td><td><img src="/img/national.gif"></td>
+            <td><img alt="Colombo" src="c.gif"></td><td><img src="/x/Nuwara.Eliya.gif?v=2"></td></tr>
+            <tr><td>2026 Jan</td><td>1<img src="star.gif"></td><td>2</td><td>3</td></tr></table>"#;
+        let mut cells = Vec::new();
+        html_cells(html, "k", "table", 0, &mut cells).expect("parse");
+        let got: Vec<(u32, u32, &str)> =
+            cells.iter().map(|c| (c.r, c.c, c.text.as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                (0, 1, "national"),
+                (0, 2, "Colombo"),
+                (0, 3, "Nuwara.Eliya"),
+                (1, 0, "2026 Jan"),
+                (1, 1, "1"),
+                (1, 2, "2"),
+                (1, 3, "3"),
+            ]
+        );
     }
 
     #[test]

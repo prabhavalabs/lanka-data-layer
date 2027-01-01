@@ -1,0 +1,20 @@
+# HIES 2019 final results, table 04: income receivers and household size by sector and district.
+# The receivers' mean and median income are read to place the columns but not loaded.
+id: dcs-hies/receivers
+title: Household size and income receivers per household by sector and district, 2019
+editions:
+  - match: { edition: "2019" }
+    locate:
+      page: { find_text: "Table 04: Income receivers" }
+      right_of_anchor: true
+    label: { key: area, header: "Sector/District" }
+    columns:
+      - { key: receiver_mean, header: "(Rs.)", under: "mean income" }
+      - { key: receiver_median, header: "(Rs.)", under: "median" }
+      - { key: size, header: "size" }
+      - { key: receivers, header: "in the" }
+    rows: { stop_at: ["which shows an increase"] }
+    number: { align: center }
+    checks:
+      - { row_count: { min: 29, max: 29 } }
+      - { rows_present: ["Sri Lanka", "Urban", "Colombo", "Ampara", "Kegalle"] }

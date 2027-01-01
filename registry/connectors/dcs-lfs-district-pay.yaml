@@ -1,0 +1,39 @@
+# Labour Force Survey annual reports 2023 to 2025, figure 4.9 "Mean & median monthly salary of
+# paid employees - district level". The reports print no table of it: the values are the bar
+# heights of the vector chart, read by registry/tools/lfs-district-pay/read_chart.py (Rs 100
+# steps) into registry/curated/dcs-lfs-district-pay.csv, which this connector loads from the
+# repository's main branch. The national rows are the printed figures of table 4.6.
+source: dcs-lfs-district-pay
+driver: csv
+version: 1.0.0
+description: Mean and median monthly pay of monthly-paid employees by district, 2023 to 2025.
+discover:
+  kind: static
+  files:
+    - key: district-pay
+      file: dcs-lfs-district-pay.csv
+      url: https://raw.githubusercontent.com/prabhavalabs/lanka-data-layer/main/registry/curated/dcs-lfs-district-pay.csv
+standardise:
+  dataset: dcs-lfs-district-pay
+  tables:
+    - { id: pay }
+  outputs:
+    - table: pay
+      indicator: { melt: true, map: { mean_lkr: lab.monthly_pay_mean, median_lkr: lab.monthly_pay_median } }
+      melt: { columns: "^(mean|median)_lkr$" }
+      geo: { match: code, column: code }
+      period: { column: year, parse: year, freq: A }
+      value: { number: {} }
+expect:
+  - { check: no_future }
+  - { check: row_count, min: 156 }
+  - { check: completeness, indicator: lab.monthly_pay_median, level: 2, min_units: 25 }
+  - { check: completeness, indicator: lab.monthly_pay_mean, level: 2, min_units: 25 }
+  - { check: range, min: 25000, max: 200000 }
+  - check: sql
+    note: The national mean lies between the lowest and the highest district of the same year.
+    query: >-
+      SELECT n.period_start FROM stage_obs n
+      JOIN stage_obs d ON d.geo_code <> 'LK' AND d.indicator_id = n.indicator_id AND d.period_start = n.period_start
+      WHERE n.geo_code = 'LK' GROUP BY n.indicator_id, n.period_start, n.value
+      HAVING n.value NOT BETWEEN min(d.value) AND max(d.value)

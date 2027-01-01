@@ -1,0 +1,61 @@
+# CBSL statistical table 4.04, "Interest Rates - Monthly" (January 2003 onwards). One sheet: the
+# year in column B (printed once a year, filled down), the month in column C, then a four-row
+# header (merged cells) and a row of column numbers (skipped). Only the rates printed as one
+# figure are read; fixed and savings deposits, call money and loans by security are ranges
+# ("8.02-8.30"). The file name carries the update date: discovery takes the newest link.
+# Licence permission_unclear: published with attribution and the takedown contact (08 §2).
+source: cbsl-interest-rates
+driver: xlsx_table
+version: 1.0.0
+description: CBSL policy, Treasury bill, deposit and lending rates by month, 2003 onwards.
+discover:
+  kind: listing_page
+  page: https://www.cbsl.gov.lk/en/statistics/statistical-tables/monetary-sector
+  links:
+    - { key: table4.04, pattern: "/table4\\.04_(\\d{8})\\.xlsx$", pick: latest }
+extract:
+  sheets: "^4\\.04$"
+standardise:
+  dataset: cbsl-interest-rates
+  tables:
+    - id: rates
+      header: { anchor: "^End of Period$", rows: 4 }
+      rows: { until_blank: 3, skip: ["^-1$"], stop: ["^\\(a\\)"] }
+      fill_down: [End of Period]
+  outputs:
+    - table: rates
+      indicator: { value: mon.interest_rate }
+      melt: { columns: "(\\(OPR\\)|\\(SDFR\\)|\\(SLFR\\)|^Bank Rate|3-Month$|12-Month$|^AWN?[DLPS]R |^AWN?FDR )" }
+      geo: { root: true }
+      period: { template: "{End of Period} {#C}", parse: "%Y %B", freq: M }
+      dims:
+        interest_rate:
+          melt: true
+          regex: "(OPR|SDFR|SLFR|Bank Rate|3-Month|12-Month|AWN?FDR|AWN?[DLPS]R)"
+          map:
+            OPR: opr
+            SDFR: sdfr
+            SLFR: slfr
+            Bank Rate: bank_rate
+            3-Month: tbill_3m
+            12-Month: tbill_12m
+            AWDR: awdr
+            AWFDR: awfdr
+            AWNDR: awndr
+            AWNFDR: awnfdr
+            AWPR: awpr
+            AWLR: awlr
+            AWNLR: awnlr
+            AWSR: awsr
+            AWNSR: awnsr
+      value: { number: { missing: ["-", "", "n.a.", "..."] } }
+expect:
+  - { check: no_future }
+  - { check: row_count, min: 2000 }
+  - { check: range, min: 0, max: 60 }
+  - { check: period_continuity, severity: warn, note: "Some rates are blank in single months." }
+  - check: sql
+    note: The prime and the average lending rate are printed for every month.
+    query: >-
+      SELECT period_start FROM stage_obs GROUP BY period_start
+      HAVING NOT (bool_or(dims = 'interest_rate=awpr') AND bool_or(dims = 'interest_rate=awlr'))

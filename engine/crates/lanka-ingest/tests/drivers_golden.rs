@@ -306,6 +306,38 @@ async fn imf_projections_follow_the_edition_year() {
     assert_eq!(basis_of(&r, "2027"), "forecast");
 }
 
+/// DCS poverty lines: district names are images in the header (read by file
+/// name) and the column of row labels has no header (`header.lead`).
+#[tokio::test]
+async fn dcs_poverty_lines_html_image_headers() {
+    let (reg, p) = registry();
+    // The two pages, trimmed to a few rows (October 2026).
+    let r = test("dcs-poverty-lines", &reg, &p).await.expect("runs");
+    let rows = &r.outputs[0].first;
+    let value = |ind: &str, geo: &str, period: &str| {
+        find(
+            rows,
+            &[("indicator", ind), ("geo", geo), ("period", period)],
+        )["value"]
+            .as_f64()
+    };
+    let month = "pov.official_line";
+    assert_eq!(value(month, "LK", "2026-10"), Some(17814.0));
+    assert_eq!(value(month, "LK11", "2026-10"), Some(19212.0));
+    // "kaluthara", "mulative" and "batcaloa" are their districts, not a position
+    assert_eq!(value(month, "LK13", "2026-10"), Some(18699.0));
+    assert_eq!(value(month, "LK44", "2026-10"), Some(17688.0));
+    assert_eq!(value(month, "LK51", "2026-10"), Some(17911.0));
+    assert_eq!(value(month, "LK92", "2025-05"), Some(17170.0));
+    assert_eq!(value(month, "LK", "2022-06"), Some(12444.0));
+    let year = "pov.official_line_year";
+    assert_eq!(value(year, "LK", "2012"), Some(5223.0));
+    assert_eq!(value(year, "LK11", "2019"), Some(7513.0));
+    assert_eq!(value(year, "LK", "2020"), Some(7395.0));
+    // 2019 is on both pages and read once: 4 months and 3 years of 26 areas
+    assert_eq!(rows.len(), 7 * 26);
+}
+
 /// PUCSL SAIDI/SAIFI: two stacked blocks per sheet (`header.occurrence`),
 /// unlabelled month columns (`header.min_width`), months by position.
 #[tokio::test]

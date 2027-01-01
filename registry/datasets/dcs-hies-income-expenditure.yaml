@@ -1,6 +1,7 @@
 id: dcs-hies-income-expenditure
 title: Household income, expenditure and inequality
-description: Mean/median household income and expenditure by district, food share, Gini coefficient and income deciles.
+description: Mean household income and Gini coefficient by sector, and spending by food item and non-food group, for Sri Lanka.
+  District figures are in the dataset Household income and spending by district.
 source_ids:
 - dcs-hies
 - dcs-pocketbook
@@ -16,7 +17,6 @@ indicators:
   - sector
   geo_levels:
   - national
-  - adm2
   period_type: year
 - id: hies.mean_household_expenditure
   label: Mean monthly household expenditure

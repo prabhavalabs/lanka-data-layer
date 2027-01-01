@@ -1,0 +1,26 @@
+# Interest rates (Central Bank of Sri Lanka)
+# Source/authority: Central Bank of Sri Lanka, statistical table 4.04 "Interest Rates - Monthly" and its notes.
+# Status: complete for the rates printed as one figure. Rates printed as a range (fixed and savings deposits,
+#   loans by security, call money) are not listed.
+# No total member: the dimension is a non-additive selector; every observation carries an explicit code.
+# Labels: English only; si/ta pending native-speaker review (not machine-translated).
+# Order: policy, treasury bills, deposits, lending.
+# Used by: cbsl-interest-rates
+id: interest_rate
+title: Interest rate (Central Bank of Sri Lanka)
+codes:
+  - { code: opr, label: Overnight policy rate (from 27 November 2024) }
+  - { code: sdfr, label: Standing deposit facility rate }
+  - { code: slfr, label: Standing lending facility rate }
+  - { code: bank_rate, label: Bank rate (lender of last resort) }
+  - { code: tbill_3m, label: "Treasury bills, 3 months" }
+  - { code: tbill_12m, label: "Treasury bills, 12 months" }
+  - { code: awdr, label: "All deposits, weighted average (AWDR)" }
+  - { code: awfdr, label: "Fixed deposits, weighted average (AWFDR)" }
+  - { code: awndr, label: "New deposits, weighted average (AWNDR)" }
+  - { code: awnfdr, label: "New fixed deposits, weighted average (AWNFDR)" }
+  - { code: awpr, label: "Prime customers' short-term loans, weighted average (AWPR)" }
+  - { code: awlr, label: "All outstanding loans, weighted average (AWLR)" }
+  - { code: awnlr, label: "New loans, weighted average (AWNLR)" }
+  - { code: awsr, label: "Outstanding loans to small and medium businesses (AWSR)" }
+  - { code: awnsr, label: "New loans to small and medium businesses (AWNSR)" }

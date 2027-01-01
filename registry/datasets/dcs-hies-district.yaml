@@ -1,0 +1,97 @@
+id: dcs-hies-district
+title: Household income and spending by district
+description: Mean and median monthly household income and spending, household size, income receivers and income inequality
+  by sector, province and district from the surveys of 2016 and 2019, and the first national results of 2025.
+source_ids:
+- dcs-hies
+indicators:
+- id: hies.income_median
+  label: Median monthly household income
+  unit: LKR
+  measure_type: median
+  aggregation: none
+  class: official
+  definition: Half of the households have less. Cash and non-cash income of all members, at the prices of the survey year.
+  dims: &sector
+  - sector
+  geo_levels: &all
+  - national
+  - adm1
+  - adm2
+  period_type: year
+- id: hies.income_mean
+  label: Mean monthly household income (by area)
+  unit: LKR
+  measure_type: mean
+  aggregation: none
+  class: official
+  dims: *sector
+  geo_levels: *all
+  period_type: year
+- id: hies.spending_median
+  label: Median monthly household expenditure
+  unit: LKR
+  measure_type: median
+  aggregation: none
+  class: official
+  dims: *sector
+  geo_levels: *all
+  period_type: year
+- id: hies.spending_mean
+  label: Mean monthly household expenditure (by area)
+  unit: LKR
+  measure_type: mean
+  aggregation: none
+  class: official
+  dims: *sector
+  geo_levels: *all
+  period_type: year
+- id: hies.household_size
+  label: Persons per household
+  unit: '{person}'
+  decimals: 1
+  measure_type: mean
+  aggregation: none
+  class: official
+  dims: *sector
+  geo_levels: &part
+  - national
+  - adm2
+  period_type: year
+- id: hies.income_receivers
+  label: Income receivers per household
+  unit: '{person}'
+  decimals: 1
+  measure_type: mean
+  aggregation: none
+  class: official
+  dims: *sector
+  geo_levels: *part
+  period_type: year
+- id: hies.income_gini
+  label: Gini coefficient of household income (by area)
+  unit: '{index}'
+  decimals: 2
+  measure_type: index
+  aggregation: none
+  class: official
+  dims: *sector
+  geo_levels: *part
+  period_type: year
+time_coverage:
+  from: '2016'
+  to: '2025'
+method: Final results bulletins of the Household Income and Expenditure Survey 2016 (table 1) and 2019 (tables 1, 4, 5 and
+  7) and the preliminary bulletin of 2025 (highlights, tables 1 and 2), read from the PDF text through registry templates.
+limits:
+- The newest district figures are of 2019. The Department will publish districts for 2025 with the full survey.
+- 2025 covers interviews of January to March only and is preliminary.
+- Prices of the survey year. They more than doubled between 2019 and 2025, so rupees of two rounds do not buy the same.
+- Income includes an estimated rent for homes that are owned or free.
+- Sample survey. The mean of a small district can be off by 10 to 20 per cent.
+enrichment:
+  joins:
+  - 'district and province p-codes: poverty lines, pay and census figures of the same area'
+  aggregations:
+  - survey means and medians, no additive roll-up
+publication_class: B
