@@ -383,6 +383,8 @@ async fn irrigation_river_gauges_arcgis_geojson() {
         .expect("Kithulgala");
     assert_eq!(kithulgala["key"], "gauges/Kithulgala");
     assert_eq!(kithulgala["kind"], "river_gauge");
+    // the listed position, not the one typed in with this reading
+    assert!(kithulgala.to_string().contains("80.419497"), "{kithulgala}");
     let a = &kithulgala["attrs"];
     assert_eq!(a["river"], "Kelani Ganga");
     assert_eq!(a["basin"], "Kelani Ganga");

@@ -98,7 +98,7 @@ A **driver** is a generic `Connector` implemented once in Rust and configured by
 | `xlsx_table` | workbooks with stable sheets; header detection by anchor text | CBSL tables, PUCSL, census XLSX, IMMR |
 | `html_table` | tables on pages (static HTML) | DCS agriculture pages, BOI performance |
 | `pdf_table` | text-layer PDFs with a table template (§3) | Statistical Abstract, Pocket Book, LFS, HIES, Treasury |
-| `geo_file` | GeoJSON, shapefile, GeoPackage, KML → features or units | RDA GeoJSON, WDPA, HydroSHEDS |
+| `geo_file` | GeoJSON, shapefile, GeoPackage, KML → features or units; `standardise.positions` fixes stations whose delivered coordinates change with every reading | RDA GeoJSON, WDPA, HydroSHEDS |
 | `osm_pbf` | Geofabrik extract + tag filters → features | all `osm-*` datasets (one fetch, many outputs) |
 | `raster` | GeoTIFF/NetCDF/COG → canonical grid layer (resampling rule per layer) | WorldPop, WorldCover, CHIRPS, DEM, VIIRS, JRC flood |
 | `gtfs` | GTFS feeds → stops, routes, frequencies | `lk-gtfs-feeds` |
