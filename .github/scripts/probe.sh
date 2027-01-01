@@ -79,10 +79,10 @@ read -r code t < <(fetch /v2/status "$work/status.json")
 status_json='null'
 if [ "$code" != 200 ]; then
   add_check status false "HTTP $code" "$code" "$t"
-elif ! jq -e '.payload.overall' "$work/status.json" >/dev/null 2>&1; then
+elif ! jq -e '.data.overall' "$work/status.json" >/dev/null 2>&1; then
   add_check status false "HTTP 200 but not a status document" "$code" "$t"
 else
-  status_json="$(jq -c '.payload' "$work/status.json")"
+  status_json="$(jq -c '.data' "$work/status.json")"
   overall="$(jq -r '.overall' <<<"$status_json")"
   if jq -e '.components' >/dev/null 2>&1 <<<"$status_json"; then
     states="$(jq -r '.components | map("\(.id)=\(.state)") | join(" ")' <<<"$status_json")"
