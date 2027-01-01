@@ -61,7 +61,7 @@ time_coverage:
 method: PDF table extraction (camelot) + HousingA XLS; reviewed against totals.
 limits:
 - Census reference night 2024; no intercensal updates.
-- District level only in published tables.
+- 'Divisional (DS) figures follow the boundary map: the census splits Kalmunai into Kalmunai and Kalmunai North, which are added together here.'
 enrichment:
   joins:
   - 'name->p-code crosswalk at district (ADM2) level: registry/crosswalks/ (ds-name-aliases.csv and siblings) (English/Sinhala/Tamil

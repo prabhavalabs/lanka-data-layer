@@ -38,6 +38,7 @@ time_coverage:
 method: Parse final-report tables.
 limits:
 - Census reference night 2024; no intercensal updates.
+- 'The census splits Kalmunai into Kalmunai and Kalmunai North; they are added together here, as on the boundary map.'
 - 'Sensitive: publish counts only at DS and above; no GN-level cross-tabs with small cells.'
 enrichment:
   joins:

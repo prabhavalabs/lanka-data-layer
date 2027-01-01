@@ -31,7 +31,7 @@ use crate::extract::{Cell, CellType, ExtractOut, ExtractRef};
 pub struct DcsCensus2024;
 
 /// Connector version (part of every extract and run record).
-pub const VERSION: &str = "2.0.0";
+pub const VERSION: &str = "2.1.0";
 
 const SOURCE: &str = "dcs-census-2024";
 const DS_POPULATION: &str = "dcs-census-2024-population";
@@ -42,7 +42,11 @@ const BASE: &str =
     "http://www.statistics.gov.lk/Population/StaticalInformation/CPH2024/PopulationA";
 const BOUNDARY_SET: &str = "cod-ab-lka";
 const NAME_SET: &str = "name:dcs-cph2024";
-/// Census DS rows without a COD-AB ADM3 (2024: "Kalmunai North Sub").
+/// Census DS rows that are a part of one COD-AB division: (normalised census
+/// name, normalised name of the census row they are added to). COD-AB has one
+/// Kalmunai (58 GN divisions); the census prints its two halves apart.
+const DS_PARTS: &[(&str, &str)] = &[("kalmunainorthsub", "kalmunai")];
+/// Census DS rows without a COD-AB ADM3 (none in 2024 once `DS_PARTS` are added).
 const MAX_UNMATCHED_DS: usize = 5;
 
 /// What each value column means: (indicator, dims, column label).
@@ -118,6 +122,31 @@ pub struct SheetRow {
     pub verbatim: Vec<String>,
     /// Extract row of each value cell.
     pub cells: Vec<u32>,
+    /// Sheet rows added into this one (`DS_PARTS`).
+    pub added: Vec<u32>,
+}
+
+impl SheetRow {
+    /// Adds a row that is a part of the same unit.
+    fn add(&mut self, part: &Self) {
+        for (v, p) in self.values.iter_mut().zip(&part.values) {
+            *v += p;
+        }
+        for (v, p) in self.verbatim.iter_mut().zip(&part.verbatim) {
+            *v = format!("{v} + {p}");
+        }
+        self.name_en = format!("{} + {}", self.name_en, part.name_en);
+        self.added.push(part.row);
+    }
+
+    /// A1 reference of a value column ("C244", "C244+C243" when parts were added).
+    fn a1(&self, col: u32) -> String {
+        std::iter::once(&self.row)
+            .chain(&self.added)
+            .map(|r| format!("{}{}", col_letters(col), r + 1))
+            .collect::<Vec<_>>()
+            .join("+")
+    }
 }
 
 /// Excel column letters for a 0-based column index.
@@ -273,6 +302,7 @@ pub fn sheet_rows<'a>(
             values,
             verbatim,
             cells: cell_idx,
+            added: Vec::new(),
         });
     }
     Ok((sheet, out))
@@ -414,6 +444,7 @@ fn resolve(
 ) -> Result<(Vec<Resolved>, Vec<Unmatched>)> {
     let mut resolved = Vec::new();
     let mut unmatched = Vec::new();
+    let mut parts: Vec<(String, SheetRow)> = Vec::new();
     let mut country: Option<Vec<f64>> = None;
     let mut district: Option<(String, String, Vec<f64>)> = None;
     let mut ds_sum: Vec<f64> = Vec::new();
@@ -488,12 +519,42 @@ fn resolve(
                             row,
                         });
                     }
-                    None => unmatched.push((dp.clone(), row.name_en.clone(), row.values[0])),
+                    None => {
+                        let n = normalize(&row.name_en);
+                        let whole = DS_PARTS
+                            .iter()
+                            .find(|(part, _)| *part == n)
+                            .and_then(|(_, whole)| idx.ds(dp, whole));
+                        match whole {
+                            Some(m) => {
+                                xw.push(CrosswalkRow {
+                                    from_set: NAME_SET.to_owned(),
+                                    from_code: format!("{dp}/{}", row.name_en),
+                                    to_set: BOUNDARY_SET.to_owned(),
+                                    to_code: m.pcode().to_owned(),
+                                    weight: 1.0,
+                                    method: "name_alias",
+                                });
+                                parts.push((m.pcode().to_owned(), row));
+                            }
+                            None => {
+                                unmatched.push((dp.clone(), row.name_en.clone(), row.values[0]));
+                            }
+                        }
+                    }
                 }
             }
         }
     }
     check(&district, &ds_sum)?;
+    for (pcode, part) in parts {
+        resolved
+            .iter_mut()
+            .find(|r| r.pcode == pcode)
+            .with_context(|| format!("{table}: {:?} has no {pcode} row to join", part.name_en))?
+            .row
+            .add(&part);
+    }
     let country = country.with_context(|| format!("{table}: no country row"))?;
     ensure!(
         country == district_sum,
@@ -641,7 +702,7 @@ impl Connector for DcsCensus2024 {
                         }),
                         locator: json!({
                             "table": t, "sheet": sheet,
-                            "cell": format!("{}{}", col_letters(col), r.row.row + 1),
+                            "cell": r.row.a1(col),
                             "row": r.row.name_en, "column": label,
                         }),
                         verbatim: Some(r.row.verbatim[k].clone()),
@@ -670,7 +731,7 @@ impl Connector for DcsCensus2024 {
                         }),
                         locator: json!({
                             "table": t, "sheet": sheet, "formula": "100 * male / female",
-                            "inputs": [format!("D{}", r.row.row + 1), format!("E{}", r.row.row + 1)],
+                            "inputs": [r.row.a1(3), r.row.a1(4)],
                             "row": r.row.name_en,
                         }),
                         verbatim: None,
@@ -755,6 +816,48 @@ mod tests {
             idx.ds("LK11", "Mathugama").is_none(),
             "aliases never cross districts"
         );
+    }
+
+    /// The census prints Kalmunai in two rows; both belong to the one COD-AB unit.
+    #[test]
+    fn a_split_division_is_added_together() {
+        let unit = |code: &str, level, name: &str| UnitRef {
+            code: code.into(),
+            level,
+            name_en: name.into(),
+            parent: Some(if level == 2 { "LK5" } else { "LK52" }.into()),
+        };
+        let idx = NameIndex::new(
+            &[
+                unit("LK52", 2, "Ampara District"),
+                unit("LK5221", 3, "Kalmunai"),
+            ],
+            "level,alias_norm,target_norm,note\n",
+        )
+        .expect("index");
+        let row = |kind, name: &str, row, total: f64| SheetRow {
+            kind,
+            name_en: name.into(),
+            row,
+            values: vec![total],
+            verbatim: vec![total.to_string()],
+            cells: vec![row],
+            added: Vec::new(),
+        };
+        let rows = vec![
+            row(Kind::Country, "Sri Lanka", 7, 84_354.0),
+            row(Kind::District, "Ampara District", 8, 84_354.0),
+            row(Kind::Ds, "Kalmunai North Sub", 9, 31_556.0),
+            row(Kind::Ds, "Kalmunai", 10, 52_798.0),
+        ];
+        let (resolved, unmatched) =
+            resolve("A5", "LK", rows, &idx, &mut Vec::new()).expect("resolves");
+        assert!(unmatched.is_empty(), "{unmatched:?}");
+        let k: Vec<_> = resolved.iter().filter(|r| r.pcode == "LK5221").collect();
+        assert_eq!(k.len(), 1);
+        assert_eq!(k[0].row.values, [84_354.0]);
+        assert_eq!(k[0].row.verbatim, ["52798 + 31556"]);
+        assert_eq!(k[0].row.a1(2), "C11+C10");
     }
 
     /// Parses the real workbook when `LANKA_TEST_CENSUS_DIR` points at the

@@ -80,6 +80,8 @@ time_coverage:
 method: PDF table extraction, reviewed.
 limits:
 - Census reference night 2024; no intercensal updates.
+- 'Divisional (DS) figures follow the boundary map: the census splits Kalmunai into Kalmunai and Kalmunai North, which are added together here.'
+- '41 of the 14,008 GN divisions in the census (18,387 of 6,111,315 households) have no certain counterpart in the boundary map and are left out at GN level: 29 in Kalmunai and 12 elsewhere. They are counted in the DS and district figures.'
 enrichment:
   joins:
   - 'name->p-code crosswalk at district (ADM2) level: registry/crosswalks/ (ds-name-aliases.csv and siblings) (English/Sinhala/Tamil

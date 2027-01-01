@@ -66,6 +66,7 @@ method: Parse DS tables from HTML/XLS; GN tables via lk_census_2024; DS names cr
   via admin-region-history.
 limits:
 - Census reference night 2024; no intercensal updates.
+- 'The census splits Kalmunai into Kalmunai and Kalmunai North; they are added together here, as on the boundary map.'
 - DS boundary changes since 2012 make change figures approximate for split DSs.
 enrichment:
   joins:
