@@ -1,0 +1,126 @@
+# Department of Census and Statistics: quarterly GDP by activity, 2015 Q1 to the latest quarter.
+#
+# The "Quarterly time series" workbooks (BIFF .xls, one for constant and one for current prices)
+# are replaced in place at every release, all years included, so one fetch carries the revisions.
+# Read: the sheet of values only (57 rows: 49 SLSIC activities, the three sector totals, gross
+# value added, taxes and subsidies on products, GDP). Header: a year row (merged over its
+# quarters) and a quarter row. Not read: the "Share" sheets (they follow from the values) and the
+# growth sheets, which keep leftover working columns to the right of the published ones
+# (constant prices, 15 December 2026 release). Growth is derived-gdp-growth.
+# Values are Rs million as stored in the workbook (unrounded).
+# Class B (each release is reviewed). Licence permission_unclear: published with attribution and
+# the takedown contact (08 §2).
+# Transport: statistics.gov.lk offers only TLS 1.2 CBC suites (see dcs-agriculture).
+source: dcs-national-accounts
+driver: xlsx_table
+version: 1.0.0
+description: DCS quarterly GDP time series by 49 activities, current and constant (2015) prices.
+discover:
+  kind: static
+  files:
+    - { key: constant, file: constant.xls, url: "https://www.statistics.gov.lk/NationalAccounts/StaticalInformation/2015/Reports/ts_Q_constant" }
+    - { key: current, file: current.xls, url: "https://www.statistics.gov.lk/NationalAccounts/StaticalInformation/2015/Reports/ts_Q_current" }
+extract: { format: xlsx, sheets: "^(Constant|Current)$" }
+standardise:
+  dataset: dcs-gdp-quarterly
+  tables:
+    - id: constant
+      artifact: ^constant$
+      header: { anchor: '^\s*Economic activity', rows: 2, fill_right: true }
+      rows: { stop: ["^Source"] }
+    - { id: current, artifact: ^current$, header: { anchor: '^\s*Economic activity', rows: 2, fill_right: true }, rows: { stop: ["^Source"] } }
+  outputs:
+    - table: constant
+      method: sheet_cell
+      indicator: { value: econ.gva_activity_quarterly }
+      melt: { columns: '^\d{4} Q[1-4]$' }
+      geo: { root: true }
+      period: &period { melt: true, regex: '^(\d{4}) (Q[1-4])$', replace: '${1}-${2}', freq: Q }
+      dims:
+        activity: &activity
+          column: Economic activity (SLSIC)
+          map:
+            "Agriculture, Forestry and Fishing": agriculture
+            "Growing of Cereals (except rice)": cereals
+            "Growing of Rice": rice
+            "Growing of Vegetables": vegetables
+            "Growing of Suger cane, tobacco and other non-perennial crops": sugar_tobacco_other
+            "Growing of fruits": fruits
+            "Growing of Oleaginous Fruits (Coconut, king coconut, Oil palm)": coconut_oil_palm
+            "Growing of Tea (Green leaves)": tea
+            "Growing of Coffee, cocoa & Other beverage crops": coffee_cocoa
+            "Growing of spices, aromatic, drug and pharmaceutical crops": spices
+            "Growing of rubber": rubber
+            "Growing of other perennial crops (except rubber)": other_perennial
+            "Animal Production": animal_production
+            "Plant propagation": plant_propagation
+            "Agricultural supporting activities": agricultural_support
+            "Forestry and Logging": forestry
+            "Marine fishing and Marine Aquaculture": marine_fishing
+            "Fresh water fishing and Fresh water Aquaculture": freshwater_fishing
+            "Industries": industries
+            "Mining and quarrying": mining
+            "Manufacture of food, beverages & Tobacco products": food_beverages_tobacco
+            "Manufacture of textiles, wearing apparel, leather and other related products": textiles_apparel
+            "Manufacture of wood and of products of wood and cork, except furniture; manufacture of articles of straw and plaiting material": wood
+            "Manufacture of paper & paper products, printing and reproduction of media products": paper_printing
+            "Manufacture of coke and refined petroleum products": petroleum_refining
+            "Manufacture of chemicals and chemical products, basic pharmaceutical products and pharmaceutical preparations": chemicals_pharma
+            "Manufacture of rubber and plastic products": rubber_plastics
+            "Manufacture of other non- metallic mineral products": non_metallic_minerals
+            "Manufacture of basic metals and fabricated metal products (except machinery and equipment)": metals
+            "Manufacture of machinery and equipment i.e..": machinery
+            "Manufacture of furniture": furniture
+            "Other manufacturing and Repair and installation of machinery and equipment": other_manufacturing
+            "Electricity, gas, steam and air conditioning supply": electricity_gas
+            "Water collection, treatment and supply": water_supply
+            "Sewerage, Waste collection, treatment and disposal activities; materials recovery": waste
+            "Construction": construction
+            "Services": services
+            "Wholesale and retail trade": trade
+            "Transportation of goods and passengers (Land, Water and Air) & Warehousing activities": transport_storage
+            "Postal and courier activities": postal
+            "Accommodation, Food and beverage service activities": accommodation_food
+            "Programming and broadcasting activities and audio video productions": broadcasting
+            "Telecommunication": telecommunication
+            "Computer programming consultancy and related activities, Information service activities": it_services
+            "Financial Service activities, except insurance and pension funding and auxiliary financial services": financial
+            "Insurance, reinsurance and pension funding except compulsory social security": insurance
+            "Real estate activities, Including Ownership of dwelling": real_estate
+            "Professional services": professional
+            "Public administration and defense; compulsory social security": public_administration
+            "Education": education
+            "Human health activities and Residential care activities, social work activities": health_social
+            "Other personal service activities": other_personal
+            "Equals Gross Value Added (GVA), at bp": gva
+            "Taxes less subsidies on products": net_taxes_on_products
+            "(+) Taxes on products": taxes_on_products
+            "(-) Subsidies on products": subsidies_on_products
+            "Equals GDP at market price": gdp
+        price_basis: { value: constant_2015 }
+      value: &value { number: { missing: [""] } }
+    - table: current
+      method: sheet_cell
+      indicator: { value: econ.gva_activity_quarterly }
+      melt: { columns: '^\d{4} Q[1-4]$' }
+      geo: { root: true }
+      period: *period
+      dims:
+        activity: *activity
+        price_basis: { value: current }
+      value: *value
+expect:
+  - { check: row_count, min: 5358, note: "57 rows × 47 quarters (2015 Q1 to 2026 Q3) × 2 price bases" }
+  - { check: no_future }
+  - { check: period_continuity }
+  - check: sql
+    note: "The activities add up to their sector, the sectors to gross value added, and value added plus net taxes to GDP (within Rs 1 million)."
+    query: >-
+      WITH o AS (SELECT period_start, split_part(dims, ';price_basis=', 2) basis,
+                        replace(split_part(dims, ';price_basis=', 1), 'activity=', '') a, value FROM stage_obs)
+      SELECT period_start, basis FROM o GROUP BY period_start, basis
+      HAVING abs(sum(CASE WHEN a = 'gdp' THEN value WHEN a IN ('gva', 'net_taxes_on_products') THEN -value ELSE 0 END)) > 1
+          OR abs(sum(CASE WHEN a = 'gva' THEN value WHEN a IN ('agriculture', 'industries', 'services') THEN -value ELSE 0 END)) > 1
+          OR abs(sum(CASE WHEN a = 'gva' THEN value
+                          WHEN a IN ('gdp', 'agriculture', 'industries', 'services', 'net_taxes_on_products', 'taxes_on_products', 'subsidies_on_products') THEN 0
+                          ELSE -value END)) > 1

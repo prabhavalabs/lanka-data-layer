@@ -157,6 +157,19 @@ Used by the Public finances page (`finances` namespace). All **(?)**: machine-tr
 | Special spending unit | විශේෂ වියදම් ඒකකය | சிறப்புச் செலவு அலகு | **(?)** |
 | Provisional / Draft | තාවකාලික / කෙටුම්පත | தற்காலிகமானது / வரைவு | |
 
+## Economy
+
+Used by the Economy page (`economy` namespace), with the names of the 49 activities of the quarterly GDP. All **(?)**: machine-translated, a native reviewer should check them first.
+
+| English | Sinhala | Tamil | Note |
+| --- | --- | --- | --- |
+| Economy | ආර්ථිකය | பொருளாதாரம் | |
+| Growth | වර්ධනය | வளர்ச்சி | |
+| Quarter (three months) | කාර්තුව | காலாண்டு | |
+| Activity (of the economy) | ක්ෂේත්‍රය | துறை | **(?)** |
+| Agriculture / Industry / Services | කෘෂිකර්මය / කර්මාන්ත / සේවා | விவசாயம் / கைத்தொழில் / சேவைகள் | |
+| Income per person | ඒක පුද්ගල ආදායම | தனிநபர் வருமானம் | |
+
 ## Style notes found while translating
 
 - Imperatives on buttons: Sinhala uses the polite "-න්න" form (සොයන්න, බාගන්න); Tamil uses the plain imperative ("தேடு", "பதிவிறக்கு") for buttons and the polite "-ங்கள்" for sentences addressed to the reader.

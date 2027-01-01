@@ -1,0 +1,20 @@
+id: derived-gdp-growth
+output: derived-gdp-growth
+title: Real growth by quarter and activity
+stability: experimental
+inputs:
+  gdp:
+    dataset: dcs-gdp-quarterly
+    indicators: [econ.gva_activity_quarterly]
+steps:
+  # the change in volume: constant prices only
+  - id: growth
+    method: growth_over@^1
+    with:
+      input: gdp
+      years: 1
+      only: { price_basis: constant_2015 }
+emit:
+  - from: growth
+    map:
+      econ.gva_activity_quarterly: econ.gva_activity_growth
