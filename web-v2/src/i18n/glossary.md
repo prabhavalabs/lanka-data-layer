@@ -170,6 +170,18 @@ Used by the Economy page (`economy` namespace), with the names of the 49 activit
 | Agriculture / Industry / Services | කෘෂිකර්මය / කර්මාන්ත / සේවා | விவசாயம் / கைத்தொழில் / சேவைகள் | |
 | Income per person | ඒක පුද්ගල ආදායම | தனிநபர் வருமானம் | |
 
+## Homes and pay
+
+Used by the Homes page (`homes` namespace). All **(?)**: machine-translated, a native reviewer should check them first.
+
+| English | Sinhala | Tamil | Note |
+| --- | --- | --- | --- |
+| Monthly pay (median) | මාසික වැටුප | மாதச் சம்பளம் | |
+| Basic needs / official poverty line | මූලික අවශ්‍යතා / නිල දරිද්‍රතා රේඛාව | அடிப்படைத் தேவைகள் / உத்தியோகபூர்வ வறுமைக் கோடு | |
+| Deposit (down payment) | මූලික මුදල | முற்பணம் | **(?)** not a bank deposit (තැන්පතු / வைப்பு) |
+| Asking price | ඉල්ලන මිල | கேட்கும் விலை | **(?)** |
+| Interest rate | පොලී අනුපාතය | வட்டி வீதம் | |
+
 ## Style notes found while translating
 
 - Imperatives on buttons: Sinhala uses the polite "-න්න" form (සොයන්න, බාගන්න); Tamil uses the plain imperative ("தேடு", "பதிவிறக்கு") for buttons and the polite "-ங்கள்" for sentences addressed to the reader.

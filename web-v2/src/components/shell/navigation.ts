@@ -1,4 +1,4 @@
-import { BookOpen, Database, FileText, Globe, HeartPulse, House, Landmark, Library, Map, MapPin, Scale, Terminal, TrendingUp } from 'lucide-react'
+import { BookOpen, Database, FileText, Globe, HeartPulse, House, KeyRound, Landmark, Library, Map, MapPin, Scale, Terminal, TrendingUp } from 'lucide-react'
 
 export const home = { to: '/', label: 'nav.home', icon: House } as const
 export const explore = { to: '/explore', label: 'nav.explore', icon: Map } as const
@@ -7,6 +7,7 @@ export const menus = [
     { to: '/data', label: 'footer.dataCatalogue', icon: Database },
     { to: '/area/LK11', label: 'footer.areaProfiles', icon: MapPin },
     { to: '/economy', label: 'palette.economy', icon: TrendingUp },
+    { to: '/homes', label: 'palette.homes', icon: KeyRound },
   ] },
   { label: 'nav.records', links: [
     { to: '/government', label: 'nav.government', icon: Landmark },

@@ -19,6 +19,7 @@ const Catalogue = lazy(() => import('@/pages/Catalogue'))
 const DatasetPage = lazy(() => import('@/pages/Dataset'))
 const Finances = lazy(() => import('@/pages/Finances'))
 const Economy = lazy(() => import('@/pages/Economy'))
+const Homes = lazy(() => import('@/pages/Homes'))
 const Government = lazy(() => import('@/pages/Government'))
 const Gazettes = lazy(() => import('@/pages/Gazettes'))
 const Person = lazy(() => import('@/pages/Person'))
@@ -134,6 +135,7 @@ export function App() {
             <Route path="data/:id" element={<DatasetPage />} />
             <Route path="finances" element={<Finances />} />
             <Route path="economy" element={<Economy />} />
+            <Route path="homes" element={<Homes />} />
             <Route path="government" element={<Government />} />
             <Route path="gazettes" element={<Gazettes />} />
             <Route path="people" element={<Navigate to="/government" replace />} />

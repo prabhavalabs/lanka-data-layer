@@ -20,5 +20,6 @@ import i18n from './i18n'
 import people from './people'
 import finances from './finances'
 import economy from './economy'
+import homes from './homes'
 
-export default { common, shell, landing, explore, workspace, catalogue, dataset, area, government, govdetail, gazettes, credits, terms, privacy, developers, shared, inspector, status, i18n, people, finances, economy }
+export default { common, shell, landing, explore, workspace, catalogue, dataset, area, government, govdetail, gazettes, credits, terms, privacy, developers, shared, inspector, status, i18n, people, finances, economy, homes }
