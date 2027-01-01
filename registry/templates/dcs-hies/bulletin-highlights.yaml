@@ -1,0 +1,17 @@
+# HIES 2025 preliminary bulletin, page 1, "Highlights": the national medians, printed as
+# "Median monthly household income - Rs. 75,882". The first line (the mean) stands in for a
+# header: a revised bulletin with another mean fails here instead of loading unread.
+id: dcs-hies/bulletin-highlights
+title: Median household income and expenditure, first quarter of 2025
+editions:
+  - match: { edition: "2025" }
+    locate:
+      page: { find_text: "Highlights", then_text: "Content" }
+    label: { key: figure, header: "Average monthly household income", all_clusters: true }
+    columns:
+      - { key: rs, header: "Rs." }
+      - { key: value, header: "120,266" }
+    rows: { stop_at: ["Poverty Headcount"] }
+    right_bound: 6
+    checks:
+      - { row_count: { min: 3, max: 3 } }

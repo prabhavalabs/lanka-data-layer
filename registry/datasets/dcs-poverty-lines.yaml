@@ -1,0 +1,48 @@
+id: dcs-poverty-lines
+title: Official poverty line by district
+description: The least one person needs to spend in a month to meet basic needs (the official poverty line), for Sri Lanka
+  and each of the 25 districts, by month in 2022 and since January 2025.
+source_ids:
+- dcs-poverty-lines
+indicators:
+- id: pov.official_line
+  label: Official poverty line per person per month
+  unit: LKR
+  measure_type: mean
+  aggregation: none
+  class: official
+  definition: Minimum expenditure per person per month to fulfil basic needs (2,030 kilocalories a day and essential non-food
+    items), at the prices of the month.
+  geo_levels:
+  - national
+  - adm2
+  period_type: month
+- id: pov.official_line_year
+  label: Official poverty line per person per month (survey years, 2020 and 2021)
+  unit: LKR
+  measure_type: mean
+  aggregation: none
+  class: official
+  geo_levels:
+  - national
+  - adm2
+  period_type: year
+time_coverage:
+  from: '2012'
+  to: 2026-10
+method: The two tables on the site of the Department of Census and Statistics, read cell by cell. The Department moves the
+  line of 2012/13 to each month with the National Consumer Price Index, and sets district lines by the price differences
+  between districts.
+limits:
+- A minimum for basic needs, not what a comfortable life costs.
+- The basket is that of the 2012/13 survey.
+- District differences are those of the survey rounds; every district then moves with the national index.
+- The months of 2022 use the index with base 2013, the months from 2025 the index with base 2021. The Department publishes
+  no months of 2023 and 2024.
+- 2012 stands for the survey of 2012/13.
+enrichment:
+  joins:
+  - 'district p-codes (ADM2): income, pay and household size of the same district'
+  aggregations:
+  - 'derive: cost of basic needs of a household (line times household size)'
+publication_class: A

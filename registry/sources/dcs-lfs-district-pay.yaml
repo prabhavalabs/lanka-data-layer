@@ -1,0 +1,32 @@
+id: dcs-lfs-district-pay
+publisher: Department of Census and Statistics, Sri Lanka
+title: Monthly pay by district, read from the charts of the Labour Force Survey annual reports
+homepage: https://www.statistics.gov.lk/LabourForce/StaticalInformation/AnnualReports
+access:
+  method: csv
+  endpoint: https://raw.githubusercontent.com/prabhavalabs/lanka-data-layer/main/registry/curated/dcs-lfs-district-pay.csv
+  auth: none
+licence:
+  id: lk-gov-unstated
+  status: permission_unclear
+  attribution: Department of Census and Statistics, Labour Force Survey
+cadence:
+  frequency: annual
+  expected_lag_days: 270
+geo:
+  levels:
+  - national
+  - adm2
+  join: pcode
+themes:
+- ECON
+- SOCI
+datasets:
+- dcs-lfs-district-pay
+priority: P1
+effort: S
+status: planned
+verified_at: '2027-01-02'
+notes: The reports print district pay only as a bar chart (figure 4.9). Its bars are vector drawing, read by
+  registry/tools/lfs-district-pay/read_chart.py into registry/curated/dcs-lfs-district-pay.csv. Run it again when a new
+  annual report appears. The reports before 2023 draw the chart differently and are not read.

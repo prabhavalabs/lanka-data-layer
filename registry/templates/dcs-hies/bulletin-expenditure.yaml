@@ -1,0 +1,20 @@
+# HIES 2025 preliminary bulletin (interviews of January to March 2025; revised October 2026),
+# table 02: mean household expenditure by sector with its 95 % confidence limits.
+id: dcs-hies/bulletin-expenditure
+title: Mean household expenditure by sector, first quarter of 2025
+editions:
+  - match: { edition: "2025" }
+    locate:
+      page: { find_text: "Table 02: Mean household expenditure by sector" }
+      right_of_anchor: true
+    label: { key: area, header: "Sector" }
+    columns:
+      - { key: mean, header: "(Rs.)", nth: 1 }
+      - { key: lo, header: "(95%)" }
+      - { key: hi, header: "(Rs.)", nth: 2 }
+      - { key: cv, header: "(%)" }
+    rows: { stop_at: ["presents that the"] }
+    number: { align: center }
+    checks:
+      - { row_count: { min: 4, max: 4 } }
+      - { rows_present: ["Sri Lanka", "Urban", "Rural", "Estate"] }

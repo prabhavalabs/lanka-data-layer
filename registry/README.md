@@ -193,6 +193,7 @@ Other gaps: no GTFS exists for SLTB/NTC buses or Sri Lanka Railways (only Lanka 
 ## Files
 
 - `sources/*.yaml`, `datasets/*.yaml` - registry entries (file stem = `id`).
+- `curated/<dataset>.csv` - values read by hand or by a script where the publisher prints no table (the connector and `tools/` say how).
 - `index.csv` - id, title, sources, theme, geo levels, cadence, licence status, priority, effort, publication class.
 - `coverage-vs-dc.md` - mapping of developing-country.org's catalogue.
 - `schema/` - JSON Schemas (owned by the engine).

@@ -1,0 +1,127 @@
+# Household Income and Expenditure Survey: the results bulletins of 2016 and 2019 (sector,
+# province, district) and the preliminary bulletin of 2025 (country and sector; interviews of
+# January to March 2025). The 2019 bulletin prints the spending and the Gini coefficient of 2016
+# beside its own. Class B: every version is reviewed against its evidence sheet.
+# Licence permission_unclear: published with attribution and the takedown contact (08 §2).
+source: dcs-hies
+driver: pdf_table
+version: 1.0.0
+description: Household income, spending, size and inequality by sector, province and district (HIES 2016, 2019, 2025).
+discover:
+  files:
+    - { key: results-2016, edition: "2016", url: "https://www.statistics.gov.lk/Resource/en/IncomeAndExpenditure/HouseholdIncomeandExpenditureSurvey2016FinalResults.pdf" }
+    - { key: results-2019, edition: "2019", url: "https://www.statistics.gov.lk/Resource/en/IncomeAndExpenditure/HouseholdIncomeandExpenditureSurvey2019FinalResults.pdf" }
+    - { key: bulletin-2025, edition: "2025", url: "https://www.statistics.gov.lk/Resource/en/IncomeAndExpenditure/HIES2025bulletin.pdf" }
+extract:
+  tables:
+    - { id: income_2016, file: results-2016, template: dcs-hies/income }
+    - { id: income_2019, file: results-2019, template: dcs-hies/income }
+    - { id: spending, file: results-2019, template: dcs-hies/expenditure }
+    - { id: receivers, file: results-2019, template: dcs-hies/receivers }
+    - { id: gini, file: results-2019, template: dcs-hies/gini }
+    - { id: income_2025, file: bulletin-2025, template: dcs-hies/bulletin-income }
+    - { id: spending_2025, file: bulletin-2025, template: dcs-hies/bulletin-expenditure }
+    - { id: medians_2025, file: bulletin-2025, template: dcs-hies/bulletin-highlights }
+standardise:
+  dataset: dcs-hies-district
+  vintage: "HIES final results 2016 and 2019, preliminary bulletin 2025"
+  outputs:
+    # ── income ──
+    - { table: income_2016, indicator: hies.income_median, geo: { fixed: root }, period: { fixed: "2016" }, columns: { median: {} },
+        rows: &sectors { "Sri Lanka": { sector: total }, "Urban": { sector: urban }, "Rural": { sector: rural }, "Estate": { sector: estate } } }
+    - { table: income_2016, indicator: hies.income_median, geo: { from_label: { level: 1 } }, period: { fixed: "2016" }, columns: { median: {} },
+        rows: { "Western": { sector: total }, "Central": { sector: total }, "Southern": { sector: total }, "Northern": { sector: total }, "Eastern": { sector: total }, "North-Western": { sector: total }, "North-Central": { sector: total }, "Uva": { sector: total }, "Sabaragamuwa": { sector: total } } }
+    - { table: income_2016, indicator: hies.income_median, geo: { from_label: { level: 2 } }, period: { fixed: "2016" }, columns: { median: {} },
+        rows: &districts { "Colombo": { sector: total }, "Gampaha": { sector: total }, "Kalutara": { sector: total }, "Kandy": { sector: total }, "Matale": { sector: total }, "Nuwara Eliya": { sector: total }, "Galle": { sector: total }, "Matara": { sector: total }, "Hambantota": { sector: total }, "Jaffna": { sector: total }, "Mannar": { sector: total }, "Vavunia": { sector: total }, "Mullaitivu": { sector: total }, "Kilinochchi": { sector: total }, "Batticaloa": { sector: total }, "Ampara": { sector: total }, "Trincomalee": { sector: total }, "Kurunegala": { sector: total }, "Puttalam": { sector: total }, "Anuradhapura": { sector: total }, "Polonnaruwa": { sector: total }, "Badulla": { sector: total }, "Moneragala": { sector: total }, "Ratnapura": { sector: total }, "Kegalle": { sector: total } } }
+    - { table: income_2016, indicator: hies.income_mean, geo: { fixed: root }, period: { fixed: "2016" }, columns: { mean: {} },
+        rows: *sectors }
+    - { table: income_2016, indicator: hies.income_mean, geo: { from_label: { level: 1 } }, period: { fixed: "2016" }, columns: { mean: {} },
+        rows: { "Western": { sector: total }, "Central": { sector: total }, "Southern": { sector: total }, "Northern": { sector: total }, "Eastern": { sector: total }, "North-Western": { sector: total }, "North-Central": { sector: total }, "Uva": { sector: total }, "Sabaragamuwa": { sector: total } } }
+    - { table: income_2016, indicator: hies.income_mean, geo: { from_label: { level: 2 } }, period: { fixed: "2016" }, columns: { mean: {} },
+        rows: *districts }
+    - { table: income_2019, indicator: hies.income_median, geo: { fixed: root }, period: { fixed: "2019" }, columns: { median: {} },
+        rows: *sectors }
+    - { table: income_2019, indicator: hies.income_median, geo: { from_label: { level: 1 } }, period: { fixed: "2019" }, columns: { median: {} },
+        rows: { "Western": { sector: total }, "Central": { sector: total }, "Southern": { sector: total }, "Northern": { sector: total }, "Eastern": { sector: total }, "North-Western": { sector: total }, "North-Central": { sector: total }, "Uva": { sector: total }, "Sabaragamuwa": { sector: total } } }
+    - { table: income_2019, indicator: hies.income_median, geo: { from_label: { level: 2 } }, period: { fixed: "2019" }, columns: { median: {} },
+        rows: *districts }
+    - { table: income_2019, indicator: hies.income_mean, geo: { fixed: root }, period: { fixed: "2019" }, columns: { mean: {} },
+        rows: *sectors }
+    - { table: income_2019, indicator: hies.income_mean, geo: { from_label: { level: 1 } }, period: { fixed: "2019" }, columns: { mean: {} },
+        rows: { "Western": { sector: total }, "Central": { sector: total }, "Southern": { sector: total }, "Northern": { sector: total }, "Eastern": { sector: total }, "North-Western": { sector: total }, "North-Central": { sector: total }, "Uva": { sector: total }, "Sabaragamuwa": { sector: total } } }
+    - { table: income_2019, indicator: hies.income_mean, geo: { from_label: { level: 2 } }, period: { fixed: "2019" }, columns: { mean: {} },
+        rows: *districts }
+    - { table: income_2025, indicator: hies.income_mean, geo: { fixed: root }, period: { fixed: "2025" }, columns: { mean: {} }, status: { default: provisional },
+        rows: *sectors }
+    - { table: medians_2025, indicator: hies.income_median, geo: { fixed: root }, period: { fixed: "2025" }, columns: { value: {} }, status: { default: provisional },
+        rows: { "Median monthly household income": { sector: total } } }
+    # ── spending ──
+    - { table: spending, indicator: hies.spending_median, geo: { fixed: root }, period: { fixed: "2016" }, columns: { median_2016: {} },
+        rows: *sectors }
+    - { table: spending, indicator: hies.spending_median, geo: { from_label: { level: 1 } }, period: { fixed: "2016" }, columns: { median_2016: {} },
+        rows: { "Western": { sector: total }, "Central": { sector: total }, "Southern": { sector: total }, "Northern": { sector: total }, "Eastern": { sector: total }, "North -Western": { sector: total }, "North -Central": { sector: total }, "Uva": { sector: total }, "Sabaragamuwa": { sector: total } } }
+    - { table: spending, indicator: hies.spending_median, geo: { from_label: { level: 2 } }, period: { fixed: "2016" }, columns: { median_2016: {} },
+        rows: *districts }
+    - { table: spending, indicator: hies.spending_median, geo: { fixed: root }, period: { fixed: "2019" }, columns: { median_2019: {} },
+        rows: *sectors }
+    - { table: spending, indicator: hies.spending_median, geo: { from_label: { level: 1 } }, period: { fixed: "2019" }, columns: { median_2019: {} },
+        rows: { "Western": { sector: total }, "Central": { sector: total }, "Southern": { sector: total }, "Northern": { sector: total }, "Eastern": { sector: total }, "North -Western": { sector: total }, "North -Central": { sector: total }, "Uva": { sector: total }, "Sabaragamuwa": { sector: total } } }
+    - { table: spending, indicator: hies.spending_median, geo: { from_label: { level: 2 } }, period: { fixed: "2019" }, columns: { median_2019: {} },
+        rows: *districts }
+    - { table: spending, indicator: hies.spending_mean, geo: { fixed: root }, period: { fixed: "2016" }, columns: { mean_2016: {} },
+        rows: *sectors }
+    - { table: spending, indicator: hies.spending_mean, geo: { from_label: { level: 1 } }, period: { fixed: "2016" }, columns: { mean_2016: {} },
+        rows: { "Western": { sector: total }, "Central": { sector: total }, "Southern": { sector: total }, "Northern": { sector: total }, "Eastern": { sector: total }, "North -Western": { sector: total }, "North -Central": { sector: total }, "Uva": { sector: total }, "Sabaragamuwa": { sector: total } } }
+    - { table: spending, indicator: hies.spending_mean, geo: { from_label: { level: 2 } }, period: { fixed: "2016" }, columns: { mean_2016: {} },
+        rows: *districts }
+    - { table: spending, indicator: hies.spending_mean, geo: { fixed: root }, period: { fixed: "2019" }, columns: { mean_2019: {} },
+        rows: *sectors }
+    - { table: spending, indicator: hies.spending_mean, geo: { from_label: { level: 1 } }, period: { fixed: "2019" }, columns: { mean_2019: {} },
+        rows: { "Western": { sector: total }, "Central": { sector: total }, "Southern": { sector: total }, "Northern": { sector: total }, "Eastern": { sector: total }, "North -Western": { sector: total }, "North -Central": { sector: total }, "Uva": { sector: total }, "Sabaragamuwa": { sector: total } } }
+    - { table: spending, indicator: hies.spending_mean, geo: { from_label: { level: 2 } }, period: { fixed: "2019" }, columns: { mean_2019: {} },
+        rows: *districts }
+    - { table: spending_2025, indicator: hies.spending_mean, geo: { fixed: root }, period: { fixed: "2025" }, columns: { mean: {} }, status: { default: provisional },
+        rows: *sectors }
+    - { table: medians_2025, indicator: hies.spending_median, geo: { fixed: root }, period: { fixed: "2025" }, columns: { value: {} }, status: { default: provisional },
+        rows: { "Median monthly household expenditure": { sector: total } } }
+    # ── household size, income receivers, inequality ──
+    - { table: receivers, indicator: hies.household_size, geo: { fixed: root }, period: { fixed: "2019" }, columns: { size: {} },
+        rows: *sectors }
+    - { table: receivers, indicator: hies.household_size, geo: { from_label: { level: 2 } }, period: { fixed: "2019" }, columns: { size: {} },
+        rows: *districts }
+    - { table: receivers, indicator: hies.income_receivers, geo: { fixed: root }, period: { fixed: "2019" }, columns: { receivers: {} },
+        rows: *sectors }
+    - { table: receivers, indicator: hies.income_receivers, geo: { from_label: { level: 2 } }, period: { fixed: "2019" }, columns: { receivers: {} },
+        rows: *districts }
+    - { table: gini, indicator: hies.income_gini, geo: { fixed: root }, period: { fixed: "2016" }, columns: { gini_2016: {} },
+        rows: *sectors }
+    - { table: gini, indicator: hies.income_gini, geo: { from_label: { level: 2 } }, period: { fixed: "2016" }, columns: { gini_2016: {} },
+        rows: *districts }
+    - { table: gini, indicator: hies.income_gini, geo: { fixed: root }, period: { fixed: "2019" }, columns: { gini_2019: {} },
+        rows: *sectors }
+    - { table: gini, indicator: hies.income_gini, geo: { from_label: { level: 2 } }, period: { fixed: "2019" }, columns: { gini_2019: {} },
+        rows: *districts }
+expect:
+  - { check: no_future }
+  - { check: row_count, min: 430, max: 430, note: "8 tables of 38 areas, 4 of 29, and 2 x 5 figures of 2025" }
+  - { check: completeness, indicator: hies.income_median, level: 2, min_units: 25 }
+  - { check: completeness, indicator: hies.spending_median, level: 2, min_units: 25 }
+  - { check: completeness, indicator: hies.household_size, level: 2, min_units: 25 }
+  - { check: range, indicator: hies.income_gini, min: 0.2, max: 0.7 }
+  - { check: range, indicator: hies.household_size, min: 3, max: 5 }
+  - { check: range, indicator: hies.income_mean, min: 25000, max: 300000 }
+  - check: sql
+    note: The median income is below the mean in every area (a few rich households lift the mean).
+    query: >-
+      SELECT a.geo_code, a.period_start FROM stage_obs a
+      JOIN stage_obs b ON b.geo_code = a.geo_code AND b.period_start = a.period_start AND b.dims = a.dims
+      AND b.indicator_id = 'hies.income_mean'
+      WHERE a.indicator_id = 'hies.income_median' AND a.value >= b.value
+  - check: sql
+    note: National income, the figures the bulletins print in their text.
+    query: >-
+      SELECT * FROM (VALUES ('2016-01-01'::date, 62237, 43511), ('2019-01-01', 76414, 53333), ('2025-01-01', 120266, 75882)) t(d, mean, median)
+      WHERE NOT EXISTS (SELECT 1 FROM stage_obs s WHERE s.geo_code = 'LK' AND s.dims = 'sector=total'
+        AND s.indicator_id = 'hies.income_mean' AND s.period_start = t.d AND s.value = t.mean)
+      OR NOT EXISTS (SELECT 1 FROM stage_obs s WHERE s.geo_code = 'LK' AND s.dims = 'sector=total'
+        AND s.indicator_id = 'hies.income_median' AND s.period_start = t.d AND s.value = t.median)

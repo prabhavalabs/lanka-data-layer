@@ -4,7 +4,7 @@ title: Household Income and Expenditure Survey (HIES) and poverty indicators
 homepage: https://www.statistics.gov.lk/IncomeAndExpenditure/StaticalInformation
 access:
   method: pdf
-  endpoint: https://www.statistics.gov.lk/abstract2025/CHAP4/4.6.pdf
+  endpoint: https://www.statistics.gov.lk/Resource/en/IncomeAndExpenditure/HouseholdIncomeandExpenditureSurvey2019FinalResults.pdf
   auth: none
 licence:
   id: lk-gov-unstated
@@ -24,12 +24,13 @@ themes:
 datasets:
 - dcs-hies-poverty
 - dcs-hies-income-expenditure
+- dcs-hies-district
 - dcs-mpi
 priority: P0
 effort: M
 status: planned
 verified_at: '2026-11-21'
-notes: HIES rounds 2012/13, 2016, 2019, 2023/24 (district poverty). Official poverty line updated monthly by DCS.
+notes: HIES rounds 2012/13, 2016, 2019 and 2025 (preliminary, national). The monthly official poverty line is dcs-poverty-lines.
 dc_refs:
 - poverty-headcount-district
 - poverty-depth-severity

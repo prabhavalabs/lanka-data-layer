@@ -1,0 +1,28 @@
+id: cbsl-interest-rates
+publisher: Central Bank of Sri Lanka
+title: Interest rates, monthly (statistical table 4.04)
+homepage: https://www.cbsl.gov.lk/en/statistics/statistical-tables/monetary-sector
+access:
+  method: xlsx
+  endpoint: https://www.cbsl.gov.lk/en/statistics/statistical-tables/monetary-sector
+  auth: none
+licence:
+  id: lk-gov-unstated
+  status: permission_unclear
+  attribution: Central Bank of Sri Lanka, interest rates
+cadence:
+  frequency: monthly
+  expected_lag_days: 45
+geo:
+  levels:
+  - national
+  join: none
+themes:
+- ECON
+datasets:
+- cbsl-interest-rates
+priority: P1
+effort: S
+status: planned
+verified_at: '2027-01-02'
+notes: One workbook, 2003 to the latest month; the file name carries the date of the update.

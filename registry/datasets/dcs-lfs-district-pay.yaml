@@ -1,0 +1,46 @@
+id: dcs-lfs-district-pay
+title: Monthly pay by district
+description: Mean and median gross monthly pay of employees paid by the month, for Sri Lanka and each of the 25 districts,
+  2023 to 2025.
+source_ids:
+- dcs-lfs-district-pay
+indicators:
+- id: lab.monthly_pay_median
+  label: Median monthly pay of employees
+  unit: LKR
+  measure_type: median
+  aggregation: none
+  class: official
+  definition: Gross wage or salary in a month of employees paid by the month. Half of them earn less.
+  geo_levels:
+  - national
+  - adm2
+  period_type: year
+- id: lab.monthly_pay_mean
+  label: Mean monthly pay of employees
+  unit: LKR
+  measure_type: mean
+  aggregation: none
+  class: official
+  geo_levels:
+  - national
+  - adm2
+  period_type: year
+time_coverage:
+  from: '2023'
+  to: '2025'
+method: The Labour Force Survey annual reports print district pay only as a bar chart (figure 4.9). Its bars are vector
+  drawing, so their exact heights were read against the axis and rounded to Rs 100. The reading script and its result are
+  public in the repository. National figures are the printed ones of table 4.6.
+limits:
+- Read from a chart, to the nearest Rs 100. The Department prints no district figures.
+- Employees paid by the month only. Daily-paid workers, the self-employed and employers are not in it; they are many in
+  farming districts.
+- Gross pay of one person, before deductions. Not household income.
+- Sample survey. Small districts can move by chance from one year to the next.
+enrichment:
+  joins:
+  - 'district p-codes (ADM2): cost of basic needs, tenure and household size of the same district'
+  aggregations:
+  - 'derive: loan that a share of pay supports at the current lending rate'
+publication_class: B

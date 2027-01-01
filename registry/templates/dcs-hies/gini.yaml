@@ -1,0 +1,16 @@
+# HIES 2019 final results, table 05: Gini coefficient of household income by sector and district.
+id: dcs-hies/gini
+title: Gini coefficient of household income by sector and district
+editions:
+  - match: { edition: "2019" }
+    locate:
+      page: { find_text: "Table 05: Gini coefficient of household income" }
+      right_of_anchor: true
+    label: { key: area, header: "Sector/District" }
+    columns:
+      - { key: gini_2019, header: "2019" }
+      - { key: gini_2016, header: "2016" }
+    rows: { stop_at: ["Household Income quintile", "Household Income"] }
+    checks:
+      - { row_count: { min: 29, max: 29 } }
+      - { rows_present: ["Sri Lanka", "Urban", "Colombo", "Ampara", "Kegalle"] }

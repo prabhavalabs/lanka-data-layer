@@ -133,6 +133,11 @@ pub struct HeaderSpec {
     /// prints fewer (unlabelled value columns are named `#<letter>`).
     #[serde(default)]
     pub min_width: u32,
+    /// This many columns left of the anchor belong to the table too: the
+    /// header cell above the row labels is empty, so the anchor is the first
+    /// printed header (they are named `#<letter>`).
+    #[serde(default)]
+    pub lead: u32,
 }
 
 const fn one() -> u32 {
@@ -1055,6 +1060,13 @@ fn from_cells(
                 h.anchor, h.occurrence
             )
         })?;
+    let hc = hc.checked_sub(h.lead).with_context(|| {
+        format!(
+            "header.lead {}: the anchor is in column {} of the sheet",
+            h.lead,
+            hc + 1
+        )
+    })?;
     let depth = h.rows;
     let header_rows: Vec<u32> = (hr..hr + depth).collect();
     let max_c = header_rows
