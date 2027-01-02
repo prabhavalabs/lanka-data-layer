@@ -58,10 +58,12 @@ indicators:
 time_coverage:
   from: '2015'
   to: '2025'
-method: PDF tables. Loaded so far - Statistical Abstract table 7.4 (accidents reported to the police, deaths and injured, national, five years; figures from the Department of Police). Police-division tables are crosswalked to districts when added.
+method: Statistical Abstract tables 7.4 (accidents reported to the police, deaths and injured) and 7.6 (persons killed, used for 2023), national, 2020 to 2024; figures from the Department of Police. Police-division tables are crosswalked to districts when added.
 limits:
 - Police divisions do not nest in districts.
-- 'Abstract 2025 prints 4,535 deaths for 2023 in table 7.4 but 2,321 persons killed in table 7.6 (2,363-2,515 in the other years); 4,535 is loaded as printed. Table 7.6 (killed by road user) is not loaded: its PDF rows are misaligned (values for drivers, cyclists and motorcycle riders sit on the wrong lines).'
+- 'The deaths of 2023 are 2,321, from table 7.6 of the Statistical Abstract. Its table 7.4 prints 4,535 for that year, which is the 2,321 deaths plus the 2,214 fatal accidents the police reported for 2023.'
+- 'The two tables also differ for 2020 (2,363 in table 7.4, 2,349 in table 7.6) and 2021 (2,414 and 2,513); table 7.4 is used. They agree for 2022 and 2024.'
+- Persons killed by road user (table 7.6) are not loaded. The rows are misaligned in the PDF.
 enrichment:
   joins:
   - police division -> district crosswalk

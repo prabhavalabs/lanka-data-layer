@@ -40,7 +40,9 @@ limits:
 - Rule-derived, not gazetted polygons; local authority enforcement varies.
 - Silent-zone polygons (envi.silent_zone_area) are not generated yet; their facility inputs (MoH institutions, courthouses)
   are not ingested.
-- The medium-noise day limit carries a footnote (not above 60 dB(A) inside existing houses), kept in the review notes.
+- Inside existing houses the day limit of medium-noise areas is 60 dB(A), not 63 (footnote of Schedule I).
+- 'Low-noise areas are Pradeshiya Sabha areas, medium-noise areas are Municipal and Urban Council areas, high-noise areas are export processing zones and approved industrial estates, and silent zones reach 100 m around courts, hospitals, public libraries, schools, zoos, sacred areas and areas set apart for recreation or nature.'
+- The limits are those of the 1996 regulations as the Central Environmental Authority publishes them. Where the background noise is already at the limit, Schedule II allows 3 dB(A) above it (5 in high-noise areas by day).
 enrichment:
   derived_from:
   - moh-health-institutions
