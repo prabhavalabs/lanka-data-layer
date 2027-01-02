@@ -66,6 +66,8 @@ const shell: Namespace<'shell'> = {
     homesKeywords: 'නිවාස මිල වැටුප ණය පොලිය ජීවන වියදම house price salary loan',
     vehicleTax: 'වාහන බදු',
     vehicleTaxKeywords: 'මෝටර් රථ ආනයන තීරුබද්ද නිෂ්පාදන බද්ද vehicle car import tax duty',
+    ask: 'දත්තවලින් අසන්න',
+    askKeywords: 'ප්‍රශ්න පිළිතුරු උද්ධමනය ව්‍යාපාර නිවාස question compare correlation inflation business',
     publicFinances: 'රාජ්‍ය මූල්‍ය',
     financesKeywords: 'අයවැය වියදම ආදායම ණය අමාත්‍යාංශ budget spending revenue debt ministry',
     openGazette: 'ගැසට් පත්‍රය {{number}} විවෘත කරන්න',

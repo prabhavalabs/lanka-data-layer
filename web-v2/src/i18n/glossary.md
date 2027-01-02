@@ -195,6 +195,18 @@ Used by the vehicle tax page (`vehicletax` namespace). All **(?)**: machine-tran
 | Social security contribution levy | සමාජ ආරක්ෂණ දායකත්ව බද්ද | சமூகப் பாதுகாப்பு உதவுதொகை அறவீடு | |
 | Vehicle entitlement levy | වාහන හිමිකම් බද්ද | வாகன உரித்து அறவீடு | **(?)** |
 
+## Ask the data
+
+Used by the Ask page (`ask` namespace). All **(?)**: machine-translated, a native reviewer should check them first.
+
+| English | Sinhala | Tamil | Note |
+| --- | --- | --- | --- |
+| Inflation | උද්ධමනය | பணவீக்கம் | |
+| Correlation | සහසම්බන්ධතාව | இணைபுக் குணகம் | |
+| Forecast | පුරෝකථනය | எதிர்வுகூறல் | |
+| Field (of the economy) | ක්ෂේත්‍රය | துறை | |
+| For / against | පක්ෂව / විපක්ෂව | சாதகம் / பாதகம் | **(?)** |
+
 ## Style notes found while translating
 
 - Imperatives on buttons: Sinhala uses the polite "-න්න" form (සොයන්න, බාගන්න); Tamil uses the plain imperative ("தேடு", "பதிவிறக்கு") for buttons and the polite "-ங்கள்" for sentences addressed to the reader.
