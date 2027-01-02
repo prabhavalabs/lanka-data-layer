@@ -184,7 +184,7 @@ services:
       # private archive (denied-licence sources, inputs/, non-rebuildable extracts): empty = off
       LANKA_ARCHIVE_PRIVATE_REPO: ${LANKA_ARCHIVE_PRIVATE_REPO:-}
       LANKA_ARCHIVE_PRIVATE_DIR: /store/archive-private
-      # database state snapshot to the private archive (pg_dump in 1.9 GiB parts under /store/tmp, never /tmp): empty = off
+      # database state snapshot to the private archive (pg_dump in 64 MiB parts, one at a time in /tmp, which is RAM: no disk is used): empty = off
       LANKA_ARCHIVE_SNAPSHOT_EVERY: ${LANKA_ARCHIVE_SNAPSHOT_EVERY:-}
       LANKA_ARCHIVE_SNAPSHOT_KEEP: ${LANKA_ARCHIVE_SNAPSHOT_KEEP:-4}
       # pg_dump must read every table: lanka_ingest (DATABASE_URL above) cannot. Use the read-only role lanka_snapshot

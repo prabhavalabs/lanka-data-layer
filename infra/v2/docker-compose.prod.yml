@@ -24,7 +24,7 @@ services:
     environment:
       # 16 per instance, 32 while blue and green overlap (07 §9.2a, max_connections 100)
       LANKA_API_POOL_MAX: ${LANKA_API_POOL_MAX:-16}
-      # Production runs no backups by owner decision (07-operations §6).
+      # 1 in /etc/lanka/v2.env where the daily database snapshot runs (07-operations §6).
       LANKA_BACKUPS_ENABLED: ${LANKA_BACKUPS_ENABLED:-0}
     deploy:
       resources:
@@ -46,7 +46,7 @@ services:
       LANKA_BACKUPS_ENABLED: ${LANKA_BACKUPS_ENABLED:-0}
       # evict verified blobs after LANKA_STORE_CACHE_DAYS / LANKA_STORE_CACHE_MAX_GB (still skipped without a token)
       LANKA_ARCHIVE_AUTOPRUNE: ${LANKA_ARCHIVE_AUTOPRUNE:-1}
-      # weekly database state snapshot to the private archive: off until the owner sets P7D and
+      # database state snapshot to the private archive: off until /etc/lanka/v2.env sets P1D (daily) and
       # LANKA_ARCHIVE_SNAPSHOT_DATABASE_URL to the read-only role lanka_snapshot (migration 0030)
       LANKA_ARCHIVE_SNAPSHOT_EVERY: ${LANKA_ARCHIVE_SNAPSHOT_EVERY:-}
       # the server builds its own vector tiles: a `tiles` job after every release train rebuilds the

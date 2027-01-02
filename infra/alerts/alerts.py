@@ -137,6 +137,11 @@ def check_sources(get, _now):
             continue  # upstream is late or moved: the source turns "failing" when it matters
         elif i["kind"] == "job_failed" and i["subject"].startswith("ingest:"):
             continue  # the same failure as its source
+        elif i["kind"] == "backup_stale":
+            what = "database" if i["subject"] == "pg" else "files"
+            last = day(detail.get("last_ok_at"))
+            text = f"The daily backup of the {what} is late. " + (f"The last good one is from {last}." if last else "There is no good one yet.")
+            others[f"incident:backup_stale:{i['subject']}"] = problem("sources", text, wait=0.5, remind=24)
         else:
             what = i["kind"].replace("_", " ")
             others[f"incident:{i['kind']}:{i['subject']}"] = problem("sources", f"{what}: {i['subject']}. {first_line(detail.get('error'))}".strip(), wait=0.5, remind=72)
