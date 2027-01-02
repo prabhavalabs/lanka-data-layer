@@ -33,3 +33,4 @@ enrichment:
   - days at alert per DS per year
   - population under warning (worldpop)
 publication_class: A
+live: true

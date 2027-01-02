@@ -4,21 +4,22 @@ import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, Tabl
 import { Section } from '@/features/finances/parts'
 import { fmtInt } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { inLimits, isMotor, stepAt, steps, type Age, type Fuel } from './model'
+import { inLimits, kindOf, stepAt, steps, type Model } from './model'
 
-/** The excise duty by engine size or motor power for the chosen kind of car, the chosen car's row marked. */
-export function Steps({ fuel, age, size }: { fuel: Fuel; age: Age; size: number }) {
+/** The excise duty by engine size or motor power for the chosen kind of vehicle, the chosen one's row marked. Nothing when it has no steps. */
+export function Steps({ model }: { model: Model }) {
   const { t } = useTranslation('vehicletax')
-  const motor = isMotor(fuel)
-  const all = steps(fuel, age)
-  const at = inLimits(fuel, size) ? stepAt(fuel, age, size) : -1
+  const motor = kindOf(model.vehicle, model.fuel).measure === 'kw'
+  const all = steps(model)
+  const at = inLimits(model) ? stepAt(model) : -1
   const rs = (v: number) => t('rupees', { n: fmtInt(v) })
   const most = (s: (typeof all)[number]) => (s.upTo === Infinity ? '–' : rs(Math.max(s.floor, s.each * s.upTo)))
+  if (all.length < 2) return null
   return (
     <Section id="steps" title={t('steps.title')} lead={motor ? t('steps.leadKw') : t('steps.leadCc')}>
       <ScrollArea axis="horizontal" className="surface" viewportProps={{ tabIndex: 0, role: 'region', 'aria-label': t('steps.title') }}>
         <Table className="w-full text-[12.5px] sm:text-[13.5px]">
-          <TableCaption className="sr-only">{t('steps.caption', { fuel: t(`fuel.${fuel}`) })}</TableCaption>
+          <TableCaption className="sr-only">{t('steps.caption', { fuel: t(`fuel.${model.fuel}`) })}</TableCaption>
           <TableHeader>
             <TableRow>
               {[motor ? t('steps.motor') : t('steps.engine'), motor ? t('steps.eachKw') : t('steps.eachCc'), t('steps.most')].map((c, k) => (

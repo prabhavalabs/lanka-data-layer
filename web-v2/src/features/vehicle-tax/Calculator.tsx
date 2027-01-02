@@ -7,16 +7,39 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Section, Seg } from '@/features/finances/parts'
 import { fmtInt, fmtNum, fmtPct } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { AGES, FUELS, inLimits, isMotor, LIMITS, LINES, LUXURY, NOW, stepDown, type Age, type Car, type Fuel, type Line, type Tax } from './model'
+import { agesOf, fuelsOf, inLimits, kindOf, limitsOf, LINES, NOW, stepDown, VEHICLES, type Age, type Fuel, type Line, type Model, type Priced, type Tax, type Vehicle } from './model'
 
 export const CURRENCIES = ['JPY', 'USD', 'GBP', 'EUR', 'INR', 'LKR'] as const
 export type Currency = (typeof CURRENCIES)[number]
 /** What the reader has filled in. `rate` is null until they type one of their own. */
-export type Form = { fuel: Fuel; age: Age; cc: number; kw: number; price: number; currency: Currency; rate: string | null }
+export type Form = { vehicle: Vehicle; fuel: Fuel; age?: Age; cc: number; kw: number; price: number; currency: Currency; rate: string | null }
 
 type Shown = Exclude<Line, 'surcharge'>
 const SHOWN = LINES.filter((k): k is Shown => k !== 'surcharge')
-const QUICK = { cc: ['660', '1000', '1300', '1500', '1800', '2000', '2500'], kw: ['50', '100', '150', '200', '300'] }
+/** Common sizes of each kind of vehicle; the first is where the reader starts when they pick it. */
+const QUICK: Partial<Record<Vehicle, { cc?: string[]; kw?: string[] }>> = {
+  car: { cc: ['660', '1000', '1300', '1500', '1800', '2000', '2500'], kw: ['50', '100', '150', '200', '300'] },
+  motorcycle: { cc: ['100', '110', '125', '150', '250', '400'], kw: ['1', '3', '5', '10'] },
+  threewheeler: { cc: ['200', '225', '400', '450'], kw: ['4', '8', '10'] },
+  passengerVan: { cc: ['2000', '2700'] },
+  cargoVan: { cc: ['660', '2000', '2700'] },
+}
+/** A round price in yen to start from, for each kind of vehicle. */
+export const PRICES: Record<Vehicle, number> = { car: 2_000_000, motorcycle: 250_000, threewheeler: 300_000, passengerVan: 3_500_000, cargoVan: 2_500_000, pickup: 4_000_000, lorry: 1_500_000 }
+/** What changes with the kind of vehicle or engine: a size, an age and, while the reader has not typed their own, a price that fit it. */
+export function pick(was: Form, vehicle: Vehicle, wanted: Fuel): Partial<Form> {
+  const fuel = fuelsOf(vehicle).includes(wanted) ? wanted : fuelsOf(vehicle)[0]
+  const { measure } = kindOf(vehicle, fuel)
+  const ages = agesOf(vehicle, fuel)
+  const sizes = measure === 'each' ? undefined : QUICK[vehicle]?.[measure]
+  return {
+    vehicle,
+    fuel,
+    ...(was.currency === 'JPY' && was.price === PRICES[was.vehicle] ? { price: PRICES[vehicle] } : {}),
+    age: was.age && ages.includes(was.age) ? was.age : (ages.find((a) => a === '1-3') ?? ages[0]),
+    ...(measure !== 'each' && sizes && (vehicle !== was.vehicle || !inLimits({ vehicle, fuel, size: was[measure] })) ? { [measure]: Number(sizes[0]) } : {}),
+  }
+}
 const digits = (v: string, max: number) => Math.min(max, Number(v.replace(/\D/g, '')))
 
 function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: (id: string) => ReactNode }) {
@@ -30,58 +53,77 @@ function Field({ label, hint, children }: { label: string; hint?: ReactNode; chi
   )
 }
 
-/** The car, its price and the taxes on it, line by line. */
-export function Calculator({ form, set, car, tax, rate, rateHint, credit }: { form: Form; set: (p: Partial<Form>) => void; car: Car | null; tax: Tax | null; rate: number | null; rateHint?: string; credit: Credit | null }) {
+/** The vehicle, its price and the taxes on it, line by line. */
+export function Calculator({ form, set, car, tax, rate, rateHint, credit }: { form: Form; set: (p: Partial<Form>) => void; car: Priced | null; tax: Tax | null; rate: number | null; rateHint?: string; credit: Credit | null }) {
   const { t } = useTranslation('vehicletax')
-  const motor = isMotor(form.fuel)
-  const kind = motor ? 'kw' : 'cc'
-  const size = form[kind]
+  const kind = kindOf(form.vehicle, form.fuel)
+  const ages = agesOf(form.vehicle, form.fuel)
+  const field = kind.measure === 'kw' ? 'kw' : 'cc'
+  const motor = field === 'kw'
+  const size = form[field]
+  const model: Model = { ...form, size }
+  const quick = QUICK[form.vehicle]?.[field]
+  const [min, max] = limitsOf(form.vehicle, form.fuel)
   const foreign = form.currency !== 'LKR'
   const rs = (v: number) => t('rupees', { n: fmtInt(v) })
+  const ageLabel = (a: Age) => (a.endsWith('+') ? t('age.over', { n: parseInt(a) }) : a.includes('-') ? t('age.range', { from: a[0], to: a[2] }) : t('age.upTo', { count: Number(a) }))
   const down = car && stepDown(car)
   const how: Record<Shown, string> = {
-    duty: t('line.dutyHow', { pct: fmtPct(NOW.duty, 0) }),
-    exciseFixed: motor ? t('line.exciseMotorHow') : t('line.exciseEngineHow'),
+    duty: t('line.dutyHow', { pct: fmtPct(kind.duty, 0) }),
+    exciseFixed: kind.measure === 'each' ? t('line.exciseEachHow') : motor ? t('line.exciseMotorHow') : t('line.exciseEngineHow'),
     exciseValue: t('line.exciseValueHow', { pct: fmtPct(NOW.exciseOnValue, 0) }),
-    luxury: t('line.luxuryHow', { pct: fmtPct(LUXURY[form.fuel].rate, 0), free: rs(LUXURY[form.fuel].free) }),
+    luxury: kind.luxury ? t('line.luxuryHow', { pct: fmtPct(kind.luxury.rate, 0), free: rs(kind.luxury.free) }) : '',
     vat: t('line.vatHow', { pct: fmtPct(NOW.vat, 0) }),
     sscl: t('line.ssclHow', { pct: fmtPct(NOW.sscl, 1) }),
     levy: t('line.levyHow'),
   }
+  // a tax that this kind of vehicle never pays is not a line of zero
+  const never: Partial<Record<Shown, boolean>> = { duty: !kind.duty, exciseValue: !kind.onValue, luxury: !kind.luxury, levy: !kind.levy }
+  const shown = SHOWN.filter((k) => !never[k])
   return (
     <Section id="calculator" title={t('calc.title')} lead={t('calc.lead')} credits={foreign ? [credit] : undefined}>
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)] lg:grid-rows-[auto_1fr]">
         <div className="surface flex flex-col gap-5 p-4 sm:p-5">
-          <Field label={t('calc.fuel')} hint={t(`fuelHint.${form.fuel}`)}>
+          <Field label={t('calc.vehicle')} hint={t(`vehicleHint.${form.vehicle}`)}>
             {(id) => (
-              <Select value={form.fuel} onValueChange={(v) => set({ fuel: v as Fuel })}>
+              <Select value={form.vehicle} onValueChange={(v) => set(pick(form, v as Vehicle, form.fuel))}>
                 <SelectTrigger id={id} className="h-10 text-[15px]"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  {FUELS.map((f) => <SelectItem key={f} value={f}>{t(`fuel.${f}`)}</SelectItem>)}
+                  {VEHICLES.map((v) => <SelectItem key={v} value={v}>{t(`vehicle.${v}`)}</SelectItem>)}
                 </SelectContent>
               </Select>
             )}
           </Field>
-          <div className="flex flex-col gap-2">
+          <Field label={t('calc.fuel')} hint={form.vehicle === 'car' ? t(`fuelHint.${form.fuel}`) : undefined}>
+            {(id) => (
+              <Select value={form.fuel} onValueChange={(v) => set(pick(form, form.vehicle, v as Fuel))}>
+                <SelectTrigger id={id} className="h-10 text-[15px]"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {fuelsOf(form.vehicle).map((f) => <SelectItem key={f} value={f}>{t(`fuel.${f}`)}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            )}
+          </Field>
+          {kind.measure !== 'each' && <div className="flex flex-col gap-2">
             <Field label={motor ? t('calc.kw') : t('calc.cc')}>
               {(id) => (
                 <Input
                   id={id}
                   inputMode="numeric"
                   autoComplete="off"
-                  aria-invalid={!inLimits(form.fuel, size)}
+                  aria-invalid={!inLimits(model)}
                   className="t-num text-[16px] md:text-[16px]"
                   value={size ? fmtInt(size) : ''}
-                  onChange={(e) => set({ [kind]: digits(e.target.value, 99_999) })}
+                  onChange={(e) => set({ [field]: digits(e.target.value, 99_999) })}
                 />
               )}
             </Field>
-            <Seg value={String(size)} onChange={(v) => set({ [kind]: Number(v) })} label={t('calc.common')} options={QUICK[kind].map((v) => ({ value: v, label: fmtInt(Number(v)) }))} />
-          </div>
-          {motor && (
+            {quick && <Seg value={String(size)} onChange={(v) => set({ [field]: Number(v) })} label={t('calc.common')} options={quick.map((v) => ({ value: v, label: fmtInt(Number(v)) }))} />}
+          </div>}
+          {ages.length > 0 && (
             <div className="flex flex-col gap-2">
               <span className="text-[13px] text-ink2">{t('calc.age')}</span>
-              <Seg value={form.age} onChange={(age) => set({ age })} label={t('calc.age')} options={AGES.map((a) => ({ value: a, label: t(`age.${a}`) }))} />
+              <Seg value={form.age ?? ages[0]} onChange={(age) => set({ age })} label={t('calc.age')} options={ages.map((a) => ({ value: a, label: ageLabel(a) }))} />
             </div>
           )}
           <div className="grid grid-cols-[minmax(0,1fr)_116px] items-end gap-3">
@@ -130,7 +172,7 @@ export function Calculator({ form, set, car, tax, rate, rateHint, credit }: { fo
                 <p className="mt-1 text-[13.5px] leading-snug text-ink2">{t('result.of', { value: rs(car.value), pct: fmtPct((tax.total / car.value) * 100, 0) })}</p>
               </div>
               <ul className="flex flex-1 flex-col divide-y divide-line border-t border-line">
-                {SHOWN.map((k) => (
+                {shown.map((k) => (
                   <li key={k} className="flex flex-1 flex-col justify-center py-2.5 last:pb-0">
                     <div className="flex items-baseline justify-between gap-3">
                       <span className="text-[13.5px] font-medium text-ink">{t(`line.${k}`)}</span>
@@ -146,8 +188,8 @@ export function Calculator({ form, set, car, tax, rate, rateHint, credit }: { fo
             </>
           ) : (
             <p className="m-auto max-w-[40ch] text-center text-[14px] leading-relaxed text-ink2">
-              {!inLimits(form.fuel, size)
-                ? motor ? t('result.badKw', { min: fmtInt(LIMITS.kw[0]), max: fmtInt(LIMITS.kw[1]) }) : t('result.badCc', { min: fmtInt(LIMITS.cc[0]), max: fmtInt(LIMITS.cc[1]) })
+              {!inLimits(model)
+                ? motor ? t('result.badKw', { min: fmtInt(min), max: fmtInt(max) }) : t('result.badCc', { min: fmtInt(min), max: fmtInt(max) })
                 : !form.price ? t('result.noPrice') : t('result.noRate')}
             </p>
           )}

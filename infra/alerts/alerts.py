@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Sends a Telegram message when Lanka Data Layer needs attention, and one more when it is fixed.
 
-Run every 5 minutes by lanka-alerts.timer. It reads only the public pages and the status API
+Run every 5 minutes by lanka-alerts.timer. It reads the public pages and the status API
 (docs/architecture-v2/07-operations.md, section 10), so it sees what a visitor sees and holds no
-database password. What it knows between runs is one JSON file in the state directory.
+database password, and once an hour the Treasury's list of gazettes. What it knows between runs is one JSON file in the state directory.
 
     alerts.py            one check (what the timer runs)
     alerts.py --dry-run  print what would be sent; send and remember nothing
@@ -21,11 +21,20 @@ import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
+from html import unescape
 
 BASE = os.environ.get("LANKA_ALERTS_BASE", "https://lanka-data-layer.prabhavalabs.com").rstrip("/")
 COLOMBO = timezone(timedelta(hours=5, minutes=30))
 HOUR = 3600
 MAX_TEXT = 3900  # Telegram cuts at 4096
+# the vehicle tax page: its rates are kept by hand, with the day they were last compared with the orders
+TAX_MODEL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../web-v2/src/features/vehicle-tax/model.ts")
+TREASURY = "https://www.treasury.gov.lk/acts-gazettes-circulars"
+TAX_ORDER = re.compile(
+    r"excise \(? ?special|luxury tax|motor vehicle|customs ordinance|revenue protection|social security contribution|value added tax"
+    r"|නිෂ්පාදන බදු|මෝටර්|රේගු ආඥා|සුඛෝපභෝගී|ආදායම් ආරක්ෂ|සමාජ ආරක්ෂණ|එකතු කළ අගය",
+    re.I,
+)
 
 
 class Unreachable(Exception):
@@ -33,7 +42,8 @@ class Unreachable(Exception):
 
 
 def get(path):
-    req = urllib.request.Request(BASE + path, headers={"User-Agent": "lanka-alerts/1"})
+    """A page of our site, or of another when `path` is a whole address."""
+    req = urllib.request.Request(path if path.startswith("https://") else BASE + path, headers={"User-Agent": "lanka-alerts/1"})
     try:
         with urllib.request.urlopen(req, timeout=20) as r:
             return r.read()
@@ -158,6 +168,35 @@ def check_sources(get, _now):
     return out
 
 
+def tax_checked():
+    """The day the rates of the vehicle tax page were last compared with the orders (YYYY-MM-DD)."""
+    with open(TAX_MODEL, encoding="utf-8") as f:
+        return re.search(r"CHECKED = '(\d{4}-\d\d-\d\d)'", f.read()).group(1)
+
+
+def check_tax(get, _now):
+    """Orders that may change the vehicle tax, newer than that day. They stay open until the page is brought up to date."""
+    since = tax_checked()
+    page = get(TREASURY).decode("utf-8", "replace")
+    orders = {}
+    listed = 0
+    for row in re.findall(r"(?s)<tr\b.*?</tr>", page):
+        cells = [" ".join(unescape(re.sub(r"<[^>]+>", " ", c)).split()) for c in re.findall(r"(?s)<td\b.*?</td>", row)]
+        if len(cells) < 4 or not re.fullmatch(r"\d\d-\d\d-\d{4}", cells[0]):
+            continue
+        listed += 1
+        orders[cells[1]] = ("-".join(reversed(cells[0].split("-"))), cells[3])
+    if not listed:
+        raise Unreachable("the Treasury's list of gazettes has no rows")
+    for g in api(f"/v2/gazettes?from={since}&kind=regulations,other&limit=50", get):
+        orders.setdefault(g["number"], (g["issued_on"], (g.get("title") or {}).get("en") or ""))
+    out = {}
+    for number, (issued, name) in orders.items():
+        if issued > since and TAX_ORDER.search(name):
+            out[f"tax:{number}"] = problem("tax", f"Gazette {number} of {issued} may change vehicle taxes: {first_line(name)}. The vehicle tax page shows the older rates until it is checked.", remind=72)
+    return out
+
+
 def look(get=get, now=None):
     """Everything wrong right now, and the groups of checks that could be read."""
     now = time.time() if now is None else now
@@ -173,6 +212,12 @@ def look(get=get, now=None):
             read.add(group)
         except Unreachable as e:
             found[f"unread:{group}"] = problem("site", f"The status page cannot be read: {e}.", wait=0.5, remind=12)
+    if now % HOUR < 5 * 60:  # another organisation's site: once an hour is enough
+        try:
+            found.update(check_tax(get, now))
+            read.add("tax")
+        except (Unreachable, OSError, AttributeError) as e:
+            found["unread:tax"] = problem("tax", f"New tax orders cannot be looked up: {e}.", wait=48, remind=168)
     return found, read
 
 
