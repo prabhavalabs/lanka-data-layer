@@ -26,12 +26,13 @@ use async_trait::async_trait;
 use chrono::{TimeZone, Utc};
 use common::with_database;
 use lanka_core::db::{self, PoolRole};
-use lanka_ingest::docs::archive::{ArchiveConfig, DEFAULT_COLLECTION, snapshot_step_with};
+use lanka_ingest::docs::archive::{
+    ArchiveConfig, DEFAULT_COLLECTION, record_files_backup, snapshot_step_with,
+};
 use lanka_ingest::docs::gh::{Asset, Gh, GhError, Release};
 use lanka_ingest::srcarchive::snapshot::{
     self, MANIFEST, RestoreOptions, SnapshotOptions, SnapshotSettings,
 };
-use lanka_store::FsStore;
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 
@@ -56,6 +57,8 @@ struct DiskState {
     deleted_releases: Vec<String>,
     uploads: Vec<String>,
     downloads: u64,
+    /// the most dump parts seen beside each other in the scratch directory
+    most_parts_on_disk: usize,
 }
 
 struct DiskGh {
@@ -242,7 +245,15 @@ impl Gh for DiskGh {
             std::fs::copy(path, &dest).map_err(|e| GhError::Other(e.into()))?;
         }
         let (sha, len) = hash_file(&dest);
+        let staged = std::fs::read_dir(path.parent().expect("scratch"))
+            .expect("scratch")
+            .filter(|e| {
+                let n = e.as_ref().expect("entry").file_name();
+                n.to_string_lossy().starts_with("lanka-state.dump.")
+            })
+            .count();
         let mut st = self.state();
+        st.most_parts_on_disk = st.most_parts_on_disk.max(staged);
         let corrupt = st.corrupt_always.contains(name);
         let rel = st
             .releases
@@ -324,8 +335,8 @@ fn scratch(tag: &str) -> PathBuf {
     d
 }
 
-fn snapshot_dirs(store_root: &Path) -> Vec<String> {
-    match std::fs::read_dir(store_root.join("tmp")) {
+fn snapshot_dirs(scratch_root: &Path) -> Vec<String> {
+    match std::fs::read_dir(scratch_root) {
         Ok(rd) => rd
             .filter_map(|e| e.ok())
             .map(|e| e.file_name().to_string_lossy().into_owned())
@@ -450,8 +461,8 @@ async fn seed(pool: &PgPool) {
     .expect("licence");
 }
 
-fn options(url: &str, store_root: &Path) -> SnapshotOptions {
-    let mut o = SnapshotOptions::new(url, REPO, store_root);
+fn options(url: &str, scratch_root: &Path) -> SnapshotOptions {
+    let mut o = SnapshotOptions::new(url, REPO, scratch_root);
     // several parts even for a small database
     o.part_bytes = 64 * 1024;
     o.now = Some(Utc.with_ymd_and_hms(2026, 12, 8, 1, 30, 0).unwrap());
@@ -499,6 +510,11 @@ async fn snapshot_restores_and_keeps_the_newest_four() {
         assert!(rep.parts.len() > 1, "small parts: {:?}", rep.parts);
         assert!(snapshot_dirs(&store_root).is_empty(), "scratch left behind");
         assert_eq!(
+            gh.state().most_parts_on_disk,
+            1,
+            "each part is uploaded and deleted before the next one is read"
+        );
+        assert_eq!(
             rep.pruned,
             vec![
                 "state-20261101".to_owned(),
@@ -527,6 +543,12 @@ async fn snapshot_restores_and_keeps_the_newest_four() {
         assert_eq!(detail["target"], "archive-private");
         assert_eq!(detail["release"], "state-20261208");
         assert_eq!(detail["bytes"], rep.bytes);
+        record_files_backup(&pool).await.expect("files row");
+        let files: bool = sqlx::query_scalar("SELECT ok FROM ops.backups WHERE kind = 'store'")
+            .fetch_one(&pool)
+            .await
+            .expect("files row");
+        assert!(files);
 
         // restore into an empty database
         let target = sibling_db(&url, "restore").await;
@@ -652,6 +674,34 @@ async fn a_wrong_digest_fails_the_run_and_prunes_nothing() {
     .await;
 }
 
+/// A dump of more parts than a GitHub release holds stops with the reason and
+/// leaves no manifest, so the release never counts as a snapshot.
+#[tokio::test]
+async fn more_parts_than_a_release_holds_is_an_error() {
+    with_database("snap_many", |url| async move {
+        let pool = db::connect(&url, PoolRole::Ingest).await.expect("pool");
+        db::migrate(&pool).await.expect("migrate");
+        if !client_tools_ok(&pool).await {
+            return;
+        }
+        let root = scratch("many");
+        let gh = DiskGh::new(&root.join("gh"), true);
+        let mut o = options(&url, &root.join("store"));
+        o.part_bytes = 32;
+        let err = snapshot::snapshot_with(&pool, &gh, &o)
+            .await
+            .expect_err("too many parts");
+        assert!(
+            format!("{err:#}").contains("more than 999 parts"),
+            "{err:#}"
+        );
+        assert!(!gh.state().uploads.iter().any(|u| u == MANIFEST));
+        pool.close().await;
+        let _ = std::fs::remove_dir_all(&root);
+    })
+    .await;
+}
+
 /// Acceptance 4: too little free disk is a skip, not an error (the job goes
 /// on); no dump, no GitHub write. Also: not due while the newest snapshot is
 /// younger than the interval.
@@ -672,7 +722,7 @@ async fn too_little_disk_or_not_due_is_a_skip() {
         assert_eq!(rep.skipped.as_deref(), Some("insufficient_disk"));
         assert!(rep.need_bytes > 1024 && rep.message.contains("insufficient_disk"));
         assert!(gh.state().created_releases.is_empty() && gh.state().uploads.is_empty());
-        assert!(!store_root.join("tmp").exists());
+        assert!(!store_root.exists());
         let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM ops.backups")
             .fetch_one(&pool)
             .await
@@ -720,50 +770,31 @@ async fn off_by_default_and_a_public_repository_is_refused() {
         db::migrate(&pool).await.expect("migrate");
         let root = scratch("off");
         let store_root = root.join("store");
-        let store = FsStore::new(&store_root);
 
         // 5. empty setting: nothing runs, GitHub is not even asked
         let off = SnapshotSettings::from_values(Some(""), None, Some(&url));
         assert!(!off.enabled());
         let gh = DiskGh::new(&root.join("gh-off"), true);
-        let v = snapshot_step_with(
-            &pool,
-            &store,
-            &job_config(&store_root, off),
-            "tok",
-            Some(&gh),
-        )
-        .await
-        .expect("off");
+        let v = snapshot_step_with(&pool, &job_config(&store_root, off), "tok", Some(&gh))
+            .await
+            .expect("off");
         assert_eq!(v, serde_json::json!({ "skipped": "off" }));
         assert_eq!(gh.state().repo_is_private_calls, 0);
-        assert!(!store_root.join("tmp").exists());
+        assert!(!store_root.exists());
 
         // a bad setting is an error of the step (the job reports it), never a guess
         let bad = SnapshotSettings::from_values(Some("weekly"), None, Some(&url));
-        let err = snapshot_step_with(
-            &pool,
-            &store,
-            &job_config(&store_root, bad),
-            "tok",
-            Some(&gh),
-        )
-        .await
-        .expect_err("bad setting");
+        let err = snapshot_step_with(&pool, &job_config(&store_root, bad), "tok", Some(&gh))
+            .await
+            .expect_err("bad setting");
         assert!(format!("{err:#}").contains("ISO 8601"), "{err:#}");
 
         // 6. a public repository: refused before any write, through the job and the CLI path
         let on = SnapshotSettings::from_values(Some("P7D"), None, Some(&url));
         let public = DiskGh::new(&root.join("gh-pub"), false);
-        let err = snapshot_step_with(
-            &pool,
-            &store,
-            &job_config(&store_root, on),
-            "tok",
-            Some(&public),
-        )
-        .await
-        .expect_err("public repository must be refused");
+        let err = snapshot_step_with(&pool, &job_config(&store_root, on), "tok", Some(&public))
+            .await
+            .expect_err("public repository must be refused");
         assert!(format!("{err:#}").contains("public"), "{err:#}");
         let err = snapshot::snapshot_with(&pool, &public, &options(&url, &store_root))
             .await
@@ -773,7 +804,7 @@ async fn off_by_default_and_a_public_repository_is_refused() {
             let st = public.state();
             assert!(st.created_releases.is_empty() && st.uploads.is_empty());
         }
-        assert!(!store_root.join("tmp").exists(), "no dump was started");
+        assert!(!store_root.exists(), "no dump was started");
         let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM ops.backups")
             .fetch_one(&pool)
             .await
@@ -825,7 +856,7 @@ async fn a_role_that_cannot_read_everything_is_refused_before_any_write() {
             .expect_err("refused");
         assert!(format!("{err:#}").contains(snapshot::ENV_DATABASE_URL));
         assert!(gh.state().created_releases.is_empty());
-        assert!(!store_root.join("tmp").exists());
+        assert!(!store_root.exists());
         pool.close().await;
         let _ = std::fs::remove_dir_all(&root);
     })

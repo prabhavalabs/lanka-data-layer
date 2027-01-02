@@ -29,7 +29,7 @@
 //! | `LANKA_ARCHIVE_SOURCES_DIR` | local clone of that repository (default `<store>/../archive-sources`) |
 //! | `LANKA_ARCHIVE_PRIVATE_REPO` | `owner/name` of the private archive repository for denied-licence sources, `inputs/` and non-rebuildable extracts (default: empty = off) |
 //! | `LANKA_ARCHIVE_PRIVATE_DIR` | local clone of the private archive repository (default `<store>/../archive-private`) |
-//! | `LANKA_ARCHIVE_SNAPSHOT_EVERY` | ISO 8601 interval of the database state snapshot in the private archive, e.g. `P7D` (default: empty = off); see [`crate::srcarchive::snapshot`] |
+//! | `LANKA_ARCHIVE_SNAPSHOT_EVERY` | ISO 8601 interval of the database state snapshot in the private archive, e.g. `P1D` (default: empty = off); see [`crate::srcarchive::snapshot`] |
 //! | `LANKA_ARCHIVE_SNAPSHOT_KEEP` | complete `state-*` releases kept (default `4`) |
 //! | `LANKA_ARCHIVE_SNAPSHOT_DATABASE_URL` | database the snapshot dumps, as the read-only role `lanka_snapshot` (migration 0030; default `DATABASE_URL`) |
 
@@ -84,7 +84,7 @@ pub struct ArchiveConfig {
     /// and non-rebuildable extracts (`LANKA_ARCHIVE_PRIVATE_REPO`, empty = off).
     pub private_repo: Option<String>,
     pub private_dir: PathBuf,
-    /// The weekly database state snapshot (`LANKA_ARCHIVE_SNAPSHOT_*`, off by default).
+    /// The regular database state snapshot (`LANKA_ARCHIVE_SNAPSHOT_*`, off by default).
     pub snapshot: SnapshotSettings,
 }
 
@@ -682,7 +682,7 @@ pub async fn run_job(
         out["sweep"] = json!({ "skipped": "autoprune_off" });
     }
     // the database state snapshot, last: after everything above has written its rows
-    match snapshot_step(pool, store, cfg, token).await {
+    match snapshot_step(pool, cfg, token).await {
         Ok(v) => out["snapshot"] = v,
         Err(e) => {
             let msg = format!("{e:#}");
@@ -692,8 +692,13 @@ pub async fn run_job(
             private_errors.push(format!("snapshot: {msg}"));
         }
     }
+    let all_mirrored =
+        m_failed == 0 && s.failed == 0 && private_failed == 0 && extra_errors.is_empty();
+    if all_mirrored && cfg.snapshot.enabled() {
+        record_files_backup(pool).await?;
+    }
     anyhow::ensure!(
-        m_failed == 0 && s.failed == 0 && private_failed == 0 && extra_errors.is_empty(),
+        all_mirrored,
         "mirror: {} PDFs, {} source files and {} private items failed ({}){}{}",
         m_failed + extra_failed,
         s.failed,
@@ -717,23 +722,29 @@ pub async fn run_job(
     Ok(out)
 }
 
+/// The store's half of a backup: every file the job had to mirror is verified
+/// on GitHub, so `/v2/status` can say when that was last true. Recorded only
+/// where the database snapshot runs too (a deployment that has backups).
+pub async fn record_files_backup(pool: &PgPool) -> Result<()> {
+    sqlx::query("INSERT INTO ops.backups (kind, ok, detail) VALUES ('store', true, $1)")
+        .bind(json!({ "target": "github-archive" }))
+        .execute(pool)
+        .await
+        .context("recording the files backup in ops.backups")?;
+    Ok(())
+}
+
 /// The snapshot step of the job: `{"skipped": "off"}` while
 /// `LANKA_ARCHIVE_SNAPSHOT_EVERY` is empty, `{"skipped": "no_private_repo"}`
 /// without `LANKA_ARCHIVE_PRIVATE_REPO`, otherwise the [`snapshot::SnapshotReport`]
 /// (which may itself say `not_due` or `insufficient_disk`). An error fails the job.
-pub async fn snapshot_step(
-    pool: &PgPool,
-    store: &dyn BlobStore,
-    cfg: &ArchiveConfig,
-    token: &str,
-) -> Result<Value> {
-    snapshot_step_with(pool, store, cfg, token, None).await
+pub async fn snapshot_step(pool: &PgPool, cfg: &ArchiveConfig, token: &str) -> Result<Value> {
+    snapshot_step_with(pool, cfg, token, None).await
 }
 
 /// [`snapshot_step`] with the GitHub side supplied (tests use a double).
 pub async fn snapshot_step_with(
     pool: &PgPool,
-    store: &dyn BlobStore,
     cfg: &ArchiveConfig,
     token: &str,
     gh: Option<&dyn crate::docs::gh::Gh>,
@@ -752,10 +763,7 @@ pub async fn snapshot_step_with(
     let db_url = set.db_url.as_deref().context(
         "no database URL for the snapshot: set LANKA_ARCHIVE_SNAPSHOT_DATABASE_URL or DATABASE_URL",
     )?;
-    let root = store
-        .local_root()
-        .context("the store is not local: no disk for the snapshot parts")?;
-    let mut opts = SnapshotOptions::new(db_url, &priv_cfg.repo, root);
+    let mut opts = SnapshotOptions::new(db_url, &priv_cfg.repo, &std::env::temp_dir());
     opts.every = Some(every);
     opts.keep = set.keep;
     let rep = match gh {

@@ -445,10 +445,8 @@ pub async fn run(g: &Global, cmd: ArchiveCmd) -> Result<()> {
                 );
             }
             let repo = repo.as_str();
-            let dir = find_registry(g.registry.as_deref())?;
-            let st = store(g, &dir);
             let pool = pool(g, PoolRole::Ingest).await?;
-            let mut opts = SnapshotOptions::new(&db_url, repo, st.root());
+            let mut opts = SnapshotOptions::new(&db_url, repo, &std::env::temp_dir());
             opts.keep = keep.max(1);
             opts.dry_run = dry_run;
             let gh = GhCli::new(
