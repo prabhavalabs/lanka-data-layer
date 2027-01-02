@@ -18,12 +18,13 @@
 //! lanka jobs list | show <id> | enqueue ingest|restandardise|release|recipe|archive|tiles … | cancel <id>
 //! lanka ops tick | record-backup --kind pg|store|drill (--ok|--failed)
 //! lanka serve [--bind 127.0.0.1:8601] | serve rebuild
-//! lanka mcp [--pack DIR]      (MCP over stdio; DATABASE_URL like serve)
+//! lanka mcp [--api URL]       (MCP over stdio: the public server, or DATABASE_URL like serve)
 //!
 //! user commands (REST API by default; the database when DATABASE_URL is set and no --api):
 //! lanka lookup <text|postal code|p-code|"lat,lon"> [--json] [--api URL]
 //! lanka reverse <lat> <lon> [--json] | area <pcode> [--json|--md]
 //! lanka series <indicator> --geo LK11,LK12 [--from P] [--to P] [--dims key:code]
+//! lanka compare <series> <series> [--from P] [--to P] | related <series> | guide [topic] | connect [client]
 //! lanka search <text> [--theme T] | dataset <id> | prov <obs_id>   (alias: provenance)
 //! lanka geocode-csv <in.csv> --lat <col> --lon <col> [--levels 1,2,3,4] [--lang en|si|ta] [-o out.csv]
 //!
@@ -56,6 +57,7 @@ use lanka_store::FsStore;
 use sqlx::PgPool;
 use tracing_subscriber::EnvFilter;
 
+mod answers_cmd;
 mod api_client;
 mod archive_cmd;
 mod civic_cmd;
@@ -65,6 +67,7 @@ mod docs_cmd;
 mod export_cmd;
 mod geocode_cmd;
 mod grid_cmd;
+mod mcp_cmd;
 mod propose;
 mod pull_cmd;
 mod render;
@@ -77,7 +80,8 @@ mod user_cmd;
 #[command(
     name = "lanka",
     version,
-    about = "Lanka Data Layer: ingest, serve and query open data for Sri Lanka"
+    about = "Lanka Data Layer: open data for Sri Lanka at the command line, and for your AI assistant",
+    after_help = "Examples:\n  lanka search potato price\n  lanka compare price.wfp_median/commodity:wfp_potatoes_local,pricetype:retail econ.cpi.ccpi_index/coicop_group:total\n  lanka guide buy-or-rent\n  lanka connect claude-code\n\nTo run the platform itself (each needs DATABASE_URL): db, registry, ingest, connector, review,\nrelease, recipe, worker, jobs, ops, serve, tiles, export, template, extract, docs, archive,\nsources, civic, grid. See lanka <command> --help."
 )]
 struct Cli {
     #[command(flatten)]
@@ -116,62 +120,81 @@ struct Global {
 #[derive(Subcommand)]
 enum Cmd {
     /// Database maintenance.
-    #[command(subcommand)]
+    #[command(subcommand, hide = true)]
     Db(DbCmd),
     /// Validate or sync the source/dataset registry.
-    #[command(subcommand)]
+    #[command(subcommand, hide = true)]
     Registry(RegistryCmd),
     /// Run connectors and inspect ingestion state.
-    #[command(subcommand)]
+    #[command(subcommand, hide = true)]
     Ingest(IngestCmd),
     /// Declarative connectors: dry-run a spec against fixtures or upstream.
-    #[command(subcommand)]
+    #[command(subcommand, hide = true)]
     Connector(ConnectorCmd),
     /// Review gate for class B/C dataset versions.
-    #[command(subcommand)]
+    #[command(subcommand, hide = true)]
     Review(review_cmd::ReviewCmd),
     /// Release trains: approved versions become visible in one release.
-    #[command(subcommand)]
+    #[command(subcommand, hide = true)]
     Release(ReleaseCmd),
     /// Derived datasets: check, list, run and explain recipes.
-    #[command(subcommand)]
+    #[command(subcommand, hide = true)]
     Recipe(RecipeCmd),
     /// Run the job worker: scheduler tick + executor over ops.jobs.
+    #[command(hide = true)]
     Worker(WorkerArgs),
     /// Inspect and manage the job queue.
-    #[command(subcommand)]
+    #[command(subcommand, hide = true)]
     Jobs(JobsCmd),
     /// Operations: scheduler tick, backup records.
-    #[command(subcommand)]
+    #[command(subcommand, hide = true)]
     Ops(OpsCmd),
     /// Run the REST v2 server (or `serve rebuild` the serving projections).
-    #[command(args_conflicts_with_subcommands = true)]
+    #[command(args_conflicts_with_subcommands = true, hide = true)]
     Serve {
         #[arg(long, env = "LANKA_BIND", default_value = "127.0.0.1:8601")]
         bind: SocketAddr,
         #[command(subcommand)]
         action: Option<ServeCmd>,
     },
-    /// Run the MCP server over stdio (06 §4): the tools of `/mcp` for desktop
-    /// MCP clients. Reads the database in `DATABASE_URL`, like `serve`.
+    /// The MCP server for an AI assistant that starts programs (stdio): the
+    /// public server's tools, or your own database's when DATABASE_URL is set.
+    #[command(display_order = 7)]
     Mcp {
         /// Offline data pack (PackBackend, ADR 0015): not wired yet.
-        #[arg(long, env = "LANKA_PACK")]
+        #[arg(long, env = "LANKA_PACK", hide = true)]
         pack: Option<PathBuf>,
+        #[command(flatten)]
+        remote: user_cmd::Remote,
     },
+    /// How to connect an AI assistant (Claude, Codex, Gemini, Cursor, VS Code).
+    #[command(display_order = 6)]
+    Connect(mcp_cmd::ConnectArgs),
+    /// Do two series move together over time?
+    #[command(display_order = 3)]
+    Compare(answers_cmd::CompareArgs),
+    /// What moves with a monthly series.
+    #[command(display_order = 4)]
+    Related(answers_cmd::RelatedArgs),
+    /// How to answer a common question from the data, and what it cannot tell.
+    #[command(display_order = 5)]
+    Guide(answers_cmd::GuideArgs),
     /// Reverse geocode a point to admin units and the canonical grid cell.
     Reverse(user_cmd::ReverseArgs),
     /// The area profile of a p-code (JSON, or Markdown with --md).
     Area(user_cmd::AreaArgs),
     /// Resolve a place name, a postal code, a p-code or "lat,lon".
     Lookup(user_cmd::LookupArgs),
-    /// Time series of one indicator for up to 25 areas.
+    /// The values of a series over time, for up to 25 areas.
+    #[command(display_order = 2)]
     Series(user_cmd::SeriesArgs),
-    /// Search the dataset catalogue.
+    /// Find series and datasets by everyday words.
+    #[command(display_order = 1)]
     Search(user_cmd::SearchArgs),
-    /// A dataset card (`lanka dataset <id>`: description, limits, sources,
-    /// licences, indicators), or withdraw a published dataset (410 Gone,
-    /// nothing deleted) or restore it (`lanka dataset withdraw|restore`).
+    /// What a dataset holds and cannot tell: limits, sources, licences, indicators.
+    ///
+    /// Operators also withdraw a published dataset here (410 Gone, nothing
+    /// deleted) or restore it: `lanka dataset withdraw|restore`.
     #[command(args_conflicts_with_subcommands = true)]
     Dataset {
         /// Dataset id (`dcs-census-2024-population`).
@@ -193,36 +216,37 @@ enum Cmd {
     #[command(subcommand)]
     Map(MapCmd),
     /// Vector tilesets (PMTiles) from the current release.
-    #[command(subcommand)]
+    #[command(subcommand, hide = true)]
     Tiles(tiles_cmd::TilesCmd),
     /// Bulk downloads (operator): per-dataset files and the release manifest in the store.
-    #[command(subcommand)]
+    #[command(subcommand, hide = true)]
     Export(export_cmd::ExportCmd),
     /// Download a release's bulk files and verify their sha256 against its manifest (no database).
     Pull(pull_cmd::PullArgs),
     /// PDF table templates: test one against a document, propose a new one.
-    #[command(subcommand)]
+    #[command(subcommand, hide = true)]
     Template(doc_cmd::TemplateCmd),
     /// Class C (operator-run): propose an anchored extract from two model readings.
-    #[command(subcommand)]
+    #[command(subcommand, hide = true)]
     Extract(ExtractCmd),
     /// Documents archive (gazettes): harvest, status, full-text search.
-    #[command(subcommand)]
+    #[command(subcommand, hide = true)]
     Docs(docs_cmd::DocsCmd),
     /// Archive state: move the verified-on-GitHub record between databases.
-    #[command(subcommand)]
+    #[command(subcommand, hide = true)]
     Archive(archive_cmd::ArchiveCmd),
     /// Dataset source files on GitHub, and extracts rebuilt on demand (ADR 0029).
-    #[command(subcommand)]
+    #[command(subcommand, hide = true)]
     Sources(sources_cmd::SourcesCmd),
     /// The civic record: ministries and their institutions over time (13 §2.1).
-    #[command(subcommand)]
+    #[command(subcommand, hide = true)]
     Civic(civic_cmd::CivicCmd),
     /// Grid engine: lookup arrays, layers, v1 parity, reverse-geocoding check.
-    #[command(subcommand)]
+    #[command(subcommand, hide = true)]
     Grid(grid_cmd::GridCmd),
     /// HTTP GET a local URL and exit 0 on 200 (container health checks; the
     /// image has no curl). Only plain `http://host:port/path` is supported.
+    #[command(hide = true)]
     Probe {
         #[arg(default_value = "http://127.0.0.1:8601/v2/health")]
         url: String,
@@ -968,7 +992,7 @@ async fn run(cli: Cli) -> Result<()> {
             let pool = pool(g, PoolRole::Api).await?;
             lanka_server::serve(pool, bind).await?;
         }
-        Cmd::Mcp { pack } => {
+        Cmd::Mcp { pack, remote } => {
             if let Some(p) = pack {
                 // TODO(WP-14): the PackBackend (SQLite pack + grid arrays) is not wired yet;
                 // until then `lanka mcp` needs a Postgres database.
@@ -977,8 +1001,12 @@ async fn run(cli: Cli) -> Result<()> {
                     p.display()
                 );
             }
-            let pool = pool(g, PoolRole::Api).await?;
-            lanka_server::serve_mcp_stdio(pool).await?;
+            if remote.api.is_some() || !user_cmd::database_configured() {
+                mcp_cmd::bridge(&user_cmd::api_base(&remote)).await?;
+            } else {
+                let pool = pool(g, PoolRole::Api).await?;
+                lanka_server::serve_mcp_stdio(pool).await?;
+            }
         }
         Cmd::Release(cmd) => {
             let pool = pool(g, PoolRole::Ingest).await?;
@@ -1198,6 +1226,12 @@ async fn run(cli: Cli) -> Result<()> {
         Cmd::Lookup(a) => user_cmd::lookup(g, a).await?,
         Cmd::Series(a) => user_cmd::series(g, a).await?,
         Cmd::Search(a) => user_cmd::search(g, a).await?,
+        Cmd::Compare(a) => answers_cmd::compare(g, a).await?,
+        Cmd::Related(a) => answers_cmd::related(g, a).await?,
+        Cmd::Guide(a) => answers_cmd::show_guide(&a)?,
+        Cmd::Connect(a) => {
+            mcp_cmd::connect(&user_cmd::api_base(&user_cmd::Remote::default()), &a)?;
+        }
         Cmd::Dataset {
             action: Some(cmd), ..
         } => dataset_cmd::run(g, cmd).await?,
