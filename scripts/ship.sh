@@ -89,6 +89,7 @@ if [[ -n $build_pid ]]; then
 else
   remote "for n in lanka lanka-worker lanka-tools; do
       i=\$(docker images -q ghcr.io/prabhavalabs/\$n:$live | head -1); [ -n \"\$i\" ] || i=\$(docker images -q \$n:$live | head -1)
+      [ -n \"\$i\" ] || { echo \"the server has no image \$n:$live to reuse\" >&2; exit 1; }
       docker tag \"\$i\" \$n:$sha || exit 1; done" &
 fi
 for j in $(jobs -p); do wait "$j" || die "upload failed: nothing was deployed"; done
