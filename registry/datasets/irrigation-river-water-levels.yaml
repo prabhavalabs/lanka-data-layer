@@ -37,6 +37,7 @@ enrichment:
   - 'derive: population downstream of gauges at alert'
 kind: features
 publication_class: A
+live: true
 searchable: true
 fields:
 - {name: river, type: string, label: River}
