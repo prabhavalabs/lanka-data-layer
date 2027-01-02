@@ -21,5 +21,6 @@ import people from './people'
 import finances from './finances'
 import economy from './economy'
 import homes from './homes'
+import vehicletax from './vehicletax'
 
-export default { common, shell, landing, explore, workspace, catalogue, dataset, area, government, govdetail, gazettes, credits, terms, privacy, developers, shared, inspector, status, i18n, people, finances, economy, homes }
+export default { common, shell, landing, explore, workspace, catalogue, dataset, area, government, govdetail, gazettes, credits, terms, privacy, developers, shared, inspector, status, i18n, people, finances, economy, homes, vehicletax }

@@ -29,7 +29,7 @@ export default function SearchDialog({ close }: { close: () => void }) {
     navigate(href)
   }
   const shortcuts: Record<string, string> = {
-    '/data': t('palette.dataCatalogue'), '/finances': t('palette.financesKeywords'), '/economy': t('palette.economyKeywords'), '/homes': t('palette.homesKeywords'), '/developers': t('palette.developers'),
+    '/data': t('palette.dataCatalogue'), '/finances': t('palette.financesKeywords'), '/economy': t('palette.economyKeywords'), '/homes': t('palette.homesKeywords'), '/vehicle-tax': t('palette.vehicleTaxKeywords'), '/developers': t('palette.developers'),
     '/credits': t('palette.creditsKeywords') + ' ' + t('palette.credits'), '/explore': t('palette.exploreMap'), '/area/LK11': t('nav.areas') + ' ' + t('palette.areaColombo'),
   }
   const pages = [...destinations, ...([

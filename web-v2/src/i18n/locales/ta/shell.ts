@@ -64,6 +64,8 @@ const shell: Namespace<'shell'> = {
     economyKeywords: 'வளர்ச்சி மொத்த உள்நாட்டு உற்பத்தி வருமானம் growth GDP sectors income',
     homes: 'வீடுகளும் சம்பளமும்',
     homesKeywords: 'வீட்டு விலை சம்பளம் கடன் வட்டி வாழ்க்கைச் செலவு house price salary loan',
+    vehicleTax: 'வாகன வரி',
+    vehicleTaxKeywords: 'கார் இறக்குமதி வரி உற்பத்தி வரி vehicle car import tax duty',
     publicFinances: 'பொது நிதி',
     financesKeywords: 'வரவுசெலவு செலவு வருமானம் கடன் அமைச்சு budget spending revenue debt ministry',
     openGazette: 'வர்த்தமானி {{number}} ஐத் திறக்க',
