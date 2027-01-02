@@ -1,0 +1,20 @@
+# Statistical Abstract (DCS), chapter 7, table 7.6: persons killed in road accidents, five years (source of the
+# figures: Department of Police). Only the Total row is read: the rows by road user are misaligned in the PDF.
+id: police-lk/abstract-table-7.6-persons-killed
+title: Number of persons killed in road accidents (Police, via Statistical Abstract table 7.6)
+editions:
+  - match: { edition: "2025..2026" }
+    locate:
+      page: { find_text: "Table 7.6", then_text: "Number of persons killed" }
+      span_pages: 1
+    label: { key: item, header: "Persons killed", slack: 6 }
+    columns:
+      - { key: y1, header: "2020" }
+      - { key: y2, header: "2021" }
+      - { key: y3, header: "2022" }
+      - { key: y4, header: "2023" }
+      - { key: y5, header: "2024" }
+    rows: { stop_at: ["Passengers"] }
+    number: { thousands: ",", missing: ["..", "-"] }
+    checks:
+      - { row_count: { min: 1, max: 1 } }
