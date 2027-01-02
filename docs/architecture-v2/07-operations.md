@@ -704,7 +704,7 @@ The website's `/status` page reads the same history from `public_incidents` insi
 
 ### 10.3a Telegram alerts
 
-[`infra/alerts/alerts.py`](../../infra/alerts/alerts.py) runs on the server every 5 minutes (`lanka-alerts.timer`). It reads the public home page, `/v2/health`, `/v2/status`, `/v2/status/datasets`, `/v2/status/sources` and `/v2/status/incidents` through Cloudflare like any visitor, so it needs no database login and the engine stays free of alert delivery ([ADR 0016](adr/0016-status-apis-only.md)). It writes one message for everything that changed: what needs attention, what is still open, what is fixed.
+[`infra/alerts/alerts.py`](../../infra/alerts/alerts.py) runs on the server every 5 minutes (`lanka-alerts.timer`). It reads the public home page, `/v2/health`, `/v2/status`, `/v2/status/datasets`, `/v2/status/sources` and `/v2/status/incidents` through Cloudflare like any visitor, so it needs no database login and the engine stays free of alert delivery ([ADR 0016](adr/0016-status-apis-only.md)). Once an hour it also reads the Treasury's [list of gazettes](https://www.treasury.gov.lk/acts-gazettes-circulars), which names tax orders days before the gazette site has them. It writes one message for everything that changed: what needs attention, what is still open, what is fixed.
 
 | Told | After | Repeated every |
 |---|---|---|
@@ -715,6 +715,8 @@ The website's `/status` page reads the same history from `public_incidents` insi
 | a dataset that was never public waits for review | 1 h | 7 days |
 | a source is `failing` (4 attempts in a row) | at once | 3 days |
 | any other open incident | 30 min | 3 days |
+| the daily backup is over 36 hours old | 30 min | 24 h |
+| a new order that may change the vehicle tax page, until `CHECKED` in its [`model.ts`](../../web-v2/src/features/vehicle-tax/model.ts) is moved | within the hour | 3 days |
 
 - **Install or change the bot:** `infra/alerts/install.sh` (see its first lines). The token and the chat live in `/etc/lanka/telegram.json`, root only; systemd hands them to the script as a credential. The alerts go only to the private chat that sent the setup code.
 - **Look:** `journalctl -u lanka-alerts -n 20`; `python3 infra/alerts/alerts.py --dry-run` on any machine prints what would be sent.

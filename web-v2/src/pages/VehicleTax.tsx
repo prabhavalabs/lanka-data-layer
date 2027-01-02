@@ -4,16 +4,16 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { fxQuery } from '@/api/fx'
 import { Note } from '@/features/finances/parts'
-import { Calculator, type Form } from '@/features/vehicle-tax/Calculator'
+import { Calculator, PRICES, type Form } from '@/features/vehicle-tax/Calculator'
 import { Changed } from '@/features/vehicle-tax/Changed'
-import { CHECKED, EFFECTIVE, inLimits, isMotor, SOURCES, taxOn, type Car } from '@/features/vehicle-tax/model'
+import { CHECKED, EFFECTIVE, inLimits, kindOf, SOURCES, taxOn, type Model, type Priced } from '@/features/vehicle-tax/model'
 import { Steps } from '@/features/vehicle-tax/Steps'
 import { fmtDate } from '@/lib/format'
 
-const START: Form = { fuel: 'hybrid', age: 'three', cc: 1500, kw: 100, price: 2_000_000, currency: 'JPY', rate: null }
-const ABOUT = ['value', 'notIncluded', 'cars', 'permits', 'advice'] as const
+const START: Form = { vehicle: 'car', fuel: 'hybrid', cc: 1500, kw: 100, price: PRICES.car, currency: 'JPY', rate: null }
+const ABOUT = ['value', 'notIncluded', 'covered', 'permits', 'advice'] as const
 
-/** /vehicle-tax: the tax on importing a car, line by line, and what the rules of January 2027 changed. */
+/** /vehicle-tax: the tax on importing a vehicle, line by line, and what the rules of January 2027 changed. */
 export default function VehicleTax() {
   const { t } = useTranslation('vehicletax')
   const fx = useQuery(fxQuery)
@@ -21,8 +21,8 @@ export default function VehicleTax() {
   const official = fx.data?.rates.get(form.currency)
   const typed = form.rate === null ? undefined : Number(form.rate)
   const rate = form.currency === 'LKR' ? 1 : (typed ?? official) || null
-  const size = isMotor(form.fuel) ? form.kw : form.cc
-  const car: Car | null = rate && form.price > 0 && inLimits(form.fuel, size) ? { fuel: form.fuel, age: form.age, size, value: form.price * rate } : null
+  const model: Model = { vehicle: form.vehicle, fuel: form.fuel, age: form.age, size: kindOf(form.vehicle, form.fuel).measure === 'kw' ? form.kw : form.cc }
+  const car: Priced | null = rate && form.price > 0 && inLimits(model) ? { ...model, value: form.price * rate } : null
   const tax = car && taxOn(car)
   return (
     <div className="mx-auto max-w-[1240px] px-5 pt-28 pb-16 sm:px-8 sm:pt-32">
@@ -41,7 +41,7 @@ export default function VehicleTax() {
         credit={fx.data?.credit ?? null}
       />
       <Changed car={car} tax={tax} />
-      <Steps fuel={form.fuel} age={form.age} size={size} />
+      <Steps model={model} />
       <section aria-labelledby="about-h" className="mt-14 sm:mt-16">
         <h2 id="about-h" className="t-h2 !text-[clamp(1.35rem,1.1rem+1vw,1.85rem)]">{t('about.title')}</h2>
         <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-2">
