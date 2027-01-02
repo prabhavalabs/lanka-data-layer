@@ -82,9 +82,14 @@ export const MCP_RESULT = `{
   }
 }`
 
-export const CLI_SESSION = `# a place name, postal code, p-code or "lat,lon"
+export const CLI_SESSION = `# find data by everyday words
+$ lanka search potato price
+
+# do two things move together over time?
+$ lanka compare fx.rate_monthly_avg/currency:USD econ.cpi.ccpi_index/coicop_group:food
+
+# a place name, postal code, p-code or "lat,lon"
 $ lanka lookup nugegoda
-$ lanka reverse 6.9271 79.8612
 
 # an area profile as Markdown, or the JSON document
 $ lanka area LK11 --md
@@ -96,6 +101,12 @@ $ lanka geocode-csv clinics.csv --lat lat --lon lon -o clinics.pcoded.csv
 $ lanka pull --dataset wdi-lka`
 
 export const CLI_INSTALL = `$ curl -fsSL ${SITE}/install.sh | sh`
+
+/** From a question to an answer at the terminal: the Answers page. */
+export const CLI_QUESTION = `$ lanka search potato price
+$ lanka series fx.rate_monthly_avg/currency:USD
+$ lanka compare fx.rate_monthly_avg/currency:USD econ.cpi.ccpi_index/coicop_group:food
+$ lanka guide buy-or-rent`
 
 /** A published dataset with an open licence, and the columns its data.parquet has. */
 export const DUCKDB = `select period, value, unit
@@ -124,10 +135,14 @@ export const CLI_COMMANDS = [
   ['reverse', 'lanka reverse 6.9271 79.8612'],
   ['area', 'lanka area LK11 --json | --md'],
   ['series', 'lanka series census24.pop_total --geo LK11,LK21'],
-  ['search', 'lanka search population --theme SOCI'],
+  ['search', 'lanka search potato price'],
+  ['compare', 'lanka compare <series> <series>'],
+  ['related', 'lanka related <series>'],
+  ['guide', 'lanka guide buy-or-rent'],
   ['dataset', 'lanka dataset wdi-lka'],
   ['prov', 'lanka prov <obs_id>'],
   ['geocode', 'lanka geocode-csv in.csv --lat lat --lon lon'],
   ['pull', 'lanka pull --dataset <id>'],
+  ['connect', 'lanka connect claude-code'],
   ['mcp', 'lanka mcp'],
 ] as const

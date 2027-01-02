@@ -86,6 +86,6 @@ export function clientSetups(url: string, stdio: string): ClientSetup[] {
     { id: 'claude-ai', name: 'Claude (web and desktop)', kind: 'url', copy: url, where: 'Settings → Connectors → Add custom connector, then paste the URL', needsPublic: true, lang: 'text' },
     { id: 'windsurf', name: 'Windsurf', kind: 'config', copy: JSON.stringify({ mcpServers: { [SERVER_NAME]: { serverUrl: url } } }, null, 2), where: 'Paste into ~/.codeium/windsurf/mcp_config.json', lang: 'json' },
     { id: 'json', name: 'Any MCP client', kind: 'config', copy: JSON.stringify({ mcpServers: { [SERVER_NAME]: http } }, null, 2), where: 'Streamable HTTP, no key and no sign-in', lang: 'json' },
-    { id: 'stdio', name: 'Local (stdio)', kind: 'config', copy: JSON.stringify({ mcpServers: { [SERVER_NAME]: { command: stdio.split(' ')[0], args: stdio.split(' ').slice(1), env: { DATABASE_URL: 'postgres://…' } } } }, null, 2), where: `Runs ${stdio} on your machine against your own database`, lang: 'json' },
+    { id: 'stdio', name: 'Local (stdio)', kind: 'config', copy: JSON.stringify({ mcpServers: { [SERVER_NAME]: { command: stdio.split(' ')[0], args: stdio.split(' ').slice(1) } } }, null, 2), where: `For clients that only start programs: ${stdio} passes everything on to this server`, lang: 'json' },
   ]
 }

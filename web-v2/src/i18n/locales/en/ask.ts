@@ -1,16 +1,34 @@
-// The Ask page: questions in plain words, answered from the figures the site holds.
+// The Answers page (/ask): common questions, answered from the figures the site holds.
 const ask = {
   page: {
-    eyebrow: 'Ask the data',
-    title: 'Ask a question, see what the data says',
+    eyebrow: 'Answers from the data',
+    title: 'Common questions, answered from the data',
     lead: 'Each answer shows the figures behind it, what speaks for and against, and what the data cannot tell.',
-    label: 'Your question',
-    placeholder: 'Is it better to buy or rent a house in Colombo?',
-    ask: 'Ask',
-    missed: 'We cannot answer “{{q}}” from our data yet. Try naming two things to compare, such as food prices and the dollar. For an open question, connect your own AI assistant to our data:',
-    assistant: 'how to connect it',
-    try: 'Try one of these',
-    how: 'The page looks for things we have figures on, such as prices, trade, tourism, interest rates, exchange rates and homes. It does not guess: when it finds nothing, it says so.',
+    other: 'Another question?',
+    assistant: 'Connect your own AI assistant to our data',
+  },
+  connect: {
+    title: 'Your own question?',
+    lead: 'Connect the AI assistant you already use. It reads our figures, compares them over time and names its sources. No key and no account.',
+    copyAddress: 'Copy the address',
+    copyQuestion: 'Copy the question',
+    assistant: {
+      title: 'With your AI assistant',
+      address: 'Add this address. In Claude on the web or desktop: Settings, Connectors, Add custom connector.',
+      ask: 'Then ask, for example:',
+      more: 'Claude Code, Codex, Cursor, VS Code and others',
+    },
+    question: {
+      price: 'What made food prices in Sri Lanka rise since 2022? Use Lanka Data Layer.',
+      home: 'Should I buy a house in Colombo for Rs. 30 million or rent one for Rs. 100,000 a month? Use Lanka Data Layer.',
+      place: 'Where in the Western Province would a pharmacy reach the most people? Use Lanka Data Layer.',
+    },
+    terminal: {
+      title: 'At the command line',
+      install: 'Install it on macOS or Linux:',
+      use: 'Find data, read it, and compare two series:',
+      more: 'All commands',
+    },
   },
   example: {
     buy: 'Is it better to buy or rent a house in Colombo?',

@@ -14,10 +14,11 @@
 
 use anyhow::Result;
 use clap::Args;
-use lanka_core::catalogue::{self, DatasetFilter};
 use lanka_core::db::{self, PoolRole};
 use lanka_core::features::FeatureQuery;
 use lanka_core::query::{self, SeriesQuery};
+use lanka_core::search::{self, SearchQuery};
+use lanka_core::series_key::SeriesKey;
 use lanka_core::{Catalog, CoreError};
 use serde::Serialize;
 use serde_json::Value;
@@ -64,9 +65,17 @@ pub fn resolve_mode(api_flag: Option<&str>, env_api: Option<&str>, db_url: Optio
 
 /// `DATABASE_URL` set (non-empty) or `--database-url` on the command line:
 /// the global's default URL alone does not select the database mode.
-fn database_configured() -> bool {
+pub fn database_configured() -> bool {
     std::env::var_os("DATABASE_URL").is_some_and(|v| !v.is_empty())
         || std::env::args_os().any(|a| a.to_string_lossy().starts_with("--database-url"))
+}
+
+/// The deployment the API commands read.
+pub fn api_base(r: &Remote) -> String {
+    let env_api = std::env::var("LANKA_API").ok();
+    match resolve_mode(r.api.as_deref(), env_api.as_deref(), None) {
+        Mode::Api(u) | Mode::Db(u) => u,
+    }
 }
 
 pub fn mode(g: &Global, r: &Remote) -> Mode {
@@ -91,11 +100,11 @@ impl DbSide {
     }
 
     /// The response meta for the datasets touched (as the server builds it).
-    fn meta<'a>(&self, datasets: impl IntoIterator<Item = &'a str>) -> Value {
+    pub fn meta<'a>(&self, datasets: impl IntoIterator<Item = &'a str>) -> Value {
         serde_json::to_value(self.cat.meta_for(datasets, Vec::new())).unwrap_or(Value::Null)
     }
 
-    fn doc<T: Serialize>(&self, data: &T, meta: Value) -> Result<Doc> {
+    pub fn doc<T: Serialize>(&self, data: &T, meta: Value) -> Result<Doc> {
         Ok(Doc {
             data: serde_json::to_value(data)?,
             meta,
@@ -135,7 +144,7 @@ pub fn core_problem(e: CoreError) -> Problem {
     }
 }
 
-fn emit(doc: &Doc, json: bool, text: impl FnOnce(&Doc) -> String) -> Result<()> {
+pub fn emit(doc: &Doc, json: bool, text: impl FnOnce(&Doc) -> String) -> Result<()> {
     if json {
         println!("{}", serde_json::to_string_pretty(&doc.to_json())?);
     } else {
@@ -393,10 +402,12 @@ pub async fn area(g: &Global, a: AreaArgs) -> Result<()> {
 
 #[derive(Args, Debug)]
 pub struct SeriesArgs {
-    /// Indicator id (`census24.pop_total`).
+    /// Indicator id (`census24.pop_total`), or a whole series as `lanka
+    /// search` names it (`fx.rate_monthly_avg/currency:USD@LK`).
     pub indicator: String,
-    /// Geography codes, comma-separated (at most 25).
-    #[arg(long, required = true, value_delimiter = ',')]
+    /// Geography codes, comma-separated (at most 25). Default: the area in
+    /// the series name, else the whole country.
+    #[arg(long, value_delimiter = ',')]
     pub geo: Vec<String>,
     /// First period (inclusive), e.g. 2012.
     #[arg(long)]
@@ -413,7 +424,19 @@ pub struct SeriesArgs {
     pub remote: Remote,
 }
 
-pub async fn series(g: &Global, a: SeriesArgs) -> Result<()> {
+pub async fn series(g: &Global, mut a: SeriesArgs) -> Result<()> {
+    let key = SeriesKey::parse("indicator", &a.indicator).map_err(core_problem)?;
+    a.indicator = key.indicator;
+    if !key.dims.is_empty() {
+        anyhow::ensure!(
+            a.dims.is_none(),
+            "the series name already has dimensions: leave out --dims"
+        );
+        a.dims = Some(key.dims.canonical());
+    }
+    if a.geo.is_empty() {
+        a.geo.push(key.geo.unwrap_or_else(|| "LK".to_owned()));
+    }
     let geos: Vec<String> = a
         .geo
         .iter()
@@ -458,12 +481,15 @@ pub async fn series(g: &Global, a: SeriesArgs) -> Result<()> {
 
 #[derive(Args, Debug)]
 pub struct SearchArgs {
-    /// Words to find in dataset titles, descriptions and indicator labels.
+    /// Everyday words: potato price, dollar exchange rate.
     #[arg(required = true, num_args = 1..)]
     pub text: Vec<String>,
-    /// Restrict to one theme (e.g. POP).
+    /// Restrict to one theme (e.g. ECON).
     #[arg(long)]
     pub theme: Option<String>,
+    /// Results per list (1 to 50).
+    #[arg(long, default_value_t = search::DEFAULT_LIMIT)]
+    pub limit: usize,
     #[arg(long)]
     pub json: bool,
     #[command(flatten)]
@@ -474,28 +500,33 @@ pub async fn search(g: &Global, a: SearchArgs) -> Result<()> {
     let text = a.text.join(" ");
     let doc = match Backend::open(g, &a.remote).await? {
         Backend::Api(c) => {
-            c.get_all(
-                "/v2/datasets",
-                &[("q", text), ("theme", a.theme.clone().unwrap_or_default())],
+            c.get(
+                "/v2/search",
+                &[
+                    ("q", text),
+                    ("theme", a.theme.clone().unwrap_or_default()),
+                    ("limit", a.limit.to_string()),
+                ],
             )
             .await?
         }
         Backend::Db(dbs) => {
-            // the same filter and default (published datasets only) as /v2/datasets
-            let list = catalogue::datasets(
+            // the same search and default (published datasets only) as /v2/search
+            let found = search::search(
                 &dbs.cat,
-                &DatasetFilter {
-                    q: Some(text),
+                &SearchQuery {
+                    q: text,
                     theme: a.theme.clone(),
-                    ..DatasetFilter::default()
+                    limit: Some(a.limit),
+                    ..SearchQuery::default()
                 },
             );
-            let ids: Vec<&str> = list.iter().map(|e| e.id.as_str()).collect();
+            let ids: Vec<&str> = found.datasets.iter().map(|e| e.id.as_str()).collect();
             let meta = dbs.meta(ids);
-            dbs.doc(&list, meta)?
+            dbs.doc(&found, meta)?
         }
     };
-    emit(&doc, a.json, |d| render::catalog(&d.data))
+    emit(&doc, a.json, |d| render::search(&d.data))
 }
 
 #[derive(Args, Debug)]
@@ -719,7 +750,10 @@ mod cli_tests {
         };
         assert_eq!(a.geo, ["LK11", "LK21"]);
         assert_eq!(a.from.as_deref(), Some("2012"));
-        assert!(fails(&["series", "pop.total"]), "--geo is required");
+        let Cmd::Series(a) = parse(&["series", "fx.r/currency:USD@LK"]) else {
+            panic!("series")
+        };
+        assert!(a.geo.is_empty(), "the series name has its own area");
         let Cmd::Reverse(a) = parse(&["reverse", "6.9271", "79.8612"]) else {
             panic!("reverse")
         };
@@ -859,16 +893,19 @@ mod db_tests {
     #[tokio::test]
     async fn series_and_search_in_db_mode() {
         let Some(s) = side().await else { return };
-        let list = catalogue::datasets(
+        let found = search::search(
             &s.cat,
-            &DatasetFilter {
-                q: Some("population".into()),
-                ..DatasetFilter::default()
+            &SearchQuery {
+                q: "population".into(),
+                ..SearchQuery::default()
             },
         );
-        assert!(!list.is_empty(), "the catalogue has population datasets");
-        let text = render::catalog(&serde_json::to_value(&list).expect("json"));
-        assert!(text.contains("dataset(s)"));
+        assert!(
+            !found.datasets.is_empty(),
+            "the catalogue has population datasets"
+        );
+        let text = render::search(&serde_json::to_value(&found).expect("json"));
+        assert!(text.contains("DATASETS"));
         // The first published indicator with data at the country or a province.
         let Some(ind) = s
             .cat

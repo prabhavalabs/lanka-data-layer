@@ -88,6 +88,67 @@ fn page(rows: impl Iterator<Item = Value>, offset: usize, limit: usize) -> Vec<V
         .collect()
 }
 
+/// Longest text of the values; the rest is in the structured content.
+const MAX_LINES_TEXT: usize = 24 * 1024;
+
+/// One line per series, `period=value` in order: many clients show a model
+/// only this text. A basis other than `reported` is named once it starts.
+fn lines_text(cat: &Catalog, indicator: &str, rows: &[Value]) -> String {
+    let mut text = String::new();
+    let (mut line, mut basis) = (None, "reported");
+    for (n, r) in rows.iter().enumerate() {
+        if text.len() > MAX_LINES_TEXT {
+            text.push_str(&format!(
+                "\n… {} more rows in the structured content",
+                rows.len() - n
+            ));
+            break;
+        }
+        let s = |k: &str| r[k].as_str().unwrap_or("");
+        let here = Some((s("geo"), &r["dims"]));
+        if line != here || r["printed_label"].is_string() {
+            line = here;
+            basis = "reported";
+            let names = r["dims"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(k, c)| cat.series.label(indicator, k, c.as_str()?))
+                .collect::<Vec<_>>()
+                .join(", ");
+            text.push_str(&format!(
+                "{}- {} {} [{}]{}: ",
+                if n == 0 { "" } else { "\n" },
+                s("geo"),
+                r["printed_label"].as_str().unwrap_or(s("name")),
+                dims_of(&r["dims"]),
+                if names.is_empty() {
+                    String::new()
+                } else {
+                    format!(" {names}")
+                },
+            ));
+        } else {
+            text.push_str(", ");
+        }
+        let value = r["value"]
+            .as_f64()
+            .map_or_else(|| "—".to_owned(), |v| v.to_string());
+        text.push_str(&format!("{}={value}", s("period")));
+        if let (Some(lo), Some(hi)) = (r["lo"].as_f64(), r["hi"].as_f64()) {
+            text.push_str(&format!(" [{lo}–{hi}]"));
+        }
+        if s("basis") != basis {
+            basis = s("basis");
+            text.push_str(&format!(" ({basis} from here)"));
+        }
+    }
+    if !rows.is_empty() {
+        text.push('\n');
+    }
+    text
+}
+
 pub async fn query_indicator(
     ctx: &McpContext,
     cat: &Catalog,
@@ -112,7 +173,19 @@ pub async fn query_indicator(
         Next::new("query_indicator", next, "next page of observations")
     };
     let id = a.indicator_id.trim().to_owned();
-    let geos: Vec<String> = a.geo.map(|g| g.0).unwrap_or_default();
+    let mut geos: Vec<String> = a.geo.map(|g| g.0).unwrap_or_default();
+    // neither areas nor a level: the country, for what is published for it
+    if geos.is_empty()
+        && a.level.is_none()
+        && !labels
+        && cat
+            .indicators
+            .get(&id)
+            .is_some_and(|i| i.geo_levels.iter().any(|g| g == "national"))
+        && let Ok(p) = cat.profile()
+    {
+        geos.push(p.admin.root().to_owned());
+    }
     let dims = a.dims.clone().filter(|s| !s.trim().is_empty());
 
     if !geos.is_empty() {
@@ -186,28 +259,7 @@ pub async fn query_indicator(
         for r in &rows {
             estimate |= r["basis"].as_str().is_some_and(is_estimate_basis);
         }
-        for r in rows.iter().take(40) {
-            let name = r["printed_label"]
-                .as_str()
-                .or_else(|| r["name"].as_str())
-                .unwrap_or("");
-            let value = r["value"]
-                .as_f64()
-                .map_or_else(|| "—".to_owned(), |v| v.to_string());
-            let interval = match (r["lo"].as_f64(), r["hi"].as_f64()) {
-                (Some(lo), Some(hi)) => format!(" [{lo}–{hi}]"),
-                _ => String::new(),
-            };
-            text.push_str(&format!(
-                "- {} {} [{}] {}={value}{interval} ({} / {})\n",
-                r["geo"].as_str().unwrap_or(""),
-                name,
-                dims_of(&r["dims"]),
-                r["period"].as_str().unwrap_or(""),
-                r["basis"].as_str().unwrap_or(""),
-                r["status"].as_str().unwrap_or("")
-            ));
-        }
+        text.push_str(&lines_text(cat, &ind.id, &rows));
         if total == 0 {
             text.push_str("No rows for those units, periods or dims. Check describe_indicator for levels and dims.\n");
         } else {

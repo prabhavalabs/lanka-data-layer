@@ -7,7 +7,7 @@
 //! mean the same thing on every surface.
 
 use std::cmp::Ordering;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
@@ -630,6 +630,8 @@ pub struct DimensionCodes {
     #[schema(example = "sex")]
     pub dim: String,
     pub codes: Vec<String>,
+    /// What the codes are called in English, for those with a name.
+    pub labels: BTreeMap<String, String>,
 }
 
 /// The dataset an indicator belongs to (short form).
@@ -695,14 +697,36 @@ pub fn indicator_detail(cat: &Catalog, id: &str) -> CoreResult<IndicatorDetail> 
     let dimensions = i
         .dims
         .iter()
-        .map(|d| DimensionCodes {
-            dim: d.clone(),
-            codes: cat
-                .dims
-                .codes_of(d)
-                .into_iter()
-                .map(str::to_owned)
-                .collect(),
+        .map(|d| {
+            // the codes of its own series; before the first release of its
+            // data, every stored code of the dimension
+            let held = cat.series.of.get(&i.id).filter(|v| !v.is_empty());
+            let codes: Vec<String> = match held {
+                Some(v) => v
+                    .iter()
+                    .filter_map(|s| cat.dims.text(s.dims_key))
+                    .flat_map(|t| t.split(';'))
+                    .filter_map(|p| p.split_once('='))
+                    .filter(|(k, _)| k == d)
+                    .map(|(_, c)| c.to_owned())
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect(),
+                None => cat
+                    .dims
+                    .codes_of(d)
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
+            };
+            DimensionCodes {
+                dim: d.clone(),
+                labels: codes
+                    .iter()
+                    .filter_map(|c| Some((c.clone(), cat.series.label(&i.id, d, c)?.to_owned())))
+                    .collect(),
+                codes,
+            }
         })
         .collect();
     let same_dataset = ds

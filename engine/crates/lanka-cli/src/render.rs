@@ -275,48 +275,117 @@ pub fn series(d: &Value) -> String {
     out
 }
 
-/// The entries of a catalogue document (`data` list, or `data.datasets`).
-fn catalog_items(d: &Value) -> &[Value] {
-    d.as_array()
-        .map(Vec::as_slice)
-        .or_else(|| {
-            d.get("datasets")
-                .and_then(Value::as_array)
-                .map(Vec::as_slice)
-        })
-        .or_else(|| d.get("items").and_then(Value::as_array).map(Vec::as_slice))
-        .unwrap_or(&[])
+/// `lanka search` text output: series first, each with the name the other
+/// commands take.
+#[must_use]
+pub fn search(d: &Value) -> String {
+    let mut out = String::new();
+    let missing: Vec<&str> = arr(d, "not_found")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    if !missing.is_empty() {
+        let _ = writeln!(out, "No data on: {}\n", missing.join(", "));
+    }
+    for p in arr(d, "places") {
+        let _ = writeln!(
+            out,
+            "{} is {} (lanka area {1})\n",
+            s(p, "name"),
+            s(p, "geo")
+        );
+    }
+    let (series, datasets) = (arr(d, "series"), arr(d, "datasets"));
+    if series.is_empty() && datasets.is_empty() {
+        out.push_str("nothing matches\n");
+        return out;
+    }
+    if d.get("exact") == Some(&Value::Bool(false)) {
+        out.push_str("Nothing has all the words; the nearest matches:\n\n");
+    }
+    if !series.is_empty() {
+        out.push_str("SERIES  (lanka series <name>, lanka compare <name> <name>)\n");
+        for x in series {
+            let _ = writeln!(
+                out,
+                "{}\n    {} ({}; to {})",
+                s(x, "series"),
+                s(x, "label"),
+                s(x, "unit"),
+                s(x, "last_period"),
+            );
+        }
+    }
+    if !datasets.is_empty() {
+        if !series.is_empty() {
+            out.push('\n');
+        }
+        out.push_str("DATASETS  (lanka dataset <id>)\n");
+        let rows: Vec<Vec<String>> = datasets
+            .iter()
+            .map(|e| vec![s(e, "id").to_owned(), s(e, "title").to_owned()])
+            .collect();
+        out.push_str(&table(&rows));
+    }
+    out
 }
 
-/// `lanka search` text output.
+fn r2(v: &Value) -> String {
+    v.as_f64().map_or_else(String::new, |x| format!("{x:.2}"))
+}
+
+fn notes(out: &mut String, d: &Value) {
+    out.push('\n');
+    for n in arr(d, "notes").iter().filter_map(Value::as_str) {
+        let _ = writeln!(out, "* {n}");
+    }
+}
+
+/// `lanka compare` text output.
 #[must_use]
-pub fn catalog(d: &Value) -> String {
-    let items = catalog_items(d);
-    if items.is_empty() {
-        return "no datasets match\n".to_owned();
+pub fn comparison(d: &Value) -> String {
+    let mut out = format!("{}\n\n", s(d, "answer"));
+    let change = |k: &str| {
+        let side = &d[k];
+        format!(
+            "{k}: {} (change in {})",
+            s(side, "label"),
+            s(side, "change_in")
+        )
+    };
+    let _ = writeln!(out, "{}\n{}\n", change("a"), change("b"));
+    let mut rows = vec![["period", "a", "b"].map(str::to_owned).to_vec()];
+    for p in arr(d, "pairs") {
+        rows.push(vec![s(p, "period").to_owned(), r2(&p["a"]), r2(&p["b"])]);
     }
-    let mut rows = Vec::new();
-    for e in items {
-        let n = e
-            .get("indicator_count")
-            .and_then(Value::as_u64)
-            .map(|n| format!("{n} ind."))
-            .unwrap_or_default();
-        let published = if e.get("published") == Some(&Value::Bool(false)) {
-            "unpublished"
-        } else {
-            ""
-        };
-        rows.push(vec![
-            s(e, "id").to_owned(),
-            s(e, "kind").to_owned(),
-            n,
-            published.to_owned(),
-            s(e, "title").to_owned(),
-        ]);
+    out.push_str(&table(&rows));
+    notes(&mut out, d);
+    out
+}
+
+/// `lanka related` text output.
+#[must_use]
+pub fn related(d: &Value) -> String {
+    let mut out = format!("What moves with: {}\n\n", s(&d["series"], "label"));
+    let list = arr(d, "related");
+    if !list.is_empty() {
+        let mut rows = vec![
+            ["r", "range", "months", "series"]
+                .map(str::to_owned)
+                .to_vec(),
+        ];
+        for x in list {
+            let l = &x["link"];
+            rows.push(vec![
+                r2(&l["r"]),
+                format!("{} to {}", r2(&l["interval"][0]), r2(&l["interval"][1])),
+                num(&l["periods"]),
+                format!("{}  {}", s(x, "label"), s(x, "series")),
+            ]);
+        }
+        out.push_str(&table(&rows));
     }
-    let mut out = table(&rows);
-    let _ = writeln!(out, "{} dataset(s)", items.len());
+    notes(&mut out, d);
     out
 }
 
@@ -704,10 +773,14 @@ Data version 20261204.1.
             "dims": {}, "value": 100.0
         }));
         assert!(!p_empty.contains("dims"));
-        let out = catalog(
-            &json!([{"id": "a", "title": "A", "kind": "observations", "indicator_count": 2, "published": true}]),
-        );
-        assert!(out.contains("2 ind."));
-        assert!(out.ends_with("1 dataset(s)\n"));
+        let out = search(&json!({
+            "exact": false, "not_found": ["zebra"],
+            "series": [{"series": "fx.r/currency:USD@LK", "label": "Rate: US dollar", "unit": "rupees", "last_period": "2026-11"}],
+            "datasets": [{"id": "a", "title": "A"}]
+        }));
+        assert!(out.starts_with("No data on: zebra\n"), "{out}");
+        assert!(out.contains("fx.r/currency:USD@LK\n    Rate: US dollar (rupees; to 2026-11)"));
+        assert!(out.ends_with("a  A\n"));
+        assert_eq!(search(&json!({})), "nothing matches\n");
     }
 }

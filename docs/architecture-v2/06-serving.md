@@ -103,6 +103,9 @@ Links that stay inside the API are relative whatever the base: `links` (`self`, 
 | | `GET /v2/reverse?lat=&lon=&schemes=admin,ed,la,moh` | deepest unit per scheme + chain + cell; `match: contains\|nearest` (kept) |
 | | `GET /v2/lookup?q=&limit=&suggest=1&lang=` (**implemented**) | universal lookup (v1 semantics), `lanka_core::lookup` (the CLI's `lanka lookup` runs the same): `lat,lon` → reverse (404 `not_in_coverage` outside), 5 digits → the `geonames-postal-codes` points with that code, p-code → the unit (404 `unknown_area`), else fuzzy admin-unit names (en/si/ta) over `geo.units`; `data` = candidates `{kind: coordinate\|postal\|pcode\|name, pcode, level, name_en/si/ta, label, sublabel, ancestors[], score, match_kind, postal_code, place, lat, lon, cell_id, distance_m}` (null where it does not apply), one page (`limit` 1–25, default 8); `suggest=1`: ≤ 10, no ancestors. Over `serve.search` (places, features) is planned |
 | | `GET /v2/compare?geo=LK11,LK12,LK13&indicators=&period=&dims=` (**implemented**) | 2–25 areas × 1–8 indicators (else 400 `limit_exceeded`); `data = {geos[], indicators[], rows[{indicator, dims{…}, geo, geo_name, period, value, lo, hi, basis, status, obs_id, rank, of}], notes[], rank_basis}`; latest value per area (or `period`), rank 1 = highest among every unit of the level in that period, null across levels; ≤ 6 dims combinations per indicator; MCP `compare_areas` runs the same `lanka_core::compare` |
+| **Answers** | `GET /v2/search?q=&theme=&level=&class=&limit=` (**implemented**) | series, indicators and datasets for everyday words, best match first (`limit` 1–50 per list, default 15; not paged); `exact`, `not_found[]`, `totals` ([§4](#4-mcp-server)) |
+| | `GET /v2/series/compare?a=&b=&from=&to=` · `GET /v2/series/related?series=` (**implemented**) | do two series move together over time; what moves with a monthly series. `a`, `b` and `series` are series names (§4) |
+| | `GET /v2/guides` (**implemented**) | how to answer common questions from the data, and the rules every answer keeps to |
 | **Grid** | `GET /v2/point?lat=&lon=&layers=&radius_m=` (**implemented**) | the canonical cell at a point (id, bounds, area), the values of the served grid layers there, and the units (`reverse`); with `radius_m` (0 < r ≤ 50,000; above is 400 `limit_exceeded`) a `radius` block: the people within it (sum of the WorldPop population grid over the cells whose centre is inside, whole people) with the cells counted. 404 `not_in_coverage` outside the grid |
 | | `GET /v2/radius?lat=&lon=&km=&layer=&period=` (**implemented**) | sum (count layers) or area-weighted mean of one served layer within a radius (≤ 50 km; above is 400 `limit_exceeded`) |
 | | `GET /v2/grids?limit=&cursor=` · `/v2/grids/{id}` · `/v2/grids/{id}/tiles/{z}/{x}/{y}.png?period=` · `/v2/grids/{id}/values/{z}/{x}/{y}.png?period=&v=` (**implemented**) | layer index and a layer's periods (collections, `limit` 1–500, default 200), PNG tiles, `ldl-v16` value tiles |
@@ -150,13 +153,13 @@ QGIS is the acceptance client: "Add WFS / OGC API – Features layer" against `/
 
 ## 4. MCP server
 
-Anonymous and read-only. Streamable HTTP at `/mcp` (same process as REST; stateless, one JSON body per POST, clients send `Accept: application/json, text/event-stream`) and stdio via `lanka mcp` (Postgres through `DATABASE_URL`; the offline `--pack` mode is **planned**, see §5). Crate `lanka-mcp` on the official Rust MCP SDK, pinned at `rmcp` 3.4.0; it speaks every protocol revision that SDK implements (2024-11-05 … 2026-07-28, listed by `GET /v2/mcp`). Every tool calls the same query-core function as the REST route that returns the same data, so the numbers agree by construction (ADR 0015). Every tool except `create_map_link` is annotated `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`. `tools/list` and `GET /v2/mcp` are generated from the tools the running server registers; nothing else is advertised.
+Anonymous and read-only. Streamable HTTP at `/mcp` (same process as REST; stateless, one JSON body per POST, clients send `Accept: application/json, text/event-stream`) and stdio via `lanka mcp` (the public server passed through; Postgres when `DATABASE_URL` is set; the offline `--pack` mode is **planned**, see §5). Crate `lanka-mcp` on the official Rust MCP SDK, pinned at `rmcp` 3.9.0; it speaks every protocol revision that SDK implements (2024-11-05 … 2026-07-28, listed by `GET /v2/mcp`). Every tool calls the same query-core function as the REST route that returns the same data, so the numbers agree by construction (ADR 0015). Every tool except `create_map_link` is annotated `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`. `tools/list` and `GET /v2/mcp` are generated from the tools the running server registers; nothing else is advertised.
 
 **Implemented.** Registered on every server:
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `search_catalog` | `query, theme?, level?, class?, limit?` | datasets and indicators matching all words, with coverage and licence status |
+| `search_catalog` | `query, theme?, level?, class?, limit?` | series, indicators and datasets for everyday words (`search::search`, as `/v2/search`): the names of dimension codes are searched, so "potato price" finds one commodity of a price indicator. `exact: false` marks the nearest matches, `not_found` the words the catalogue does not know |
 | `describe_dataset` | `dataset_id` | the dataset card: limits first, then description, sources and licences, indicators, levels, periods, freshness, example calls |
 | `describe_indicator` | `indicator_id` | definition, unit, dimensions and codes, levels, period type, class, the dataset's limits, roll-ups |
 | `resolve_place` | `query` or `lat, lon`; `level?, parent?, limit?` | candidate units with p-code, level, parent chain, confidence |
@@ -165,6 +168,9 @@ Anonymous and read-only. Streamable HTTP at `/mcp` (same process as REST; statel
 | `query_indicator` | `indicator_id, geo[] \| (level, parent?), from?, to?, dims?` | rows (≤ 500) with `basis`, `status`, `lo/hi`, `obs_id` |
 | `rank_areas` | `indicator_id, level, parent?, period?, dims?, order?, limit?` | top or bottom units |
 | `compare_areas` | `geo[] (2–25), indicator_ids[] (1–8), period?, dims?` | table of latest values with each area's rank within its level |
+| `compare_series` | `a, b, from?, to?` | whether two monthly, quarterly or yearly series move together (`relate::compare`, as `/v2/series/compare`): correlation of their changes on the year before, its 95 % range on the effective sample size (Pyper & Peterman 1998), a verdict, the points; never causal |
+| `related_series` | `series` | the monthly series of prices, money, trade and tourism that move with one, at 99 in 100 (`/v2/series/related`) |
+| `answer_guide` | `topic?` | how to answer a common question from the data: what to read, how to work it out, what the data cannot tell (`guides::GUIDES`, as `/v2/guides`). The same guides are the server's **prompts**, each with one optional argument `details` |
 | `find_features` | `dataset, within? \| bbox? \| near{lat, lon, radius_km?}, kind?, q?, limit?, cursor?` | features with keys, kinds, names, p-codes and representative points (no geometry) |
 | `get_provenance` | `obs_id` | one value traced: introducing and closing dataset versions, the upstream token, its locator in the archived file, method, review, artifact sha256 (`query::provenance`, as `/v2/observations/{id}/provenance`) |
 | `get_download` | `dataset_id, format?` (`parquet \| csv \| geojson`) | the bulk files of the current release from the release manifest (`<store>/releases/<v>/manifest.json`, written by `lanka-export::datasets`): URLs, bytes, sha256, media types, licences and the redistribution tier; a dataset without files says why (`link` tier, export pending, no files for its kind). A server that cannot read the store returns the version directory and the tier from the catalogue (`from_manifest: false`) |
@@ -185,7 +191,7 @@ Registered only with the app plane (`LANKA_APP_PLANE=on`; production runs withou
 |---|---|---|
 | `create_map_link` | `title, layers[], description?, center?, zoom?` | an immutable, content-addressed map snapshot `/m/{id}` (the one tool that stores anything; `readOnlyHint: false`) |
 
-**Planned** (not registered, not advertised): `get_method` (method page text, limits, validation score; after the method pages exist), `travel_reach` (`lat, lon, mode, minutes`; needs the routing engine and the travel-time surfaces of WP-18), resources (`lanka://dataset/{id}`, `lanka://area/{code}`, `lanka://method/{id}` as Markdown) and the stdio `--pack` mode. Prompts: none.
+**Planned** (not registered, not advertised): `get_method` (method page text, limits, validation score; after the method pages exist), `travel_reach` (`lat, lon, mode, minutes`; needs the routing engine and the travel-time surfaces of WP-18), resources (`lanka://dataset/{id}`, `lanka://area/{code}`, `lanka://method/{id}` as Markdown) and the stdio `--pack` mode.
 
 **Result rules** (ADR 0030 carried over MCP). A successful call's `structuredContent` is the REST success document `{data, meta, links}`:
 
@@ -199,6 +205,8 @@ A failed call is `isError: true` with the RFC 9457 problem document of ADR 0030 
 
 Limits: 60 calls/min per IP (nginx zone), 500 rows per result, 256 KB per result (structured content and text together). Truncation is always explicit: a row cap sets `meta.page` (`total`, `returned`) and puts the REST route of the whole result (`/v2/data?…`) first in `links.related`; `find_features` pages with `meta.page.next_cursor` (its next `cursor` argument); the byte cap sets `meta.truncated`. No tool fetches arbitrary URLs or accepts SQL.
 
+**Series names.** Search results, `compare_series`, `related_series`, the guides and the CLI name one series in one word, `<indicator>[/<dimension>:<code>,…][@<area>]`, for example `price.wfp_median/commodity:wfp_potatoes_local,pricetype:retail@LK` (`lanka_core::series_key`). No character of it needs quoting in a shell or a query string. Without an area it is the country, or the only area that has it. The index of held series (`Catalog::series`) is read from `serve.area_latest` with each catalogue snapshot.
+
 ## 5. CLI
 
 One binary, `lanka`. Operator commands need `DATABASE_URL`. User commands read the REST API (`--api https://…`; default `LANKA_API`, else the public deployment) and need no database; when `DATABASE_URL` is set and `--api` is not given they read Postgres through the same query core as the server. The offline pack (`--pack <dir>` / `LANKA_PACK`, auto-detected at `~/.local/share/lanka/pack`) is **planned**: until the PackBackend exists there is no offline mode.
@@ -210,12 +218,16 @@ The API client follows the response contract of [ADR 0030](adr/0030-api-response
 | `lanka lookup <text\|postal code\|p-code\|"lat,lon"> [--limit n] [--json]` | **implemented** | `/v2/lookup?q=` · classifier (coordinates → reverse, 5 digits → postal points of `geonames-postal-codes`, `LK…` → unit, else name search over `geo.units`) |
 | `lanka reverse <lat> <lon> [--json]` | **implemented** | `/v2/reverse` · `query::reverse` |
 | `lanka area <code> [--json\|--md]` | **implemented** | `/v2/areas/{code}` · `query::area_profile`; JSON by default, `--md` a Markdown profile |
-| `lanka series <indicator> --geo LK11,LK12 [--from --to --dims]` | **implemented** | `/v2/indicators/{id}/series` · `query::series` |
-| `lanka search <text> [--theme T]` | **implemented** | `/v2/catalog?q=` (all pages) · `query::catalog_list` |
+| `lanka series <indicator \| series> [--geo LK11,LK12] [--from --to --dims]` | **implemented** | `/v2/indicators/{id}/series` · `query::series` |
+| `lanka search <words> [--theme T] [--limit n]` | **implemented** | `/v2/search` · `search::search`; every series is printed with the name the next commands take |
+| `lanka compare <series> <series> [--from --to]` | **implemented** | `/v2/series/compare` · `relate::compare` |
+| `lanka related <series>` | **implemented** | `/v2/series/related` · `relate::related` |
+| `lanka guide [topic]` | **implemented** | none: the guides are part of the program |
+| `lanka connect [client]` | **implemented** | none: prints the command or configuration that connects an AI client to `/mcp` |
 | `lanka dataset <id>` | **implemented** (`--versions` planned) | `/v2/datasets/{id}` · `query::dataset_card` |
 | `lanka prov <obs_id>` (alias `provenance`) | **implemented** (`--depth` planned) | `/v2/observations/{id}/provenance` · `query::provenance` |
 | `lanka geocode-csv <in.csv> --lat <col> --lon <col> [--levels 1,2,3,4] [--lang en\|si\|ta] [-o out.csv]` | **implemented** (`--schemes` planned) | database + grid files (below); API fallback `/v2/reverse` at ≤ 10 req/s |
-| `lanka mcp` | **implemented** (database only; `--pack` planned) | MCP over stdio, [§4](#4-mcp-server) |
+| `lanka mcp [--api URL]` | **implemented** (`--pack` planned) | MCP over stdio, [§4](#4-mcp-server): without `DATABASE_URL` every message goes to the public `/mcp`, for clients that only start programs |
 | `lanka pull [--dataset <id>…] [--release <v>] [--dir <path>] [--base <url>]` | **implemented** (no database; packs `core\|geocoder` planned) | `/dl/releases/latest.json` → manifest → files, sha256-verified ([§6](#6-bulk-downloads)) |
 | `lanka map <indicator> --level 3 [--parent]` · `lanka export <dataset> --format …` (user) | planned (operator `lanka export build` is implemented, below) | |
 | `lanka join-csv <in.csv> --pcode <col> --indicators a,b [--period latest]` | planned | append indicator columns by p-code |

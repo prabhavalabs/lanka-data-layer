@@ -16,7 +16,7 @@
 //! - **stdio** for `lanka mcp` ([`serve_stdio`]).
 //!
 //! Protocol revisions: [`PROTOCOL_VERSIONS`] — every revision the pinned SDK
-//! (`rmcp` 3.4.0) implements. `initialize` answers with the client's
+//! (`rmcp` 3.9.0) implements. `initialize` answers with the client's
 //! revision when it has an `initialize` handshake and is listed, else with
 //! the newest handshake revision.
 
@@ -28,9 +28,9 @@ use lanka_core::Catalog;
 use lanka_core::query::ReverseResult;
 use rmcp::ServerHandler;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, Implementation, ListToolsResult,
-    PaginatedRequestParams, ProtocolVersion, ServerCapabilities, ServerConfig, Tool,
-    ToolAnnotations,
+    CallToolRequestParams, CallToolResponse, GetPromptRequestParams, GetPromptResponse,
+    Implementation, ListPromptsResult, ListToolsResult, PaginatedRequestParams, ProtocolVersion,
+    ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
 };
 use rmcp::service::{RequestContext, RoleServer};
 use serde::Serialize;
@@ -43,7 +43,7 @@ pub mod tools;
 pub use out::{MAX_RESULT_BYTES, MAX_ROWS};
 
 /// The SDK this server is built on, pinned exactly in the workspace.
-pub const SDK: &str = "rmcp 3.4.0";
+pub const SDK: &str = "rmcp 3.9.0";
 
 /// Every MCP protocol revision the pinned SDK implements, oldest first.
 /// The one list: `initialize` negotiation, per-request version checks,
@@ -63,7 +63,9 @@ pub const STDIO_COMMAND: &str = "lanka mcp";
 
 /// Guidance every client receives at `initialize`.
 const INSTRUCTIONS: &str = "Open, read-only data for Sri Lanka, keyed by COD-AB p-codes (LK, LK1, LK11, LK1103, …). \
-Start with search_catalog to find an indicator, resolve_place to turn a name or a point into a p-code, then get_area_profile / query_indicator / rank_areas / compare_areas; analyze_point for everything at one location. \
+Start with search_catalog to find data by everyday words, resolve_place to turn a name or a point into a p-code, then get_area_profile / query_indicator / rank_areas / compare_areas; analyze_point for everything at one location. \
+For a broad question (buy or rent, inflation next year, business ideas, is there a link between two things) read answer_guide first; compare_series says whether two series move together and related_series what else does. \
+Answer from values read here, not from memory; when search_catalog lists a word under not_found there is no data on it, so say so. \
 Every result's structuredContent is {data, meta, links}: meta carries data_version, dataset_versions, sources (attribution) and licences — cite the attribution — and links.related lists ready-to-send follow-up calls ({tool, arguments, why}). \
 A failed call has isError true and an RFC 9457 problem (code, detail, errors[]) as structuredContent. \
 Each value has a `basis` (reported, computed, estimated, forecast): never present an estimated or forecast value as an official figure. \
@@ -196,7 +198,7 @@ impl LankaMcp {
 
 impl ServerHandler for LankaMcp {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().enable_prompts().build())
             .with_server_info(
                 Implementation::new(SERVER_NAME, VERSION)
                     .with_title(SERVER_TITLE)
@@ -219,6 +221,34 @@ impl ServerHandler for LankaMcp {
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, rmcp::ErrorData> {
         Ok(ListToolsResult::with_all_items(self.tool_list()))
+    }
+
+    async fn list_prompts(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListPromptsResult, rmcp::ErrorData> {
+        Ok(ListPromptsResult::with_all_items(tools::answers::prompts()))
+    }
+
+    async fn get_prompt(
+        &self,
+        request: GetPromptRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<GetPromptResponse, rmcp::ErrorData> {
+        let details = request
+            .arguments
+            .as_ref()
+            .and_then(|a| a.get("details"))
+            .and_then(Value::as_str);
+        tools::answers::prompt(&request.name, details, &self.ctx.public_base())
+            .map(Into::into)
+            .ok_or_else(|| {
+                rmcp::ErrorData::invalid_params(
+                    format!("unknown prompt \"{}\"", request.name),
+                    Some(json!({ "prompts": tools::answers::prompts().iter().map(|p| p.name.clone()).collect::<Vec<_>>() })),
+                )
+            })
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {

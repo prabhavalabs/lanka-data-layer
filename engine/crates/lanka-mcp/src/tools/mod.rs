@@ -14,6 +14,7 @@ use crate::McpContext;
 use crate::out::{self, Out, ToolError};
 
 pub mod analysis;
+pub mod answers;
 pub mod catalog;
 pub mod data;
 pub mod features;
@@ -123,7 +124,7 @@ fn all() -> Vec<ToolDef> {
         ToolDef {
             name: "search_catalog",
             title: "Search the data catalogue",
-            description: "Find datasets and indicators by words (title, description, indicator label or id), optionally by theme, admin level or class. Returns coverage, licence status and the next calls. Start here when you do not know an indicator id.",
+            description: "Find data by everyday words, e.g. \"potato price\" or \"dollar exchange rate\": single series (ready for compare_series and query_indicator), indicators and datasets, optionally by theme, admin level or class. Says which words the catalogue does not know at all. Start here when you do not know an indicator id.",
             schema: catalog::search_schema,
             read_only: true,
             needs: Needs::Nothing,
@@ -200,6 +201,33 @@ fn all() -> Vec<ToolDef> {
             read_only: true,
             needs: Needs::Nothing,
             handler: handler!(data::compare_areas),
+        },
+        ToolDef {
+            name: "compare_series",
+            title: "Do two series move together?",
+            description: "Compare two monthly, quarterly or yearly series over time, e.g. potato prices and inflation: correlation of their changes on the year before, its 95 % range counted with the independent observations they are worth, a plain verdict (none, weak, moderate, strong) and the points. Never causal. Take the series names from search_catalog.",
+            schema: answers::compare_schema,
+            read_only: true,
+            needs: Needs::Nothing,
+            handler: handler!(answers::compare_series),
+        },
+        ToolDef {
+            name: "related_series",
+            title: "What moves with a series",
+            description: "The prices, interest rates, exchange rates, trade and tourism series whose yearly changes move with a monthly series, closest first. Use it when compare_series finds no link, to see what the series does follow. An empty list is a finding too.",
+            schema: answers::related_schema,
+            read_only: true,
+            needs: Needs::Nothing,
+            handler: handler!(answers::related_series),
+        },
+        ToolDef {
+            name: "answer_guide",
+            title: "How to answer a common question",
+            description: "For questions such as buying or renting a home, inflation next year, business ideas, links between two things, or comparing places: which series to read and why, how to work out the answer, and what the data cannot tell. Without topic it lists the guides and the rules every answer keeps to. Read it before answering a broad question.",
+            schema: answers::guide_schema,
+            read_only: true,
+            needs: Needs::Nothing,
+            handler: handler!(answers::answer_guide),
         },
         ToolDef {
             name: "find_features",

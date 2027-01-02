@@ -111,6 +111,9 @@ async fn tools_list_is_the_registered_set_and_read_only() {
             "query_indicator",
             "rank_areas",
             "compare_areas",
+            "compare_series",
+            "related_series",
+            "answer_guide",
             "find_features",
             "get_provenance",
             "get_download",
@@ -231,7 +234,7 @@ async fn search_catalog_finds_datasets_and_indicators() {
 }
 
 #[tokio::test]
-async fn search_catalog_filters_and_all_words_must_match() {
+async fn search_catalog_filters_and_names_unknown_words() {
     let mut c = Client::new(context());
     let r = c
         .call(
@@ -252,6 +255,13 @@ async fn search_catalog_filters_and_all_words_must_match() {
     let none = c
         .call("search_catalog", json!({ "query": "population zzz" }))
         .await;
+    // the nearest matches, and the word nothing is held on
+    let d = &none["structuredContent"]["data"];
+    assert_eq!(d["exact"], false, "{d}");
+    assert_eq!(d["not_found"], json!(["zzz"]), "{d}");
+    assert_eq!(d["totals"]["indicators"], 2, "{d}");
+    assert!(text_of(&none).contains("NO DATA on: zzz"));
+    let none = c.call("search_catalog", json!({ "query": "zzz" })).await;
     assert_eq!(none["structuredContent"]["data"]["totals"]["indicators"], 0);
     let bad = c
         .call(
@@ -455,6 +465,65 @@ async fn results_stay_inside_the_limits() {
     assert_eq!(t["at"], "rows", "{t}");
     assert_eq!(t["of"], 2000, "{t}");
     assert!(t["kept"].as_u64().is_some_and(|k| k > 0 && k < 2000), "{t}");
+}
+
+#[tokio::test]
+async fn guides_are_a_tool_and_prompts() {
+    let mut c = Client::new(context());
+    let r = c.call("answer_guide", json!({})).await;
+    assert_envelope(&r);
+    let list = r["structuredContent"]["data"]["guides"].as_array().cloned();
+    let ids: Vec<String> = list
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|g| g["id"].as_str().map(str::to_owned))
+        .collect();
+    assert!(ids.iter().any(|i| i == "buy-or-rent"), "{ids:?}");
+    for id in &ids {
+        let g = c.call("answer_guide", json!({ "topic": id })).await;
+        assert_eq!(g["isError"], false, "{g}");
+        assert!(text_of(&g).contains("THE DATA CANNOT TELL"), "{id}");
+    }
+    let bad = c.call("answer_guide", json!({ "topic": "lottery" })).await;
+    assert_problem(&bad, "invalid_parameter");
+
+    let p = c.rpc("prompts/list", json!({})).await;
+    let names: Vec<&str> = p["result"]["prompts"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|x| x["name"].as_str()).collect())
+        .unwrap_or_default();
+    assert_eq!(names, ids, "{p}");
+    let one = c
+        .rpc(
+            "prompts/get",
+            json!({ "name": "buy-or-rent", "arguments": { "details": "a flat in Dehiwala" } }),
+        )
+        .await;
+    let text = one["result"]["messages"][0]["content"]["text"].as_str();
+    assert!(
+        text.is_some_and(|t| t.contains("a flat in Dehiwala") && t.contains("RULES")),
+        "{one}"
+    );
+    let none = c.rpc("prompts/get", json!({ "name": "lottery" })).await;
+    assert_eq!(none["error"]["code"], -32602, "{none}");
+}
+
+#[tokio::test]
+async fn series_names_are_checked_before_the_database() {
+    let mut c = Client::new(context());
+    let r = c
+        .call(
+            "compare_series",
+            json!({ "a": "nope.x", "b": "census.pop_total" }),
+        )
+        .await;
+    assert_problem(&r, "unknown_indicator");
+    assert_eq!(
+        r["structuredContent"]["related"][0]["tool"],
+        "search_catalog"
+    );
+    let r = c.call("related_series", json!({ "series": "x/y" })).await;
+    assert_problem(&r, "invalid_parameter");
 }
 
 #[tokio::test]

@@ -74,6 +74,10 @@ export const API_REFERENCE: ApiReference = {
     {
       "name": "data",
       "description": "Observations as tables: slices, queries, comparisons, aggregates"
+    },
+    {
+      "name": "answers",
+      "description": "From a question to data: search, comparisons over time, guides"
     }
   ],
   "operations": [
@@ -1701,6 +1705,15 @@ export const API_REFERENCE: ApiReference = {
       ]
     },
     {
+      "id": "guides",
+      "method": "GET",
+      "path": "/v2/guides",
+      "tag": "answers",
+      "summary": "Guides to common questions",
+      "collection": false,
+      "params": []
+    },
+    {
       "id": "health",
       "method": "GET",
       "path": "/v2/health",
@@ -2595,6 +2608,96 @@ export const API_REFERENCE: ApiReference = {
           "in": "query",
           "required": false,
           "description": "Longitude, WGS84 decimal degrees"
+        }
+      ]
+    },
+    {
+      "id": "search",
+      "method": "GET",
+      "path": "/v2/search",
+      "tag": "answers",
+      "summary": "Search the data",
+      "collection": false,
+      "params": [
+        {
+          "name": "q",
+          "in": "query",
+          "required": false,
+          "description": "A question or a few words, in English"
+        },
+        {
+          "name": "theme",
+          "in": "query",
+          "required": false,
+          "description": "EU DCAT theme code (`ECON`, `SOCI` …; see `/v2/themes`)"
+        },
+        {
+          "name": "level",
+          "in": "query",
+          "required": false,
+          "description": "Only indicators published at this admin level: 0 (national) … 4, or `adm2`"
+        },
+        {
+          "name": "class",
+          "in": "query",
+          "required": false,
+          "description": "Only indicators of this class: `official` | `third_party` | `derived` | `estimated`"
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "required": false,
+          "description": "Results per list, 1–50; default 15"
+        }
+      ]
+    },
+    {
+      "id": "compare_series",
+      "method": "GET",
+      "path": "/v2/series/compare",
+      "tag": "answers",
+      "summary": "Compare two series over time",
+      "collection": false,
+      "params": [
+        {
+          "name": "a",
+          "in": "query",
+          "required": false,
+          "description": "One series: `indicator/dimension:code,…@area`, as `/v2/search` names it"
+        },
+        {
+          "name": "b",
+          "in": "query",
+          "required": false,
+          "description": "The other series"
+        },
+        {
+          "name": "from",
+          "in": "query",
+          "required": false,
+          "description": "First period compared, e.g"
+        },
+        {
+          "name": "to",
+          "in": "query",
+          "required": false,
+          "description": "Last period compared"
+        }
+      ]
+    },
+    {
+      "id": "related_series",
+      "method": "GET",
+      "path": "/v2/series/related",
+      "tag": "answers",
+      "summary": "What moves with a series",
+      "collection": false,
+      "params": [
+        {
+          "name": "series",
+          "in": "query",
+          "required": false,
+          "description": "A monthly series, named as in `/v2/series/compare`"
         }
       ]
     },

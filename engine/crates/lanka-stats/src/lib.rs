@@ -13,6 +13,7 @@
 //! - [`compare`]: Welch, Mann–Whitney, Hodges–Lehmann, Cohen's d, bootstrap.
 //! - [`effn`]: effective sample size under spatial autocorrelation.
 //! - [`spatial`]: k-nearest-neighbour weights, Moran's I with seeded permutations.
+//! - [`timeseries`]: correlation of two series over time.
 //! - [`rng`], [`special`], [`transform`].
 
 pub mod classify;
@@ -24,6 +25,7 @@ pub mod regress;
 pub mod rng;
 pub mod spatial;
 pub mod special;
+pub mod timeseries;
 pub mod transform;
 
 /// Enters every analysis fingerprint (11 §9): bump when any kernel's

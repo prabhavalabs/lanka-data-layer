@@ -114,7 +114,7 @@ lead: 'The same observations, the same provenance, whether you call an endpoint,
     mcpProvenance: { title: 'Provenance in every result', body: 'A model can cite the page, not just the site.' },
     cliGeocode: 'Attach official p-codes to a spreadsheet of coordinates: about 11,000 rows a second with a database and the grid files.',
     cliSources: { title: 'The API or your database', body: 'Commands read the public API, or your own Postgres when DATABASE_URL is set.' },
-    cliMcp: 'The same MCP tools over stdio, against your own database.',
+    cliMcp: 'The same MCP tools for assistants that only start programs.',
     guide: 'Read the developer guide',
   },
   themes: {

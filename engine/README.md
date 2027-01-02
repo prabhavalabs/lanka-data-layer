@@ -13,7 +13,7 @@ Design: [docs/architecture-v2/](../docs/architecture-v2/README.md) (the standard
 | `lanka-ingest` | registry loader + JSON-Schema validation + sync (profile, units, codelists, connector specs, schedules), connector SDK v2 (`discover` → `extract` → `standardise`), declarative drivers (`http_json`, tabular `csv`/`sdmx`/`ckan`/`xlsx_table`/`html_table`/`git_files`, spatial `osm_pbf`/`geo_file`/`raster`; `registry/connectors/*.yaml`), declarative expectations (`expect.rs`), `lanka connector test`, code connectors (`dcs-census-2024`, `hdx-cod-ab-lka`), L1 Parquet extracts, layered change detection, run tracking + the event feed, validate → stage (binary COPY + set-based diff, incremental dsv, range-versioned) → gate → approve/review, the job queue (`jobs.rs`), scheduler (`scheduler.rs`), release train (`train.rs`) and `lanka worker` (`worker.rs`), the WP-01 registry migration |
 | `lanka-mapdoc` | the `ldl-map/1` map document (WP-26): serde types (`x-*` keys preserved), validation (embedded `spec/map/1/map.schema.json` + limits/references, JSON-pointer problems), RFC 8785 canonical JSON + content hash, references (`app.map_refs`), resolution against the catalogue, the ramp/tone registry, generated TypeScript |
 | `lanka-server` | axum `/v2/*` (data, frames, health, status) + OpenAPI (utoipa) |
-| `lanka-mcp` | the MCP server (WP-14/WP-34): read-only tools over the shared query core on the official Rust SDK (`rmcp` 3.4.0), Streamable HTTP at `/mcp` (mounted by `lanka-server`) and stdio (`lanka mcp`) |
+| `lanka-mcp` | the MCP server (WP-14/WP-34): read-only tools over the shared query core on the official Rust SDK (`rmcp` 3.9.0), Streamable HTTP at `/mcp` (mounted by `lanka-server`) and stdio (`lanka mcp`) |
 | `lanka-cli` | the `lanka` binary |
 
 Toolchain: Rust 1.94 (pinned in `rust-toolchain.toml`; edition 2024; sqlx 0.9 needs 1.94). Building `lanka-stats-wasm` also requires the `wasm32-unknown-unknown` target (`rustup target add wasm32-unknown-unknown --toolchain 1.94`). Crate versions are pinned exactly in `Cargo.toml`.
@@ -88,7 +88,11 @@ The REST client (`crates/lanka-cli/src/api_client.rs`) follows ADR 0030: `{data,
 | `lanka reverse <lat> <lon>` | `lanka reverse 6.9271 79.8612` |
 | `lanka area <code> [--json\|--md]` | `lanka area LK11 --md` (JSON by default) |
 | `lanka series <indicator> --geo LK11,LK12 [--from P] [--to P] [--dims key:code]` | `lanka series census24.pop_total --geo LK11,LK21` |
-| `lanka search <text> [--theme T]` | `lanka search population` |
+| `lanka search <words> [--theme T]` | `lanka search potato price` |
+| `lanka compare <series> <series>` | `lanka compare fx.rate_monthly_avg/currency:USD econ.cpi.ccpi_index/coicop_group:food` |
+| `lanka related <series>` | `lanka related fx.rate_monthly_avg/currency:USD` |
+| `lanka guide [topic]` | `lanka guide buy-or-rent` |
+| `lanka connect [client]` | `lanka connect claude-code` |
 | `lanka dataset <id>` | `lanka dataset cod-ps-lka-population` |
 | `lanka prov <obs_id>` (alias `provenance`) | `lanka prov 86861418594313` |
 | `lanka geocode-csv <in.csv> --lat <col> --lon <col> [--levels 1,2,3,4] [--lang en\|si\|ta] [--no-postal] [-o out.csv]` | below |
@@ -1378,7 +1382,7 @@ the REST routes call (`query::series`, `query::map`, `query::area_profile`, `que
 | Transport | |
 |---|---|
 | Streamable HTTP | `POST /mcp` in the same axum app as `/v2`; **stateless** (no sessions: one JSON body per POST, so nginx and Cloudflare need no sticky routing); open CORS; clients must send `Accept: application/json, text/event-stream` and `Content-Type: application/json`; `GET`/`DELETE` answer 405. `LANKA_MCP_ALLOWED_HOSTS` (comma list) restricts `Host`; unset = any |
-| stdio | `lanka mcp` (`DATABASE_URL` like `serve`; logs to stderr). `--pack` is a TODO error until the PackBackend exists |
+| stdio | `lanka mcp`: without `DATABASE_URL` it passes every message to the public `/mcp`; with it, it serves that database like `serve` (logs to stderr). `--pack` is a TODO error until the PackBackend exists |
 | Discovery | `GET /v2/mcp` (REST envelope): `{name, title, version, endpoint, transports, protocol_versions, stdio_command, tools[]}`, the tool list generated from the registered tools |
 
 Protocol revisions: `lanka_mcp::PROTOCOL_VERSIONS` = the SDK's `KNOWN_VERSIONS` (`2024-11-05`, `2025-03-26`,
