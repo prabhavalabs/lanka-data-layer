@@ -626,7 +626,7 @@ The first full drill on the Mac mini, before these options, passed all five chec
 
 ## 10. Monitoring and alerting
 
-Two layers, both cheap and both free of new secrets: the engine reports its own health at `GET /v2/status`, and a scheduled GitHub Actions workflow (`.github/workflows/monitor.yml`) checks production from outside and raises GitHub issues. Backups are monitored separately and are not part of this section.
+The engine reports its own health at `GET /v2/status`. Two things read it: a small script on the server tells the owner on Telegram within minutes ([10.3a](#103a-telegram-alerts)), and a scheduled GitHub Actions workflow (`.github/workflows/monitor.yml`) checks production from outside and raises GitHub issues, which also covers a server that is down. Backups are monitored separately and are not part of this section.
 
 ### 10.1 What is checked, and from where
 
@@ -698,9 +698,28 @@ Nothing in the body is a secret, a path, a host name or an error text. The body 
 3. While the incident is open the workflow comments when the set of failing checks changes, and every 6 hours as a reminder.
 4. After 2 consecutive healthy probes it comments "Recovered" and closes the issue.
 
-State between runs (consecutive failures and successes) is a one-file workflow artifact `monitor-state` (kept 2 days); if it is missing the counters start from zero. The workflow needs only `GITHUB_TOKEN` with `issues: write` and `actions: read`. Scheduled runs can be delayed by GitHub under load, and GitHub disables schedules in a public repository after 60 days without repository activity: re-enable under Actions if that ever happens.
+State between runs (consecutive failures and successes) is a one-file workflow artifact `monitor-state` (kept 2 days); if it is missing the counters start from zero. The workflow needs only `GITHUB_TOKEN` with `issues: write` and `actions: read`. GitHub delays scheduled runs: in December 2026 it ran this one every 4 to 8 hours, not every 10 minutes, so an issue can open most of a day after the fault. Also, GitHub disables schedules in a public repository after 60 days without repository activity: re-enable under Actions if that ever happens.
 
 The website's `/status` page reads the same history from `public_incidents` inside `/v2/status` (also at `GET /v2/status/outages`): the engine fetches the `incident` issues from the unauthenticated GitHub API in the background, keeps them for 10 minutes, and on any GitHub error keeps serving the last good list with `source: "unavailable"` (a status request never waits for GitHub). Only title, state, dates, `component:<id>` labels, the first paragraph (plain text, 280 characters) and the link are passed on. It exists because the page's CSP only allows `connect-src 'self'`. `LANKA_INCIDENTS_REPO` overrides the repository (empty disables the fetch). `/v2/status/incidents` is a different thing (the engine's own `ops.incidents`); the page can merge both.
+
+### 10.3a Telegram alerts
+
+[`infra/alerts/alerts.py`](../../infra/alerts/alerts.py) runs on the server every 5 minutes (`lanka-alerts.timer`). It reads the public home page, `/v2/health`, `/v2/status`, `/v2/status/datasets`, `/v2/status/sources` and `/v2/status/incidents` through Cloudflare like any visitor, so it needs no database login and the engine stays free of alert delivery ([ADR 0016](adr/0016-status-apis-only.md)). It writes one message for everything that changed: what needs attention, what is still open, what is fixed.
+
+| Told | After | Repeated every |
+|---|---|---|
+| the website or `/v2/health` does not answer | 2 looks in a row (5 min) | 6 h |
+| `overall` is not `ok` | 10 min | 12 h |
+| a data release failed, or none ran for 27 h | at once | 12 h |
+| an update of a published dataset waits for review: its public figures are frozen | 1 h | 24 h |
+| a dataset that was never public waits for review | 1 h | 7 days |
+| a source is `failing` (4 attempts in a row) | at once | 3 days |
+| any other open incident | 30 min | 3 days |
+
+- **Install or change the bot:** `infra/alerts/install.sh` (see its first lines). The token and the chat live in `/etc/lanka/telegram.json`, root only; systemd hands them to the script as a credential. The alerts go only to the private chat that sent the setup code.
+- **Look:** `journalctl -u lanka-alerts -n 20`; `python3 infra/alerts/alerts.py --dry-run` on any machine prints what would be sent.
+- **Pause:** `systemctl stop lanka-alerts.timer` (back at the next boot), or `install.sh --off` for good.
+- **Limit:** a server that is down cannot send. That case is the GitHub monitor's.
 
 ### 10.4 Silence, acknowledge, pause
 

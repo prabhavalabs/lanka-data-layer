@@ -1,0 +1,23 @@
+# One look at the public site; a Telegram message when something needs attention (infra/alerts/alerts.py).
+[Unit]
+Description=Lanka Data Layer alerts
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /opt/lanka-data-layer/infra/alerts/alerts.py
+LoadCredential=telegram:/etc/lanka/telegram.json
+DynamicUser=yes
+StateDirectory=lanka-alerts
+TimeoutStartSec=240
+MemoryMax=128M
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallFilter=@system-service

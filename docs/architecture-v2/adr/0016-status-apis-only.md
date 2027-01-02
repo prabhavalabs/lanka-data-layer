@@ -16,6 +16,10 @@ The engine exposes `/v2/health`, `/v2/status`, `/v2/status/{sources,datasets,run
 - Detecting that the VPS itself is down is entirely the external monitor's job.
 - The `overall` rule and the event schema become a contract the monitor depends on (versioned with the API).
 
+## Amendment, 2 January 2027
+
+The owner asked for alerts on Telegram. They are sent by a separate script on the server that polls these endpoints ([07 §10.3a](../07-operations.md#103a-telegram-alerts)). The decision stands: the engine still only reports.
+
 ## Alternatives rejected
 
 - **Keep webhooks as an option**: two alerting paths to maintain; explicitly out of scope.

@@ -125,6 +125,7 @@ if [[ $web == 1 ]]; then
   pnpm install --frozen-lockfile >"$LOGS/install.log" 2>&1 || { tail -20 "$LOGS/install.log"; exit 1; }
 fi
 if [[ $engine == 1 ]]; then start_postgres; fi
+run alerts python3 -I infra/alerts/test_alerts.py
 if [[ $engine == 1 ]]; then
   run engine-fmt engine_fmt
   run engine-clippy engine_clippy
