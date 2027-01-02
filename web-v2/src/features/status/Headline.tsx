@@ -53,7 +53,7 @@ export function Headline({ data, failed, updatedAt, onCheck }: { data?: StatusPa
     } else if (overall === 'behind') {
       const s = data.sources
       const n = (s?.overdue ?? 0) + (s?.failing ?? 0)
-      lead = s && n > 0 ? t('lead.behind', { n: fmtInt(n), m: fmtInt(s.schedulable) }) : t('lead.behindGeneric')
+      lead = s && n > 0 ? t('lead.behind', { n: fmtInt(n), m: fmtInt(s.fresh + s.due + n) }) : t('lead.behindGeneric')
     } else if (overall === 'failing') {
       const bad = rows.find((r) => r.state === 'failing' && ['api', 'database', 'store'].includes(r.id))
       lead = bad ? t(hasOpenIncident(data) ? 'lead.failingOpen' : 'lead.failing', { reason: sentence(bad, data).text }) : t('lead.failingGeneric')

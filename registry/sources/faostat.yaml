@@ -1,6 +1,6 @@
 id: faostat
 publisher: Food and Agriculture Organization
-title: FAOSTAT API
+title: 'FAOSTAT: crops, livestock and food security'
 homepage: https://www.fao.org/faostat/
 access:
   method: api

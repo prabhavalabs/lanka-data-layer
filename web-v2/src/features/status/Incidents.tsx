@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { fmtDate, fmtInt } from '@/lib/format'
 import { REPO_URL } from '@/lib/legal'
 import { cn } from '@/lib/utils'
+import { isSourceIncident, outageOf } from './model'
 import { Block } from './parts'
 import { colomboDay, useAgo, useDuration, useNow } from './time'
 
@@ -24,18 +25,21 @@ type Item =
 
 function useItems(pub: PublicIncidents | undefined, auto: AutoIncident[] | undefined): Item[] {
   const items: Item[] = (pub?.items ?? []).map((issue) => ({ kind: 'issue', at: Date.parse(issue.opened_at), issue }))
-  // automatic incidents that are still open, one row per kind, so an outage shows before a person writes an issue
-  const open = (auto ?? []).filter((a) => !a.closed_at)
+  // automatic incidents that are still open, one row per kind, so an outage shows before a person writes an issue;
+  // sources that could not be read are explained under "How fresh is the data?"
+  const open = (auto ?? []).filter((a) => !a.closed_at && !isSourceIncident(a.kind, a.subject))
   const groups = new Map<string, AutoIncident[]>()
   for (const a of open) groups.set(a.kind, [...(groups.get(a.kind) ?? []), a])
   for (const [group, list] of groups) items.push({ kind: 'auto', at: Math.min(...list.map((a) => Date.parse(a.opened_at))), group, list })
-  return items.sort((a, b) => b.at - a.at)
+  const isOpen = (i: Item) => i.kind === 'auto' || i.issue.state === 'open'
+  return items.sort((a, b) => Number(isOpen(b)) - Number(isOpen(a)) || b.at - a.at)
 }
 
 function IssueRow({ issue }: { issue: PublicIncident }) {
   const { t } = useTranslation('status')
   const dur = useDuration()
   const open = issue.state === 'open'
+  const outage = outageOf(issue.title)
   const opened = Date.parse(issue.opened_at)
   const closed = issue.resolved_at ? Date.parse(issue.resolved_at) : NaN
   const parts = (issue.components ?? []).map((c) => (isPart(c) ? t(`parts.${c}`) : c))
@@ -44,17 +48,19 @@ function IssueRow({ issue }: { issue: PublicIncident }) {
     parts.length ? t('incidents.affected', { names: parts.join(', ') }) : '',
   ].filter(Boolean)
   return (
-    <li className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1.5 border-t border-line px-4 py-4 first:border-t-0 sm:px-5 md:grid-cols-[7.5rem_7rem_minmax(0,1fr)_auto]">
+    <li className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1.5 border-t border-line px-4 py-4 first:border-t-0 sm:px-5 items-start md:grid-cols-[7.5rem_6rem_minmax(0,1fr)_auto]">
       <span className="t-num col-start-1 text-sm text-ink2 md:col-start-auto">{fmtDate(colomboDay(opened), 'medium')}</span>
       <Badge variant="outline" className={cn('col-start-2 row-start-1 justify-self-end md:col-start-auto md:row-start-auto md:justify-self-start', open && 'border-warn/60 text-warn')}>
         {open ? t('incidents.state.open') : t('incidents.state.resolved')}
       </Badge>
       <div className="col-span-2 min-w-0 md:col-span-1">
-        <p lang="en" className="font-medium text-ink">
-          {issue.title}
+        <p lang={outage ? undefined : 'en'} className="font-medium text-ink">
+          {outage ? t(`incidents.outage.${outage}`) : issue.title}
         </p>
         {meta.length > 0 && <p className="mt-0.5 text-[13px] text-ink3">{meta.join(' · ')}</p>}
-        {issue.summary && (
+        {/* the monitor's own summary only says that it saw a fault */}
+        {outage === 'background' && <p className="mt-1 text-sm text-ink2">{t('incidents.siteUp')}</p>}
+        {!outage && issue.summary && (
           <p lang="en" className="mt-1 line-clamp-2 text-sm text-ink2">
             {issue.summary}
           </p>
@@ -74,18 +80,17 @@ function IssueRow({ issue }: { issue: PublicIncident }) {
   )
 }
 
-function AutoRow({ group, list }: { group: string; list: AutoIncident[] }) {
+function AutoRow({ list }: { list: AutoIncident[] }) {
   const { t } = useTranslation('status')
   const at = Math.min(...list.map((a) => Date.parse(a.opened_at)))
-  const title = group === 'source_failing' ? t('incidents.detected.source_failing', { count: list.length }) : t('incidents.detected.other', { count: list.length })
   return (
-    <li className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1.5 border-t border-line px-4 py-4 first:border-t-0 sm:px-5 md:grid-cols-[7.5rem_7rem_minmax(0,1fr)_auto]">
+    <li className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1.5 border-t border-line px-4 py-4 first:border-t-0 sm:px-5 items-start md:grid-cols-[7.5rem_6rem_minmax(0,1fr)_auto]">
       <span className="t-num col-start-1 text-sm text-ink2 md:col-start-auto">{fmtDate(colomboDay(at), 'medium')}</span>
       <Badge variant="outline" className="col-start-2 row-start-1 justify-self-end border-warn/60 text-warn md:col-start-auto md:row-start-auto md:justify-self-start">
         {t('incidents.state.open')}
       </Badge>
       <div className="col-span-2 min-w-0 md:col-span-1">
-        <p className="font-medium text-ink">{title}</p>
+        <p className="font-medium text-ink">{t('incidents.detected', { count: list.length })}</p>
         <p className="mt-0.5 text-[13px] text-ink3">{t('incidents.state.auto')}</p>
         <p className="mt-1 line-clamp-2 font-mono text-[12.5px] text-ink2" dir="ltr">
           {list.map((a) => a.subject).join(', ')}
@@ -139,7 +144,7 @@ export function Incidents({ data }: { data?: StatusPayload }) {
             </div>
           ) : (
             <ul>
-              {visible.map((it) => (it.kind === 'issue' ? <IssueRow key={`i${it.issue.number}`} issue={it.issue} /> : <AutoRow key={`a${it.group}`} group={it.group} list={it.list} />))}
+              {visible.map((it) => (it.kind === 'issue' ? <IssueRow key={`i${it.issue.number}`} issue={it.issue} /> : <AutoRow key={`a${it.group}`} list={it.list} />))}
             </ul>
           )}
           {stale && (

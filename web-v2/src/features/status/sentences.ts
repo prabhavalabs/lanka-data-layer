@@ -90,8 +90,9 @@ export function useSentence() {
         return { text: t('sentence.freshness_ok', { n: fmtInt(num(q.schedulable) ?? num(q.fresh) ?? 0) }) }
       case 'freshness_overdue':
       case 'freshness_failing': {
-        const v = { fresh: fmtInt(num(q.fresh) ?? 0), due: fmtInt(num(q.due) ?? 0), overdue: fmtInt(num(q.overdue) ?? 0), failing: fmtInt(num(q.failing) ?? 0) }
-        return { text: t(row.code === 'freshness_overdue' ? 'sentence.freshness_overdue' : 'sentence.freshness_failing', v) }
+        const good = (num(q.fresh) ?? 0) + (num(q.due) ?? 0)
+        const late = (num(q.overdue) ?? 0) + (num(q.failing) ?? 0)
+        return { text: t('sentence.freshness_late', { good: fmtInt(good), total: fmtInt(good + late), count: late }) }
       }
       case 'backups_ok':
       case 'backups_old':
