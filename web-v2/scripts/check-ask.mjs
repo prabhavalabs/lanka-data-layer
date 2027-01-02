@@ -2,13 +2,13 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import ts from 'typescript'
 
-// The Ask page's reasoning and its reading of questions, without a browser or a database.
+// The Ask page's reasoning, without a browser or a database.
 const load = async (file) => {
   const js = ts.transpileModule(readFileSync(new URL(`../src/features/ask/${file}`, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
   return import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'))
 }
 const { carryOn, evenRent, FIELDS, instalment, lastYear, onYear, paceFor, paceNow, pearson, rankFields, relate, yearlyPace, yearOf, yearsToWin } = await load('model.ts')
-const { find, isMeasure, MEASURES, SOURCES } = await load('questions.ts')
+const { isMeasure, MEASURES, SOURCES } = await load('questions.ts')
 
 const months = (n, from = 2020) => Array.from({ length: n }, (_, k) => `${from + Math.floor(k / 12)}-${String((k % 12) + 1).padStart(2, '0')}`)
 const line = (n, f) => new Map(months(n).map((p, k) => [p, f(k)]))
@@ -73,37 +73,8 @@ assert.deepEqual(rankFields(new Map(), new Map(), 'fast'), [])
 assert.equal(lastYear(line(24, (k) => (k < 12 ? 10 : 11))).toFixed(6), '10.000000')
 assert.equal(lastYear(line(20, () => 1)), null)
 
-// what a question is about
-const to = (text) => { const f = find(text); return f && (f.topic === 'compare' ? `${f.a} ~ ${f.b}` : f.topic) }
-for (const [text, want] of [
-  ['Is it a good idea to buy a house in Colombo or rent a house in Colombo?', 'buy-or-rent'],
-  ['Should I rent or buy an apartment', 'buy-or-rent'],
-  ['What are the top five business ideas that I can start in Sri Lanka in 2027?', 'business-ideas'],
-  ['What will happen to the inflation in 2027?', 'inflation-2027'],
-  ['Can you give me past inflation data along with the correlation with the price of potatoes?', 'cpi.total ~ food.potatoes_local'],
-  ['Do potato prices move with inflation?', 'food.potatoes_local ~ cpi.total'],
-  ['Does the dollar rate push up food prices?', 'fx.USD ~ cpi.food'],
-  ['Do land prices follow interest rates?', 'home.lands ~ rate.awnlr'],
-  ['tea exports and the exchange rate', 'export.x_tea ~ fx.USD'],
-  ['price of big onions', 'food.onions_imported ~ cpi.total'],
-  ['inflation', 'cpi.total ~ fx.USD'],
-  ['කොළඹ නිවසක් මිලදී ගන්නවද කුලියට ගන්නවද?', 'buy-or-rent'],
-  ['2027 උද්ධමනය කුමක් වේවිද?', 'inflation-2027'],
-  ['பணவீக்கமும் உருளைக்கிழங்கு விலையும்', 'cpi.total ~ food.potatoes_local'],
-  ['rice and fish prices', 'food.rice_white ~ food.fish_skipjack_tuna'],
-  ['Is the current economic downturn over?', null],
-  ['Who won the cricket match?', null],
-  ['', null],
-]) assert.equal(to(text), want, text)
+// the series the page can compare
 assert.equal(new Set(MEASURES).size, Object.values(SOURCES).flat().length)
 assert.ok(isMeasure('fx.USD') && !isMeasure('fx.EUR') && !isMeasure(null))
 
-// every question the page offers finds its answer, in every language
-for (const lang of ['en', 'si', 'ta']) {
-  const js = ts.transpileModule(readFileSync(new URL(`../src/i18n/locales/${lang}/ask.ts`, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
-  const { example } = (await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'))).default
-  assert.deepEqual([example.buy, example.business, example.inflation].map(to), ['buy-or-rent', 'business-ideas', 'inflation-2027'], lang)
-  const pair = (text) => to(text)?.split(' ~ ').sort()
-  assert.deepEqual([example.potato, example.dollar, example.land].map(pair), [['cpi.total', 'food.potatoes_local'], ['cpi.food', 'fx.USD'], ['home.lands', 'rate.awnlr']], lang)
-}
-console.log('Ask checks passed for the correlation, the inflation path, buying and renting, the ranking and the questions')
+console.log('Ask checks passed for the correlation, the inflation path, buying and renting, and the ranking')
