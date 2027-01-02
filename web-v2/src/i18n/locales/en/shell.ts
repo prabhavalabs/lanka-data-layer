@@ -64,6 +64,8 @@ const shell = {
     economyKeywords: 'growth GDP sectors income',
     homes: 'Homes and pay',
     homesKeywords: 'house price salary wage rent home loan calculator interest cost of living',
+    vehicleTax: 'Vehicle tax',
+    vehicleTaxKeywords: 'car import duty excise luxury tax VAT calculator hybrid electric',
     publicFinances: 'Public finances',
     financesKeywords: 'budget spending revenue debt ministry',
     openGazette: 'Open Gazette {{number}}',

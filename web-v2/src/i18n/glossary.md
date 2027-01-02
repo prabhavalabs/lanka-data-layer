@@ -182,6 +182,19 @@ Used by the Homes page (`homes` namespace). All **(?)**: machine-translated, a n
 | Asking price | ඉල්ලන මිල | கேட்கும் விலை | **(?)** |
 | Interest rate | පොලී අනුපාතය | வட்டி வீதம் | |
 
+## Vehicle tax
+
+Used by the vehicle tax page (`vehicletax` namespace). All **(?)**: machine-translated, a native reviewer should check them first.
+
+| English | Sinhala | Tamil | Note |
+| --- | --- | --- | --- |
+| Customs import duty | ආනයන තීරුබද්ද | சுங்க இறக்குமதி வரி | |
+| Excise duty | නිෂ්පාදන බද්ද | உற்பத்தி வரி | as in the Excise (Special Provisions) Act |
+| Surcharge | අධිභාරය | மேலதிகக் கட்டணம் | **(?)** |
+| Luxury tax | සුඛෝපභෝගී බද්ද | ஆடம்பர வரி | |
+| Social security contribution levy | සමාජ ආරක්ෂණ දායකත්ව බද්ද | சமூகப் பாதுகாப்பு உதவுதொகை அறவீடு | |
+| Vehicle entitlement levy | වාහන හිමිකම් බද්ද | வாகன உரித்து அறவீடு | **(?)** |
+
 ## Style notes found while translating
 
 - Imperatives on buttons: Sinhala uses the polite "-න්න" form (සොයන්න, බාගන්න); Tamil uses the plain imperative ("தேடு", "பதிவிறக்கு") for buttons and the polite "-ங்கள்" for sentences addressed to the reader.
