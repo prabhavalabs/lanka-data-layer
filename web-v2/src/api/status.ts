@@ -79,7 +79,7 @@ export type SourceRow = {
   paused?: boolean
   check_every_s?: number | null
   last_success_at?: string | null
-  last_run?: { status?: string; at?: string | null } | null
+  last_run?: { status?: string; at?: string | null; error?: string | null } | null
   next_check_at?: string | null
 }
 
@@ -102,6 +102,15 @@ export const statusQuery = () =>
 
 export const statusSourcesQuery = (enabled: boolean) =>
   queryOptions({ queryKey: ['status-sources'], queryFn: ({ signal }) => getJson<SourceRow[]>('/v2/status/sources', {}, { signal }), staleTime: 60_000, enabled, retry: 0 })
+
+/** Title and publisher of every source, by id (the list behind the credits page), loaded only when sources are named. */
+export const sourceNamesQuery = (enabled: boolean) =>
+  queryOptions({
+    queryKey: ['source-names'],
+    queryFn: async () => new Map((await import('@/data/credits.generated.json')).default.sources.map((s) => [s.id, { title: s.title, publisher: s.publisher }])),
+    staleTime: Infinity,
+    enabled,
+  })
 
 export const autoIncidentsQuery = () =>
   queryOptions({ queryKey: ['status-incidents'], queryFn: ({ signal }) => getJson<AutoIncident[]>('/v2/status/incidents', {}, { signal }), staleTime: 60_000, retry: 0 })

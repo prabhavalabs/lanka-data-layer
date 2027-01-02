@@ -61,6 +61,7 @@ codes:
   - { code: "571", label: "Mangoes, guavas and mangosteens" }
   - { code: "572", label: "Avocados" }
   - { code: "574", label: "Pineapples" }
+  - { code: "600", label: "Papayas" }
   - { code: "619", label: "Other fruits, n.e.c." }
   - { code: "656", label: "Coffee, green" }
   - { code: "661", label: "Cocoa beans" }

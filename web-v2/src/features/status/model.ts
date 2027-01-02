@@ -20,7 +20,8 @@ export function rowsOf(p: StatusPayload): Row[] {
   }
   return derive(p)
 }
-const fromComponent = (c: StatusComponent): Row => ({ id: c.id, state: asState(c.state), code: c.code, params: c.params ?? {} })
+// backups that are switched off are a decision, not something we failed to find out
+const fromComponent = (c: StatusComponent): Row => ({ id: c.id, state: c.code === 'backups_off' ? 'paused' : asState(c.state), code: c.code, params: c.params ?? {} })
 
 function derive(p: StatusPayload): Row[] {
   const rows: Row[] = []
@@ -40,7 +41,7 @@ function derive(p: StatusPayload): Row[] {
   }
   if (p.backups) {
     const b = p.backups
-    const state = b.enabled === false || b.configured === false ? 'unknown' : 'ok'
+    const state = b.enabled === false ? 'paused' : b.configured === false ? 'unknown' : 'ok'
     const code = b.enabled === false ? 'backups_off' : b.configured === false ? 'backups_not_configured' : 'backups_ok'
     rows.push({ id: 'backups', state, code, params: { pg_last_ok_at: b.pg_last_ok_at, store_last_ok_at: b.store_last_ok_at } })
   }
@@ -57,6 +58,25 @@ export function overallOf(p: StatusPayload, rows: Row[] = rowsOf(p)): Overall {
   if (!rows.length) return p.public_overall === 'ok' || p.overall === 'ok' ? 'ok' : 'unknown'
   return 'ok'
 }
+
+/** Why a source could not be read, in a word the page can explain. The engine's own error text is for operators. */
+export type Cause = 'publisher' | 'changed' | 'other'
+export function causeOf(error?: string | null): Cause {
+  if (!error) return 'other'
+  if (/codelist|validation failed|unmatched name|template_miss|expectation|not found \(template miss\)/i.test(error)) return 'changed'
+  if (/not a TIFF|^fetching |HTTP (status )?[45]\d\d|timed? ?out|connect|dns|error sending request/i.test(error)) return 'publisher'
+  return 'other'
+}
+
+/** The checks named in the title the monitor gives an issue: "Incident: web, v2 failing (2026-12-31 23:17 UTC)". */
+export type Outage = 'website' | 'api' | 'certificate' | 'background'
+export function outageOf(title: string): Outage | null {
+  const names = /^Incident: (.+) failing \(.* UTC\)$/.exec(title)?.[1].split(', ')
+  if (!names) return null
+  return names.includes('web') ? 'website' : names.some((n) => n === 'v1' || n === 'v2') ? 'api' : names.includes('tls') ? 'certificate' : 'background'
+}
+/** A source that cannot be read is explained under "How fresh is the data?", so it is not repeated as an incident. */
+export const isSourceIncident = (kind: string, subject: string) => kind === 'source_failing' || (kind === 'job_failed' && subject.startsWith('ingest:'))
 
 export const openPublicIncident = (inc?: PublicIncidents | null) => !!inc?.items.some((i) => i.state === 'open')
 export const hasOpenIncident = (p: StatusPayload) => (p.incidents_open ?? 0) > 0 || openPublicIncident(p.public_incidents)
