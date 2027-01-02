@@ -89,7 +89,7 @@ fn fixture() -> (PathBuf, Profile) {
          access: {method: api, endpoint: https://example.org, auth: none}\n\
          licence: {id: cc-by-4.0, status: open}\ncadence: {frequency: annual}\n\
          geo: {levels: [national, adm2], join: pcode}\nthemes: [ECON]\n\
-         datasets: [da-a, da-geo, da-day, geonames-postal-codes]\n\
+         datasets: [da-a, da-geo, da-day, da-month, geonames-postal-codes]\n\
          priority: P3\neffort: S\nstatus: active\n",
     )
     .expect("source");
@@ -113,6 +113,17 @@ fn fixture() -> (PathBuf, Profile) {
          time_coverage: {from: 2020}\nmethod: Fixture.\nlimits: [Not real data.]\npublication_class: A\n",
     )
     .expect("daily");
+    std::fs::write(
+        dir.join("datasets/da-month.yaml"),
+        "id: da-month\ntitle: Monthly fixture\ndescription: Two that follow each other and one that does not.\nsource_ids: [da-src]\n\
+         indicators:\n\
+         \x20 - {id: da.price, label: Market price, unit: '{thing}', measure_type: mean, aggregation: none,\n\
+         \x20     class: official, dims: [sex], geo_levels: [national], period_type: month}\n\
+         \x20 - {id: da.two, label: Two dimensions, unit: '{thing}', measure_type: count, aggregation: none,\n\
+         \x20     class: official, dims: [sex, {id: who, codelist: sex}], geo_levels: [national], period_type: year}\n\
+         time_coverage: {from: 2019}\nmethod: Fixture.\nlimits: [Not real prices.]\npublication_class: A\n",
+    )
+    .expect("monthly");
     std::fs::write(
         dir.join("datasets/da-geo.yaml"),
         "id: da-geo\ntitle: Fixture boundaries\ndescription: Fixture admin units.\nsource_ids: [da-src]\n\
@@ -444,6 +455,34 @@ async fn run(url: String) {
         }
     }
     stage(&pool, &reg, &profile, run.run_id, "da-day", &daily).await;
+    // 72 months: male prices follow female ones, the total does not
+    let noise = |k: u32| {
+        let x = (k + 1).wrapping_mul(2_654_435_761);
+        let x = (x ^ (x >> 15)).wrapping_mul(2_246_822_519);
+        f64::from((x ^ (x >> 13)) % 1000) / 1000.0 - 0.5
+    };
+    let mut monthly = Vec::new();
+    for k in 0..72 {
+        let period = format!("{}-{:02}", 2019 + k / 12, k % 12 + 1);
+        let female = 100.0 + 30.0 * noise(k);
+        for (s, v) in [
+            ("female", female),
+            ("male", 2.0 * female + 6.0 * noise(k + 400)),
+            ("total", 100.0 + 30.0 * noise(3 * k + 1000)),
+        ] {
+            monthly.push(obs("da.price", "ZZ", &period, &format!("sex={s}"), v));
+        }
+    }
+    for who in ["female", "male"] {
+        monthly.push(obs(
+            "da.two",
+            "ZZ",
+            "2022",
+            &format!("sex=total;who={who}"),
+            1.0,
+        ));
+    }
+    stage(&pool, &reg, &profile, run.run_id, "da-month", &monthly).await;
     // v2 of da-a: ZZ11 2020 female changes
     let mut rows2 = rows.clone();
     let i = rows2
@@ -558,6 +597,92 @@ async fn run(url: String) {
         "{v}"
     );
     assert_eq!(mrows[0]["dims"], "sex=total");
+
+    // some of an indicator's dimensions, which are all of another's (da.count holds `sex=total`)
+    let r = get(&app, "/v2/indicators/da.two/series?geo=ZZ&dims=sex:total").await;
+    let lines = r.json()["data"]["series"].as_array().map(Vec::len);
+    assert_eq!(lines, Some(2), "{}", r.json());
+
+    // ── /v2/search: a word that only a code's name has, and one that nothing has ──
+    let r = get(&app, "/v2/search?q=female%20market%20prices%20unicorn").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json());
+    let v = r.json();
+    assert_eq!(v["data"]["series"][0]["series"], "da.price/sex:female@ZZ");
+    assert_eq!(v["data"]["series"][0]["last_period"], "2024-12");
+    assert_eq!(v["data"]["exact"], false);
+    assert_eq!(v["data"]["not_found"], json!(["unicorn"]));
+    let r = get(&app, "/v2/search?q=female%20market%20price").await;
+    assert_eq!(r.json()["data"]["exact"], true);
+    assert_eq!(r.json()["data"]["totals"]["series"], 1);
+    for bad in ["/v2/search", "/v2/search?q=x&limit=51"] {
+        assert_eq!(code(&get(&app, bad).await), "invalid_parameter", "{bad}");
+    }
+
+    // ── /v2/series/compare ──
+    let r = get(
+        &app,
+        "/v2/series/compare?a=da.price/sex:female&b=da.price/sex:male",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json());
+    let v = r.json();
+    assert_eq!(v["data"]["link"]["strength"], "strong", "{v}");
+    assert_eq!(v["data"]["link"]["direction"], "same");
+    assert_eq!(
+        v["data"]["link"]["periods"], 60,
+        "the first year has no year before"
+    );
+    assert_eq!(v["data"]["pairs"][0]["period"], "2020-01");
+    assert_eq!(v["data"]["a"]["limits"][0], "Not real prices.");
+    let r = get(
+        &app,
+        "/v2/series/compare?a=da.price/sex:female@ZZ&b=da.price/sex:total&from=2021-01",
+    )
+    .await;
+    let v = r.json();
+    assert_eq!(v["data"]["link"]["strength"], "none", "{v}");
+    assert_eq!(v["data"]["pairs"][0]["period"], "2021-01");
+    // a name that fits several series lists them
+    let r = get(&app, "/v2/series/compare?a=da.price&b=da.price/sex:total").await;
+    assert_eq!(code(&r), "invalid_parameter");
+    let valid = r.json()["errors"][0]["valid"].as_array().map(Vec::len);
+    assert_eq!(valid, Some(3), "{}", r.json());
+    // days are not compared, three years are too few
+    for (a, b, want) in [
+        ("da.daily@ZZ11", "da.price/sex:total", "invalid_parameter"),
+        (
+            "da.count/sex:total@ZZ",
+            "da.price/sex:total",
+            "not_in_coverage",
+        ),
+        ("da.nope", "da.price/sex:total", "unknown_indicator"),
+        (
+            "da.price/sex:total",
+            "da.price/sex:total",
+            "invalid_parameter",
+        ),
+    ] {
+        let r = get(&app, &format!("/v2/series/compare?a={a}&b={b}")).await;
+        assert_eq!(code(&r), want, "{a}: {}", r.json());
+    }
+    // none of the usual series is in this fixture: nothing related, and it says so
+    let r = get(&app, "/v2/series/related?series=da.price/sex:male").await;
+    assert_eq!(r.json()["data"]["compared_with"], 0, "{}", r.json());
+    assert_eq!(r.json()["data"]["related"], json!([]));
+    let r = get(&app, "/v2/guides").await;
+    assert!(
+        r.json()["data"]["guides"]
+            .as_array()
+            .is_some_and(|g| g.len() >= 5)
+    );
+    // the names of an indicator's codes
+    let r = get(&app, "/v2/indicators/da.price").await;
+    assert_eq!(
+        r.json()["data"]["dimensions"][0]["labels"]["female"],
+        "Female",
+        "{}",
+        r.json()
+    );
 
     // ── /v2/data: filters ──
     let r = get(

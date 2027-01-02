@@ -52,6 +52,7 @@ pub mod monitor;
 pub mod openapi;
 pub mod places_api;
 pub mod points;
+pub mod search_api;
 pub mod units_api;
 
 #[derive(Clone)]
@@ -1693,6 +1694,7 @@ fn public_routes() -> Router<AppState> {
         .merge(docs_api::routes())
         .merge(places_api::routes())
         .merge(data_api::routes())
+        .merge(search_api::routes())
 }
 
 pub fn router(state: AppState) -> Router {

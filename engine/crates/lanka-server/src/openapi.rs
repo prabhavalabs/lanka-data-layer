@@ -179,6 +179,7 @@ pub fn document(origin: &str) -> serde_json::Value {
     doc.merge(super::places_api::PlacesDoc::openapi());
     doc.merge(super::analysis_api::AnalysisDoc::openapi());
     doc.merge(super::data_api::DataDoc::openapi());
+    doc.merge(super::search_api::SearchDoc::openapi());
     doc.info.version = API_VERSION.to_owned();
     let url = if origin.is_empty() { "/" } else { origin };
     doc.servers = Some(vec![utoipa::openapi::Server::new(url)]);

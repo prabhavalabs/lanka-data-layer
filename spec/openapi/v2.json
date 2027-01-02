@@ -2429,11 +2429,22 @@
           "dim": {
             "example": "sex",
             "type": "string"
+          },
+          "labels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "What the codes are called in English, for those with a name.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
           }
         },
         "required": [
           "dim",
-          "codes"
+          "codes",
+          "labels"
         ],
         "type": "object"
       },
@@ -3598,6 +3609,45 @@
               "id",
               "geometry",
               "properties"
+            ],
+            "type": "object"
+          },
+          "links": {
+            "$ref": "#/components/schemas/Links"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "data",
+          "meta",
+          "links"
+        ],
+        "type": "object"
+      },
+      "Envelope_Guides": {
+        "description": "A success document: the resource (or a collection's items) in `data`.",
+        "properties": {
+          "data": {
+            "description": "Guides and the rules every answer keeps to.",
+            "properties": {
+              "guides": {
+                "items": {
+                  "$ref": "#/components/schemas/Guide"
+                },
+                "type": "array"
+              },
+              "rules": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "rules",
+              "guides"
             ],
             "type": "object"
           },
@@ -4859,6 +4909,56 @@
         ],
         "type": "object"
       },
+      "Envelope_Related": {
+        "description": "A success document: the resource (or a collection's items) in `data`.",
+        "properties": {
+          "data": {
+            "description": "What moves with a series.",
+            "properties": {
+              "compared_with": {
+                "description": "Series it was compared with.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "notes": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "related": {
+                "description": "Closest first; empty when nothing passes.",
+                "items": {
+                  "$ref": "#/components/schemas/RelatedSeries"
+                },
+                "type": "array"
+              },
+              "series": {
+                "$ref": "#/components/schemas/SeriesRef"
+              }
+            },
+            "required": [
+              "series",
+              "related",
+              "compared_with",
+              "notes"
+            ],
+            "type": "object"
+          },
+          "links": {
+            "$ref": "#/components/schemas/Links"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "data",
+          "meta",
+          "links"
+        ],
+        "type": "object"
+      },
       "Envelope_ReleaseChangelog": {
         "description": "A success document: the resource (or a collection's items) in `data`.",
         "properties": {
@@ -5052,6 +5152,83 @@
         ],
         "type": "object"
       },
+      "Envelope_SearchResult": {
+        "description": "A success document: the resource (or a collection's items) in `data`.",
+        "properties": {
+          "data": {
+            "description": "What a search found, each list best match first.",
+            "properties": {
+              "datasets": {
+                "items": {
+                  "$ref": "#/components/schemas/CatalogEntry"
+                },
+                "type": "array"
+              },
+              "exact": {
+                "description": "Everything listed has all the words. False: the nearest matches.",
+                "type": "boolean"
+              },
+              "indicators": {
+                "items": {
+                  "$ref": "#/components/schemas/IndicatorSummary"
+                },
+                "type": "array"
+              },
+              "not_found": {
+                "description": "Words that occur nowhere in the catalogue: there is no data on them.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "places": {
+                "description": "Districts the question names: the areas to read the figures for.",
+                "items": {
+                  "$ref": "#/components/schemas/PlaceNamed"
+                },
+                "type": "array"
+              },
+              "query": {
+                "example": "potato price",
+                "type": "string"
+              },
+              "series": {
+                "description": "Single series, ready for `/v2/series/compare`; at most 4 of an indicator.",
+                "items": {
+                  "$ref": "#/components/schemas/SeriesRef"
+                },
+                "type": "array"
+              },
+              "totals": {
+                "$ref": "#/components/schemas/SearchTotals"
+              }
+            },
+            "required": [
+              "query",
+              "exact",
+              "not_found",
+              "places",
+              "series",
+              "indicators",
+              "datasets",
+              "totals"
+            ],
+            "type": "object"
+          },
+          "links": {
+            "$ref": "#/components/schemas/Links"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "data",
+          "meta",
+          "links"
+        ],
+        "type": "object"
+      },
       "Envelope_Series": {
         "description": "A success document: the resource (or a collection's items) in `data`.",
         "properties": {
@@ -5070,6 +5247,69 @@
             "required": [
               "indicator",
               "series"
+            ],
+            "type": "object"
+          },
+          "links": {
+            "$ref": "#/components/schemas/Links"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "data",
+          "meta",
+          "links"
+        ],
+        "type": "object"
+      },
+      "Envelope_SeriesComparison": {
+        "description": "A success document: the resource (or a collection's items) in `data`.",
+        "properties": {
+          "data": {
+            "description": "The comparison of two series over time.",
+            "properties": {
+              "a": {
+                "$ref": "#/components/schemas/Side"
+              },
+              "answer": {
+                "description": "The finding in one sentence.",
+                "type": "string"
+              },
+              "b": {
+                "$ref": "#/components/schemas/Side"
+              },
+              "frequency": {
+                "description": "SDMX frequency compared at.",
+                "type": "string"
+              },
+              "link": {
+                "$ref": "#/components/schemas/Link"
+              },
+              "notes": {
+                "description": "How to read it.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "pairs": {
+                "description": "The yearly changes of both, oldest first.",
+                "items": {
+                  "$ref": "#/components/schemas/Pair"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "answer",
+              "link",
+              "a",
+              "b",
+              "frequency",
+              "pairs",
+              "notes"
             ],
             "type": "object"
           },
@@ -9051,6 +9291,75 @@
         ],
         "type": "object"
       },
+      "Guide": {
+        "description": "How to answer one kind of question.",
+        "properties": {
+          "cannot_tell": {
+            "description": "Say these in the answer: the data does not cover them.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "example": "buy-or-rent",
+            "type": "string"
+          },
+          "page": {
+            "description": "The page with a worked answer and charts.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "question": {
+            "description": "The question, as people ask it.",
+            "type": "string"
+          },
+          "read": {
+            "items": {
+              "$ref": "#/components/schemas/Read"
+            },
+            "type": "array"
+          },
+          "work_out": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "question",
+          "read",
+          "work_out",
+          "cannot_tell"
+        ],
+        "type": "object"
+      },
+      "Guides": {
+        "description": "Guides and the rules every answer keeps to.",
+        "properties": {
+          "guides": {
+            "items": {
+              "$ref": "#/components/schemas/Guide"
+            },
+            "type": "array"
+          },
+          "rules": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "rules",
+          "guides"
+        ],
+        "type": "object"
+      },
       "Health": {
         "properties": {
           "country": {
@@ -11171,6 +11480,31 @@
         ],
         "type": "object"
       },
+      "Pair": {
+        "description": "One period of both series.",
+        "properties": {
+          "a": {
+            "description": "Change of `a` on the same period of the year before.",
+            "format": "double",
+            "type": "number"
+          },
+          "b": {
+            "description": "Change of `b`.",
+            "format": "double",
+            "type": "number"
+          },
+          "period": {
+            "example": "2025-09",
+            "type": "string"
+          }
+        },
+        "required": [
+          "period",
+          "a",
+          "b"
+        ],
+        "type": "object"
+      },
       "PersonDetail": {
         "properties": {
           "aliases": {
@@ -11557,6 +11891,24 @@
         "required": [
           "named",
           "items"
+        ],
+        "type": "object"
+      },
+      "PlaceNamed": {
+        "description": "A district named in the question.",
+        "properties": {
+          "geo": {
+            "example": "LK11",
+            "type": "string"
+          },
+          "name": {
+            "example": "Colombo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "geo",
+          "name"
         ],
         "type": "object"
       },
@@ -12907,6 +13259,24 @@
         ],
         "type": "object"
       },
+      "Read": {
+        "description": "One thing to read.",
+        "properties": {
+          "series": {
+            "description": "A series ([`crate::series_key`]); with fewer dimensions than it has,\nevery series that fits.",
+            "example": "mon.interest_rate/interest_rate:awnlr@LK",
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "series",
+          "why"
+        ],
+        "type": "object"
+      },
       "Reason": {
         "description": "One rule that fired.",
         "properties": {
@@ -12929,6 +13299,39 @@
           "code",
           "params",
           "text"
+        ],
+        "type": "object"
+      },
+      "Related": {
+        "description": "What moves with a series.",
+        "properties": {
+          "compared_with": {
+            "description": "Series it was compared with.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "related": {
+            "description": "Closest first; empty when nothing passes.",
+            "items": {
+              "$ref": "#/components/schemas/RelatedSeries"
+            },
+            "type": "array"
+          },
+          "series": {
+            "$ref": "#/components/schemas/SeriesRef"
+          }
+        },
+        "required": [
+          "series",
+          "related",
+          "compared_with",
+          "notes"
         ],
         "type": "object"
       },
@@ -12966,6 +13369,25 @@
           "href"
         ],
         "type": "object"
+      },
+      "RelatedSeries": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SeriesRef"
+          },
+          {
+            "properties": {
+              "link": {
+                "$ref": "#/components/schemas/Link"
+              }
+            },
+            "required": [
+              "link"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "A series that moves with the one asked about."
       },
       "ReleaseChangelog": {
         "description": "The changelog of one release.",
@@ -13329,6 +13751,89 @@
         ],
         "type": "object"
       },
+      "SearchResult": {
+        "description": "What a search found, each list best match first.",
+        "properties": {
+          "datasets": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogEntry"
+            },
+            "type": "array"
+          },
+          "exact": {
+            "description": "Everything listed has all the words. False: the nearest matches.",
+            "type": "boolean"
+          },
+          "indicators": {
+            "items": {
+              "$ref": "#/components/schemas/IndicatorSummary"
+            },
+            "type": "array"
+          },
+          "not_found": {
+            "description": "Words that occur nowhere in the catalogue: there is no data on them.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "places": {
+            "description": "Districts the question names: the areas to read the figures for.",
+            "items": {
+              "$ref": "#/components/schemas/PlaceNamed"
+            },
+            "type": "array"
+          },
+          "query": {
+            "example": "potato price",
+            "type": "string"
+          },
+          "series": {
+            "description": "Single series, ready for `/v2/series/compare`; at most 4 of an indicator.",
+            "items": {
+              "$ref": "#/components/schemas/SeriesRef"
+            },
+            "type": "array"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/SearchTotals"
+          }
+        },
+        "required": [
+          "query",
+          "exact",
+          "not_found",
+          "places",
+          "series",
+          "indicators",
+          "datasets",
+          "totals"
+        ],
+        "type": "object"
+      },
+      "SearchTotals": {
+        "description": "Matches before `limit`.",
+        "properties": {
+          "datasets": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "indicators": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "series": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "series",
+          "indicators",
+          "datasets"
+        ],
+        "type": "object"
+      },
       "Segment": {
         "properties": {
           "hit": {
@@ -13359,6 +13864,52 @@
         "required": [
           "indicator",
           "series"
+        ],
+        "type": "object"
+      },
+      "SeriesComparison": {
+        "description": "The comparison of two series over time.",
+        "properties": {
+          "a": {
+            "$ref": "#/components/schemas/Side"
+          },
+          "answer": {
+            "description": "The finding in one sentence.",
+            "type": "string"
+          },
+          "b": {
+            "$ref": "#/components/schemas/Side"
+          },
+          "frequency": {
+            "description": "SDMX frequency compared at.",
+            "type": "string"
+          },
+          "link": {
+            "$ref": "#/components/schemas/Link"
+          },
+          "notes": {
+            "description": "How to read it.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "pairs": {
+            "description": "The yearly changes of both, oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/Pair"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "answer",
+          "link",
+          "a",
+          "b",
+          "frequency",
+          "pairs",
+          "notes"
         ],
         "type": "object"
       },
@@ -13471,6 +14022,110 @@
           "obs_id"
         ],
         "type": "object"
+      },
+      "SeriesRef": {
+        "description": "A series as search and comparisons name it.",
+        "properties": {
+          "areas": {
+            "description": "Areas it is held for.",
+            "example": 1,
+            "format": "int64",
+            "type": "integer"
+          },
+          "class": {
+            "description": "official | third_party | derived | estimated",
+            "type": "string"
+          },
+          "dataset": {
+            "type": "string"
+          },
+          "dims": {
+            "$ref": "#/components/schemas/Dims"
+          },
+          "frequency": {
+            "description": "SDMX frequency code (A, Q, M …).",
+            "type": "string"
+          },
+          "geo": {
+            "description": "The area it is read at.",
+            "example": "LK",
+            "type": "string"
+          },
+          "indicator": {
+            "example": "fx.rate_monthly_avg",
+            "type": "string"
+          },
+          "label": {
+            "example": "Monthly average exchange rate: US dollar",
+            "type": "string"
+          },
+          "last_period": {
+            "description": "Newest period held.",
+            "example": "2026-11",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "series": {
+            "description": "The series in one word, as `a` and `b` of `/v2/series/compare` take it.",
+            "example": "fx.rate_monthly_avg/currency:USD@LK",
+            "type": "string"
+          },
+          "unit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "series",
+          "label",
+          "indicator",
+          "dims",
+          "geo",
+          "areas",
+          "frequency",
+          "class",
+          "dataset"
+        ],
+        "type": "object"
+      },
+      "Side": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SeriesRef"
+          },
+          {
+            "properties": {
+              "change_in": {
+                "description": "`percent`, or `points` for values that are percentages themselves.",
+                "example": "percent",
+                "type": "string"
+              },
+              "limits": {
+                "description": "What its dataset cannot tell you.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "values": {
+                "description": "Its values over the compared time, a year before included.",
+                "items": {},
+                "type": "array"
+              }
+            },
+            "required": [
+              "change_in",
+              "values",
+              "limits"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "One side of the comparison."
       },
       "Snippet": {
         "properties": {
@@ -18836,6 +19491,38 @@
         ]
       }
     },
+    "/v2/guides": {
+      "get": {
+        "description": "How to answer the questions people ask, from the data: what to read and why, how to work it\nout, and what the data cannot tell. Written for AI assistants and people alike; a guide holds\nno results.",
+        "operationId": "guides",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_Guides"
+                }
+              }
+            },
+            "description": "The guides"
+          },
+          "304": {
+            "description": "Not modified"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          }
+        },
+        "summary": "Guides to common questions",
+        "tags": [
+          "answers"
+        ]
+      }
+    },
     "/v2/health": {
       "get": {
         "description": "200 when Postgres answers and a release is loaded; otherwise 503 `unavailable`, with the\nsame health object in the problem's `health` member. Never cached.",
@@ -21105,6 +21792,230 @@
         ]
       }
     },
+    "/v2/search": {
+      "get": {
+        "description": "Finds series, indicators and datasets for everyday words: \"potato price\" finds the price series\nof potatoes although no indicator has that name, because the names of the dimension codes are\nsearched too. Plurals and common other words match (`dollar` finds USD, `forecast` finds\noutlooks). `data.exact` is false when nothing has all the words and the nearest matches are\nlisted; `data.not_found` names the words the catalogue does not know at all. Each of\n`data.series` has a `series` name that `/v2/series/compare` and `/v2/series/related` take.",
+        "operationId": "search",
+        "parameters": [
+          {
+            "description": "A question or a few words, in English. Required.",
+            "example": "potato price",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "EU DCAT theme code (`ECON`, `SOCI` …; see `/v2/themes`).",
+            "example": "ECON",
+            "in": "query",
+            "name": "theme",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only indicators published at this admin level: 0 (national) … 4, or `adm2`.",
+            "example": "0",
+            "in": "query",
+            "name": "level",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only indicators of this class: `official` | `third_party` | `derived` | `estimated`.",
+            "example": "official",
+            "in": "query",
+            "name": "class",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Results per list, 1–50; default 15.",
+            "example": 15,
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 15,
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_SearchResult"
+                }
+              }
+            },
+            "description": "What was found, best match first"
+          },
+          "304": {
+            "description": "Not modified"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "summary": "Search the data",
+        "tags": [
+          "answers"
+        ]
+      }
+    },
+    "/v2/series/compare": {
+      "get": {
+        "description": "Whether two monthly, quarterly or yearly series move together. Compared is the change on the\nsame period of the year before (per cent; points for values that are percentages), because the\nvalues of any two growing series look alike. `data.link` has Pearson's r, its 95 % range with\nas many observations as the series are worth (neighbouring months repeat each other), and a\n`strength` that is `none` when the range holds zero. `data.answer` says it in a sentence,\n`data.pairs` are the points. Forecasts are left out; the finer series is averaged to the\ncoarser one. It never shows a cause. 400 `invalid_parameter` when a name fits several series\n(they are listed in `errors[].valid`); 404 `not_in_coverage` with too little time in common.",
+        "operationId": "compare_series",
+        "parameters": [
+          {
+            "description": "One series: `indicator/dimension:code,…@area`, as `/v2/search` names it. Required.",
+            "example": "fx.rate_monthly_avg/currency:USD",
+            "in": "query",
+            "name": "a",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The other series. Required.",
+            "example": "econ.cpi.ccpi_index/coicop_group:food",
+            "in": "query",
+            "name": "b",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "First period compared, e.g. `2019-01`; default: everything both have.",
+            "example": "2019-01",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Last period compared.",
+            "example": "2026-11",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_SeriesComparison"
+                }
+              }
+            },
+            "description": "The comparison"
+          },
+          "304": {
+            "description": "Not modified"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "summary": "Compare two series over time",
+        "tags": [
+          "answers"
+        ]
+      }
+    },
+    "/v2/series/related": {
+      "get": {
+        "description": "The monthly series of prices, interest rates, exchange rates, trade and tourism whose yearly\nchanges move with those of `series`, closest first, at most 10. About 44 are tried, so a link\nhas to hold at 99 in 100 over at least 24 months. An empty list is a finding too: nothing\nmoves with it clearly. It never shows a cause.",
+        "operationId": "related_series",
+        "parameters": [
+          {
+            "description": "A monthly series, named as in `/v2/series/compare`. Required.",
+            "example": "price.wfp_median/commodity:wfp_potatoes_local,pricetype:retail",
+            "in": "query",
+            "name": "series",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_Related"
+                }
+              }
+            },
+            "description": "The related series"
+          },
+          "304": {
+            "description": "Not modified"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "summary": "What moves with a series",
+        "tags": [
+          "answers"
+        ]
+      }
+    },
     "/v2/status": {
       "get": {
         "description": "`overall` (ok | degraded | down), the state of every component and the engine version.\nAlways 200: the body says what is wrong. Cached in-process for 30 s; holds no secrets.",
@@ -22025,6 +22936,10 @@
     {
       "description": "Observations as tables: slices, queries, comparisons, aggregates",
       "name": "data"
+    },
+    {
+      "description": "From a question to data: search, comparisons over time, guides",
+      "name": "answers"
     }
   ]
 }

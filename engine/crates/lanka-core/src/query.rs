@@ -651,15 +651,24 @@ fn parse_bound(cat: &Catalog, p: Option<&String>) -> CoreResult<Option<NaiveDate
     .transpose()
 }
 
-/// Dims filter → interned key. `Ok(None)` = no filter; `Err` = no such
-/// combination in the catalogue (nothing can match).
-fn dims_filter(cat: &Catalog, dims: Option<&str>) -> CoreResult<Result<Option<i32>, ()>> {
+/// The dims key of a full combination (`Ok(None)` without a filter);
+/// `Err(())` when `dims` names only some of the `of` dimensions of the
+/// indicator, or a combination nobody holds. The pairs are counted because
+/// another indicator with fewer dimensions may hold them as its full set.
+fn dims_filter(
+    cat: &Catalog,
+    dims: Option<&str>,
+    of: usize,
+) -> CoreResult<Result<Option<i32>, ()>> {
     let Some(d) = dims else { return Ok(Ok(None)) };
-    let canon = cat
+    let given = cat
         .dims
-        .canonicalise(&Dims::parse(d).map_err(|e| CoreError::bad_request(e.to_string()))?)
-        .canonical();
-    Ok(cat.dims.key(&canon).map(Some).ok_or(()))
+        .canonicalise(&Dims::parse(d).map_err(|e| CoreError::bad_request(e.to_string()))?);
+    let n = given.iter().count();
+    if n > 0 && n < of {
+        return Ok(Err(()));
+    }
+    Ok(cat.dims.key(&given.canonical()).map(Some).ok_or(()))
 }
 
 /// A partial dims filter (`b=y`, some pairs of a combination): the pairs, each
@@ -875,7 +884,7 @@ async fn series_lines(
     let from = parse_bound(cat, q.from.as_ref())?;
     let to = parse_bound(cat, q.to.as_ref())?;
     // a full combination reads one interned key; some of its pairs read every combination holding them
-    let (dims_key, pairs) = match dims_filter(cat, q.dims.as_deref())? {
+    let (dims_key, pairs) = match dims_filter(cat, q.dims.as_deref(), r.ind.dims.len())? {
         Ok(key) => (key, None),
         Err(()) => match q
             .dims

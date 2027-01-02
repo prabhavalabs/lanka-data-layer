@@ -2,9 +2,10 @@
 
 use lanka_core::Catalog;
 use lanka_core::catalog::IndicatorInfo;
-use lanka_core::catalogue::{self, DatasetFilter, IndicatorFilter, Published};
+use lanka_core::catalogue::{self, Published};
 use lanka_core::places;
 use lanka_core::query;
+use lanka_core::search::{self, SearchQuery};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -17,7 +18,7 @@ use crate::out::{Next, Out, ToolError, is_estimate_indicator, level_word};
 pub fn search_schema() -> Value {
     schema(
         json!({
-            "query": { "type": "string", "description": "Words to look for, e.g. \"poverty rate\" or \"flood\". All words must match." },
+            "query": { "type": "string", "description": "Words or a question, in English, e.g. \"potato price\", \"poverty rate\", \"dollar exchange rate\"" },
             "theme": { "type": "string", "description": "EU DCAT theme code: ECON, SOCI, REGI, ENVI, GOVE, HEAL, EDUC, TRAN, AGRI, ENER, TECH, INTR, JUST, OP_DATPRO" },
             "level": { "type": ["integer", "string"], "description": "Only indicators published at this admin level: 0 (national) … 4, or \"adm3\"" },
             "class": { "type": "string", "enum": ["official", "third_party", "derived", "estimated"], "description": "Only indicators of this class" },
@@ -37,23 +38,6 @@ struct SearchArgs {
     limit: Option<usize>,
 }
 
-fn indicator_row(cat: &Catalog, i: &IndicatorInfo) -> Value {
-    let ds = cat.datasets.get(&i.dataset_id);
-    json!({
-        "id": i.id,
-        "label": i.label,
-        "dataset": i.dataset_id,
-        "dataset_title": ds.map(|d| d.title.clone()),
-        "unit": i.unit_label.clone().or_else(|| i.unit.clone()),
-        "class": i.class,
-        "levels": i.geo_levels,
-        "dims": i.dims,
-        "frequency": i.freq,
-        "published": ds.is_some_and(|d| d.current.is_some()),
-        "estimate": is_estimate_indicator(&i.id, &i.class),
-    })
-}
-
 pub async fn search_catalog(
     _ctx: &McpContext,
     cat: &Catalog,
@@ -61,8 +45,6 @@ pub async fn search_catalog(
     _caller: &Caller,
 ) -> Result<Out, ToolError> {
     let a: SearchArgs = parse("search_catalog", args)?;
-    let limit = a.limit.unwrap_or(15).clamp(1, 50);
-    let tokens: Vec<String> = a.query.split_whitespace().map(str::to_lowercase).collect();
     if let Some(l) = a.level
         && !(0..=9).contains(&l.0)
     {
@@ -71,68 +53,25 @@ pub async fn search_catalog(
     let level = a.level.map(|l| level_word(i64::from(l.0)));
     let class = a.class.as_deref().map(str::to_lowercase);
     if let Some(c) = &class
-        && !["official", "third_party", "derived", "estimated"].contains(&c.as_str())
+        && !catalogue::INDICATOR_CLASSES.contains(&c.as_str())
     {
         return Err(ToolError::bad(format!("class {c:?}"))
-            .hints(json!({ "valid": ["official", "third_party", "derived", "estimated"] })));
+            .hints(json!({ "valid": catalogue::INDICATOR_CLASSES })));
     }
-
-    // The filters are the catalogue's own (`/v2/datasets`, `/v2/indicators`):
-    // every word must hit; level and class keep datasets with a matching indicator.
-    let mut datasets: Vec<query::CatalogEntry> = catalogue::datasets(
+    let found = search::search(
         cat,
-        &DatasetFilter {
-            q: Some(a.query.clone()),
-            theme: a.theme.clone(),
-            level: a.level.map(|l| l.0),
-            indicator_class: class.clone(),
-            published: Published::All,
-            ..DatasetFilter::default()
-        },
-    );
-    let title_hits = |d: &query::CatalogEntry| {
-        let t = d.title.to_lowercase();
-        !tokens.is_empty() && tokens.iter().all(|k| t.contains(k))
-    };
-    datasets.sort_by(|a, b| {
-        (!a.published, !title_hits(a), &a.id).cmp(&(!b.published, !title_hits(b), &b.id))
-    });
-
-    // Indicators: every word in id + label + dataset title.
-    let mut inds: Vec<(&IndicatorInfo, bool, usize)> = catalogue::indicators(
-        cat,
-        &IndicatorFilter {
-            q: Some(a.query.clone()),
+        &SearchQuery {
+            q: a.query.clone(),
             theme: a.theme.clone(),
             level: a.level.map(|l| l.0),
             class: class.clone(),
             published: Published::All,
-            dataset: None,
+            limit: a.limit,
         },
-    )
-    .into_iter()
-    .map(|i| {
-        let published = cat
-            .datasets
-            .get(&i.dataset_id)
-            .is_some_and(|d| d.current.is_some());
-        let in_label = tokens
-            .iter()
-            .filter(|t| i.label.to_lowercase().contains(t.as_str()) || i.id.contains(t.as_str()))
-            .count();
-        (i, published, in_label)
-    })
-    .collect();
-    inds.sort_by(|a, b| {
-        (!a.1, std::cmp::Reverse(a.2), &a.0.id).cmp(&(!b.1, std::cmp::Reverse(b.2), &b.0.id))
-    });
+    );
 
-    let total_ds = datasets.len();
-    let total_ind = inds.len();
-    datasets.truncate(limit);
-    inds.truncate(limit);
-
-    let ds_rows: Vec<Value> = datasets
+    let ds_rows: Vec<Value> = found
+        .datasets
         .iter()
         .map(|d| {
             json!({
@@ -142,27 +81,89 @@ pub async fn search_catalog(
             })
         })
         .collect();
-    let ind_rows: Vec<Value> = inds.iter().map(|(i, _, _)| indicator_row(cat, i)).collect();
+    let ind_rows: Vec<Value> = found
+        .indicators
+        .iter()
+        .map(|i| {
+            json!({
+                "id": i.id, "label": i.label, "dataset": i.dataset, "dataset_title": i.dataset_title,
+                "unit": i.unit_label.clone().or_else(|| i.unit.clone()), "class": i.class,
+                "levels": i.levels, "dims": i.dims, "frequency": i.frequency, "published": i.published,
+                "estimate": is_estimate_indicator(&i.id, &i.class),
+            })
+        })
+        .collect();
 
+    let filters: String = [
+        a.theme.as_deref().map(|t| format!(", theme {t}")),
+        level.as_deref().map(|l| format!(", level {l}")),
+        class.as_deref().map(|c| format!(", class {c}")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let t = found.totals;
     let mut text = format!(
-        "{total_ds} dataset(s) and {total_ind} indicator(s) match {:?}{}{}{}.\n",
-        a.query,
-        a.theme
-            .as_deref()
-            .map(|t| format!(", theme {t}"))
-            .unwrap_or_default(),
-        level
-            .as_deref()
-            .map(|l| format!(", level {l}"))
-            .unwrap_or_default(),
-        class
-            .as_deref()
-            .map(|c| format!(", class {c}"))
-            .unwrap_or_default(),
+        "{} series, {} indicator(s) and {} dataset(s) match {:?}{filters}.\n",
+        t.series, t.indicators, t.datasets, a.query,
     );
-    if !datasets.is_empty() {
+    if !found.not_found.is_empty() {
+        text.push_str(&format!(
+            "NO DATA on: {}. The catalogue does not know these words; say so instead of guessing.\n",
+            found.not_found.join(", ")
+        ));
+    }
+    for p in &found.places {
+        text.push_str(&format!("PLACE {} is {} (district).\n", p.name, p.geo));
+    }
+    if !found.exact && t.series + t.indicators + t.datasets > 0 {
+        text.push_str("Nothing has all the words; these are the nearest matches.\n");
+    }
+    if !found.series.is_empty() {
+        text.push_str(
+            "\nSERIES (the name in brackets is what compare_series and related_series take)\n",
+        );
+        for s in &found.series {
+            text.push_str(&format!(
+                "- {} [{}] {}; {}; to {}{}\n",
+                s.label,
+                s.series,
+                s.unit.as_deref().unwrap_or("no unit"),
+                s.class,
+                s.last_period.as_deref().unwrap_or("?"),
+                if s.areas > 1 {
+                    format!("; {} areas", s.areas)
+                } else {
+                    String::new()
+                },
+            ));
+        }
+    }
+    if !found.indicators.is_empty() {
+        text.push_str("\nINDICATORS\n");
+        for i in &found.indicators {
+            text.push_str(&format!(
+                "- {} — {} [{}; {}; levels {}; {}{}]\n",
+                i.id,
+                i.label,
+                i.unit_label
+                    .as_deref()
+                    .or(i.unit.as_deref())
+                    .unwrap_or("no unit"),
+                i.class,
+                i.levels.join(","),
+                i.dataset,
+                if i.published {
+                    ""
+                } else {
+                    "; not published yet"
+                },
+            ));
+        }
+    }
+    if !found.datasets.is_empty() {
         text.push_str("\nDATASETS\n");
-        for d in &datasets {
+        for d in &found.datasets {
             text.push_str(&format!(
                 "- {} — {} [{}; {}; licence: {}; {}]\n",
                 d.id,
@@ -186,29 +187,7 @@ pub async fn search_catalog(
             ));
         }
     }
-    if !inds.is_empty() {
-        text.push_str("\nINDICATORS\n");
-        for (i, published, _) in &inds {
-            text.push_str(&format!(
-                "- {} — {} [{}; {}; levels {}; {}{}]\n",
-                i.id,
-                i.label,
-                i.unit_label
-                    .as_deref()
-                    .or(i.unit.as_deref())
-                    .unwrap_or("no unit"),
-                i.class,
-                i.geo_levels.join(","),
-                i.dataset_id,
-                if *published {
-                    ""
-                } else {
-                    "; not published yet"
-                },
-            ));
-        }
-    }
-    if total_ds == 0 && total_ind == 0 {
+    if t.series + t.indicators + t.datasets == 0 {
         text.push_str(
             "Nothing matched. Try fewer or broader words, or drop the theme/level/class filter.\n",
         );
@@ -217,38 +196,55 @@ pub async fn search_catalog(
     let mut out = Out::new(
         json!({
             "query": a.query, "theme": a.theme, "level": level, "class": class,
-            "datasets": ds_rows, "indicators": ind_rows,
-            "totals": { "datasets": total_ds, "indicators": total_ind },
+            "exact": found.exact, "not_found": found.not_found, "places": found.places,
+            "series": found.series, "indicators": ind_rows, "datasets": ds_rows,
+            "totals": found.totals,
         }),
         text,
-    );
-    out = out.datasets(datasets.iter().take(10).map(|d| d.id.clone()));
-    out = out.datasets(inds.iter().take(10).map(|(i, _, _)| i.dataset_id.clone()));
-    if let Some(d) = datasets.first() {
+    )
+    .datasets(found.series.iter().map(|s| s.dataset.clone()))
+    .datasets(found.datasets.iter().take(10).map(|d| d.id.clone()))
+    .datasets(found.indicators.iter().take(10).map(|i| i.dataset.clone()));
+    if let Some(s) = found.series.first() {
+        let mut call = json!({ "indicator_id": s.indicator, "geo": [s.geo] });
+        if !s.dims.is_empty() {
+            call["dims"] = json!(lanka_core::rows::dims_text(&s.dims));
+        }
+        out = out.next(Next::new(
+            "query_indicator",
+            call,
+            format!("values of {}", s.label),
+        ));
+    }
+    if let Some(d) = found.datasets.first() {
         out = out.next(Next::new(
             "describe_dataset",
             json!({ "dataset_id": d.id }),
             "limits, sources, indicators and example calls",
         ));
     }
-    for (i, published, _) in inds.iter().take(2) {
+    if let Some(i) = found.indicators.first() {
         out = out.next(Next::new(
             "describe_indicator",
             json!({ "indicator_id": i.id }),
             "definition, dims and levels",
         ));
-        if *published {
-            out = out.next(Next::new(
-                "query_indicator",
-                preset_query(i),
-                "latest values",
-            ));
-            break;
-        }
+    }
+    if found.series.is_empty()
+        && let Some(i) = found.indicators.iter().find(|i| i.published)
+        && let Some(i) = cat.indicators.get(&i.id)
+    {
+        out = out.next(Next::new(
+            "query_indicator",
+            preset_query(i),
+            "latest values",
+        ));
     }
     Ok(out.estimate(
-        inds.iter()
-            .any(|(i, _, _)| is_estimate_indicator(&i.id, &i.class)),
+        found
+            .indicators
+            .iter()
+            .any(|i| is_estimate_indicator(&i.id, &i.class)),
     ))
 }
 
@@ -503,7 +499,14 @@ pub async fn describe_indicator(
             if d.codes.is_empty() {
                 "no codes recorded".to_owned()
             } else {
-                d.codes.join(", ")
+                d.codes
+                    .iter()
+                    .map(|c| match d.labels.get(c) {
+                        Some(l) if !l.eq_ignore_ascii_case(c) => format!("{c} = {l}"),
+                        _ => c.clone(),
+                    })
+                    .collect::<Vec<_>>()
+                    .join("; ")
             }
         ));
     }

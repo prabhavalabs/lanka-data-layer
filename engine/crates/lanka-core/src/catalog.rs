@@ -10,7 +10,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::Serialize;
 use sqlx::{FromRow, PgPool};
 use utoipa::ToSchema;
@@ -241,6 +241,40 @@ impl DimSets {
     }
 }
 
+/// One series of an indicator: a dimension combination with released values.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeriesInfo {
+    pub dims_key: i32,
+    /// Areas it is held for.
+    pub areas: i64,
+    /// The area to read it at: the country when it is held for it, else one
+    /// of its areas.
+    pub geo: String,
+    /// Start of the newest period held at any area.
+    pub last: NaiveDate,
+}
+
+/// Every released series, and what its dimension codes are called.
+#[derive(Debug, Clone, Default)]
+pub struct SeriesIndex {
+    /// Indicator id → its series, by dims key.
+    pub of: HashMap<String, Vec<SeriesInfo>>,
+    /// Codelist id → code → its name in English.
+    pub codes: HashMap<String, HashMap<String, String>>,
+    /// Indicator id → dimension → codelist id.
+    pub lists: HashMap<String, HashMap<String, String>>,
+}
+
+impl SeriesIndex {
+    /// What `code` of dimension `dim` is called (`PCPIPCH` → `Inflation,
+    /// average consumer prices (percent change)`).
+    #[must_use]
+    pub fn label(&self, indicator: &str, dim: &str, code: &str) -> Option<&str> {
+        let list = self.lists.get(indicator)?.get(dim)?;
+        self.codes.get(list)?.get(code).map(String::as_str)
+    }
+}
+
 /// Immutable snapshot; cheap to share, rebuilt on change.
 #[derive(Debug, Clone, Default)]
 pub struct Catalog {
@@ -256,6 +290,9 @@ pub struct Catalog {
     /// Indicator id → the roll-ups that complete it (`completes`), sorted.
     pub completed_by: HashMap<String, Vec<String>>,
     pub dims: DimSets,
+    pub series: SeriesIndex,
+    /// `(code, English name)` of the districts, to tell a place from a thing.
+    pub districts: Vec<(String, String)>,
     /// The synced country profile (`catalog.profile`); `None` before the first sync.
     pub profile: Option<Arc<Profile>>,
     /// Reference boundary set of the admin scheme.
@@ -374,6 +411,37 @@ impl Catalog {
         .fetch_all(&mut *tx)
         .await?;
         let empty: BTreeSet<_> = empty.into_iter().collect();
+        let codes: Vec<(String, String, String)> =
+            sqlx::query_as("SELECT codelist_id, code, label_en FROM catalog.codes")
+                .fetch_all(&mut *tx)
+                .await?;
+        let lists: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT i.id, d->>'id', d->>'codelist'
+             FROM catalog.indicators i CROSS JOIN LATERAL jsonb_array_elements(i.dim_defs) d
+             WHERE d->>'id' IS NOT NULL AND d->>'codelist' IS NOT NULL",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        let districts: Vec<(String, String)> =
+            sqlx::query_as("SELECT code, name_en FROM geo.units WHERE level = 2 ORDER BY code")
+                .fetch_all(&mut *tx)
+                .await?;
+        // one scan of the projection per snapshot (0.3 s on 2.4 million rows), never per request
+        let root = profile.as_ref().map(|p| p.admin.root().to_owned());
+        let held: Vec<(i32, i32, i64, String, NaiveDate)> = sqlx::query_as(
+            "WITH root AS (SELECT key FROM geo.units WHERE code = $1)
+             SELECT s.indicator_key, s.dims_key, s.areas, u.code, s.last
+             FROM (
+                SELECT indicator_key, dims_key, count(*) AS areas, max(time_start) AS last,
+                       CASE WHEN bool_or(geo_key = (SELECT key FROM root)) THEN (SELECT key FROM root)
+                            ELSE min(geo_key) END AS geo_key
+                FROM serve.area_latest GROUP BY indicator_key, dims_key
+             ) s JOIN geo.units u ON u.key = s.geo_key
+             ORDER BY s.indicator_key, s.dims_key",
+        )
+        .bind(root)
+        .fetch_all(&mut *tx)
+        .await?;
         tx.commit().await?;
 
         let mut current: HashMap<String, CurrentVersionRow> = current
@@ -440,7 +508,25 @@ impl Catalog {
             })
             .collect();
 
-        let indicator_by_key = indicators.iter().map(|i| (i.key, i.id.clone())).collect();
+        let indicator_by_key: HashMap<i32, String> =
+            indicators.iter().map(|i| (i.key, i.id.clone())).collect();
+        let mut series = SeriesIndex::default();
+        for (list, code, label) in codes {
+            series.codes.entry(list).or_default().insert(code, label);
+        }
+        for (indicator, dim, list) in lists {
+            series.lists.entry(indicator).or_default().insert(dim, list);
+        }
+        for (key, dims_key, areas, geo, last) in held {
+            if let Some(id) = indicator_by_key.get(&key) {
+                series.of.entry(id.clone()).or_default().push(SeriesInfo {
+                    dims_key,
+                    areas,
+                    geo,
+                    last,
+                });
+            }
+        }
         let mut completed_by: HashMap<String, Vec<String>> = HashMap::new();
         for i in &indicators {
             if let Some(t) = &i.completes {
@@ -465,6 +551,8 @@ impl Catalog {
             indicator_by_key,
             completed_by,
             dims,
+            series,
+            districts,
             profile,
             reference_set,
             withdrawn,
