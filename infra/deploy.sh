@@ -189,14 +189,19 @@ prune_lanka_cache() {
   docker builder prune "${args[@]}" >/dev/null 2>&1 || true
 }
 
-# prune_images REPO: keep the newest KEEP_IMAGES tags (docker lists newest
-# first). A tag in use by a container is not removed (rmi refuses).
+# prune_images REPO SHA: keep the newest KEEP_IMAGES tags (docker lists newest
+# first), and always SHA and every commit still under the ship directory (the
+# ones scripts/ship.sh --rollback offers). Docker orders by when an image was
+# built, not tagged: a deploy that reuses an old image puts the live tag last.
 prune_images() {
-  local repo=$1 tag
+  local repo=$1 sha=$2 tag
   # grep exits 1 when a repository has no images left; under pipefail that would
   # end the deploy after a successful switch, so an empty list is not an error.
   docker images "$repo" --format '{{.Tag}}' | { grep -v '^<none>$' || true; } | tail -n +"$((KEEP_IMAGES + 1))" |
-    while read -r tag; do docker rmi "$repo:$tag" >/dev/null 2>&1 || true; done
+    while read -r tag; do
+      if [[ $tag == "$sha" || ( -n $SHIP && -d ${SHIP%/*}/$tag ) ]]; then continue; fi
+      docker rmi "$repo:$tag" >/dev/null 2>&1 || true
+    done
 }
 
 deploy_v2() {
@@ -228,7 +233,7 @@ deploy_v2() {
   log "v2 health ($colour, 127.0.0.1:$port)"
   curl -fsS --retry 15 --retry-all-errors --retry-delay 2 "http://127.0.0.1:$port/v2/health" >/dev/null
 
-  for repo in "$GHCR/lanka" "$GHCR/lanka-worker" "$GHCR/lanka-tools" lanka lanka-worker lanka-tools; do prune_images "$repo"; done
+  for repo in "$GHCR/lanka" "$GHCR/lanka-worker" "$GHCR/lanka-tools" lanka lanka-worker lanka-tools; do prune_images "$repo" "$sha"; done
   # Nothing is compiled on this host any more, so a routine deploy leaves no
   # build cache. After an emergency local build keep a week of lanka's own
   # cache for the next one and drop the rest; only lanka's records match.
