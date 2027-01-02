@@ -20,6 +20,7 @@ const DatasetPage = lazy(() => import('@/pages/Dataset'))
 const Finances = lazy(() => import('@/pages/Finances'))
 const Economy = lazy(() => import('@/pages/Economy'))
 const Homes = lazy(() => import('@/pages/Homes'))
+const Ask = lazy(() => import('@/pages/Ask'))
 const VehicleTax = lazy(() => import('@/pages/VehicleTax'))
 const Government = lazy(() => import('@/pages/Government'))
 const Gazettes = lazy(() => import('@/pages/Gazettes'))
@@ -137,6 +138,8 @@ export function App() {
             <Route path="finances" element={<Finances />} />
             <Route path="economy" element={<Economy />} />
             <Route path="homes" element={<Homes />} />
+            <Route path="ask" element={<Ask />} />
+            <Route path="ask/:topic" element={<Ask />} />
             <Route path="vehicle-tax" element={<VehicleTax />} />
             <Route path="government" element={<Government />} />
             <Route path="gazettes" element={<Gazettes />} />

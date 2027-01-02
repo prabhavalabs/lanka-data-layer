@@ -66,6 +66,8 @@ const shell = {
     homesKeywords: 'house price salary wage rent home loan calculator interest cost of living',
     vehicleTax: 'Vehicle tax',
     vehicleTaxKeywords: 'car import duty excise luxury tax VAT calculator hybrid electric',
+    ask: 'Ask the data',
+    askKeywords: 'question answer compare correlation inflation forecast buy rent business ideas',
     publicFinances: 'Public finances',
     financesKeywords: 'budget spending revenue debt ministry',
     openGazette: 'Open Gazette {{number}}',

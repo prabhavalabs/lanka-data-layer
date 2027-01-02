@@ -1,9 +1,10 @@
-import { BookOpen, Car, Database, FileText, Globe, HeartPulse, House, KeyRound, Landmark, Library, Map, MapPin, Scale, Terminal, TrendingUp } from 'lucide-react'
+import { BookOpen, Car, Database, FileText, Globe, HeartPulse, House, KeyRound, Landmark, Library, Map, MapPin, MessageCircleQuestion, Scale, Terminal, TrendingUp } from 'lucide-react'
 
 export const home = { to: '/', label: 'nav.home', icon: House } as const
 export const explore = { to: '/explore', label: 'nav.explore', icon: Map } as const
 export const menus = [
   { label: 'nav.data', links: [
+    { to: '/ask', label: 'palette.ask', icon: MessageCircleQuestion },
     { to: '/data', label: 'footer.dataCatalogue', icon: Database },
     { to: '/area/LK11', label: 'footer.areaProfiles', icon: MapPin },
     { to: '/economy', label: 'palette.economy', icon: TrendingUp },

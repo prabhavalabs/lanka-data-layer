@@ -23,6 +23,7 @@ export function MultiLine({
   unit,
   yFmt,
   xLabel,
+  xTick,
   height = 236,
   zero = false,
   ariaLabel,
@@ -32,6 +33,8 @@ export function MultiLine({
   yFmt: (v: number) => string
   /** a period as a label for the tooltip */
   xLabel: (period: string) => string
+  /** a tick of the x axis, when it is not a date */
+  xTick?: (at: Date) => string
   height?: number
   /** start the y axis at zero (counts and totals) */
   zero?: boolean
@@ -52,7 +55,7 @@ export function MultiLine({
   const m = { l: Math.max(40, 16 + 6 * Math.max(...yt.map((t) => yFmt(t).length))), r: 14, t: 22, b: 24 }
   const sx = scaleTime([t0, t1], [m.l, w - m.r])
   const xt = sx.ticks(Math.max(2, Math.floor((w - m.l - m.r) / 90)))
-  const xf = sx.tickFormat()
+  const xf = xTick ?? sx.tickFormat()
   const gen = d3line<LinePt>()
     .defined((p) => p.y !== null)
     .x((p) => sx(p.t))
