@@ -42,9 +42,9 @@ Status: accepted · 2026-12-18, except the licence-change policy (Decision 7), w
    Reading anything back from it needs `LANKA_ARCHIVE_GITHUB_TOKEN`; there is no public fallback ([07 §9.7](../07-operations.md#97-the-archive-token)).
 
 4. **The state snapshot replaces a database backup.** The archive job can take a `pg_dump -Fc --no-owner` of the whole database, without the rows of `ops.run_events`, and upload it to release `state-YYYYMMDD` of `archive-private` (`lanka archive snapshot`; the code is `engine/crates/lanka-ingest/src/srcarchive/snapshot.rs`).
-   - **Schedule:** `LANKA_ARCHIVE_SNAPSHOT_EVERY`, an ISO 8601 duration such as `P7D` for weekly. Unset or empty means never, and that is the default in both `docker-compose.yml` and `docker-compose.prod.yml`.
-   - **Parts:** at most 1.9 GiB each, below GitHub's 2 GiB asset limit, each uploaded and verified by GitHub's digest, then a manifest `state.json` (parts, SHA-256, bytes, engine version, newest migration, `data_version`). A release without `state.json` is incomplete.
-   - **Disk:** the dump is written in parts under the store's `tmp/`, never the worker's tmpfs; the run is skipped (`insufficient_disk`) unless the store has 1.5 × the database size free.
+   - **Schedule:** `LANKA_ARCHIVE_SNAPSHOT_EVERY`, an ISO 8601 duration: `P1D` (daily) in production since 2027-01-02. Unset or empty means never, and that is the default in both `docker-compose.yml` and `docker-compose.prod.yml`.
+   - **Parts:** at most 64 MiB each (1.9 GiB until 2027-01-02), each uploaded and verified by GitHub's digest, then a manifest `state.json` (parts, SHA-256, bytes, engine version, newest migration, `data_version`). A release without `state.json` is incomplete.
+   - **Disk:** none (since 2027-01-02). `pg_dump`'s output is cut into parts as it arrives; each part lies in the worker's `/tmp` (RAM) only until GitHub has verified it, and is deleted before the next one is read. The run is skipped (`insufficient_disk`) when `/tmp` has no room for two parts.
    - **Retention:** the newest 4 complete `state-*` releases are kept (`LANKA_ARCHIVE_SNAPSHOT_KEEP`, default 4). Older releases are deleted only after the new one has been listed back with every asset matching.
    - **Role:** the dump runs as the read-only role `lanka_snapshot` (migration 0030) when `LANKA_ARCHIVE_SNAPSHOT_DATABASE_URL` is set.
    - **Restore:** `lanka archive restore-snapshot` checks every part and the whole dump before anything is dropped, and refuses the live database unless its name is repeated in `--i-understand-this-drops`.
@@ -57,7 +57,7 @@ Status: accepted · 2026-12-18, except the licence-change policy (Decision 7), w
 
 ## Consequences
 
-- **The current state is not yet recoverable from the archive.** On 2026-12-18 `archive-private` has no releases: no `inputs` release and no `state-*` snapshot. A real rebuild from GitHub is therefore not yet possible; only drills from a local snapshot directory (`--snapshot-dir`, with `--skip inputs`) run. Filling it (`lanka sources mirror-inputs`, `lanka archive snapshot`, then `LANKA_ARCHIVE_SNAPSHOT_EVERY=P7D`) writes to the private archive and needs the owner's approval.
+- **The database is recoverable, the hand-placed inputs are not yet.** The owner switched the snapshot on, daily, on 2027-01-02. `archive-private` still has no `inputs` release (`lanka sources mirror-inputs` has not run), so a rebuild from GitHub runs with `--skip inputs`.
 - **What is lost if the VPS dies.** With a snapshot: everything since that snapshot. A new harvest brings back the documents, but the operations history of that interval is gone. Without a snapshot, the registry, GitHub and the publishers give back the documents, files, text and open datasets after a full harvest and ingest, which takes days. These are lost for good:
   - review decisions (`ops.reviews`, `ops.review_cells`);
   - OCR, LLM and manual extracts (`ops.extracts`), unless already mirrored to `archive-private`;

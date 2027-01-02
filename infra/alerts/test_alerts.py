@@ -93,6 +93,12 @@ class Alerts(unittest.TestCase):
         self.assertIn('failed 4 times in a row. Its figures were last checked on 25 December 2026. Reason: code "600" is not in the list', new[0])
         self.assertNotIn("more", new[0])
 
+    def test_a_late_backup_is_told_in_plain_words(self):
+        late = site(incidents=[{"kind": "backup_stale", "subject": "pg", "detail": {"last_ok_at": "2026-12-30T01:40:00Z"}}])
+        *_, state = self.run_at(late, {})
+        new, *_ = self.run_at(late, state, 1)
+        self.assertEqual(new, ["The daily backup of the database is late. The last good one is from 30 December 2026."])
+
     def test_reasons_are_short_and_plain(self):
         self.assertEqual(alerts.first_line('publishing x: validation failed for x:\n  - code "600" is not in the list\n  - more'), 'code "600" is not in the list')
         self.assertEqual(alerts.first_line("/store/raw/94/a1/94a1b5: not a TIFF: no signature: no signature"), "the file: not a TIFF: no signature")

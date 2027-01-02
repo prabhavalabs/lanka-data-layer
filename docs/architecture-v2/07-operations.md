@@ -150,7 +150,7 @@ Exact-pinned crate versions (kept) + `Cargo.lock` committed; `cargo deny` (advis
 
 ## 6. Backups and recovery
 
-There are no conventional backups. The owner declined them: no pgBackRest, no restic, no off-site SSH target, no copy on a Mac. The earlier design for those was never built. Recovery instead rests on the archive ([ADR 0031](adr/0031-archive-first-storage.md)):
+Nothing is backed up onto the server itself. The owner declined the conventional tools (no pgBackRest, no restic, no off-site SSH target, no copy on a Mac), and since 2027-01-02 wants a daily database backup that uses no disk on the server. Recovery rests on the archive ([ADR 0031](adr/0031-archive-first-storage.md)):
 
 - every document, text and source file has its system of record on GitHub: `archive-gazettes` and `archive-sources` (public) and `archive-private` (refused licences, hand-placed inputs, extracts that cannot be rebuilt, and since [ADR 0032](adr/0032-pdpa-interim-safeguards.md) the text of title-only kinds and the restricted PDFs);
 - the database's recovery copy is a state snapshot, a `pg_dump` in parts in release `state-YYYYMMDD` of `archive-private` (`lanka archive snapshot`);
@@ -167,17 +167,17 @@ So the store on the server is no longer irreplaceable: every blob is staging (no
 | Registry, code, infra | git | GitHub |
 | Secrets | operator's password manager | re-entered in `/etc/lanka/v2.env` |
 
-**The state snapshot.** The archive job takes one every `LANKA_ARCHIVE_SNAPSHOT_EVERY` (an ISO 8601 duration such as `P7D`). It is **off by default** (empty in `docker-compose.yml` and `docker-compose.prod.yml`). It needs `LANKA_ARCHIVE_PRIVATE_REPO`, the archive token and free space on the store of 1.5 × the database size. The rows of `ops.run_events` are left out. Parts are at most 1.9 GiB and each is verified by GitHub's digest before `state.json` goes up. The newest `LANKA_ARCHIVE_SNAPSHOT_KEEP` complete releases are kept (default 4), and older ones are deleted only after the new one lists back complete. Set `LANKA_ARCHIVE_SNAPSHOT_DATABASE_URL` to the read-only role `lanka_snapshot` (migration 0030). Each upload is a row in `ops.backups` (`kind = 'pg'`, `detail.target = "archive-private"`).
+**The state snapshot.** The archive job takes one every `LANKA_ARCHIVE_SNAPSHOT_EVERY` (an ISO 8601 duration; production: `P1D`, daily). It is **off by default** (empty in `docker-compose.yml` and `docker-compose.prod.yml`). It needs `LANKA_ARCHIVE_PRIVATE_REPO` and the archive token, and **no disk**: the dump is cut into 64 MiB parts as `pg_dump` writes it, and each part lies in the worker's `/tmp` (RAM) only until GitHub has verified it. The rows of `ops.run_events` are left out. Each part is verified by GitHub's digest before `state.json` goes up. The newest `LANKA_ARCHIVE_SNAPSHOT_KEEP` complete releases are kept (default 4, production 14), and older ones are deleted only after the new one lists back complete. Set `LANKA_ARCHIVE_SNAPSHOT_DATABASE_URL` to the read-only role `lanka_snapshot` (migration 0030). Each upload is a row in `ops.backups` (`kind = 'pg'`, `detail.target = "archive-private"`). When every mirror step of the same night also succeeded, a `kind = 'store'` row says that the files are on GitHub too. Either one older than 36 hours opens a `backup_stale` incident, which also reaches the owner on Telegram ([section 10](#10-monitoring-and-alerting)).
 
 **What is lost when the VPS dies.** With a snapshot: everything since that snapshot. The next harvest brings the documents back, but the operations history of that interval is gone. Without one, a full harvest and ingest from the registry, GitHub and the publishers brings back the documents, files, text and open datasets, which takes days, and the following are lost for good: review decisions, OCR, LLM and manual extracts not yet mirrored, release and version history, revised high-frequency values, the sighting history of gazettes, shared map snapshots, analysis records and all operations history ([ADR 0031, Consequences](adr/0031-archive-first-storage.md#consequences)).
 
-**Not yet recoverable (2026-12-18).** `archive-private` has no releases yet: no `inputs` release and no `state-*` snapshot. Until the owner approves filling it (`lanka sources mirror-inputs`, `lanka archive snapshot`, then `LANKA_ARCHIVE_SNAPSHOT_EVERY=P7D` in `/etc/lanka/v2.env`), a rebuild from GitHub finds nothing to restore, and only drills from a local snapshot directory run ([9.13](#913-rebuilding-a-server-from-the-archive)).
+**Not in the archive yet.** `archive-private` has no `inputs` release (the hand-placed raster and OSM inputs, which are on no server either): until `lanka sources mirror-inputs` has run, rebuild with `--skip inputs`.
 
 **Recovery of a lost server.** Provision the host and run `bootstrap.sh`. Then run `infra/v2/rebuild-from-archive.sh --db-url … --store … --replace` against the newest `state-*` release: restore, migrate, inputs, lookups, rasters, tiles, portraits, analyses, serve, exports. Then deploy (9.5). The steps, their options and what a partial rebuild leaves out are in [9.13](#913-rebuilding-a-server-from-the-archive); nothing is copied from a Mac. The script needs `pg_restore`, tippecanoe and `lanka`, which the worker image has and the VPS host does not, so on the VPS it has to run in that image (not yet done there, 9.13).
 
 **The drill.** `infra/v2/restore-drill.sh --from-archive` runs that rebuild into a scratch database and an empty store, starts `lanka serve` and checks it ([9.13](#913-rebuilding-a-server-from-the-archive)). The outcome is recorded with `lanka ops record-backup --kind drill`.
 
-**Production status (2026-12-07).** Production runs no backup jobs, by the owner's decision. `infra/v2/docker-compose.prod.yml` sets `LANKA_BACKUPS_ENABLED=${LANKA_BACKUPS_ENABLED:-0}` on `serve`, `serve-green` and `worker`: when `0` or `false`, `/v2/status` reports `backups.enabled: false` and `backups.configured: false` with component state `unknown` (`backups_off`) regardless of older rows in `ops.backups`, and the worker stops opening `backup_stale` incidents. To report backups again, for example once the state snapshot runs, set `LANKA_BACKUPS_ENABLED=1` in `/etc/lanka/v2.env` (or remove the override from `docker-compose.prod.yml`), and recreate the live `serve` slot (`serve` or `serve-green`) and `worker`.
+**Production settings.** In `/etc/lanka/v2.env`: `LANKA_ARCHIVE_SNAPSHOT_EVERY=P1D`, `LANKA_ARCHIVE_SNAPSHOT_KEEP=14`, `LANKA_SNAPSHOT_PASSWORD`, `LANKA_ARCHIVE_SNAPSHOT_DATABASE_URL` and `LANKA_BACKUPS_ENABLED=1`. With `LANKA_BACKUPS_ENABLED=0` (the default of `docker-compose.prod.yml`) `/v2/status` reports `backups_off` regardless of the rows in `ops.backups`, and no `backup_stale` incident opens. After a change, run the deploy again: it recreates the serve slot and the worker and sets the role's password.
 
 ### 6.1 Scripts
 
@@ -284,7 +284,7 @@ Each process sizes its own pool (`lanka_core::db`); compose sets the size per se
 | `serve` app plane (`lanka-app`) | 8 | — | only with `LANKA_APP_PLANE=on` (off in production) |
 | `worker` (`lanka-worker`) | 16 | `LANKA_WORKER_POOL_MAX` | leader, job listener, the release export watcher (its `LISTEN` and build lock) and two sessions per running job: at least 4 + 2 × `LANKA_WORKER_SLOTS` |
 | CLI ingest (`lanka-ingest`) | 8 | `LANKA_INGEST_POOL_MAX` | `compose.sh run --rm worker lanka …`, the migrate service |
-| archive snapshot | 1 + `pg_dump` 1 | — | weekly, when `LANKA_ARCHIVE_SNAPSHOT_EVERY` is set |
+| archive snapshot | 1 + `pg_dump` 1 | — | daily, when `LANKA_ARCHIVE_SNAPSHOT_EVERY` is set |
 
 Idle connections go back to Postgres after 120 s (`min_connections` 2 for the API pool stay open). sqlx hands idle connections out oldest-first, so a steady trickle of requests keeps a burst's connections warm until `max_lifetime` (30 min) recycles them; the pool maximum, not the idle timeout, is what bounds the total.
 
@@ -584,14 +584,14 @@ A foreground `tiles build` runs in the one-off container, outside the worker's m
 
 ### 9.13 Rebuilding a server from the archive
 
-The archive-first principle: no permanent data lives only on a Mac or the VPS. The database's state is in the weekly `state-*` releases of the private archive (`lanka archive snapshot`), and everything the store holds is either on GitHub (PDFs, text, source files, hand-placed inputs) or rebuilt from it. `infra/v2/rebuild-from-archive.sh` puts the two back together on a host that ran `bootstrap.sh`, and copies nothing from a Mac:
+The archive-first principle: no permanent data lives only on a Mac or the VPS. The database's state is in the daily `state-*` releases of the private archive (`lanka archive snapshot`), and everything the store holds is either on GitHub (PDFs, text, source files, hand-placed inputs) or rebuilt from it. `infra/v2/rebuild-from-archive.sh` puts the two back together on a host that ran `bootstrap.sh`, and copies nothing from a Mac:
 
 ```bash
 infra/v2/rebuild-from-archive.sh --db-url postgres://lanka:…@127.0.0.1:55432/lanka \
   --store /srv/lanka/store-new [--release state-YYYYMMDD] [--replace] [--skip STEP,...] [--plan]
 ```
 
-**Before the first real rebuild.** `archive-private` has no `inputs` release and no `state-*` release yet, so a rebuild from GitHub would find nothing to restore and no hand-placed inputs. An operator first runs, against the private archive and with the owner's approval (both write to it), `lanka sources mirror-inputs` (uploads the hand-placed raster and OSM inputs as release `inputs`) and `lanka archive snapshot` (the database as a `state-*` release). Until then only `--snapshot-dir` drills work, with `--skip inputs`.
+**Before the first real rebuild.** `archive-private` has no `inputs` release yet: an operator first runs `lanka sources mirror-inputs` against it (uploads the hand-placed raster and OSM inputs). Until then rebuild with `--skip inputs`.
 
 | Step | Command | Gives |
 |---|---|---|

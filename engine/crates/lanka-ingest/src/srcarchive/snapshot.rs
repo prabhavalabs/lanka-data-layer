@@ -1,18 +1,19 @@
 //! Database state snapshot in the private archive (batch 2, T6).
 //!
-//! A weekly `pg_dump -Fc --no-owner` of the whole database, without the data
+//! A regular `pg_dump -Fc --no-owner` of the whole database, without the data
 //! of `ops.run_events` (the event feed, which only grows and is not needed to
 //! serve or rebuild), uploaded to release `state-YYYYMMDD` of the private
 //! archive repository (`LANKA_ARCHIVE_PRIVATE_REPO`).
 //!
-//! - The dump streams from `pg_dump`'s stdout into parts of at most
-//!   [`PART_BYTES`] (1.9 GiB, below GitHub's 2 GiB asset limit) under
-//!   `$LANKA_STORE_DIR/tmp/snapshot-<ts>/`: on the store's disk, never in the
-//!   worker's 512 MB `/tmp` tmpfs. The directory is removed when the run ends,
-//!   whether it succeeded or failed.
-//! - Before the dump starts, the free space of the store must be at least
-//!   1.5 × `pg_database_size`; otherwise the run reports
-//!   `skipped: insufficient_disk` and changes nothing.
+//! - The dump never lies whole on the server's disk: `pg_dump`'s stdout is cut
+//!   into parts of [`PART_BYTES`] (64 MiB); each part is written under
+//!   `<scratch>/snapshot-<ts>/`, uploaded, verified and deleted before the next
+//!   one is read, while `pg_dump` waits on its pipe. The scratch directory is
+//!   the system's temporary one, which is a RAM disk (`/tmp`, 512 MB) in the
+//!   worker's container, so a snapshot of any size uses no disk. It is removed
+//!   when the run ends, whether it succeeded or failed.
+//! - Before the dump starts the scratch directory must have room for two parts;
+//!   otherwise the run reports `skipped: insufficient_disk` and changes nothing.
 //! - [`ensure_private_repo`] runs before any GitHub write. Every part goes up
 //!   with [`put_verified`] (GitHub's own SHA-256 digest must match), then the
 //!   manifest `state.json` (parts, SHA-256, bytes, engine version, newest
@@ -86,15 +87,18 @@ pub const ENV_PG_DUMP: &str = "LANKA_PG_DUMP_BIN";
 pub const ENV_PG_RESTORE: &str = "LANKA_PG_RESTORE_BIN";
 
 pub const DEFAULT_KEEP: usize = 4;
-/// 1.9 GiB: each part stays below GitHub's 2 GiB asset limit.
-pub const PART_BYTES: u64 = 2_040_109_465;
+/// 64 MiB: one part at a time fits easily in the worker's `/tmp` (RAM).
+pub const PART_BYTES: u64 = 64 * 1024 * 1024;
+/// GitHub takes 1,000 assets per release; `state.json` is one of them.
+const MAX_PARTS: usize = 999;
 /// Release tags are `state-YYYYMMDD`, `state-YYYYMMDD-2`, …
 pub const TAG_PREFIX: &str = "state-";
 /// The manifest asset; a release without it is incomplete.
 pub const MANIFEST: &str = "state.json";
 /// Tables whose rows are left out of the dump (their definitions stay).
 pub const EXCLUDED_TABLE_DATA: &[&str] = &["ops.run_events"];
-/// Free disk needed before a dump starts, as a multiple of `pg_database_size`.
+/// Free disk [`snapshot_to_dir`] needs before its dump starts, as a multiple of
+/// `pg_database_size` (it keeps every part).
 pub const FREE_FACTOR: f64 = 1.5;
 
 // ── settings ───────────────────────────────────────────────────────────────
@@ -375,8 +379,8 @@ pub struct SnapshotOptions {
     pub db_url: String,
     /// The private archive repository, `owner/name`.
     pub repo: String,
-    /// The store root: parts go under `<store_root>/tmp/snapshot-<ts>/`.
-    pub store_root: PathBuf,
+    /// Where the one part being uploaded lies, in `snapshot-<ts>-<pid>/`.
+    pub scratch_root: PathBuf,
     pub keep: usize,
     pub dry_run: bool,
     /// The job's interval: skip while the newest complete snapshot is younger.
@@ -395,7 +399,7 @@ impl std::fmt::Debug for SnapshotOptions {
         f.debug_struct("SnapshotOptions")
             .field("db_url", &redact_url(&self.db_url))
             .field("repo", &self.repo)
-            .field("store_root", &self.store_root)
+            .field("scratch_root", &self.scratch_root)
             .field("keep", &self.keep)
             .field("dry_run", &self.dry_run)
             .field("every", &self.every)
@@ -409,11 +413,11 @@ impl std::fmt::Debug for SnapshotOptions {
 
 impl SnapshotOptions {
     #[must_use]
-    pub fn new(db_url: &str, repo: &str, store_root: &Path) -> Self {
+    pub fn new(db_url: &str, repo: &str, scratch_root: &Path) -> Self {
         Self {
             db_url: db_url.to_owned(),
             repo: repo.to_owned(),
-            store_root: store_root.to_path_buf(),
+            scratch_root: scratch_root.to_path_buf(),
             keep: DEFAULT_KEEP,
             dry_run: false,
             every: None,
@@ -792,14 +796,115 @@ async fn read_tail(mut r: impl tokio::io::AsyncRead + Unpin) -> String {
     lines[lines.len().saturating_sub(20)..].join("\n")
 }
 
-/// Runs `pg_dump` and splits its stdout into parts of `part_bytes` in `dir`.
-/// Returns the parts and the SHA-256 and size of the whole dump.
+/// What happens to a part once it is complete in the directory.
+enum PartSink<'a> {
+    /// It stays there ([`snapshot_to_dir`]).
+    Keep,
+    /// It goes to the release, verified, and its local copy is deleted.
+    Upload(Upload<'a>),
+}
+
+impl PartSink<'_> {
+    async fn take(&mut self, dir: &Path, part: &PartEntry) -> Result<()> {
+        let Self::Upload(up) = self else {
+            return Ok(());
+        };
+        let path = dir.join(&part.name);
+        up.put(&part.name, &path, &part.sha256, part.bytes).await?;
+        tokio::fs::remove_file(&path)
+            .await
+            .with_context(|| format!("deleting {}", path.display()))
+    }
+}
+
+/// The release a snapshot goes to. It is created with the first complete part,
+/// so a dump that fails at once leaves nothing on GitHub.
+struct Upload<'a> {
+    gh: &'a dyn Gh,
+    repo: &'a str,
+    tag: &'a str,
+    rel: Option<std::sync::Arc<Mutex<RelState>>>,
+}
+
+impl Upload<'_> {
+    async fn put(&mut self, name: &str, path: &Path, sha: &str, bytes: u64) -> Result<()> {
+        if self.rel.is_none() {
+            self.rel = Some(self.open().await?);
+        }
+        let rel = self.rel.as_ref().context("release")?;
+        put_verified(self.gh, rel, name, path, sha, bytes)
+            .await
+            .with_context(|| format!("uploading {name}"))?;
+        Ok(())
+    }
+
+    async fn open(&self) -> Result<std::sync::Arc<Mutex<RelState>>> {
+        let (gh, tag) = (self.gh, self.tag);
+        // checked again right before the first write
+        ensure_private_repo(gh, self.repo).await?;
+        let release = match gh.release_by_tag(tag).await.map_err(gh_err)? {
+            Some(r) => r,
+            None => gh
+                .create_release(
+                    tag,
+                    &format!("Database state {tag}"),
+                    &format!(
+                        "`pg_dump -Fc --no-owner` of the Lanka Data Layer database, without the rows of {}.\n\n\
+                         Parts and checksums are listed in `{MANIFEST}`. Restore with `lanka archive restore-snapshot --release {tag}`.",
+                        EXCLUDED_TABLE_DATA.join(", ")
+                    ),
+                )
+                .await
+                .map_err(gh_err)?,
+        };
+        let mut assets: std::collections::HashMap<String, Asset> = gh
+            .list_assets(release.id)
+            .await
+            .map_err(gh_err)?
+            .into_iter()
+            .map(|a| (a.name.clone(), a))
+            .collect();
+        // a manifest left by an earlier attempt of this tag would mark it complete
+        if let Some(old) = assets.remove(MANIFEST) {
+            gh.delete_asset(old.id).await.map_err(gh_err)?;
+        }
+        Ok(std::sync::Arc::new(Mutex::new(RelState {
+            release,
+            assets,
+        })))
+    }
+}
+
+/// Closes a part's file, records it and hands it to the sink.
+async fn finish_part(
+    (mut f, h, len, name): (tokio::fs::File, Sha256, u64, String),
+    dir: &Path,
+    parts: &mut Vec<PartEntry>,
+    sink: &mut PartSink<'_>,
+) -> Result<()> {
+    f.flush().await?;
+    f.sync_all().await?;
+    drop(f);
+    let part = PartEntry {
+        name,
+        sha256: hex::encode(h.finalize()),
+        bytes: len,
+    };
+    sink.take(dir, &part).await?;
+    parts.push(part);
+    Ok(())
+}
+
+/// Runs `pg_dump`, splits its stdout into parts of `part_bytes` in `dir` and
+/// gives each to `sink` before the next one is read. Returns the parts and the
+/// SHA-256 and size of the whole dump.
 async fn dump_to_parts(
     bin: &str,
     db_url: &str,
     snapshot: &str,
     dir: &Path,
     part_bytes: u64,
+    sink: &mut PartSink<'_>,
 ) -> Result<(Vec<PartEntry>, String, u64)> {
     ensure!(part_bytes > 0, "part size must be positive");
     let (conn, password) = split_password(db_url)?;
@@ -842,6 +947,10 @@ async fn dump_to_parts(
             total += n as u64;
             while !chunk.is_empty() {
                 if cur.is_none() {
+                    ensure!(
+                        parts.len() < MAX_PARTS,
+                        "the dump needs more than {MAX_PARTS} parts of {part_bytes} bytes, GitHub's limit for a release: raise PART_BYTES"
+                    );
                     let name = part_name(parts.len());
                     let f = tokio::fs::File::create(dir.join(&name))
                         .await
@@ -858,25 +967,13 @@ async fn dump_to_parts(
                 *len += take as u64;
                 chunk = &chunk[take..];
                 if *len >= part_bytes {
-                    let (mut f, h, len, name) = cur.take().context("current part")?;
-                    f.flush().await?;
-                    f.sync_all().await?;
-                    parts.push(PartEntry {
-                        name,
-                        sha256: hex::encode(h.finalize()),
-                        bytes: len,
-                    });
+                    let done = cur.take().context("current part")?;
+                    finish_part(done, dir, &mut parts, sink).await?;
                 }
             }
         }
-        if let Some((mut f, h, len, name)) = cur.take() {
-            f.flush().await?;
-            f.sync_all().await?;
-            parts.push(PartEntry {
-                name,
-                sha256: hex::encode(h.finalize()),
-                bytes: len,
-            });
+        if let Some(done) = cur.take() {
+            finish_part(done, dir, &mut parts, sink).await?;
         }
         Ok(())
     }
@@ -1089,28 +1186,20 @@ pub async fn snapshot_with(
     .await
     .context("reading the database size")?;
     rep.database_bytes = db_bytes;
-    let tmp_root = opts.store_root.join("tmp");
+    let tmp_root = &opts.scratch_root;
     rep.free_bytes = match opts.free_bytes {
         Some(f) => f,
-        None => free_bytes(&tmp_root)?,
+        None => free_bytes(tmp_root)?,
     };
-    #[allow(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        clippy::cast_precision_loss
-    )]
-    {
-        rep.need_bytes = (db_bytes.max(0) as f64 * FREE_FACTOR).ceil() as u64;
-    }
+    rep.need_bytes = opts.part_bytes.saturating_mul(2);
     if rep.free_bytes < rep.need_bytes {
         rep.status = "skipped".to_owned();
         rep.skipped = Some("insufficient_disk".to_owned());
         rep.message = format!(
-            "snapshot skipped: insufficient_disk ({} free under {}, {} needed = {FREE_FACTOR} x database size {})",
+            "snapshot skipped: insufficient_disk ({} free under {}, {} needed for the part being uploaded)",
             human(rep.free_bytes),
             tmp_root.display(),
-            human(rep.need_bytes),
-            human(u64::try_from(db_bytes).unwrap_or(0))
+            human(rep.need_bytes)
         );
         tracing::warn!(
             free = rep.free_bytes,
@@ -1170,10 +1259,14 @@ pub async fn snapshot_with(
     }
 
     let outcome = async {
-        tokio::fs::create_dir_all(&tmp_root)
+        tokio::fs::create_dir_all(tmp_root)
             .await
             .with_context(|| format!("creating {}", tmp_root.display()))?;
-        let dir = tmp_root.join(format!("snapshot-{}", now.format("%Y%m%dT%H%M%S")));
+        let dir = tmp_root.join(format!(
+            "snapshot-{}-{}",
+            now.format("%Y%m%dT%H%M%S"),
+            std::process::id()
+        ));
         tokio::fs::create_dir(&dir)
             .await
             .with_context(|| format!("creating {}", dir.display()))?;
@@ -1191,19 +1284,26 @@ pub async fn snapshot_with(
                 return Err(e);
             }
         };
+        let mut sink = PartSink::Upload(Upload {
+            gh,
+            repo: &opts.repo,
+            tag: &tag,
+            rel: None,
+        });
         let dumped = dump_to_parts(
             &opts.pg_dump_bin,
             &opts.db_url,
             &snap.id,
             &dir,
             opts.part_bytes,
+            &mut sink,
         )
         .await;
         snap.close().await;
         let (parts, whole_sha, total) = dumped?;
         rep.parts.clone_from(&parts);
         rep.bytes = total;
-        tracing::info!(release = %tag, bytes = total, parts = parts.len(), "database dumped");
+        tracing::info!(release = %tag, bytes = total, parts = parts.len(), "database dumped and uploaded");
 
         let source = parse_pg_url(&opts.db_url)?;
         let manifest = Manifest {
@@ -1232,51 +1332,13 @@ pub async fn snapshot_with(
         let mp = mpath.clone();
         let (msha, mlen) = tokio::task::spawn_blocking(move || sha_file(&mp)).await??;
 
-        // checked again right before the first write
-        ensure_private_repo(gh, &opts.repo).await?;
-        let release = match gh.release_by_tag(&tag).await.map_err(gh_err)? {
-            Some(r) => r,
-            None => gh
-                .create_release(
-                    &tag,
-                    &format!("Database state {tag}"),
-                    &format!(
-                        "`pg_dump -Fc --no-owner` of the Lanka Data Layer database, without the rows of {}.\n\n\
-                         Parts and checksums are listed in `{MANIFEST}`. Restore with `lanka archive restore-snapshot --release {tag}`.",
-                        EXCLUDED_TABLE_DATA.join(", ")
-                    ),
-                )
-                .await
-                .map_err(gh_err)?,
+        // last: a release without its manifest is an incomplete snapshot
+        let PartSink::Upload(mut up) = sink else {
+            bail!("the snapshot has no release");
         };
-        let assets = gh
-            .list_assets(release.id)
-            .await
-            .map_err(gh_err)?
-            .into_iter()
-            .map(|a| (a.name.clone(), a))
-            .collect();
-        let rel = std::sync::Arc::new(Mutex::new(RelState {
-            release: release.clone(),
-            assets,
-        }));
-        // a manifest left by an earlier attempt of this tag would mark it complete
-        {
-            let mut st = rel.lock().await;
-            if let Some(old) = st.assets.remove(MANIFEST) {
-                gh.delete_asset(old.id).await.map_err(gh_err)?;
-            }
-        }
-        for p in &parts {
-            put_verified(gh, &rel, &p.name, &dir.join(&p.name), &p.sha256, p.bytes)
-                .await
-                .with_context(|| format!("uploading {}", p.name))?;
-            // a verified part is on GitHub: its local copy can go now
-            let _ = tokio::fs::remove_file(dir.join(&p.name)).await;
-        }
-        put_verified(gh, &rel, MANIFEST, &mpath, &msha, mlen)
-            .await
-            .context("uploading state.json")?;
+        up.put(MANIFEST, &mpath, &msha, mlen).await?;
+        let rel = up.rel.context("the snapshot has no release")?;
+        let release = rel.lock().await.release.clone();
 
         // listed back: every asset must match before anything older is deleted
         let listed = gh.list_assets(release.id).await.map_err(gh_err)?;
@@ -1396,7 +1458,7 @@ impl Drop for DirOutput {
 ///
 /// `out` must not exist or be an empty directory. When the run fails, what
 /// it wrote is removed again (the directory too when the run created it).
-/// `opts.repo`, `opts.store_root`, `opts.keep` and `opts.every` are not used.
+/// `opts.repo`, `opts.scratch_root`, `opts.keep` and `opts.every` are not used.
 #[allow(clippy::too_many_lines)]
 pub async fn snapshot_to_dir(opts: &SnapshotOptions, out: &Path) -> Result<SnapshotReport> {
     let started = Instant::now();
@@ -1504,6 +1566,7 @@ pub async fn snapshot_to_dir(opts: &SnapshotOptions, out: &Path) -> Result<Snaps
         &snap.id,
         out,
         opts.part_bytes,
+        &mut PartSink::Keep,
     )
     .await;
     snap.close().await;
